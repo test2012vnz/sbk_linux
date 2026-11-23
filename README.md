@@ -24,7 +24,7 @@ Trạng thái hiện tại: đã triển khai G0.1 native Linux với CLI kiểm
 
 Phát triển bắt đầu trên Linux host, sau đó QEMU ARM64 và board thật bằng cùng codebase/contract/scenario. SDK/BSP của board được tích hợp ở luồng target. Kết quả host, QEMU và HIL được ghi riêng.
 
-Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. Workflow GitHub CI đã có cấu hình, chưa có hosted run trong lần bàn giao này.
+Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. [GitHub CI G0.1](https://github.com/test2012vnz/sbk_linux/actions/runs/45102295770) đã pass cả Debug và Release tại commit source `c69af50`; xem [báo cáo chốt mốc](docs/releases/g0.1-github.md).
 
 Build và chạy trong Linux (Ubuntu/WSL2):
 

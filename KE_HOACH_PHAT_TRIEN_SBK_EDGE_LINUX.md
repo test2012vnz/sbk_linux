@@ -1,7 +1,7 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.16  
+Phiên bản tài liệu: 0.17  
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
@@ -1551,7 +1551,7 @@ Không có migration dữ liệu production; consumer C++ cần đổi public in
 
 ### 23.1 Trạng thái và mục tiêu
 
-Người dùng đã yêu cầu thực hiện riêng bước 1: đóng mốc G0.1 trên GitHub. Các bước 2–6 về source/runtime G0.2 vẫn chờ duyệt. G0.1 hiện có validation CLI; G0.2 bổ sung runtime lab có vòng đời thực và tài nguyên mô phỏng theo inventory. Liên quan phần native lifecycle PL04 và phần resolver/registry PL09. PoC ZeroMQ của PL05 được tách thành G0.3 tiếp sau, trước Config owner/API; giữ bộ công nghệ ở mục 19.
+Đã hoàn thành riêng bước 1 theo yêu cầu người dùng: G0.1 được push lên GitHub và CI Debug/Release đã pass. Các bước 2–6 về source/runtime G0.2 vẫn chờ duyệt. G0.1 hiện có validation CLI; G0.2 bổ sung runtime lab có vòng đời thực và tài nguyên mô phỏng theo inventory. Liên quan phần native lifecycle PL04 và phần resolver/registry PL09. PoC ZeroMQ của PL05 được tách thành G0.3 tiếp sau, trước Config owner/API; giữ bộ công nghệ ở mục 19.
 
 Đầu ra: cùng `sbk-edge-runtime` đọc profile lab, resolve tài nguyên mô phỏng, tạo một owner/context cho mỗi RS485 đã được chấp nhận, chạy heartbeat và dừng có kiểm soát. Registry/view có profile identity, runtime epoch/generation và lifetime rõ ràng; consumer không giữ mutable pointer vào state nội bộ.
 
@@ -1561,7 +1561,7 @@ Chế độ mới chỉ dành cho lab, phải được yêu cầu rõ và hardwa
 
 | Bước | Công việc | Kết quả cần có |
 | --- | --- | --- |
-| 1 | Đóng mốc G0.1 trên GitHub | Review phạm vi/secret scan, xác minh repo đích vẫn private, commit/push mã G0.1 cùng đổi tên/include và tài liệu đã yêu cầu; kiểm workflow native thực tế, ghi commit/run/result. Không đổi visibility hoặc tên repo trong bước này |
+| 1 | Đóng mốc G0.1 trên GitHub — đã xong | Repo private; source commit `c69af50`; run `45102295770` completed/success, Debug và Release đều pass; [evidence](docs/releases/g0.1-github.md). Không đổi visibility/tên repo |
 | 2 | Đặc tả resource/registry contract | Tách khai báo hardware, kết quả resolve, availability và runtime health; stable port ID, physical mock identity, required/optional, epoch/generation và error reason |
 | 3 | Resolver và factory mock | Resolve RS485 mock cùng Ethernet lab; chặn hai logical ID dùng chung một mock resource, không fallback từ adapter/tài nguyên lỗi sang tài nguyên khác |
 | 4 | HardwareRegistry immutable | Chỉ publish registry hợp lệ sau kiểm required/resource conflict; view còn sống an toàn khi service dừng; status thay đổi có revision riêng, không sửa topology ngầm |
@@ -1609,4 +1609,4 @@ G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTT
 
 G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner SQLite/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
 
-Đang thực hiện riêng bước 1 theo yêu cầu người dùng, gồm commit/push G0.1 và kiểm tra hosted CI. Chưa tạo source/config/test G0.2; các bước 2–6 chỉ triển khai sau khi được duyệt riêng. Kết quả publish/CI được ghi nhận theo commit/run thực tế khi hoàn thành.
+Đã hoàn thành bước 1; source G0.1 và hosted CI có commit/run/result tại [báo cáo chốt mốc](docs/releases/g0.1-github.md). Chưa tạo source/config/test G0.2; các bước 2–6 chỉ triển khai sau khi được duyệt riêng.
