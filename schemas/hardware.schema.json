@@ -1,0 +1,428 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sbk-edge-linux.invalid/schemas/hardware-v1.json",
+  "title": "sbk-edge-linux hardware inventory v1",
+  "description": "Declared configuration only. Validation does not prove OS resources, drivers, control readiness or target capacity.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "profile_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "environment": {
+      "enum": [
+        "production",
+        "lab"
+      ],
+      "default": "production"
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._ -]*$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "update_platform_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        }
+      },
+      "required": [
+        "model",
+        "revision",
+        "update_platform_id"
+      ],
+      "additionalProperties": false
+    },
+    "rs485_ports": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "device": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 256,
+            "pattern": "^/dev/[A-Za-z0-9_./:+@-]+$"
+          },
+          "adapter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "direction": {
+            "type": "object",
+            "properties": {
+              "backend": {
+                "enum": [
+                  "kernel_rs485",
+                  "mock"
+                ]
+              },
+              "rts_active_high": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "backend"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {"properties": {"backend": {"const": "kernel_rs485"}}},
+                "then": {"required": ["rts_active_high"]}
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "device",
+          "adapter",
+          "required",
+          "direction"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ethernet_ports": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 15,
+                "pattern": "^[A-Za-z0-9_.-]+$"
+              },
+              "mac_address": {
+                "type": "string",
+                "pattern": "^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"
+              },
+              "of_path": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 256,
+                "pattern": "^/[A-Za-z0-9_./@,+:-]+$"
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1,
+            "maxProperties": 1
+          }
+        },
+        "required": [
+          "id",
+          "required",
+          "match"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "wifi": {
+      "type": "object",
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "allowed_modes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sta",
+              "ap"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "adapter",
+              "allowed_modes"
+            ]
+          }
+        }
+      ]
+    },
+    "bluetooth": {
+      "type": "object",
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "adapter"
+            ]
+          }
+        }
+      ]
+    },
+    "cellular": {
+      "type": "object",
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "adapter"
+            ]
+          }
+        }
+      ]
+    },
+    "rtc": {
+      "type": "object",
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 256,
+          "pattern": "^/dev/[A-Za-z0-9_./:+@-]+$"
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "device"
+            ]
+          }
+        }
+      ]
+    },
+    "watchdog": {
+      "type": "object",
+      "properties": {
+        "present": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 256,
+          "pattern": "^/dev/[A-Za-z0-9_./:+@-]+$"
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "device"
+            ]
+          }
+        }
+      ]
+    },
+    "digital_inputs": {
+      "type": "array",
+      "maxItems": 0,
+      "description": "Reserved; nonempty collections require a later supported schema/adapter."
+    },
+    "digital_outputs": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "analog_inputs": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "can_ports": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "resource_limits": {
+      "type": "object",
+      "properties": {
+        "max_configured_devices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_tcp_connections": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "max_pending_control_requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      },
+      "required": [
+        "max_configured_devices",
+        "max_tcp_connections",
+        "max_pending_control_requests"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "profile_revision",
+    "board",
+    "rs485_ports",
+    "ethernet_ports",
+    "wifi",
+    "bluetooth",
+    "cellular",
+    "rtc",
+    "watchdog",
+    "digital_inputs",
+    "digital_outputs",
+    "analog_inputs",
+    "can_ports",
+    "resource_limits"
+  ],
+  "additionalProperties": false
+}

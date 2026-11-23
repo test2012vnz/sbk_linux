@@ -1,0 +1,89 @@
+# Hardware config v1 trong G0.1
+
+Trạng thái: đã có schema, loader và CLI kiểm tra trên Linux. Đây là kiểm tra cấu hình khai báo; resolver/HardwareRegistry, driver và trạng thái sẵn sàng điều khiển thuộc đợt tiếp theo.
+
+## Nguồn và cách chạy
+
+Schema nguồn: [hardware.schema.json](../../schemas/hardware.schema.json), JSON Schema Draft 7. Schema được nhúng vào binary từ file nguồn khi CMake configure; sửa schema tự kích hoạt reconfigure. Runtime không cần tìm schema trong source tree hoặc tải schema từ Internet.
+
+Tên sản phẩm hiện là `sbk-edge-linux`; schema identifier là `https://sbk-edge-linux.invalid/schemas/hardware-v1.json`. Đổi identifier/title không đổi trường hoặc `schema_version: 1`. Fixture lab dùng alias `/dev/sbk-edge/...`; chưa có dữ liệu/cấu hình board production cần migration.
+
+Ví dụ sau khi build Debug:
+
+```sh
+./build/linux-debug/apps/runtime/sbk-edge-runtime \
+  --validate-hardware \
+  --hardware-config configs/lab/lab-2rs485-2eth.hardware.json
+```
+
+CLI G0.1 yêu cầu rõ chế độ `--validate-hardware` và đường dẫn file; không tự khởi động daemon hoặc chọn profile thay thế. Kết quả JSON ra stdout, log tóm tắt ra stderr. Dùng `--help` hoặc `--version` để xem thông tin.
+
+## Cấu trúc và tương thích
+
+Các trường bắt buộc:
+
+- `schema_version`: chỉ nhận 1; `profile_id` và `profile_revision` xác định profile.
+- `board`: model, revision và update-platform ID khai báo, chưa đối chiếu identity đã provision.
+- `rs485_ports`, `ethernet_ports`: danh sách port, cho phép rỗng. Không có trường count.
+- `wifi`, `bluetooth`, `cellular`, `rtc`, `watchdog`: ít nhất có `present`; khi có mặt phải có chi tiết theo schema.
+- `digital_inputs`, `digital_outputs`, `analog_inputs`, `can_ports`: dự trù schema nhưng G0.1 chỉ nhận collection rỗng.
+- `resource_limits`: ngân sách cấu hình có giới hạn, không phải kết quả capacity benchmark.
+
+`environment` có thể là `production` hoặc `lab`; thiếu trường này được hiểu là production. Mock RS485 chỉ được khai báo trong môi trường lab rõ ràng. Các trường khác không tự được điền vào inventory bị lỗi.
+
+Field lạ bị reject ở các object. Đổi format hoặc nhận thêm adapter/capability phải cập nhật schema/semantic validator, compatibility và test cùng nhau; không âm thầm bỏ qua. CLI output là projection chẩn đoán, không phải format để ghi ngược thay hardware config.
+
+## Adapter và selector được nhận diện
+
+| Tài nguyên | Contract được validator nhận diện | Kiểm tra |
+| --- | --- | --- |
+| RS485 Linux | `linux_termios`, direction `kernel_rs485`, `rts_active_high` bắt buộc | Device path tuyệt đối dưới `/dev/`, canonical; không trùng khai báo |
+| RS485 mock | `mock_rs485`, direction `mock` | Bắt buộc environment lab; G0.1 chưa tạo backend mock thực thi |
+| Ethernet | Một trong `match.name`, `match.mac_address`, `match.of_path` | Chính xác một selector; MAC so sánh không phân biệt hoa/thường; path canonical |
+| Wi-Fi/Bluetooth/cellular | `linux_wifi`, `bluez`, `modem_manager` tương ứng | Schema chi tiết, mode Wi-Fi không trùng; chưa kiểm driver/backend có mặt |
+| RTC/watchdog | Device path | Canonical, không trùng device đã khai báo; chưa mở device |
+
+Port ID duy nhất giữa danh sách RS485/Ethernet, không dùng vị trí phần tử làm identity. Đảo thứ tự danh sách giữ ID-to-selector binding. Hai path symlink hoặc hai selector khác loại vẫn có thể chỉ cùng tài nguyên OS; chỉ resolver thật mới chứng minh được và phải kiểm trước khi cho chạy.
+
+Role WAN/LAN, IP và serial operating parameters thuộc cấu hình công trình của Manager; schema hardware không nhận role trên Ethernet. Cấu hình lab không được dùng để tự sửa topology của một board thật bị lỗi.
+
+## Giới hạn đầu vào
+
+| Giới hạn | Giá trị G0.1 |
+| --- | ---: |
+| Dung lượng file | 1 MiB |
+| Độ sâu parse callback | 32 |
+| Tổng parse events | 16.384 |
+| Độ dài key / số key mỗi object | 128 byte / 128 |
+| Độ dài string trước khi chạy schema regex | 1.024 byte |
+| Diagnostic tối đa | 32 |
+| Số phần tử RS485/Ethernet mỗi collection | 64 |
+| max_configured_devices | 1–10.000 |
+| max_tcp_connections | 1–512 |
+| max_pending_control_requests | 1–4.096 |
+
+Đây là trần bảo vệ parser/config, không tuyên bố target đáp ứng 64 bus hoặc 10.000 thiết bị. Device/ID/selector và field khác còn có giới hạn nhỏ hơn trong schema. Không thực hiện I/O thiết bị hoặc cấp worker theo các giá trị trên ở G0.1.
+
+Từ chối JSON trùng key, UTF-8/JSON lỗi, version không hỗ trợ, cấu trúc/giới hạn sai, selector/ID trùng và adapter binding không hợp lệ. Diagnostic schema không chép lại instance value từ error message upstream. Chỉ đọc regular file với số byte giới hạn; directory và FIFO bị reject.
+
+## Exit code và kết quả
+
+| Exit | Ý nghĩa |
+| ---: | --- |
+| 0 | Config hợp lệ theo validation build này |
+| 2 | Thiếu/sai CLI arguments |
+| 3 | Không đọc được input hoặc không phải regular file |
+| 4 | Config không hợp lệ, quá lớn/phức tạp hoặc version không hỗ trợ |
+| 5 | Lỗi nội bộ không thể hoàn tất validation |
+
+Kết quả bình thường luôn có:
+
+```json
+{
+  "validation_scope": "configuration_only",
+  "resources_verified": false,
+  "ready_for_control": false
+}
+```
+
+Chỉ có `inventory` khi hợp lệ. `port_counts` được suy ra từ inventory trong cùng output, không lưu thêm count trong config. Không được biến kết quả valid thành readiness, boot health hoặc quyền điều khiển thực tế.

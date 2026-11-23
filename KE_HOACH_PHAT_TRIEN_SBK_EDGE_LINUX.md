@@ -1,14 +1,14 @@
-# Kế hoạch phát triển Aster Linux
+# Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.9  
+Phiên bản tài liệu: 0.16  
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
 Board tham chiếu: TL536, có thể thay bằng board Linux khác  
 Trạng thái: Kế hoạch phát triển. Các mốc và chỉ tiêu dưới đây là mục tiêu nghiệm thu, chưa phải kết quả kiểm thử.
 
-Aster Linux là gateway năng lượng và bộ điều khiển EMS tại chỗ, kế thừa hợp đồng dữ liệu, profile thiết bị và thuật toán phù hợp từ Aster ESP32. Sản phẩm phát triển theo hai bước: hoàn thiện nền tảng tương đương Aster với khả năng vận hành trên Linux, sau đó mở rộng quy mô, lịch sử và tối ưu năng lượng.
+sbk-edge-linux là gateway năng lượng và bộ điều khiển EMS tại chỗ, kế thừa hợp đồng dữ liệu, profile thiết bị và thuật toán phù hợp từ Aster ESP32. Sản phẩm phát triển theo hai bước: hoàn thiện nền tảng tương đương Aster với khả năng vận hành trên Linux, sau đó mở rộng quy mô, lịch sử và tối ưu năng lượng.
 
 Điều khiển tại chỗ phải tiếp tục hoạt động khi Internet, Cloud hoặc VPN mất kết nối. Phần cứng được mô tả bằng file cấu hình có schema: số lượng, định danh và ánh xạ RS485, Ethernet cùng các tài nguyên khác không hard-code trong ứng dụng. Mẫu tham chiếu hai Ethernet dùng một WAN và một LAN; các board có số cổng khác được gán vai trò bằng cấu hình vận hành. VPN IPsec và thiết kế OTA hoàn chỉnh là yêu cầu của bản đầu tiên.
 
@@ -199,12 +199,12 @@ Mốc đầu tiên của quy trình là ứng dụng tối thiểu chạy trong 
 
 | Thành phần | Trách nhiệm | Quyền sở hữu |
 | --- | --- | --- |
-| `aster-runtime` | Polling, decode, snapshot, tổng hợp site, thuật toán và thực thi điều khiển | Transport thiết bị, bus, kết nối southbound và runtime control state |
-| `aster-manager` | Web API, tài khoản, cấu hình, lịch sử, backup/restore và chẩn đoán | Cấu hình persistent và database lịch sử |
-| `aster-connector` | MQTT, IEC104, Modbus TCP server, telemetry và lệnh từ xa | Phiên northbound, adapter contract và outbox |
-| `aster-net-agent` | Áp dụng cấu hình WAN/LAN, uplink, route, firewall và điều phối VPN | Policy mạng cấp sản phẩm; quyền hệ thống giới hạn |
+| `sbk-edge-runtime` | Polling, decode, snapshot, tổng hợp site, thuật toán và thực thi điều khiển | Transport thiết bị, bus, kết nối southbound và runtime control state |
+| `sbk-edge-manager` | Web API, tài khoản, cấu hình, lịch sử, backup/restore và chẩn đoán | Cấu hình persistent và database lịch sử |
+| `sbk-edge-connector` | MQTT, IEC104, Modbus TCP server, telemetry và lệnh từ xa | Phiên northbound, adapter contract và outbox |
+| `sbk-edge-net-agent` | Áp dụng cấu hình WAN/LAN, uplink, route, firewall và điều phối VPN | Policy mạng cấp sản phẩm; quyền hệ thống giới hạn |
 | strongSwan `charon` | Thương lượng IKE và quản lý IPsec SA | Phiên IPsec và trạng thái mật mã trong kernel |
-| `aster-update-agent` và backend updater | Download/staging, kiểm tra tương thích, điều phối maintenance, install và boot confirmation | Một OTA job đang cài, trạng thái cập nhật và backend RAUC hoặc adapter được nghiệm thu |
+| `sbk-edge-update-agent` và backend updater | Download/staging, kiểm tra tương thích, điều phối maintenance, install và boot confirmation | Một OTA job đang cài, trạng thái cập nhật và backend RAUC hoặc adapter được nghiệm thu |
 | Init/supervisor | Lifecycle tiến trình và watchdog | Startup/shutdown, readiness và giám sát tiến độ thực |
 
 Ba dịch vụ đầu là ứng dụng nghiệp vụ. Net-agent, update-agent và strongSwan chạy riêng với quyền cần thiết; Web và runtime không có quyền ghi image hoặc tùy ý thay mạng. Platform bootstrap parse, validate và resolve hardware config, rồi cấp view HardwareRegistry immutable cho từng dịch vụ với cùng profile hash/generation. IPC phát hiện generation không khớp; không có danh sách cổng riêng trong từng service.
@@ -212,11 +212,11 @@ Ba dịch vụ đầu là ứng dụng nghiệp vụ. Net-agent, update-agent v�
 ```mermaid
 flowchart TB
     FIELD[Meter Inverter PCS Sensor]
-    RT[aster-runtime]
-    MG[aster-manager]
-    CN[aster-connector]
+    RT[sbk-edge-runtime]
+    MG[sbk-edge-manager]
+    CN[sbk-edge-connector]
     UI[Web UI]
-    NA[aster-net-agent]
+    NA[sbk-edge-net-agent]
     VPN[strongSwan IPsec]
     LAN[Ethernet LAN]
     UP[Ethernet WAN Wi-Fi STA 4G]
@@ -272,7 +272,7 @@ Native build, simulator và QEMU ARM64 là nền phát triển đầu tiên. Bui
 | Cấu hình công trình | Vai trò WAN/LAN, IP/DHCP, bus baudrate/parity, device binding, APN, VPN và control policy | ConfigService/Manager, có revision và transaction |
 | Update platform config | Backend bootloader, slot mapping, layout ID và trust store OTA | Đóng gói theo board, có kiểm soát phiên bản; chỉ updater được dùng |
 
-Chọn JSON UTF-8 cho hardware config P0 và định nghĩa JSON Schema version 1. Đường dẫn mặc định dự kiến là `/etc/aster/hardware.json`; entrypoint có thể chọn một file qua tham số `--hardware-config`. Mỗi lần boot chỉ có một file active, không merge ngầm nhiều bản. Đường dẫn này là thiết kế triển khai, chưa phải file runtime đã tạo.
+Chọn JSON UTF-8 cho hardware config P0 và định nghĩa JSON Schema version 1. Đường dẫn mặc định dự kiến là `/etc/sbk-edge/hardware.json`; entrypoint có thể chọn một file qua tham số `--hardware-config`. Mỗi lần boot chỉ có một file active, không merge ngầm nhiều bản. Đường dẫn này là thiết kế triển khai, chưa phải file runtime đã tạo.
 
 Ứng dụng suy ra số cổng bằng số phần tử trong danh sách. Không lưu thêm `rs485_count` hoặc `ethernet_count` để tránh hai nguồn dữ liệu. ID như `rs485_1`, `eth_1` ổn định và không phụ thuộc thứ tự phần tử, số tty hoặc interface index.
 
@@ -280,7 +280,7 @@ Chọn JSON UTF-8 cho hardware config P0 và định nghĩa JSON Schema version 
 
 #### 3.4.2 Ví dụ hardware config
 
-Ví dụ dưới khai báo ba RS485 và hai Ethernet để minh họa cùng ứng dụng có thể chạy với số bus khác mẫu TL536. Các alias `/dev/aster/...` và `of_path` chỉ là giá trị minh họa, phải thay bằng ánh xạ đã xác minh trên board; BSP hoặc resolver tạo alias nếu image chưa có.
+Ví dụ dưới khai báo ba RS485 và hai Ethernet để minh họa cùng ứng dụng có thể chạy với số bus khác mẫu TL536. Các alias `/dev/sbk-edge/...` và `of_path` chỉ là giá trị minh họa, phải thay bằng ánh xạ đã xác minh trên board; BSP hoặc resolver tạo alias nếu image chưa có.
 
 ```json
 {
@@ -295,21 +295,21 @@ Ví dụ dưới khai báo ba RS485 và hai Ethernet để minh họa cùng ứn
   "rs485_ports": [
     {
       "id": "rs485_1",
-      "device": "/dev/aster/rs485-1",
+      "device": "/dev/sbk-edge/rs485-1",
       "adapter": "linux_termios",
       "required": true,
       "direction": {"backend": "kernel_rs485", "rts_active_high": true}
     },
     {
       "id": "rs485_2",
-      "device": "/dev/aster/rs485-2",
+      "device": "/dev/sbk-edge/rs485-2",
       "adapter": "linux_termios",
       "required": true,
       "direction": {"backend": "kernel_rs485", "rts_active_high": true}
     },
     {
       "id": "rs485_3",
-      "device": "/dev/aster/rs485-3",
+      "device": "/dev/sbk-edge/rs485-3",
       "adapter": "linux_termios",
       "required": true,
       "direction": {"backend": "kernel_rs485", "rts_active_high": false}
@@ -433,7 +433,7 @@ Truy cập trực tiếp thiết bị qua VPN có thể bỏ qua arbitration c�
 - IP forwarding chỉ bật khi có luồng LAN đến VPN hoặc luồng chuyển tiếp được cho phép. INPUT và FORWARD có allowlist riêng.
 - Mạng được bảo vệ bởi VPN có rule chặn độc lập khi SA/route VPN biến mất, kể cả trong boot, restart daemon và đổi uplink. Không rơi về default route WAN dưới dạng plaintext.
 - NAT Internet, nếu bật, chỉ áp trên uplink đang sử dụng. Lưu lượng LAN đến mạng VPN được miễn SNAT/MASQUERADE thông thường; NAT đặc biệt chỉ có khi đã thống nhất địa chỉ với trung tâm.
-- Thiết bị LAN cần gateway/route trả về mạng trung tâm qua Aster Linux. Kiểm tra cả chiều đi và chiều về; chỉ báo tunnel up không chứng minh thiết bị truy cập được [R10].
+- Thiết bị LAN cần gateway/route trả về mạng trung tâm qua sbk-edge-linux. Kiểm tra cả chiều đi và chiều về; chỉ báo tunnel up không chứng minh thiết bị truy cập được [R10].
 - Peer IPsec, DNS và các endpoint bootstrap phải có đường underlay phù hợp; tránh route endpoint VPN trở lại chính tunnel.
 - IPv6 hoặc có policy firewall/routing tương đương, hoặc được tắt có chủ đích ở image P0. Không để IPv6 tạo đường vòng ngoài policy IPv4.
 
@@ -606,6 +606,8 @@ Tái sử dụng Vue UI cho dashboard, thiết bị, điều khiển và lịch;
 
 P0 có credential riêng từng gateway, role User/Installer/Developer hoặc mapping được chốt, HTTPS cho quản trị, session lifecycle và audit thao tác nhạy cảm. Mọi API ghi kiểm tra quyền ở backend. UI hiển thị revision, dữ liệu stale và trạng thái thực thi rõ ràng.
 
+Bảo vệ phần mềm trên board theo mục 21 và [đặc tả production security](docs/architecture/production-security.md): deploy binary/artifact cần chạy, tách source/debug khỏi board, least privilege, verified boot và mã hóa lưu trữ tùy threat model. Chữ ký OTA, Secure Boot và storage encryption có mục đích khác nhau; không cam kết giữ kín logic trước người có full root/kernel.
+
 ### 8.5 Đặc tả northbound và tương thích
 
 Modbus TCP Server và IEC 60870-5-104 Server là hai adapter northbound độc lập của Connector, có enable/bind/config/profile riêng. Cả hai đọc canonical snapshot và gửi control intent qua Runtime; không tạo transport southbound. Đồng thời phục vụ nhiều client không làm phát sinh nhiều owner điều khiển.
@@ -651,21 +653,27 @@ NB03 hiện là item tích hợp tổng quát. Khi chốt profile/master đích 
 
 Lập manifest dependency và hồ sơ phân phối. Đối chiếu phạm vi license hiện có, gồm libmodbus và lib60870, với sản phẩm Linux và cách đóng gói trước phát hành.
 
-### 9.2 Cấu trúc dự kiến
+### 9.2 Cấu trúc chuẩn
 
 ```text
 code_linux_v2/
+  .github/workflows/    workflow CI khi được triển khai
   apps/                 runtime, manager, connector, net-agent, update-agent
-  libs/                 domain, profiles, control, transport, IPC, storage
-  platform/             Linux adapters, resolver và HardwareRegistry
-  board_profiles/       hardware.json theo board và update platform config
-  schemas/              hardware JSON Schema, config, telemetry, IPC, OTA và API
+  libs/                 domain, config, profiles, control, transport, protocols,
+                        IPC, storage, observability và security
+  platform/             Linux/mock adapters, resolver và HardwareRegistry
+  board_profiles/       hardware/update platform profile theo board, QEMU ARM64
+  configs/              lab fixture hợp lệ và ví dụ cấu hình công trình
+  schemas/              hardware/config JSON Schema, IPC Protobuf và API contract
   web_ui/               Vue và adapter Linux
+  cmake/                build/dependency modules và target toolchains
   packaging/            Buildroot external tree, init, firewall, strongSwan, updater
-  tests/                golden, scenario, integration, HIL và fault injection
-  tools/                simulator, bench, build và diagnostic tools
-  docs/                 architecture, protocol, operation và release evidence
+  tests/                unit, golden, integration, scenario, QEMU, HIL, e2e, fixture
+  tools/                simulator peers, QEMU lab và diagnostic tools
+  docs/                 architecture, protocol, development, operation, release
 ```
+
+Đã dựng thư mục và README mô tả trách nhiệm theo yêu cầu ngày 23/11/2026. Cây chi tiết, quy ước public header/implementation, hướng dependency và phân tách config/schema ở [repository layout](docs/development/repository-layout.md). Các file source/build/schema/workflow và thư mục implementation chi tiết chỉ tạo khi triển khai phần tương ứng đã được duyệt; không suy tính năng đã có từ tên thư mục.
 
 Đường dẫn trong source và script build không phụ thuộc máy Windows hiện tại. Chọn Linux host/WSL/VM phù hợp để native-build ứng dụng và chạy CI trước. Pipeline native không phụ thuộc SDK hãng; khi thêm target, bổ sung preset/toolchain/sysroot tương thích và lưu manifest riêng cho target đó.
 
@@ -699,7 +707,7 @@ G0/G1 ưu tiên phần mềm trên host và không bị chặn bởi SDK/BSP. Th
 
 ## 11 Danh sách công việc
 
-Các item cơ sở dưới đây đều ở trạng thái Sắp làm. Tổng 49 item có 329 SP gợi ý, tương đương khoảng 1.316 giờ làm việc hiệu quả theo quy ước 1 SP khoảng 4 giờ. Ước lượng này chưa tính thời gian chờ thiết bị/peer/hiện trường và cần cập nhật sau G0. Backlog MX ở mục 17.5 là phần bổ sung được ước lượng riêng. Item vượt 8 SP khi phân tích chi tiết phải được tách trước triển khai. Bug phát sinh được tạo item riêng.
+Đợt G0.1 đã triển khai phần native/baseline/schema của PL03/PL04/PL07/PL08; trạng thái và phần còn lại ở mục 20.8. Không coi các story đã hoàn tất toàn bộ chỉ vì phần native pass; các item chưa bắt đầu vẫn ở trạng thái Sắp làm. Tổng 49 item có 329 SP gợi ý, tương đương khoảng 1.316 giờ làm việc hiệu quả theo quy ước 1 SP khoảng 4 giờ. Ước lượng chưa tính thời gian chờ thiết bị/peer/hiện trường; backlog MX ở mục 17.5 được ước lượng riêng. Item vượt 8 SP phải tách trước triển khai; bug phát sinh được tạo item riêng.
 
 Vai trò: LX = Linux/C++; INT = tích hợp thiết bị; FE = Web; NET = mạng/VPN; HW = phần cứng; QA = kiểm thử; PO = người phụ trách sản phẩm. Một người có thể đảm nhiệm nhiều vai trò.
 
@@ -788,7 +796,7 @@ Kiểm thử từ core/golden → simulator qua protocol production → HIL benc
 | VPN-T06 | WAN → Wi-Fi → 4G và chuyển trở lại | MOBIKE hoặc tái lập theo peer; LAN/control ổn định |
 | VPN-T07 | Tunnel down, route bị xóa, charon/agent restart và boot chưa có VPN | Packet capture không thấy payload được bảo vệ đi plaintext trên uplink |
 | VPN-T08 | MTU/PMTU, packet lớn, ICMP liên quan và ứng dụng TCP | Không có tunnel up nhưng truyền dữ liệu bị blackhole; MTU/MSS policy có số đo |
-| VPN-T09 | LAN host không có default gateway qua Aster | Route trả về được xử lý rõ hoặc từ chối cấu hình chưa đủ điều kiện |
+| VPN-T09 | LAN host không có default gateway qua sbk-edge-linux | Route trả về được xử lý rõ hoặc từ chối cấu hình chưa đủ điều kiện |
 | VPN-T10 | Mạng LAN/VPN/WAN trùng subnet | Validator phát hiện; không cài route gây mất quản trị |
 | VPN-T11 | Remote truy cập gateway/LAN ngoài ACL | Bị chặn; quyền API vẫn áp dụng khi truy cập qua VPN |
 | VPN-T12 | Đổi cấu hình VPN/network từ xa làm mất truy cập | Hết hạn xác nhận thì phục hồi; reboot giữa apply có recovery |
@@ -870,7 +878,7 @@ OTA là một luồng sản phẩm từ server đến xác nhận sau boot. Thi�
 | --- | --- |
 | Dịch vụ phát hành phía server | Lưu bundle/metadata có chữ ký, cấp URL và quyền tải, phân phối theo board/channel/version, nhận kết quả |
 | Manager/Web/Connector | Kiểm quyền yêu cầu, tạo job và hiển thị tiến trình; không trực tiếp ghi slot |
-| `aster-update-agent` | Một owner cho job, download/staging, preflight, maintenance handshake, gọi backend, lưu trạng thái và báo kết quả |
+| `sbk-edge-update-agent` | Một owner cho job, download/staging, preflight, maintenance handshake, gọi backend, lưu trạng thái và báo kết quả |
 | Backend updater | RAUC được ưu tiên đánh giá; xác minh/cài bundle qua API phù hợp, mapping slot và bootloader adapter đã nghiệm thu |
 | Bootloader | Chọn slot trial, đếm lần boot, fallback về last-good khi trial không được xác nhận |
 | Boot health service | Kiểm tra các gate local, xác nhận slot hoặc yêu cầu rollback; không chỉ kiểm tra PID/process alive |
@@ -967,11 +975,11 @@ Quy hoạch lưu trữ dự kiến tách file của board khỏi rootfs đang th
 
 | Đường dẫn logic | Nội dung và cách dùng |
 | --- | --- |
-| `/data/aster/board/identity.json` | Identity provision theo board, bảo vệ quyền ghi và không thay bằng dữ liệu trong bundle |
-| `/data/aster/board/profiles/<revision>/hardware.json` | Các generation hardware config đã validate, giữ generation cũ khi còn cần rollback |
-| `/data/aster/update/generations/<id>/bindings.json` | Ràng buộc release/slot với hardware revision và data schema tương thích |
-| `/etc/aster/hardware.json` | View chỉ đọc của generation được chọn cho slot đang boot; bootstrap bind mount hoặc tạo ánh xạ tương đương trước khi start dịch vụ |
-| `/data/aster/ota/` | Job metadata/staging có quota, tách policy dọn dẹp khỏi cấu hình board |
+| `/data/sbk-edge/board/identity.json` | Identity provision theo board, bảo vệ quyền ghi và không thay bằng dữ liệu trong bundle |
+| `/data/sbk-edge/board/profiles/<revision>/hardware.json` | Các generation hardware config đã validate, giữ generation cũ khi còn cần rollback |
+| `/data/sbk-edge/update/generations/<id>/bindings.json` | Ràng buộc release/slot với hardware revision và data schema tương thích |
+| `/etc/sbk-edge/hardware.json` | View chỉ đọc của generation được chọn cho slot đang boot; bootstrap bind mount hoặc tạo ánh xạ tương đương trước khi start dịch vụ |
+| `/data/sbk-edge/ota/` | Job metadata/staging có quota, tách policy dọn dẹp khỏi cấu hình board |
 
 Updater ghi hoàn tất metadata generation trước khi chuyển boot target. Bootstrap chọn generation từ release/slot thực đang boot, không dùng một con trỏ hardware active toàn cục vừa bị phiên bản mới ghi đè. G0/G1 chốt contract lưu nguyên tử và kiểm tra lỗi trên host; luồng B kiểm chứng primitive/filesystem và mất nguồn trên target. Bản backup thông thường có thể chứa hardware descriptor đã loại dữ liệu nhạy cảm để tham khảo, nhưng restore không được thay identity/profile của board đích nếu không qua quy trình provisioning.
 
@@ -989,7 +997,7 @@ API đề xuất có tạo/list/get job, upload, schedule, cancel theo stage và
 
 Web hiển thị release/board tương thích, kích thước, stage/progress, lý do deferred, update window, yêu cầu reboot, boot trial/rollback và kết quả cuối. Lưu job trước reboot để UI/Cloud truy vấn tiếp sau reconnect. Kết quả `downloaded`, `installed` và `confirmed` là ba trạng thái khác nhau.
 
-Evidence mỗi lượt gồm job/release ID, manifest và bundle hash, software/BSP version, board identity, hardware profile revision/hash, update platform/layout, slot trước/sau, health checks, migration và nguyên nhân rollback đã loại secret. Bundle có tên dự kiến `aster-linux_<version>_<compatible>_<build>.raucb` khi backend là RAUC.
+Evidence mỗi lượt gồm job/release ID, manifest và bundle hash, software/BSP version, board identity, hardware profile revision/hash, update platform/layout, slot trước/sau, health checks, migration và nguyên nhân rollback đã loại secret. Bundle có tên dự kiến `sbk-edge-linux_<version>_<compatible>_<build>.raucb` khi backend là RAUC.
 
 ### 13.10 Thêm board mới
 
@@ -1077,13 +1085,13 @@ Nguồn web được đối chiếu ngày 22/11/2026. Khi triển khai, dùng t�
 
 ### 17.1 Phạm vi nghiên cứu
 
-Đối chiếu ngày 22/11/2026, sử dụng tài liệu chính thức của chín hãng: Huawei, SMA, meteocontrol, Solar-Log, Schneider Electric, Siemens, Victron Energy, Advantech và Teltonika Networks. Chọn ba nhóm tham chiếu: logger/PPC năng lượng, EMS/microgrid và gateway/router công nghiệp. Các nhóm phục vụ mục đích khác nhau; bảng dưới dùng để tìm khả năng hữu ích cho Aster, không xếp hạng hiệu năng hay coi mọi sản phẩm là đối thủ tương đương.
+Đối chiếu ngày 22/11/2026, sử dụng tài liệu chính thức của chín hãng: Huawei, SMA, meteocontrol, Solar-Log, Schneider Electric, Siemens, Victron Energy, Advantech và Teltonika Networks. Chọn ba nhóm tham chiếu: logger/PPC năng lượng, EMS/microgrid và gateway/router công nghiệp. Các nhóm phục vụ mục đích khác nhau; bảng dưới dùng để tìm khả năng hữu ích cho sbk-edge-linux, không xếp hạng hiệu năng hay coi mọi sản phẩm là đối thủ tương đương.
 
-Cột tính năng xác nhận chỉ áp dụng sản phẩm/tài liệu được dẫn; tính năng thực tế có thể phụ thuộc model, firmware, license và thiết bị kết nối. Cột đề xuất là đánh giá thiết kế cho Aster Linux. Việc một hãng có chứng nhận hoặc chức năng điện lực không đồng nghĩa Aster được kế thừa chứng nhận đó.
+Cột tính năng xác nhận chỉ áp dụng sản phẩm/tài liệu được dẫn; tính năng thực tế có thể phụ thuộc model, firmware, license và thiết bị kết nối. Cột đề xuất là đánh giá thiết kế cho sbk-edge-linux. Việc một hãng có chứng nhận hoặc chức năng điện lực không đồng nghĩa sbk-edge-linux được kế thừa chứng nhận đó.
 
 ### 17.2 Khả năng được xác nhận ở các hãng
 
-| Hãng và sản phẩm tham chiếu | Tính năng thể hiện trong tài liệu chính thức | Bài học áp dụng cho Aster Linux | Nguồn |
+| Hãng và sản phẩm tham chiếu | Tính năng thể hiện trong tài liệu chính thức | Bài học áp dụng cho sbk-edge-linux | Nguồn |
 | --- | --- | --- | --- |
 | Huawei SmartLogger3000B | Deployment wizard, commissioning qua WLAN; WAN/LAN, nhiều RS485 và I/O DI/DO/AI | Chuẩn hóa trình tự lắp đặt; đưa I/O vào hardware inventory và capability | [Huawei SmartLogger3000B datasheet](https://solar.huawei.com/en-GB/download?p=%2F-%2Fmedia%2FSolar%2Fattachment%2Fpdf%2Feu%2Fdatasheet%2FSmartLogger3000B.pdf) |
 | SMA Data Manager M EDMM-10 | Modbus profile người dùng có thể tạo/export; SunSpec TCP/RTU; mô hình system manager cấp trên/cấp dưới | Tách profile dữ liệu thiết bị khỏi binary; có quy trình nhập và kiểm chứng profile | [SMA operating manual, mục 8.5 và 8.6](https://files.sma.de/downloads/EDMM-10-BE-en-27.pdf) |
@@ -1222,9 +1230,9 @@ Thứ tự chốt: DEC01/DEC02 trước adapter northbound và executor; DEC03/D
 
 ### 19.1 Quyết định và phạm vi
 
-Chọn bộ công nghệ dưới đây cho thiết kế Aster Linux. Mục tiêu là kế thừa logic C++ của Aster, giữ một codebase đa board, phát triển trên Linux/QEMU và kiểm soát được tài nguyên cùng vòng đời dịch vụ.
+Chọn bộ công nghệ dưới đây cho thiết kế sbk-edge-linux. Mục tiêu là kế thừa logic C++ của Aster, giữ một codebase đa board, phát triển trên Linux/QEMU và kiểm soát được tài nguyên cùng vòng đời dịch vụ.
 
-Lượt chọn công nghệ này chỉ cập nhật tài liệu. Chưa tạo mã nguồn, schema runtime, dependency/build config hoặc cài package. Triển khai/PoC có chỉnh sửa mã nguồn phải trình kế hoạch và chờ người dùng xác nhận "duyệt" theo `AGENTS.md`.
+Ở lượt chọn công nghệ ban đầu chỉ cập nhật tài liệu. Sau đó người dùng đã duyệt G0.1; phần native/config được triển khai và nghiệm thu theo mục 20.8. Các đợt triển khai/PoC ngoài phạm vi đã duyệt vẫn phải trình kế hoạch và chờ xác nhận "duyệt" theo `AGENTS.md`.
 
 ### 19.2 Bộ công nghệ được chọn
 
@@ -1322,7 +1330,7 @@ Mỗi đợt triển khai phải có kế hoạch code riêng nêu file/componen
 
 Đánh giá cho API quản trị gateway, cấu hình, chẩn đoán và Web UI Vue; không lấy throughput HTTP thuần làm tiêu chí quyết định. Chưa có benchmark cùng workload trên host/QEMU/board, nên chưa kết luận ứng viên nào tốn ít RAM hơn hoặc có latency tốt hơn trên sản phẩm này.
 
-| Ứng viên | Điểm phù hợp | Chi phí và giới hạn cần cân nhắc | Quyết định cho Aster Linux |
+| Ứng viên | Điểm phù hợp | Chi phí và giới hạn cần cân nhắc | Quyết định cho sbk-edge-linux |
 | --- | --- | --- | --- |
 | Drogon | Async HTTP, routing/filter, HTTPS, session và WebSocket có sẵn [T1] | Event loop Trantor riêng; cần kiểm giới hạn body/upload/client và lifecycle cùng IPC; ORM không cần cho lựa chọn SQLite owner hiện tại | Giữ làm mặc định: đủ thành phần cho Manager và hạn chế phần hạ tầng Web phải tự xây |
 | Oat++ | DTO/object mapping và module sinh tài liệu OpenAPI/Swagger từ API controller [T13] | DTO/macro và object model riêng cần chuyển đổi ở boundary; vẫn cần semantic validation, quyền và transaction của sản phẩm | Ứng viên thay thế ưu tiên nếu sinh OpenAPI từ endpoint là tiêu chí cao nhất |
@@ -1344,7 +1352,7 @@ Chọn `libzmq` cùng binding C++ header-only `cppzmq`, payload Protobuf. Đây 
 Các quy định thiết kế:
 
 1. Mỗi process có context ZeroMQ riêng, IPC owner thread sở hữu các socket của nó. Những socket ROUTER/DEALER/PUB/SUB đã chọn không được gọi từ nhiều thread. Core/control trao đổi qua mailbox bounded; RPC handler không trực tiếp chờ thiết bị hoặc database [T17].
-2. Endpoint nằm trong thư mục riêng dưới `/run/aster`, có owner và quyền filesystem theo service. Một endpoint có đúng một bind owner, được supervisor bảo đảm single instance; không dựa vào việc bind IPC sẽ luôn từ chối owner thứ hai. Không mở ZeroMQ TCP ra WAN/LAN trong P0. Routing ID và trường actor trong payload không tự là bằng chứng xác thực; endpoint đặc quyền phải kiểm danh tính/quyền peer ở boundary [T19].
+2. Endpoint nằm trong thư mục riêng dưới `/run/sbk-edge`, có owner và quyền filesystem theo service. Một endpoint có đúng một bind owner, được supervisor bảo đảm single instance; không dựa vào việc bind IPC sẽ luôn từ chối owner thứ hai. Không mở ZeroMQ TCP ra WAN/LAN trong P0. Routing ID và trường actor trong payload không tự là bằng chứng xác thực; endpoint đặc quyền phải kiểm danh tính/quyền peer ở boundary [T19].
 3. Mỗi request có protocol version, request/command ID, nguồn được xác minh, hardware/config generation và deadline. Deadline monotonic giữa process phải có contract cùng host/boot ID; đổi boot/epoch phải hủy request cũ. Runtime kiểm thời hạn và revision ngay trước dispatch, kể cả message nằm trong queue ZeroMQ khi peer reconnect.
 4. Phản hồi phân biệt accepted, dispatched, readback-verified và effect-observed. `send()` thành công chỉ thể hiện message đã được queue, không chứng minh peer nhận hoặc thiết bị áp dụng. Timeout sau dispatch phải thể hiện kết quả chưa xác định và cho truy vấn/reconcile; không tự phát lại lệnh chỉ vì mất reply [T20].
 5. Query và thao tác idempotent có retry bounded trong deadline. Control có dedup theo command ID và trạng thái, nhưng không hứa exactly-once khi crash/mất nguồn. Sau restart/reconnect không replay lệnh control cũ; recovery đọc trạng thái và tạo quyết định mới còn hiệu lực theo arbitration.
@@ -1378,3 +1386,227 @@ Gate nghiệm thu PL05 bổ sung: client khởi động trước server, kill/re
 - [T20 — ZeroMQ send](https://libzmq.readthedocs.io/en/latest/zmq_send.html): queueing và ý nghĩa kết quả send.
 
 Nguồn T1–T12 được đối chiếu ngày 22/11/2026; so sánh HTTP, ZeroMQ và xác nhận lựa chọn lib60870-C được bổ sung ngày 23/11/2026. Những công nghệ này được lựa chọn cho thiết kế; bằng chứng build/test và performance được bổ sung khi thực hiện kế hoạch đã duyệt.
+
+## 20 Đợt triển khai tiếp theo G0.1
+
+### 20.1 Trạng thái và mục tiêu
+
+Trạng thái: Người dùng đã xác nhận "duyệt" ngày 23/11/2026. Đã triển khai và kiểm thử phần native G0.1; evidence ở mục 20.8. Phần này cụ thể hóa bước đầu của G0, liên quan PL03, phần native của PL04, nền CI của PL07 và phần schema/validation của PL08; chưa coi các story đó đã hoàn tất toàn bộ.
+
+Mục tiêu: có bản chạy đầu tiên trên Linux, đọc và kiểm tra hardware config, xuất inventory theo danh sách và báo lỗi có cấu trúc. Cùng executable xử lý được profile 1/2/3 RS485 và 1/2/4 Ethernet mà không sửa code hay build lại. Đây là kiểm chứng config và nền build; khả năng resolve/mở phần cứng thật được nghiệm thu ở các đợt sau.
+
+### 20.2 Môi trường hiện tại và chuẩn bị
+
+Khảo sát ban đầu ngày 23/11/2026: máy phát triển chạy Windows; WSL chưa có distribution, Docker Linux engine chưa kết nối được và CMake/g++ trên PATH thuộc MSYS. Trong G0.1 đã cài Ubuntu 24.04 LTS trên WSL2 và toolchain Linux; phiên bản/kết quả thực tế ở mục 20.8 và báo cáo nghiệm thu.
+
+Đề xuất chuẩn bị Ubuntu 24.04 LTS trên WSL2, dùng toolchain C++20, CMake/Ninja và các dependency tối thiểu của đợt này. Ubuntu có hướng dẫn cài bản này trong [tài liệu WSL chính thức](https://ubuntu.com/wsl/docs/stable/howto/install-ubuntu-wsl2/); đối chiếu lệnh cài với [Microsoft WSL](https://learn.microsoft.com/en-us/windows/wsl/basic-commands). Đây là lựa chọn môi trường phát triển, không quyết định distro/rootfs của board sản phẩm.
+
+Phạm vi trình duyệt G0.1 gồm chuẩn bị một distro WSL2 và toolchain bên trong distro. Nếu Windows cần khởi động lại hoặc bước thiết lập cần thao tác tương tác của người dùng, báo rõ bước đó để người dùng chọn thời điểm thực hiện. Source hiện tại vẫn ở repository này; build/dependency cache đặt trong thư mục build riêng và được loại khỏi Git. Ghi version thực tế sau khi cài, tách bằng chứng Linux khỏi build MSYS/Windows.
+
+### 20.3 Các bước và đầu ra
+
+| Bước | Công việc | Đầu ra và điều kiện đạt |
+| --- | --- | --- |
+| 1 | Chuẩn bị Linux host và kiểm compiler/toolchain | Chạy được chương trình C++20 thử trong build workspace; ghi version, kiến trúc và lệnh build |
+| 2 | Ghi baseline Aster ESP32 bằng khảo sát chỉ đọc | Revision/hash nguồn, ma trận phần kế thừa và các contract cần bảo toàn; không sửa repo tham chiếu |
+| 3 | Tạo CMake project, module boundary, dependency pin và logging tối thiểu | Native Debug/Release build; dependency có version/hash; core không include ESP-IDF hoặc SDK hãng |
+| 4 | Định nghĩa hardware schema v1, kiểu inventory và loader/validator | Tách structural/semantic validation, giới hạn đầu vào, ID ổn định và collection; bám ví dụ mục 3.4, ghi rõ phần chưa resolve tài nguyên OS |
+| 5 | Tạo entrypoint kiểm cấu hình và profile lab | Dùng `--hardware-config` để chọn file, chế độ validation xuất inventory/diagnostic và exit code xác định; không mở UART hoặc đổi cấu hình mạng |
+| 6 | Kiểm thử hành vi và CI Linux | Test positive/negative, cùng binary qua ma trận profile; workflow build/CTest và hướng dẫn chạy lại |
+
+Hardware profile mô tả tài nguyên. WAN/LAN vẫn thuộc cấu hình công trình theo mục 3.4; đợt này chưa chuyển role, địa chỉ IP hoặc secret vào hardware config. Các profile lab là fixture validation có nhãn rõ, không được sử dụng như bằng chứng board thật hoặc fallback khi config vận hành hỏng.
+
+### 20.4 Phạm vi file và component được trình duyệt
+
+Các đường dẫn dưới đây là phạm vi file/component G0.1 đã được duyệt và triển khai trong `D:\Project\code_linux_v2`. Khung thư mục/README ở mục 20.7; source/build/schema/test được tạo sau xác nhận duyệt:
+
+| Nhóm | Phạm vi dự kiến |
+| --- | --- |
+| Build/dependency | `CMakeLists.txt`, `CMakePresets.json`, `cmake/Dependencies.cmake`, `dependencies.lock.json`, `.gitignore` |
+| Core/config | `libs/domain/`, `libs/config/` cùng CMake module; kiểu ID/inventory/error, loader và schema/semantic validator; nlohmann/json, JSON Schema validator và spdlog theo mục 19 |
+| Entrypoint | `apps/runtime/main.cpp` và CMake module; CLI validation, chẩn đoán và exit code; chưa phải daemon polling/control hoàn chỉnh |
+| Schema/fixture | `schemas/hardware.schema.json`, `configs/lab/` với profile validation 1/2/3 RS485, 1/2/4 Ethernet và fixture lỗi |
+| Kiểm thử | `tests/CMakeLists.txt`, `tests/unit/config/`, `tests/fixtures/`, `tests/config_cli_test.py`; GoogleTest/CTest và Python standard library cho CLI |
+| CI/tài liệu | `.github/workflows/native.yml`, `README.md`, phần baseline/trạng thái/evidence trong kế hoạch này |
+
+Phạm vi triển khai này tập trung vào loader và validation. Resolver phần cứng thật/HardwareRegistry runtime, IPC ZeroMQ, SQLite transaction, HTTP/UI, driver protocol, cấu hình VPN và engine OTA nằm trong các đợt kế tiếp. Khi thiết kế schema cần khả năng mở rộng cho chúng, vẫn phải phân biệt trường đã được hỗ trợ với phần dự trù; không nhận config chưa hỗ trợ rồi báo hệ thống sẵn sàng.
+
+### 20.5 Tương thích và kiểm thử nghiệm thu
+
+Repository hiện chưa có runtime config hoặc dữ liệu sản phẩm, nên không có migration deployed data trong đợt này. Định nghĩa schema v1 cùng chính sách version/unknown field; thay đổi so với ví dụ mục 3.4 phải cập nhật tài liệu. Không chỉnh mapping/register/IOA hay contract của Aster ESP32.
+
+Gate nghiệm thu:
+
+- Linux Debug/Release build và CTest thành công; kết quả ghi rõ toolchain và môi trường, không suy ra QEMU/target pass.
+- Cùng executable chạy các fixture 1/2/3 RS485 và 1/2/4 Ethernet; không cần sửa hoặc rebuild để đổi inventory. Đảo thứ tự collection vẫn giữ cùng identity theo port ID.
+- Từ chối JSON sai, thiếu trường bắt buộc, schema version không hỗ trợ, ID/physical selector trùng, adapter không hỗ trợ, input quá lớn và resource limit không hợp lệ. Lỗi có vị trí/nguyên nhân và exit code thất bại.
+- Chế độ validation phân biệt rõ config hợp lệ với tài nguyên OS đã được resolve; không báo required resource hiện hữu chỉ dựa vào chuỗi device path trong file.
+- Test tập trung vào các hành vi trên và giới hạn thực tế; không bổ sung test chỉ để kiểm scaffold hoặc lặp lại cấu trúc code.
+- CI job thực sự chạy chỉ được ghi nhận sau khi có run/result; workflow mới tạo hoặc chạy CTest local không đồng nghĩa GitHub CI đã pass.
+
+### 20.6 Thứ tự sau G0.1
+
+1. G0.2: mock resource resolver, HardwareRegistry immutable và lifecycle theo mục 23. G0.3 tiếp theo triển khai PoC ZeroMQ/cppzmq/Protobuf theo gate mục 19.7.
+2. Config owner SQLite với revision/transaction; Drogon API tối thiểu và consumer snapshot; áp dụng các boundary đã thống nhất.
+3. Modbus simulator qua transport production, polling và Web; sau đó IEC104/lib60870-C, Modbus northbound và MQTT theo contract đã đặc tả.
+4. QEMU ARM64 smoke/integration, rồi network/IPsec backend và OTA test backend/boot A/B theo các gate riêng. Đặc tả UpdateBackend và policy maintenance được viết sớm trong G0/G1, không chờ đến khi hoàn thiện chức năng nghiệp vụ.
+5. Khi target sẵn sàng, cross-build, resolver/driver thật, HIL và OTA board; cùng codebase và scenario.
+
+G0.1 đã được duyệt trước khi cài môi trường và sửa các file nguồn/build/schema/test kể trên. Kết quả native ở mục 20.8; chưa commit/push thay đổi G0.1 hoặc chạy workflow trên GitHub trong lần bàn giao này.
+
+### 20.7 Khung thư mục chuẩn đã dựng
+
+Theo yêu cầu bổ sung của người dùng ngày 23/11/2026, đã tạo thư mục và README cho các dịch vụ, thư viện, platform Linux/mock, profile board/QEMU, config/schema, Web, build/packaging, kiểm thử, công cụ và tài liệu. Cấu trúc được trình bày ở mục 9.2 và [hướng dẫn repository layout](docs/development/repository-layout.md).
+
+Riêng bước dựng khung ban đầu chỉ thay đổi cấu trúc/tài liệu, chưa tạo source hoặc cài môi trường ở thời điểm đó. README giữ thư mục trong Git và nêu rõ phần dự kiến triển khai. Sau khi người dùng duyệt, G0.1 được thực hiện theo mục 20.8; `AGENTS.md` vẫn giữ nguyên.
+
+Kiểm tra bàn giao: đối chiếu các thư mục với cây đã công bố, liên kết tài liệu nội bộ và phạm vi file thay đổi. Chưa có kết quả runtime/native/CI/QEMU/HIL từ việc dựng khung này.
+
+### 20.8 Kết quả triển khai và nghiệm thu native G0.1
+
+Đây là kết quả lần nghiệm thu G0.1 trước đợt đổi tên. [Báo cáo G0.1 gốc](docs/releases/g0.1-native.md) giữ nguyên tên/checksum artifact cũ; tên chính thức và evidence build sau đổi tên ở mục 22 cùng [báo cáo đổi tên](docs/releases/g0.1-rename.md).
+
+Ngày 23/11/2026 đã triển khai C++20/CMake/Ninja, lock SHA-256 cho nlohmann/json 3.12.0, json-schema-validator 2.4.0, spdlog 1.17.0 và GoogleTest 1.18.0; tạo domain inventory/diagnostic, loader/validator, schema v1 nhúng vào binary, lab/negative fixtures, CLI và workflow native CI. Baseline ESP32 được khảo sát chỉ đọc theo revision `4d4b3d4b53491dc4832737ed5e28c90ff2938316` và hash từng file; không sửa repo tham chiếu.
+
+| Hạng mục | Kết quả thực tế |
+| --- | --- |
+| Linux host | Ubuntu 24.04 LTS / WSL2 x86_64; GCC/G++ 13.3.0, CMake 3.28.3, Ninja 1.11.1, Python 3.12.3 |
+| Debug / Release / ASan-UBSan | Mỗi preset 46/46 mục CTest pass; 45 unit test và một nhóm CLI có 7 tình huống |
+| Ma trận config | Cùng binary nhận 1/2/3 RS485 và 1/2/4 Ethernet; zero-port không tự tạo default; đảo collection không đổi ID binding |
+| Negative/guard | JSON/UTF-8/trùng key, version/schema/adapter/binding, ID/selector trùng, path và resource/input limit được kiểm |
+| Readiness | Output luôn `validation_scope=configuration_only`, `resources_verified=false`, `ready_for_control=false`; không mở device hoặc thay mạng |
+| Native staging | Binary đã strip 1.035.784 byte cùng 3 dependency license notices; không có source ứng dụng/debug section; chạy CLI với UID 65534 đạt |
+| CI / QEMU / target | Workflow đã tạo nhưng chưa hosted run; chưa chạy QEMU hoặc HIL/board |
+
+Hướng dẫn: [build/test Linux](docs/development/linux-build.md), [hardware config v1](docs/development/hardware-config-v1.md), [baseline ESP32](docs/development/aster-baseline.md), [evidence/checksum](docs/releases/g0.1-native.md). Manifest và log cục bộ ở `build/evidence/g0.1-native-manifest.json` và `build/<preset>/ctest-final.log`, được ignore khỏi Git. Source G0.1 còn chưa commit tại thời điểm ghi evidence; manifest có hash nội dung thay vì gắn nhầm implementation mới với base commit cũ.
+
+Chưa hoàn tất phần golden/HIL của PL03, lifecycle/target của PL04, hosted CI/release pipeline của PL07 hoặc actual resource resolution. Schema G0.1 nhận DI/DO/AI/CAN rỗng, nhận diện adapter declaration nhưng không chứng minh driver/backend hiện hữu. Các phần này không được công bố là sản phẩm production; bước đề xuất sau là G0.2 theo mục 20.6, cần kế hoạch/duyệt riêng cho phần source ngoài G0.1.
+
+## 21 Bảo vệ mã nguồn và deploy production
+
+### 21.1 Nguyên tắc và threat model
+
+Board sản phẩm dự kiến chạy binary C++/runtime library và Web artifact, không cần repo Git, source nghiệp vụ hoặc toolchain. Debug symbols giữ riêng theo build ID; strip giảm thông tin debug, không mã hóa hoặc ngăn reverse engineering. Web JavaScript tải xuống được xem là người dùng có thể đọc; secret và thuật toán cần giữ kín nằm ở backend.
+
+Người dùng Web không tự có quyền shell hoặc filesystem. Full root/kernel trên Linux thông thường hoặc quyền kiểm soát vật lý đủ mạnh có thể cho phép copy/phân tích binary và dữ liệu runtime. Cần chốt rõ đối tượng cần chống: truy cập mạng không có quyền, người vận hành, đọc storage offline hoặc chủ thiết bị có root. Không hứa bảo vệ thuật toán tuyệt đối chỉ bằng C++, strip, container hoặc chmod.
+
+### 21.2 Các lớp bảo vệ được đề xuất
+
+| Lớp | Hướng thiết kế | Giới hạn và điều kiện |
+| --- | --- | --- |
+| Source/CI/artifact | Private repository, quyền tối thiểu/MFA, debug store riêng và release install allowlist | Người được cấp quyền source vẫn có thể đọc/copy; license dependency được xử lý trong hồ sơ phân phối |
+| Runtime access | Web/API có RBAC; SSH bảo trì có quyền/key/audit riêng; UID, device/socket permission và sandbox cho từng service | Sandbox giới hạn thiệt hại, không tự giấu binary trước full root/kernel |
+| Boot/rootfs integrity | Chuỗi Boot ROM/bootloader/kernel/rootfs được xác minh, dm-verity root hash được neo vào chuỗi tin cậy | Tùy capability board/BSP; kiểm cả boot arguments, recovery, external boot và debug; không tự che nội dung filesystem |
+| Storage confidentiality | Mã hóa vùng app/rootfs/data cần bảo vệ, key riêng thiết bị và hardware-backed key release nếu cần chống tháo đọc | Không đặt key plaintext trên cùng storage; volume mở khi chạy vẫn có rủi ro trước root/kernel toàn quyền |
+| OTA | Signed RAUC bundle và boot/confirm/rollback; thêm bundle encryption khi cần bảo vệ artifact | Mã hóa bundle không tự mã hóa installed slot; anti-downgrade phối hợp security version và recovery |
+| Chống clone/giữ thuật toán đặc biệt | Identity/key phần cứng, license policy; cân nhắc TEE/secure coprocessor cho phần nhỏ nếu threat model yêu cầu | Serial/MAC không phải secret; secure element giữ key không tự bảo vệ toàn bộ thuật toán; scope bổ sung cần đánh giá riêng |
+
+### 21.3 Quy trình deploy và nghiệm thu
+
+Quy trình: source được review → build release có manifest → stage rootfs theo allowlist → kiểm không lộ source/debug/secret ngoài phạm vi cho phép → ký/mã hóa artifact theo policy → provision identity/trust theo board → install inactive slot → boot trial/health/confirm → evidence HIL/release. Source/debug và private signing key release nằm ngoài gateway; key identity/VPN/TLS riêng của gateway được provision/bảo vệ theo chức năng.
+
+Gate SEC01–SEC08 trong [đặc tả production security](docs/architecture/production-security.md#9-gate-kiểm-thử-đề-xuất) bao gồm artifact inspection, quyền truy cập, boot/rootfs bị sửa, đọc storage offline/clone, OTA signer/downgrade, key recovery/rotation, offline/power-cut và giới hạn trước root. Chưa có gate nào được chạy. Threat model, board capability và effort được chốt trước khi cộng hardening/secure boot/encryption vào backlog; tổng 329 SP cơ sở không tự bao phủ scope bổ sung này.
+
+### 21.4 Ảnh hưởng đến chọn board và G0.1
+
+Đưa Secure Boot/provisioning, kiểm soát debug/recovery, protected key store, crypto/storage performance và layout A/B vào tiêu chí chọn board ngay. Chưa khẳng định TL536 hoặc board khác có đủ khả năng. Hardware config không thay thế boot trust hoặc driver/key-store integration. QEMU kiểm được nhiều policy/boot/OTA flow; Boot ROM/fuse, khóa debug, physical extraction và key isolation phải nghiệm thu trên board thật.
+
+G0.1 vẫn bắt đầu bằng native/domain/config và giới hạn scope đã trình. Chính sách build/deploy được thiết kế sớm; boot chain, mã hóa storage và provision khóa triển khai theo kế hoạch riêng được duyệt khi có target. Không cần chờ SDK/BSP để viết core, nhưng cần tích hợp BSP/bootloader trước khi công bố bảo vệ phần cứng production.
+
+Ngày 23/11/2026 đã đọc thuộc tính repo qua GitHub API có xác thực: `test2012vnz/sbk_linux` có visibility `private`. Đây là snapshot quyền tại thời điểm khảo sát, không phải thay đổi quyền hoặc bảo đảm quyền về sau. Lượt bổ sung bảo mật chỉ sửa tài liệu, chưa đổi cấu hình repo/board hoặc triển khai hardening.
+
+## 22 Tên chính thức sbk-edge-linux
+
+Người dùng đã duyệt đổi tên ngày 23/11/2026. `sbk-edge-linux` là tên phần mềm đa board; Aster chỉ còn là tên firmware ESP32 tham chiếu hoặc tên trong evidence lịch sử trước đổi tên.
+
+| Thành phần | Quy ước hiện tại |
+| --- | --- |
+| Sản phẩm | `sbk-edge-linux` |
+| Project CMake | `sbk_edge_linux` |
+| Library target / alias | `sbk_edge_<module>` / `sbk::edge::<module>` |
+| Namespace C++ / public include | `sbk::edge` / `sbk_edge/` |
+| Executable | `sbk-edge-runtime`; các service tiếp theo dùng `sbk-edge-*` |
+| CMake option/macro | `SBK_EDGE_*` |
+| Runtime path dự kiến | `/etc/sbk-edge/`, `/run/sbk-edge/`, `/var/lib/sbk-edge/`; data/OTA theo layout có prefix `/data/sbk-edge/` |
+| Schema identifier | `https://sbk-edge-linux.invalid/schemas/hardware-v1.json` |
+| Kế hoạch tổng | `KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md` |
+
+Đợt này cập nhật CMake/namespace/include/CLI, schema metadata, path alias lab, test và tài liệu. Trường config/schema version, contract protocol và dependency pin giữ nguyên; chưa có production data cần migration. Source ESP32 và đường dẫn baseline `codex_aster_v2` không bị đổi. Tài khoản/quyền board, image, OTA và runtime driver không được triển khai thêm trong đợt đổi tên.
+
+Giữ nguyên `docs/releases/g0.1-native.md` và manifest/checksum cũ; [báo cáo đổi tên](docs/releases/g0.1-rename.md) ghi evidence mới. Build/install mới dùng `sbk-edge-runtime` và staging riêng `build/sbk-edge-native-stage/`, tránh trộn artifact tên cũ vào package hiện tại. Cần rebuild ứng dụng sử dụng public header/namespace/target cũ; chưa phát hành ABI compatibility alias cho tên cũ.
+
+Đã configure/build và chạy lại cả Debug, Release, ASan/UBSan: mỗi preset 46/46 mục CTest pass, gồm 45 unit test và một nhóm CLI với 8 tình huống. Kiểm tra help/version tên mới, sanitizer flags, install allowlist/strip và CLI UID 65534 đạt. Source content hash và checksum artifact sau đổi tên ở `build/evidence/sbk-edge-rename-manifest.json` cùng báo cáo trên; chưa push hoặc có hosted CI/QEMU/HIL trong đợt này.
+
+### 22.1 Điều chỉnh public include theo yêu cầu người dùng
+
+Người dùng điều chỉnh trong phạm vi đợt đổi tên đã duyệt: dùng `include/sbk_edge/<module>/` thay cho `include/sbk/edge/<module>/`. Namespace `sbk::edge`, library target/alias, CLI, schema và dữ liệu giữ nguyên.
+
+Phạm vi triển khai: chuyển `diagnostic.hpp`, `hardware.hpp` của domain và `hardware_loader.hpp` của config; cập nhật các `#include` trong public config header, `apps/runtime/main.cpp`, `libs/config/src/hardware_loader.cpp` và `tests/unit/config/hardware_loader_test.cpp`. Include directory trong CMake đã trỏ tới root `include`, nên không cần thay đổi target. Đồng bộ rule/cây thư mục và hướng dẫn hiện tại; giữ nguyên báo cáo lịch sử.
+
+Không có migration dữ liệu production; consumer C++ cần đổi public include prefix và rebuild. Kiểm chứng bằng build/CTest Debug, Release và ASan/UBSan, kiểm include không còn phụ thuộc path cũ, link tài liệu và manifest/checksum sau điều chỉnh.
+
+Đã thực hiện: ba public header nằm ở `include/sbk_edge/{domain,config}/`, các `#include`/hướng dẫn/rule đã đồng bộ và thư mục cũ đã dọn khi rỗng. Debug, Release, ASan/UBSan đều 46/46 mục CTest pass. Release/staging có checksum giống lần trước, namespace/CLI giữ nguyên; [evidence](docs/releases/include-layout.md) và manifest `build/evidence/sbk-edge-include-layout-manifest.json` ghi nhận source/artifact hiện tại.
+
+## 23 Đợt tiếp theo G0.2 — HardwareRegistry và runtime lab
+
+### 23.1 Trạng thái và mục tiêu
+
+Người dùng đã yêu cầu thực hiện riêng bước 1: đóng mốc G0.1 trên GitHub. Các bước 2–6 về source/runtime G0.2 vẫn chờ duyệt. G0.1 hiện có validation CLI; G0.2 bổ sung runtime lab có vòng đời thực và tài nguyên mô phỏng theo inventory. Liên quan phần native lifecycle PL04 và phần resolver/registry PL09. PoC ZeroMQ của PL05 được tách thành G0.3 tiếp sau, trước Config owner/API; giữ bộ công nghệ ở mục 19.
+
+Đầu ra: cùng `sbk-edge-runtime` đọc profile lab, resolve tài nguyên mô phỏng, tạo một owner/context cho mỗi RS485 đã được chấp nhận, chạy heartbeat và dừng có kiểm soát. Registry/view có profile identity, runtime epoch/generation và lifetime rõ ràng; consumer không giữ mutable pointer vào state nội bộ.
+
+Chế độ mới chỉ dành cho lab, phải được yêu cầu rõ và hardware config có `environment=lab`. Kết quả báo simulation/mock status riêng; `resources_verified=false` và `ready_for_control=false` tiếp tục giữ nguyên vì chưa có resolver/driver/identity production hoặc control executor.
+
+### 23.2 Các bước và tiêu chí bàn giao
+
+| Bước | Công việc | Kết quả cần có |
+| --- | --- | --- |
+| 1 | Đóng mốc G0.1 trên GitHub | Review phạm vi/secret scan, xác minh repo đích vẫn private, commit/push mã G0.1 cùng đổi tên/include và tài liệu đã yêu cầu; kiểm workflow native thực tế, ghi commit/run/result. Không đổi visibility hoặc tên repo trong bước này |
+| 2 | Đặc tả resource/registry contract | Tách khai báo hardware, kết quả resolve, availability và runtime health; stable port ID, physical mock identity, required/optional, epoch/generation và error reason |
+| 3 | Resolver và factory mock | Resolve RS485 mock cùng Ethernet lab; chặn hai logical ID dùng chung một mock resource, không fallback từ adapter/tài nguyên lỗi sang tài nguyên khác |
+| 4 | HardwareRegistry immutable | Chỉ publish registry hợp lệ sau kiểm required/resource conflict; view còn sống an toàn khi service dừng; status thay đổi có revision riêng, không sửa topology ngầm |
+| 5 | Runtime lifecycle lab | Trạng thái Created/Starting/Running/Degraded/Stopping/Stopped/Failed; owner/context theo inventory, worker/queue có giới hạn và heartbeat monotonic; stop idempotent và cleanup khi startup lỗi |
+| 6 | CLI, regression và evidence | Thêm chế độ lab tách biệt với validation hiện có; test lifecycle/fault/signals, ba profile số cổng, Debug/Release/ASan và hướng dẫn chạy lại |
+
+Nếu repo đích không còn private, dừng riêng việc publish source và báo rõ; không tự thay đổi quyền repo. Nếu hosted CI bị chặn do quyền/tài khoản/hạ tầng GitHub, ghi trạng thái chưa chạy/failed đúng nguyên nhân, tiếp tục phần native độc lập và không gọi local CTest là hosted CI pass.
+
+### 23.3 Phạm vi source/component trình duyệt
+
+Tạo/sửa trong repository hiện tại, dùng `include/sbk_edge/<module>/` và namespace `sbk::edge`:
+
+| Nhóm | File/component dự kiến |
+| --- | --- |
+| Domain | `libs/domain/include/sbk_edge/domain/hardware_registry.hpp`, `resource_status.hpp` và kiểu generation/lifecycle cần thiết; contract không phụ thuộc JSON, Linux driver hoặc IPC library |
+| Platform contract | `platform/include/sbk_edge/platform/resource_resolver.hpp` cùng contract resource owner/factory và clock/lifecycle boundary cần thiết |
+| Mock backend | `platform/mock/include/sbk_edge/platform/mock/`, `platform/mock/src/`; resource factory/resolver và fault-injection qua test interface |
+| Linux boundary tối thiểu | `platform/linux/` cho nhận stop signal/epoch hoặc clock OS nếu cần; không mở UART/GPIO/CAN hoặc cấu hình network trong G0.2 |
+| Runtime | `apps/runtime/lab_runtime.hpp`, `lab_runtime.cpp`, `main.cpp`; CLI lab, startup/run/stop, owner collection và status/report bounded |
+| Build | Root/module CMake hiện có, `platform/CMakeLists.txt` và CMake backend; test/native workflow khi cần thêm suite; dependency thay đổi phải pin/hash theo cơ chế hiện tại |
+| Kiểm thử | `tests/unit/platform/`, `tests/unit/runtime/`, `tests/integration/runtime_lab_test.py`, `tests/CMakeLists.txt`, fixture/scenario lab cần thiết |
+| Tài liệu/evidence | README của component, `docs/architecture/`, `docs/development/`, `docs/releases/`, kế hoạch tổng và manifest/log cục bộ |
+
+Không tạo module/framework chỉ để lấp đầy cây thư mục. Các peripheral chưa có mock backend phù hợp phải có trạng thái unresolved/unavailable rõ ràng; nếu required thì chặn startup, nếu optional thì báo degraded/tắt chức năng phụ thuộc. Adapter real không được ngầm biến thành mock vì resolver thật chưa có. Ethernet lab chỉ có simulated binding/status, không đổi NIC/IP/route của host.
+
+### 23.4 Tương thích và ranh giới triển khai
+
+Giữ hardware schema/config v1 và validation mode/exit code hiện tại. Chế độ dự kiến `--run-lab --hardware-config FILE`, có tùy chọn duration bounded cho test; SIGINT/SIGTERM yêu cầu stop có kiểm soát. Không cho bật validation và run mode đồng thời theo cách mơ hồ. Contract CLI/status chính xác được ghi cùng implementation.
+
+Không có dữ liệu production cần migration. Generation của runtime lab không thay cho trusted board identity, release compatible hoặc security version OTA. Không hot-reload topology trong đợt này; restart tạo runtime epoch mới, không khôi phục command/lease từ lần chạy trước.
+
+G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTTP/Web, ZeroMQ/Protobuf, VPN, OTA engine hoặc Secure Boot/storage encryption. Các quyền root/factory/provision và BSP target vẫn thuộc các đợt riêng. Native process/heartbeat pass chỉ chứng minh nền runtime lab, không phải field IO hoặc production readiness.
+
+### 23.5 Gate kiểm thử
+
+- Cùng binary chạy ba profile lab 1/2/3 RS485, 1/2/4 Ethernet; số owner/context được suy từ inventory, một physical mock bus chỉ có một owner.
+- Thiếu required, conflict mock identity, adapter không phù hợp hoặc startup exception phải fail có nguyên nhân và cleanup đầy đủ; optional unavailable được báo degraded, không đổi topology hoặc dùng default.
+- Registry view immutable có lifetime an toàn; đảo collection giữ ID binding; generation/epoch phân biệt lần chạy và status revision không âm thầm đổi topology.
+- Start/stop, stop lặp và restart process không leak handle/thread hoặc treo; stress vòng đời có giới hạn. Heartbeat phản ánh tiến độ worker thực, deadline dùng monotonic clock.
+- CLI lab từ chối production profile; run duration kết thúc đúng và SIGINT/SIGTERM đưa process ra trong giới hạn lab 5 giây, không mở field device hoặc sửa host network. Readiness production/control luôn false.
+- Toàn bộ 46 mục CTest hiện tại tiếp tục pass; suite mới cùng Debug/Release/ASan pass. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hay lặp lại implementation.
+- Evidence ghi source/dependency/artifact, log và kết quả native/hosted CI riêng; không công bố QEMU/HIL hoặc bảo mật production khi chưa có test tương ứng.
+
+### 23.6 Sau G0.2
+
+G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner SQLite/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
+
+Đang thực hiện riêng bước 1 theo yêu cầu người dùng, gồm commit/push G0.1 và kiểm tra hosted CI. Chưa tạo source/config/test G0.2; các bước 2–6 chỉ triển khai sau khi được duyệt riêng. Kết quả publish/CI được ghi nhận theo commit/run thực tế khi hoàn thành.

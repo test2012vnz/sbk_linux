@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "dependencies": {
+    "nlohmann_json": {
+      "version": "3.12.0",
+      "url": "https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0",
+      "sha256": "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187",
+      "license": "MIT"
+    },
+    "json_schema_validator": {
+      "version": "2.4.0",
+      "url": "https://codeload.github.com/pboettch/json-schema-validator/tar.gz/refs/tags/2.4.0",
+      "sha256": "24cbb114609cc9b43d4018b8d03e082ff5d2f26f5dce8bd36538097267b63af9",
+      "license": "MIT"
+    },
+    "spdlog": {
+      "version": "1.17.0",
+      "url": "https://codeload.github.com/gabime/spdlog/tar.gz/refs/tags/v1.17.0",
+      "sha256": "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744",
+      "license": "MIT"
+    },
+    "googletest": {
+      "version": "1.18.0",
+      "url": "https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.18.0",
+      "sha256": "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5",
+      "license": "BSD-3-Clause",
+      "test_only": true
+    }
+  }
+}

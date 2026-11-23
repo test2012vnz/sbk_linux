@@ -1,0 +1,298 @@
+#include <sbk_edge/config/hardware_loader.hpp>
+
+#include "hardware_schema.hpp"
+
+#include <nlohmann/json-schema.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_set>
+#include <utility>
+
+namespace sbk::edge::config {
+namespace {
+using Json = nlohmann::json;
+using domain::DiagnosticCode;
+
+void add_error(ValidationResult& result, DiagnosticCode code, std::string path,
+               std::string message) {
+    if (result.diagnostics.size() < max_diagnostics) {
+        result.diagnostics.push_back({code, std::move(path), std::move(message)});
+    }
+}
+
+ValidationResult failure(DiagnosticCode code, std::string message) {
+    ValidationResult result;
+    add_error(result, code, "", std::move(message));
+    return result;
+}
+
+class ParseRejection final : public std::runtime_error {
+public:
+    ParseRejection(DiagnosticCode code, const char* message)
+        : std::runtime_error(message), code_(code) {}
+    [[nodiscard]] DiagnosticCode code() const noexcept { return code_; }
+
+private:
+    DiagnosticCode code_;
+};
+
+class SchemaErrors final : public nlohmann::json_schema::basic_error_handler {
+public:
+    explicit SchemaErrors(ValidationResult& result) : result_(result) {}
+    void error(const Json::json_pointer& pointer, const Json& instance,
+               const std::string& message) override {
+        nlohmann::json_schema::basic_error_handler::error(pointer, instance, message);
+        // Do not echo untrusted instance values from upstream error messages.
+        add_error(result_, DiagnosticCode::schema_violation, pointer.to_string(),
+                  "Value does not satisfy hardware schema v1; check type, required fields and bounds.");
+    }
+
+private:
+    ValidationResult& result_;
+};
+
+bool canonical_path(const std::string& value) {
+    const std::filesystem::path path(value);
+    if (!path.is_absolute() || path.lexically_normal().generic_string() != value) {
+        return false;
+    }
+    return std::none_of(path.begin(), path.end(), [](const auto& part) {
+        return part == "." || part == "..";
+    });
+}
+
+std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
+
+void validate_semantics(const Json& document, ValidationResult& result) {
+    std::unordered_set<std::string> ids;
+    std::unordered_set<std::string> devices;
+    std::unordered_set<std::string> ethernet_selectors;
+    const bool lab = document.value("environment", "production") == "lab";
+
+    const auto check_id = [&](const Json& port, const std::string& path) {
+        if (!ids.insert(port.at("id").get<std::string>()).second) {
+            add_error(result, DiagnosticCode::duplicate_resource_id, path + "/id",
+                      "Port IDs must be unique across resource collections.");
+        }
+    };
+    const auto check_device = [&](const std::string& device, const std::string& path) {
+        if (!canonical_path(device)) {
+            add_error(result, DiagnosticCode::noncanonical_device_path, path,
+                      "Use an absolute canonical device path without traversal or redundant separators.");
+        } else if (!devices.insert(device).second) {
+            add_error(result, DiagnosticCode::duplicate_resource_selector, path,
+                      "The same declared device path is assigned more than once.");
+        }
+    };
+
+    std::size_t index = 0;
+    for (const auto& port : document.at("rs485_ports")) {
+        const auto path = "/rs485_ports/" + std::to_string(index++);
+        check_id(port, path);
+        check_device(port.at("device").get<std::string>(), path + "/device");
+        const auto adapter = port.at("adapter").get<std::string>();
+        const auto backend = port.at("direction").at("backend").get<std::string>();
+        if (adapter != "linux_termios" && adapter != "mock_rs485") {
+            add_error(result, DiagnosticCode::unsupported_adapter, path + "/adapter",
+                      "RS485 adapter is not recognized by this validation build.");
+        } else if (adapter == "mock_rs485" && !lab) {
+            add_error(result, DiagnosticCode::invalid_adapter_binding, path + "/adapter",
+                      "Mock adapters require an explicit lab environment.");
+        }
+        if ((adapter == "linux_termios" && backend != "kernel_rs485") ||
+            (adapter == "mock_rs485" && backend != "mock")) {
+            add_error(result, DiagnosticCode::invalid_adapter_binding, path + "/direction",
+                      "RS485 direction backend does not match the adapter.");
+        }
+    }
+
+    index = 0;
+    for (const auto& port : document.at("ethernet_ports")) {
+        const auto path = "/ethernet_ports/" + std::to_string(index++);
+        check_id(port, path);
+        const auto& match = port.at("match");
+        const auto item = match.begin();
+        auto value = item.value().get<std::string>();
+        if (item.key() == "mac_address") {
+            value = lowercase(std::move(value));
+        } else if (item.key() == "of_path" && !canonical_path(value)) {
+            add_error(result, DiagnosticCode::noncanonical_device_path, path + "/match/of_path",
+                      "Use an absolute canonical device-tree path.");
+        }
+        if (!ethernet_selectors.insert(item.key() + ":" + value).second) {
+            add_error(result, DiagnosticCode::duplicate_resource_selector, path + "/match",
+                      "The same declared Ethernet selector is assigned more than once.");
+        }
+    }
+
+    for (const auto* name : {"wifi", "bluetooth", "cellular", "rtc", "watchdog"}) {
+        const auto& peripheral = document.at(name);
+        const auto path = "/" + std::string(name);
+        if (!peripheral.at("present").get<bool>() && peripheral.value("required", false)) {
+            add_error(result, DiagnosticCode::invalid_capability, path + "/required",
+                      "An absent peripheral cannot be required.");
+        }
+        if (peripheral.contains("device")) {
+            check_device(peripheral.at("device").get<std::string>(), path + "/device");
+        }
+        if (peripheral.contains("adapter")) {
+            const std::string expected = std::string(name) == "wifi" ? "linux_wifi" :
+                                         std::string(name) == "bluetooth" ? "bluez" :
+                                         "modem_manager";
+            if (peripheral.at("adapter") != expected) {
+                add_error(result, DiagnosticCode::unsupported_adapter, path + "/adapter",
+                          "Peripheral adapter is not recognized by this validation build.");
+            }
+        }
+    }
+}
+
+domain::HardwareInventory make_inventory(const Json& document) {
+    domain::HardwareInventory inventory;
+    inventory.schema_version = document.at("schema_version").get<std::uint32_t>();
+    inventory.profile_id = document.at("profile_id").get<std::string>();
+    inventory.profile_revision = document.at("profile_revision").get<std::uint32_t>();
+    inventory.environment = document.value("environment", "production") == "lab"
+        ? domain::Environment::lab : domain::Environment::production;
+    const auto& board = document.at("board");
+    inventory.board = {board.at("model").get<std::string>(),
+                       board.at("revision").get<std::string>(),
+                       board.at("update_platform_id").get<std::string>()};
+    for (const auto& port : document.at("rs485_ports")) {
+        inventory.rs485_ports.push_back({
+            port.at("id").get<std::string>(), port.at("device").get<std::string>(),
+            port.at("adapter").get<std::string>(), port.at("required").get<bool>(),
+            port.at("direction").at("backend").get<std::string>(),
+            port.at("direction").value("rts_active_high", false)});
+    }
+    for (const auto& port : document.at("ethernet_ports")) {
+        const auto item = port.at("match").begin();
+        const auto kind = item.key() == "name" ? domain::SelectorKind::interface_name :
+                          item.key() == "mac_address" ? domain::SelectorKind::mac_address :
+                          domain::SelectorKind::device_tree_path;
+        auto selector = item.value().get<std::string>();
+        if (kind == domain::SelectorKind::mac_address) {
+            selector = lowercase(std::move(selector));
+        }
+        inventory.ethernet_ports.push_back({
+            port.at("id").get<std::string>(), kind, std::move(selector),
+            port.at("required").get<bool>()});
+    }
+    for (const auto* name : {"wifi", "bluetooth", "cellular", "rtc", "watchdog"}) {
+        const auto& peripheral = document.at(name);
+        inventory.peripherals.push_back({
+            name, peripheral.at("present").get<bool>(), peripheral.value("required", false),
+            peripheral.value("adapter", ""), peripheral.value("device", ""),
+            peripheral.value("allowed_modes", std::vector<std::string>{})});
+    }
+    const auto& limits = document.at("resource_limits");
+    inventory.resource_limits = {
+        limits.at("max_configured_devices").get<std::uint32_t>(),
+        limits.at("max_tcp_connections").get<std::uint32_t>(),
+        limits.at("max_pending_control_requests").get<std::uint32_t>()};
+    return inventory;
+}
+}  // namespace
+
+struct HardwareConfigLoader::Impl {
+    nlohmann::json_schema::json_validator validator;
+    Impl() {
+        validator.set_root_schema(Json::parse(detail::hardware_schema));
+    }
+};
+
+HardwareConfigLoader::HardwareConfigLoader() : impl_(std::make_unique<Impl>()) {}
+HardwareConfigLoader::~HardwareConfigLoader() = default;
+
+ValidationResult HardwareConfigLoader::validate_text(std::string_view text) const {
+    if (text.size() > max_config_bytes) {
+        return failure(DiagnosticCode::input_too_large, "Hardware config exceeds the 1 MiB limit.");
+    }
+    Json document;
+    std::size_t events = 0;
+    std::vector<std::unordered_set<std::string>> object_keys;
+    const auto callback = [&](int depth, Json::parse_event_t event, Json& parsed) {
+        if (depth > max_json_depth || ++events > max_parse_events) {
+            throw ParseRejection(DiagnosticCode::input_too_complex,
+                                 "Hardware config exceeds the nesting or parse-event limit.");
+        }
+        if (event == Json::parse_event_t::object_start) {
+            object_keys.emplace_back();
+        } else if (event == Json::parse_event_t::key) {
+            const auto& key = parsed.get_ref<const std::string&>();
+            if (key.size() > 128 || object_keys.back().size() >= 128) {
+                throw ParseRejection(DiagnosticCode::input_too_complex,
+                                     "Object key length or member count exceeds the limit.");
+            }
+            if (!object_keys.back().insert(key).second) {
+                throw ParseRejection(DiagnosticCode::duplicate_json_key,
+                                     "Duplicate JSON object member is not allowed.");
+            }
+        } else if (event == Json::parse_event_t::object_end) {
+            object_keys.pop_back();
+        } else if (event == Json::parse_event_t::value && parsed.is_string() &&
+                   parsed.get_ref<const std::string&>().size() > max_json_string_bytes) {
+            // Bound string work before schema regex validation sees untrusted data.
+            throw ParseRejection(DiagnosticCode::input_too_complex,
+                                 "JSON string exceeds the validation work limit.");
+        }
+        return true;
+    };
+    try {
+        document = Json::parse(text.begin(), text.end(), callback);
+    } catch (const ParseRejection& error) {
+        return failure(error.code(), error.what());
+    } catch (const Json::exception&) {
+        return failure(DiagnosticCode::malformed_json, "Hardware config is not valid UTF-8 JSON.");
+    }
+
+    if (document.is_object() && document.contains("schema_version") &&
+        document.at("schema_version").is_number_integer() &&
+        document.at("schema_version") != 1) {
+        return failure(DiagnosticCode::unsupported_schema_version,
+                       "This build only accepts hardware schema version 1.");
+    }
+    ValidationResult result;
+    SchemaErrors handler(result);
+    impl_->validator.validate(document, handler);
+    if (handler) {
+        return result;
+    }
+    validate_semantics(document, result);
+    if (result.diagnostics.empty()) {
+        result.inventory = make_inventory(document);
+    }
+    return result;
+}
+
+ValidationResult HardwareConfigLoader::load_file(const std::filesystem::path& path) const {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) {
+        return failure(DiagnosticCode::input_io_error,
+                       "Hardware config must be an accessible regular file.");
+    }
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        return failure(DiagnosticCode::input_io_error, "Cannot open hardware config.");
+    }
+    // Read at most the allowed size plus one byte, including when a file grows.
+    std::string text(max_config_bytes + 1, '\0');
+    input.read(text.data(), static_cast<std::streamsize>(text.size()));
+    const auto count = input.gcount();
+    if (input.bad() || (input.fail() && !input.eof())) {
+        return failure(DiagnosticCode::input_io_error, "Cannot read hardware config.");
+    }
+    text.resize(static_cast<std::size_t>(count));
+    return validate_text(text);
+}
+}  // namespace sbk::edge::config

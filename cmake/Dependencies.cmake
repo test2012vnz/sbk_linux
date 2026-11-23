@@ -1,0 +1,53 @@
+include(FetchContent)
+file(READ "${PROJECT_SOURCE_DIR}/dependencies.lock.json" SBK_EDGE_DEPENDENCY_LOCK)
+string(JSON SBK_EDGE_LOCK_VERSION GET "${SBK_EDGE_DEPENDENCY_LOCK}" schema_version)
+if(NOT SBK_EDGE_LOCK_VERSION EQUAL 1)
+  message(FATAL_ERROR "Unsupported dependency lock schema")
+endif()
+
+function(sbk_edge_fetch_dependency name)
+  string(JSON dep_version GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${name} version)
+  string(JSON dep_url GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${name} url)
+  string(JSON dep_hash GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${name} sha256)
+  string(LENGTH "${dep_hash}" hash_length)
+  if(NOT hash_length EQUAL 64 OR NOT dep_hash MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Invalid SHA-256 for ${name}")
+  endif()
+  set(cached_archive "${PROJECT_SOURCE_DIR}/.cache/dependencies/${name}-${dep_version}.tar.gz")
+  if(EXISTS "${cached_archive}")
+    set(dep_url "${cached_archive}")
+  endif()
+  FetchContent_Declare(${name}
+    URL "${dep_url}"
+    URL_HASH "SHA256=${dep_hash}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(${name})
+  set(${name}_SOURCE_DIR "${${name}_SOURCE_DIR}" PARENT_SCOPE)
+  set(${name}_VERSION "${dep_version}" PARENT_SCOPE)
+endfunction()
+
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_INSTALL OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(SPDLOG_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+set(SPDLOG_INSTALL OFF CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+
+sbk_edge_fetch_dependency(nlohmann_json)
+sbk_edge_fetch_dependency(json_schema_validator)
+sbk_edge_fetch_dependency(spdlog)
+install(FILES "${nlohmann_json_SOURCE_DIR}/LICENSE.MIT"
+  DESTINATION share/licenses/sbk-edge-linux/nlohmann_json COMPONENT Runtime)
+install(FILES "${json_schema_validator_SOURCE_DIR}/LICENSE"
+  DESTINATION share/licenses/sbk-edge-linux/json_schema_validator COMPONENT Runtime)
+install(FILES "${spdlog_SOURCE_DIR}/LICENSE"
+  DESTINATION share/licenses/sbk-edge-linux/spdlog COMPONENT Runtime)
+if(BUILD_TESTING)
+  sbk_edge_fetch_dependency(googletest)
+endif()

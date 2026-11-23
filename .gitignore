@@ -1,0 +1,34 @@
+# Native build outputs and dependency downloads
+/build/
+/.cache/
+/out/
+/CMakeUserPresets.json
+compile_commands.json
+
+# Frontend/test outputs
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+__pycache__/
+*.pyc
+
+# Editor/OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Private/runtime artifacts (public .crt/.pem trust material is reviewed separately)
+*.key
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.raucb
+*.img
+*.qcow2
+*.core

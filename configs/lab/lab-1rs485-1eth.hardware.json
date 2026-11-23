@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "profile_id": "lab-1rs485-1eth",
+  "profile_revision": 1,
+  "environment": "lab",
+  "board": {
+    "model": "lab-gateway",
+    "revision": "1.0",
+    "update_platform_id": "lab-validation-only"
+  },
+  "rs485_ports": [
+    {
+      "id": "rs485_1",
+      "device": "/dev/sbk-edge/lab-rs485-1",
+      "adapter": "mock_rs485",
+      "required": true,
+      "direction": {
+        "backend": "mock"
+      }
+    }
+  ],
+  "ethernet_ports": [
+    {
+      "id": "eth_1",
+      "match": {
+        "name": "labeth0"
+      },
+      "required": true
+    }
+  ],
+  "wifi": {
+    "present": false
+  },
+  "bluetooth": {
+    "present": false
+  },
+  "cellular": {
+    "present": false
+  },
+  "rtc": {
+    "present": false
+  },
+  "watchdog": {
+    "present": false
+  },
+  "digital_inputs": [],
+  "digital_outputs": [],
+  "analog_inputs": [],
+  "can_ports": [],
+  "resource_limits": {
+    "max_configured_devices": 300,
+    "max_tcp_connections": 64,
+    "max_pending_control_requests": 256
+  }
+}

@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.25)
+project(sbk_edge_linux VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "G0.1 requires a Linux build environment (native Linux or WSL2).")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(CTest)
+option(SBK_EDGE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SBK_EDGE_WARNINGS_AS_ERRORS "Treat project warnings as errors" ON)
+add_library(sbk_edge_build_options INTERFACE)
+target_compile_options(sbk_edge_build_options INTERFACE
+  -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+if(SBK_EDGE_WARNINGS_AS_ERRORS)
+  target_compile_options(sbk_edge_build_options INTERFACE -Werror)
+endif()
+if(SBK_EDGE_ENABLE_SANITIZERS)
+  target_compile_options(sbk_edge_build_options INTERFACE
+    -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(sbk_edge_build_options INTERFACE -fsanitize=address,undefined)
+endif()
+
+include(cmake/Dependencies.cmake)
+add_subdirectory(libs/domain)
+add_subdirectory(libs/config)
+add_subdirectory(apps/runtime)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

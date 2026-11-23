@@ -1,6 +1,6 @@
-# Quy tắc phát triển Aster Linux
+# Quy tắc phát triển sbk-edge-linux
 
-Áp dụng cho toàn bộ repository. Các `AGENTS.md` trong thư mục con có thể bổ sung quy tắc theo phạm vi. Đọc phần liên quan trong [kế hoạch phát triển](KE_HOACH_PHAT_TRIEN_ASTER_LINUX.md) và source hiện tại trước khi thay đổi.
+Áp dụng cho toàn bộ repository. Các `AGENTS.md` trong thư mục con có thể bổ sung quy tắc theo phạm vi. Đọc phần liên quan trong [kế hoạch phát triển](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và source hiện tại trước khi thay đổi.
 
 ## 1 Phạm vi công việc và duyệt kế hoạch
 
@@ -38,6 +38,7 @@
 ## 5 Chất lượng code
 
 - Backend dùng C++20 và CMake theo tập tính năng compiler được hỗ trợ; tên code dùng tiếng Anh, tài liệu và giải thích ưu tiên tiếng Việt.
+- Public header đặt theo `include/sbk_edge/<module>/`, dùng `#include <sbk_edge/...>`; namespace C++ là `sbk::edge`. Không tách public include thành hai tầng `sbk/edge/`.
 - Ownership tài nguyên rõ ràng, ưu tiên RAII; kiểm tra lỗi và cleanup trên mọi đường lỗi có thể phục hồi.
 - Ghi rõ đơn vị và quy ước dấu trong kiểu, tên hoặc contract. Không dùng magic number có ý nghĩa nghiệp vụ, buffer không giới hạn hoặc bỏ qua lỗi I/O/config.
 - Không hard-code đường dẫn SDK, máy phát triển hoặc credential trong source/build script. Dependency được khai báo và khóa phiên bản phù hợp.
