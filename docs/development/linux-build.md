@@ -17,6 +17,8 @@ WSL lab mới được cài và công cụ build được chuẩn bị bằng ro
 
 ## Build và test
 
+Chọn mức chạy theo [checkpoint kiểm thử](testing-checkpoints.md). Các lệnh full preset dưới đây dành cho mốc tích hợp/nghiệm thu; vòng phát triển nhỏ chỉ incremental build target và focused regression. Không chạy lại ma trận khi chỉ sửa tài liệu hoặc source input vẫn khớp evidence đã có.
+
 Chạy ở root repository trong Linux:
 
 ```sh
@@ -36,6 +38,19 @@ cmake --preset linux-asan
 cmake --build --preset linux-asan
 ctest --preset linux-asan
 ```
+
+ThreadSanitizer dùng build riêng với Clang 19:
+
+```sh
+sudo apt-get install --no-install-recommends clang-19 libclang-rt-19-dev
+cmake --preset linux-tsan
+cmake --build --preset linux-tsan
+ctest --preset linux-tsan
+```
+
+Preset đặt SBK_EDGE_ENABLE_THREAD_SANITIZER=ON, ASan/UBSan OFF, compiler clang++-19 theo PATH. Project targets nhận -fsanitize=thread khi compile/link, -g và frame pointer; không gộp với ASan. Clang TSan tạo PIE theo yêu cầu runtime. CTest chọn label concurrency trên registry/status/store/epoch, core và worker/lab-runtime; TSAN_OPTIONS=halt_on_error=1, không suppression hoặc skip lỗi runtime. Những process/signal/CLI tests vẫn chạy ở ma trận native thông thường. Production từ chối cả hai loại sanitizer; bật đồng thời trả SBK_EDGE_SANITIZER_CONFLICT trước fetch dependency.
+
+TSan cần kiểm tương thích compiler/runtime/kernel. Smoke GCC 13 ở WSL hiện tại lỗi unexpected memory mapping trước main; Clang 19.1.1 đã chạy sạch cùng smoke 3/3 lần. Đây là chọn toolchain cho test, không đổi compiler/dependency nghiệp vụ của Release. Không sửa ASLR/kernel để làm test pass; kết quả subset thực được ghi riêng trong nghiệm thu T1–T8.
 
 Mỗi build preset dùng hai job để giới hạn tài nguyên. Điều chỉnh ở build command khi cần; không thay đổi source để đổi số cổng. Build ngoài source module tại `build/<preset>/`, đã được ignore.
 
@@ -90,7 +105,11 @@ P1 tách `sbk::edge::runtime_core` cùng facade lab, thêm 11 core tests và m�
 
 P2/G0.2 bước 6 đạt 218/218 CTest trên ba preset; ba profile lab, 13 core tests và 13 process unittest pass Release UID 65534. Có hai regression phân biệt clean shutdown/genuine fault sau loop stop check, cùng guard compile main không có lab handler. Xem [nghiệm thu P2](../releases/p2-runtime-cli-native.md). Các kết quả 203/215 bên trên là mốc lịch sử, không phải tổng hiện tại.
 
-Sau review R1–R4, tổng hiện tại là 227/227 CTest trên Debug/Release/ASan. Stage mới ở build/g0.2-review-native-stage; checksum/log và nonroot results tại [nghiệm thu review](../releases/g0.2-review-native.md). Linux file input cần O_PATH/fstat và procfs descriptor access; target platform chung chọn adapter này, config private-link platform, core không link concrete resource backend. Không cần SDK/BSP để chạy native; thiếu file-input capability trả I/O failure. Xem [technical file input/error/optimization](file-input-and-review-fixes.md).
+Mốc review R1–R4 đạt 227/227 CTest trên Debug/Release/ASan. Stage ở build/g0.2-review-native-stage; checksum/log và nonroot results tại [nghiệm thu review](../releases/g0.2-review-native.md). Linux file input cần O_PATH/fstat và procfs descriptor access; target platform chung chọn adapter này, config private-link platform, core không link concrete resource backend. Không cần SDK/BSP để chạy native; thiếu file-input capability trả I/O failure. Xem [technical file input/error/optimization](file-input-and-review-fixes.md).
+
+Tại mốc S1–S4, bộ test đạt 252/252 ba preset; stage build/g0.2-review2-native-stage và source/artifact evidence tại [nghiệm thu lần hai](../releases/g0.2-second-review-native.md). Dùng các lệnh preset như trên; thêm target test nội bộ sbk-edge-lab-exit-policy-tests. CI của 603bb32 không đại diện cho source mới.
+
+T1–T8 hiện đạt 280/280 Debug/Release/ASan và 159/159 TSan concurrency. Stage riêng build/g0.2-review3-native-stage, source snapshot 73 input và evidence ở [nghiệm thu lần ba](../releases/g0.2-third-review-native.md). Thêm sbk-edge-process-output-tests để kiểm payload bound/restore; main không có lab define cũng dùng writer Linux nhưng core-test vẫn không link concrete resource backend. Source/workflow mới chưa commit/push hoặc có hosted CI.
 
 [Kế hoạch build production](production-build-plan.md) thiết kế variant/target, cross-build, staging allowlist, debug symbols riêng và release/OTA gate. P1 đã tách [RuntimeCore và build variant](runtime-core-variants.md); chưa có production daemon hoặc real I/O backend. BUILD_TESTING=OFF trong development vẫn build lab/mock; production loại nhánh lab/mock ở module CMake nhưng root configure chủ động bị chặn trước dependency fetch vì backend thật chưa có.
 
@@ -112,7 +131,7 @@ Sau đợt đổi tên, executable là `sbk-edge-runtime`; staging mới ở `bu
 
 ## CI và evidence
 
-Workflow [native.yml](../../.github/workflows/native.yml) chạy Debug/Release trên runner Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Không đưa credential vào source hoặc cache. [Run G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass cả hai job, mỗi job 227/227 CTest tại source commit 603bb32; xem [báo cáo GitHub](../releases/g0.2-github.md). Kết quả hosted CI và ASan local được ghi riêng; [G0.1](../releases/g0.1-github.md) là mốc lịch sử.
+Workflow [native.yml](../../.github/workflows/native.yml) được T7–T8 mở rộng thành Debug/Release/ASan và một job TSan riêng trên Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Job TSan cài Clang 19/runtime rồi configure/build/test preset concurrency. Không đưa credential vào source hoặc cache. Chưa commit/push hoặc chạy hosted CI cho thay đổi này. [Run G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass hai job Debug/Release, mỗi job 227/227 CTest tại source commit 603bb32; xem [báo cáo GitHub](../releases/g0.2-github.md). Kết quả hosted CI và sanitizer local được ghi riêng; [G0.1](../releases/g0.1-github.md) là mốc lịch sử.
 
 [Xem baseline ESP32](aster-baseline.md) và báo cáo nghiệm thu trong `docs/releases/` cho trạng thái thực tế. Native pass không thay thế QEMU/HIL, physical IO, network/IPsec hoặc boot/OTA security gate.
 

@@ -1,5 +1,6 @@
 #include <sbk_edge/platform/resource_worker.hpp>
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <limits>
@@ -139,10 +140,18 @@ private:
                 }
                 const ResourceOperation operation{clock_, deadline, stop_.get_token()};
                 const auto result = probe_->probe(*owner_, operation);
-                if (stop_.stop_requested()) { break; }
                 const auto completed = clock_.now();
                 auto reason = operation.interruption();
-                if (!reason) { reason = result.error; }
+                if (reason == ResourceErrorCode::resource_operation_cancelled) {
+                    // Cancellation must not erase a genuine result already
+                    // returned by the adapter. Pure cancellation/success does
+                    // not publish another progress tick during shutdown.
+                    reason = result.error;
+                    if (!reason && result.availability == Availability::unavailable) {
+                        reason = ResourceErrorCode::resource_unavailable;
+                    }
+                    if (!reason || reason == ResourceErrorCode::resource_operation_cancelled) { break; }
+                } else if (!reason) { reason = result.error; }
                 if (!reason && result.availability != Availability::available) {
                     reason = ResourceErrorCode::resource_unavailable;
                 }

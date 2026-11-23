@@ -7,14 +7,6 @@ namespace sbk::edge::platform::mock {
 namespace {
 using namespace domain;
 
-ResourceKind peripheral_kind(const std::string& kind) {
-    if (kind == "wifi") { return ResourceKind::wifi; }
-    if (kind == "bluetooth") { return ResourceKind::bluetooth; }
-    if (kind == "cellular") { return ResourceKind::cellular; }
-    if (kind == "rtc") { return ResourceKind::rtc; }
-    return ResourceKind::watchdog;  // inventory_error already validates the closed set.
-}
-
 void resolve_entry(ResourceResolution& entry, const detail::CatalogState& state) {
     if (entry.outcome == ResolutionOutcome::not_declared) { return; }
     if ((entry.key.kind != ResourceKind::rs485 && entry.key.kind != ResourceKind::ethernet) ||
@@ -78,8 +70,10 @@ domain::ResolutionReport MockResourceResolver::resolve(const domain::HardwareInv
         report.entries.push_back(std::move(entry));
     }
     for (const auto& peripheral : inventory.peripherals) {
+        const auto kind = peripheral_kind_from_name(peripheral.kind);
+        if (!kind) { return detail::batch_failure(ResourceErrorCode::resolution_contract_violation); }
         ResourceResolution entry;
-        entry.key = {peripheral_kind(peripheral.kind), {}};
+        entry.key = {*kind, {}};
         entry.required = peripheral.required;
         entry.adapter = peripheral.adapter;
         if (!peripheral.device.empty()) {

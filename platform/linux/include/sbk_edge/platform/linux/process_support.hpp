@@ -1,11 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <stop_token>
 #include <string_view>
 
 namespace sbk::edge::platform::linux {
+
+inline constexpr std::size_t max_stdout_payload_bytes = 2 * 1024 * 1024;
 
 // Own on the initial thread, before creating runtime workers; destroy on that
 // same thread after they stop. Signals are synchronously consumed, not handled
@@ -36,6 +39,8 @@ public:
     BoundedStdout(const BoundedStdout&) = delete;
     BoundedStdout& operator=(const BoundedStdout&) = delete;
     [[nodiscard]] bool ready() const noexcept;
+    // Bounded raw payload for non-lab JSON/text. Does not append a newline.
+    [[nodiscard]] bool write_payload(std::string_view payload);
     [[nodiscard]] bool write_line(std::string_view line);
     [[nodiscard]] bool finish() noexcept;
 private:

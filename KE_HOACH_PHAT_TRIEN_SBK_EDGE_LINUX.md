@@ -1,7 +1,7 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.27  
+Phiên bản tài liệu: 0.30
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
@@ -1551,7 +1551,7 @@ Không có migration dữ liệu production; consumer C++ cần đổi public in
 
 ### 23.1 Trạng thái và mục tiêu
 
-Đã hoàn thành bước 1–6 và review R1–R4: contract, backend mock, profile/registry/status, RuntimeCore/variant, worker lifecycle và CLI lab/duration/signals. Source commit 603bb32 đã push lên repo private; native Debug/Release/ASan và hosted Debug/Release đều đạt 227/227 CTest, xem mục 23.12 và [báo cáo chốt Git/CI](docs/releases/g0.2-github.md). Các số 90/166/203/215/218 ở từng đợt là mốc lịch sử. Liên quan PL04/PL09; PoC ZeroMQ PL05 tiếp theo ở G0.3 trước Config owner/API, giữ bộ công nghệ mục 19.
+Đã hoàn thành bước 1–6 và review R1–R4: contract, backend mock, profile/registry/status, RuntimeCore/variant, worker lifecycle và CLI lab/duration/signals. Source commit 603bb32 đã push lên repo private; native/hosted tại mốc đó đạt 227/227, xem [báo cáo chốt Git/CI](docs/releases/g0.2-github.md). Sau S1–S4 tại mục 23.13, native hiện đạt 252/252 Debug/Release/ASan; source mới chưa commit/push và chưa có hosted CI. Các số 90/166/203/215/218/227 ở từng đợt là mốc lịch sử. Liên quan PL04/PL09; PoC ZeroMQ PL05 tiếp theo ở G0.3 trước Config owner/API, giữ bộ công nghệ mục 19.
 
 Đầu ra: cùng `sbk-edge-runtime` đọc profile lab, resolve tài nguyên mô phỏng, tạo một owner/context cho mỗi RS485 đã được chấp nhận, chạy heartbeat và dừng có kiểm soát. Registry/view có profile identity, runtime epoch/generation và lifetime rõ ràng; consumer không giữ mutable pointer vào state nội bộ.
 
@@ -1604,7 +1604,7 @@ G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTT
 - Registry view immutable có lifetime an toàn; đảo collection giữ ID binding; generation/epoch phân biệt lần chạy và status revision không âm thầm đổi topology.
 - Start/stop, stop lặp và restart process không leak handle/thread hoặc treo; stress vòng đời có giới hạn. Heartbeat phản ánh tiến độ worker thực, deadline dùng monotonic clock.
 - CLI lab từ chối production profile; run duration kết thúc đúng và SIGINT/SIGTERM đưa process ra trong giới hạn lab 5 giây, không mở field device hoặc sửa host network. Readiness production/control luôn false.
-- Giữ regression G0.1 và các đợt trước; bộ hiện tại 227 mục CTest phải tiếp tục pass cùng suite mới trên Debug/Release/ASan. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hoặc lặp implementation.
+- Giữ regression G0.1 và các đợt trước; bộ hiện tại 280 mục CTest phải tiếp tục pass trên Debug/Release/ASan, cùng subset concurrency 159 mục trên TSan. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hoặc lặp implementation.
 - Evidence ghi source/dependency/artifact, log và kết quả native/hosted CI riêng; không công bố QEMU/HIL hoặc bảo mật production khi chưa có test tương ứng.
 
 ### 23.6 Sau G0.2
@@ -1656,3 +1656,31 @@ Source sau sửa đạt 227/227 CTest Debug/Release/ASan. Release UID/GID 65534 
 Linux file input dùng O_PATH/fstat và procfs để đọc pinned regular object, không fallback unsafe; không cam kết deadline cứng cho storage/kernel I/O. Core không link concrete resource backend, nhưng platform chung chọn OS file-input adapter. Production vẫn bị chặn, chưa có QEMU/board/HIL hoặc driver/IPsec/OTA.
 
 Đã push source [603bb32](https://github.com/test2012vnz/sbk_linux/commit/603bb322744410df23f8936eb73fb4a8ef9f0848), giữ repo private. [GitHub run 45150475461](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) completed/success; log xác nhận Debug và Release đều 227/227 CTest. Source 70 input giữ đúng bytes đã nghiệm thu. [Báo cáo Git/CI](docs/releases/g0.2-github.md) lưu run/job/checksum; commit tài liệu kết quả sau CI chỉ chứa Markdown và dùng skip ci. Các số 218/215 và CI G0.1 bên trên là mốc lịch sử. G0.2 đã đóng phạm vi lab/native/CI; bước tiếp theo là lập kế hoạch G0.3 IPC để duyệt.
+
+### 23.13 S1–S4 sau review lần hai — đã hoàn thành native
+
+Người dùng đã duyệt [kế hoạch lần hai](docs/development/g0.2-second-review.md). Đã sửa output failure che runtime exit 7, giữ genuine probe fault khi stop chồng lúc return trên worker thật, chặn interface `.`/`..` ở schema/mock; thêm lifecycle getter nhẹ và collect tìm theo sorted key. Không đổi JSONL version, enum, dependency hoặc logical identity; schema_version giữ 1 với hai tên sai bị reject. O23 giảm copy profile tiếp tục để backlog.
+
+Baseline có 9/17 focused regression fail; sau sửa focused 51/51 và full 252/252 Debug/Release/ASan pass. Các nhóm Release UID/GID 65534 và ba lab profile pass. Process fault injection thực xác nhận pipe đầy không che runtime fault nữa: exit 8 → 7. Ở profile 64/64, tổng allocated byte tại duration 3 s quan sát giảm 12985021 → 7188872; CPU còn nhiễu, không công bố tỷ lệ tăng tốc. [Báo cáo nghiệm thu lần hai](docs/releases/g0.2-second-review-native.md) ghi source snapshot 72 input, artifact/archive/log/checksum và giới hạn.
+
+Chưa commit/push source S1–S4 hoặc có hosted CI cho snapshot mới; CI 603bb32 ở mục 23.12 là mốc trước sửa. Production vẫn bị chặn, chưa có QEMU/board/HIL hoặc driver/IPsec/OTA thực thi. Không deploy/flash hoặc đổi mạng trong đợt này.
+
+### 23.14 T1–T8 sau review lần ba và đối chiếu A–E — đã hoàn thành native
+
+Người dùng đã duyệt [T1–T4](docs/development/g0.2-third-review.md) và [T5–T8](docs/development/g0.2-review-a-e.md). Đã sửa stdout ngoài lab không báo lỗi, primary resolution trỏ sai optional resource và genuine startup failure bị late cancellation che; heartbeat phải lớn hơn interval + probe timeout. Status validation dùng visited vector theo registry, giữ deep-copy và bỏ sort thừa; peripheral mapping chung fail closed, include/test path rõ ràng. Workflow thêm ASan/UBSan và TSan riêng, production vẫn từ chối sanitizer.
+
+Focused Debug 41/41; full Debug/Release/ASan 280/280; TSan Clang 19 đạt 159/159 concurrency tests, không suppression. Release UID/GID 65534 pass 277 C++ tests, 13 validation case, 16 process case và ba profile lab. Process probe thật xác nhận failed worker start + SIGTERM đến sau giữ exit 6 thay vì 0, cleanup đủ. [Báo cáo nghiệm thu T1–T8](docs/releases/g0.2-third-review-native.md) ghi source snapshot 73 input, artifact/staging/checksum, log và phép đo allocation cùng giới hạn.
+
+Source gồm S1–S4/T1–T8 vẫn chưa commit/push; workflow mới chưa có hosted result. O23/C2–C5, retry entropy production, OS leaf separation, real backend và packaging/OTA/IPsec thuộc backlog/gate riêng. Không có QEMU/board/HIL hoặc thay đổi mạng/flash trong scope này. Bước roadmap kế tiếp vẫn là kế hoạch G0.3 IPC; thay đổi source mới cần duyệt riêng.
+
+### 23.15 Checkpoint kiểm thử và session bàn giao
+
+Theo yêu cầu người dùng ngày 23/11/2026, vòng sửa nhỏ chỉ incremental build/focused regression (CP0), xong component chạy nhóm liên quan (CP1), nối component kiểm tích hợp (CP2), kết thúc milestone mới chốt full Debug/Release/ASan/TSan (CP3). Dùng lại kết quả khi source/schema/fixture/dependency/toolchain/flags không đổi; chỉ Markdown không chạy lại build/CTest. Chi tiết tại [checkpoint kiểm thử](docs/development/testing-checkpoints.md), rule mục 10 và [SESSION.md](SESSION.md).
+
+Lần commit/push S1–S4/T1–T8 là CP3 của G0.2, dùng lại local evidence đã có rồi kiểm hosted CI của đúng source commit. Workflow hiện vẫn full trên mỗi push/PR; đề xuất tự động phân mức CI được ghi riêng, chưa sửa workflow ngoài T7–T8 đã duyệt. Commit Markdown ghi kết quả không cần lặp lại CI source.
+
+## 24 Kế hoạch G0.3 IPC chỉ đọc
+
+[Kế hoạch G0.3](docs/development/g0.3-ipc-plan.md) chia thành contract/threat model, codec/dependency, query transport, bootstrap/status subscription và chốt native. Bắt đầu G0.3.1 bằng tài liệu envelope/version/error, boot/deadline, snapshot lifetime, bound và quyền peer. Source bước sau cần duyệt phạm vi riêng; chưa tự thêm ZeroMQ/Protobuf vào build hoặc nối control qua IPC.
+
+Runtime tiếp tục sở hữu bus và publish immutable envelope; consumer có thể restart/chậm mà không giữ state lock hoặc làm dừng workers. Kiểm CP0/CP1 theo component, CP2 khi nối process và CP3 một lần khi chốt G0.3. SQLite owner/API, giao thức northbound, IPsec/OTA và target/HIL vẫn theo các milestone sau.

@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [linux-debug, linux-release]
+        preset: [linux-debug, linux-release, linux-asan]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -35,3 +35,24 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+  thread-sanitizer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install TSan toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19 libclang-rt-19-dev cmake ninja-build python3 libssl-dev
+      - name: Record toolchain
+        run: |
+          clang++-19 --version
+          cmake --version
+          uname -a
+      - name: Configure
+        run: cmake --preset linux-tsan
+      - name: Build
+        run: cmake --build --preset linux-tsan
+      - name: Test concurrency
+        run: ctest --preset linux-tsan

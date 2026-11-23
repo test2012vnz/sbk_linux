@@ -646,4 +646,18 @@ TEST(MockFactory, CallerCanUnwindPartialStartupWithoutLeakingEarlierOwners) {
     EXPECT_EQ(catalog->active_lease_count(), 0);
 }
 
+struct EthernetSelectorCase { const char* name; bool valid; };
+class EthernetSelectorNameTest : public testing::TestWithParam<EthernetSelectorCase> {};
+TEST_P(EthernetSelectorNameTest, CatalogAndInventoryAgreeOnLinuxNames) {
+    const auto scenario = GetParam();
+    auto value = inventory();
+    value.ethernet_ports.front().selector = scenario.name;
+    EXPECT_EQ(MockResourceCatalog::from_inventory(value).valid(), scenario.valid);
+    const MockResourceDefinition definition{ResourceKind::ethernet, {"mock:ethernet:name-test"},
+        {{ResourceSelectorKind::interface_name, scenario.name}}};
+    EXPECT_EQ(MockResourceCatalog::build(std::span(&definition, 1)).valid(), scenario.valid);
+}
+INSTANTIATE_TEST_SUITE_P(LinuxInterfaceNames, EthernetSelectorNameTest, testing::Values(
+    EthernetSelectorCase{".", false}, EthernetSelectorCase{"..", false},
+    EthernetSelectorCase{"eth.0", true}, EthernetSelectorCase{".eth", true}, EthernetSelectorCase{"..eth", true}));
 }  // namespace

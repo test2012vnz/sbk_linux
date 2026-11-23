@@ -359,4 +359,21 @@ TEST_P(ReservedCollectionTest, RejectsNonemptyUnsupportedCollection) {
 }
 INSTANTIATE_TEST_SUITE_P(FutureIo, ReservedCollectionTest,
     testing::Values("digital_inputs", "digital_outputs", "analog_inputs", "can_ports"));
+
+class EthernetNameTest : public testing::TestWithParam<const char*> {};
+TEST_P(EthernetNameTest, RejectsReservedLinuxNames) {
+    auto document = lab_document();
+    document["ethernet_ports"][0]["match"] = {{"name", GetParam()}};
+    expect_invalid(document, DiagnosticCode::schema_violation);
+}
+INSTANTIATE_TEST_SUITE_P(ReservedLinuxInterfaces, EthernetNameTest, testing::Values(".", ".."));
+
+class DottedEthernetNameTest : public testing::TestWithParam<const char*> {};
+TEST_P(DottedEthernetNameTest, KeepsValidDottedNames) {
+    auto document = lab_document();
+    document["ethernet_ports"][0]["match"] = {{"name", GetParam()}};
+    EXPECT_TRUE(HardwareConfigLoader{}.validate_text(document.dump()).valid());
+}
+INSTANTIATE_TEST_SUITE_P(ValidLinuxInterfaces, DottedEthernetNameTest,
+    testing::Values("eth.0", ".eth", "..eth"));
 }  // namespace

@@ -6,11 +6,21 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sbk::edge::domain {
 
 enum class ResourceKind { rs485, ethernet, wifi, bluetooth, cellular, rtc, watchdog };
+
+[[nodiscard]] constexpr std::optional<ResourceKind> peripheral_kind_from_name(std::string_view name) noexcept {
+    if (name == "wifi") { return ResourceKind::wifi; }
+    if (name == "bluetooth") { return ResourceKind::bluetooth; }
+    if (name == "cellular") { return ResourceKind::cellular; }
+    if (name == "rtc") { return ResourceKind::rtc; }
+    if (name == "watchdog") { return ResourceKind::watchdog; }
+    return std::nullopt;
+}
 enum class ResourceSelectorKind { device_path, interface_name, mac_address, device_tree_path };
 enum class ResolutionOutcome { resolved, unresolved, not_declared };
 enum class SimulationProvenance { inventory_model, explicit_catalog };

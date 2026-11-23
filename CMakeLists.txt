@@ -17,13 +17,17 @@ endif()
 
 include(CTest)
 option(SBK_EDGE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SBK_EDGE_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer in a separate development build" OFF)
 option(SBK_EDGE_WARNINGS_AS_ERRORS "Treat project warnings as errors" ON)
+if(SBK_EDGE_ENABLE_SANITIZERS AND SBK_EDGE_ENABLE_THREAD_SANITIZER)
+  message(FATAL_ERROR "SBK_EDGE_SANITIZER_CONFLICT: ASan/UBSan and TSan require separate builds.")
+endif()
 if(SBK_EDGE_BUILD_VARIANT STREQUAL "production")
   if(BUILD_TESTING)
     message(FATAL_ERROR "SBK_EDGE_PRODUCTION_TESTS: production requires BUILD_TESTING=OFF; use a separate development build for tests.")
   endif()
-  if(SBK_EDGE_ENABLE_SANITIZERS)
-    message(FATAL_ERROR "SBK_EDGE_PRODUCTION_SANITIZERS: production requires SBK_EDGE_ENABLE_SANITIZERS=OFF.")
+  if(SBK_EDGE_ENABLE_SANITIZERS OR SBK_EDGE_ENABLE_THREAD_SANITIZER)
+    message(FATAL_ERROR "SBK_EDGE_PRODUCTION_SANITIZERS: production requires all sanitizers OFF.")
   endif()
   # Fail before dependency downloads or creation of a validation-only executable.
   # Remove this gate only with a reviewed real backend and production bootstrap.
@@ -39,6 +43,11 @@ if(SBK_EDGE_ENABLE_SANITIZERS)
   target_compile_options(sbk_edge_build_options INTERFACE
     -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(sbk_edge_build_options INTERFACE -fsanitize=address,undefined)
+endif()
+if(SBK_EDGE_ENABLE_THREAD_SANITIZER)
+  target_compile_options(sbk_edge_build_options INTERFACE
+    -fsanitize=thread -fno-omit-frame-pointer -g)
+  target_link_options(sbk_edge_build_options INTERFACE -fsanitize=thread)
 endif()
 
 include(cmake/Dependencies.cmake)

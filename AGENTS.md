@@ -82,6 +82,9 @@
 - Mock slot pass không phải boot A/B pass; QEMU pass không phải HIL pass. Không suy ra khả năng production từ build thành công.
 - Khi bàn giao, nêu thay đổi, cách kiểm tra, kết quả thực tế và phần chưa kiểm chứng. Artifact cần truy vết commit/build, target, config/profile, dependency và checksum khi có.
 - Cập nhật tài liệu kỹ thuật theo mục 11. Chỉ chạy lại/mở rộng test khi thay đổi hoặc kết quả mới cần đến.
+- Áp dụng [checkpoint kiểm thử](docs/development/testing-checkpoints.md): vòng sửa nhỏ CP0 chỉ incremental build và test trực tiếp; CP1 kiểm component; CP2 kiểm tích hợp; CP3 mới chốt full Debug/Release/ASan/TSan theo phạm vi. Không chạy full matrix sau mỗi chỉnh sửa nhỏ.
+- Dùng lại kết quả khi source/schema/fixture/dependency/toolchain/flags liên quan không đổi. Thay đổi chỉ Markdown kiểm nội dung/link/diff, không tự build/CTest lại. Lỗi memory/race hoặc thay đổi boundary có thể yêu cầu nâng mức kiểm tương ứng.
+- Cập nhật [SESSION.md](SESSION.md) ở mỗi checkpoint để lưu scope đã duyệt, kết quả, commit/CI và bước tiếp theo; session không thay technical docs hoặc evidence nghiệm thu.
 
 ## 11 Đồng bộ tài liệu kỹ thuật với mã nguồn
 

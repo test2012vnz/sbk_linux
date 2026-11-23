@@ -124,11 +124,15 @@ public:
         if (!ready_ || line.size() >= max_output_line_bytes) { return false; }
         std::string pending(line);
         pending.push_back('\n');
+        return write_payload(pending);
+    }
+    bool write_payload(std::string_view payload) {
+        if (!ready_ || payload.size() > max_stdout_payload_bytes) { return false; }
         const auto deadline = std::chrono::steady_clock::now() + output_timeout;
         std::size_t offset = 0;
-        while (offset < pending.size()) {
+        while (offset < payload.size()) {
             if (std::chrono::steady_clock::now() >= deadline) { return false; }
-            const auto written = ::write(STDOUT_FILENO, pending.data() + offset, pending.size() - offset);
+            const auto written = ::write(STDOUT_FILENO, payload.data() + offset, payload.size() - offset);
             if (written > 0) { offset += static_cast<std::size_t>(written); continue; }
             if (written == 0) { return false; }
             if (errno == EINTR) { continue; }
@@ -152,6 +156,7 @@ private:
 BoundedStdout::BoundedStdout() : impl_(std::make_unique<Impl>()) {}
 BoundedStdout::~BoundedStdout() = default;
 bool BoundedStdout::ready() const noexcept { return impl_->ready_; }
+bool BoundedStdout::write_payload(std::string_view payload) { return impl_->write_payload(payload); }
 bool BoundedStdout::write_line(std::string_view line) { return impl_->write_line(line); }
 bool BoundedStdout::finish() noexcept { return impl_->finish(); }
 

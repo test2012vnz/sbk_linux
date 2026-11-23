@@ -5,6 +5,53 @@
 namespace {
 using namespace sbk::edge::test;
 
+TEST(ResourceKindMapping, ClosedSetHasExplicitWatchdogAndRejectsUnknownNames) {
+    EXPECT_EQ(peripheral_kind_from_name("wifi"), ResourceKind::wifi);
+    EXPECT_EQ(peripheral_kind_from_name("bluetooth"), ResourceKind::bluetooth);
+    EXPECT_EQ(peripheral_kind_from_name("cellular"), ResourceKind::cellular);
+    EXPECT_EQ(peripheral_kind_from_name("rtc"), ResourceKind::rtc);
+    EXPECT_EQ(peripheral_kind_from_name("watchdog"), ResourceKind::watchdog);
+    EXPECT_FALSE(peripheral_kind_from_name(""));
+    EXPECT_FALSE(peripheral_kind_from_name("future_adapter"));
+    EXPECT_FALSE(peripheral_kind_from_name("RTC"));
+}
+
+TEST(ResourceStatus, ReorderedLongKeysAreCopiedAndSortedWithoutAliasingCaller) {
+    auto text = fixture_bytes();
+    const std::string serial_id(64, 's'), ethernet_id(64, 'e');
+    for (const auto& [old_id, new_id] : {std::pair{std::string("rs485_1"), serial_id},
+                                       std::pair{std::string("eth_1"), ethernet_id}}) {
+        const auto position = text.find('"' + old_id + '"');
+        ASSERT_NE(position, std::string::npos);
+        text.replace(position + 1, old_id.size(), new_id);
+    }
+    auto loaded = sbk::edge::config::HardwareConfigLoader{}.load_profile_text(text);
+    ASSERT_TRUE(loaded.valid());
+    auto modeled = mock::MockResourceCatalog::from_inventory(loaded.profile->inventory());
+    ASSERT_TRUE(modeled.valid());
+    TestClock clock;
+    const auto report = mock::MockResourceResolver(modeled.catalog).resolve(
+        loaded.profile->inventory(), {clock, clock.now() + 1s});
+    RegistryVersion version; version.epoch.bytes[0] = 1;
+    const auto built = build_registry(loaded.profile, report, version);
+    ASSERT_TRUE(built.successful());
+    auto update = progressed_status(*built.registry, clock.now());
+    std::reverse(update.resources.begin(), update.resources.end());
+    auto* retained = &update.resources.front();
+    const auto original_key = retained->key;
+    const auto snapshot = build_status_snapshot(*built.registry, update, 1, clock.now());
+    ASSERT_TRUE(snapshot.successful());
+    EXPECT_EQ(update.resources.front().key, original_key);
+    retained->key.id = "caller_mutated";
+    EXPECT_NE(snapshot.snapshot->find(original_key), nullptr);
+    EXPECT_NE(snapshot.snapshot->find({ResourceKind::rs485, serial_id}), nullptr);
+    EXPECT_NE(snapshot.snapshot->find({ResourceKind::ethernet, ethernet_id}), nullptr);
+    const auto& resources = snapshot.snapshot->resources();
+    EXPECT_TRUE(std::is_sorted(resources.begin(), resources.end(), [](const auto& left, const auto& right) {
+        return left.key < right.key;
+    }));
+}
+
 class RegistryProfileTest : public testing::TestWithParam<const char*> {};
 TEST_P(RegistryProfileTest, ImmutableInventoryAndStableIDLookup) {
     RegistryFixture fixture(GetParam());

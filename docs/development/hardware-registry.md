@@ -48,7 +48,9 @@ Candidate pass chỉ chứng minh consistency của cấu hình và resolution. 
 
 Timestamp dùng steady_clock time_point; duration dùng steady_clock duration, không dùng UTC để đo age. Snapshot observed_at không vượt now; last_progress không vượt thời điểm quan sát resource. `fresh(now, max_age)` kiểm age của snapshot. `resource_fresh(key, now, max_age)` còn kiểm availability/health cùng age của quan sát và tiến độ. Snapshot mới không làm heartbeat cũ trở thành fresh. max_age phải dương; timestamp tương lai hoặc đảo clock trả false. Không so timestamp giữa hai epoch.
 
-Snapshot deep-copy payload và chỉ đọc. Lịch sử status tại startup trong registry không thay đổi khi publish status mới. Consumer phải kiểm lifecycle, freshness và version trước sử dụng; giữ shared pointer không chứng minh dữ liệu còn hiện hành.
+Snapshot deep-copy payload và chỉ đọc. T4 kiểm duplicate bằng visited vector có kích thước theo immutable registry, tìm entry bằng ResourceKey; index chỉ là chi tiết local của lần validation. Số key bằng registry, mọi key phải thuộc registry và không trùng nên cũng không thể thiếu key. Snapshot chỉ sort bản copy khi input chưa sorted; không move từ caller có thể còn retained mutable alias. Lịch sử status tại startup trong registry không thay đổi khi publish status mới. Consumer phải kiểm lifecycle, freshness và version trước sử dụng; giữ shared pointer không chứng minh dữ liệu còn hiện hành.
+
+T6 dùng peripheral_kind_from_name chung trong domain/mock, trả optional cho closed set wifi/bluetooth/cellular/rtc/watchdog. Unknown/empty không tự ánh xạ thành watchdog; registry/model/resolver fail closed. Đây không loại bỏ các mock binding constraint còn thuộc gate production.
 
 ## 5 Publish envelope và revision
 

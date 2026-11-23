@@ -320,5 +320,36 @@ class RuntimeLabProcessTest(unittest.TestCase):
                 os.close(writer)
 
 
+    def test_primary_resolution_failure_uses_full_fatal_entry(self):
+        for optional_count in (1, 32):
+            for reverse in (False, True):
+                with self.subTest(optional_count=optional_count, reverse=reverse):
+                    document = json.loads(fixture().read_text())
+                    template = document["rs485_ports"][0]
+                    ports = [dict(template, id=f"optional_{i:02d}", device=f"/dev/optional_{i:02d}",
+                                  adapter="linux_termios", direction={"backend": "kernel_rs485", "rts_active_high": True}, required=False)
+                             for i in range(optional_count)]
+                    # Optional-only failures remain usable in degraded mode.
+                    with tempfile.TemporaryDirectory() as temporary:
+                        path = Path(temporary) / "hardware.json"
+                        document["rs485_ports"] = ports
+                        path.write_text(json.dumps(document))
+                        child = self.spawn(path, "--duration-ms", "1")
+                        self.assertEqual(self.started(child)["lifecycle"], "degraded")
+                        self.event(child)
+                        self.assertEqual(child.wait(timeout=5), 0)
+                        ports.append(dict(template, id="required_bus", device="/dev/required_bus",
+                                          adapter="linux_termios", direction={"backend": "kernel_rs485", "rts_active_high": True}))
+                        if reverse:
+                            ports.reverse()
+                        path.write_text(json.dumps(document))
+                        child = self.spawn(path, "--duration-ms", "1")
+                        self.assertEqual(self.event(child)["event"], "starting")
+                        final = self.event(child)
+                        self.assertEqual(child.wait(timeout=5), 6)
+                        self.assertEqual(final["failure"]["detail"], "adapter_not_supported")
+                        self.assertEqual(final["failure"]["resource"]["id"], "required_bus")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

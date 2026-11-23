@@ -46,6 +46,14 @@ class BuildVariantTest(unittest.TestCase):
         self.assert_rejected("SBK_EDGE_PRODUCTION_SANITIZERS", "-DSBK_EDGE_BUILD_VARIANT=production",
                              "-DBUILD_TESTING=OFF", "-DSBK_EDGE_ENABLE_SANITIZERS=ON")
 
+    def test_production_cannot_enable_thread_sanitizer(self):
+        self.assert_rejected("SBK_EDGE_PRODUCTION_SANITIZERS", "-DSBK_EDGE_BUILD_VARIANT=production",
+                             "-DBUILD_TESTING=OFF", "-DSBK_EDGE_ENABLE_THREAD_SANITIZER=ON")
+
+    def test_sanitizers_require_separate_builds(self):
+        self.assert_rejected("SBK_EDGE_SANITIZER_CONFLICT", "-DSBK_EDGE_ENABLE_SANITIZERS=ON",
+                             "-DSBK_EDGE_ENABLE_THREAD_SANITIZER=ON")
+
     def test_production_preset_is_an_explicit_configure_check(self):
         with tempfile.TemporaryDirectory(dir=TEMP_ROOT, prefix="preset-") as temporary:
             build = Path(temporary) / "build"

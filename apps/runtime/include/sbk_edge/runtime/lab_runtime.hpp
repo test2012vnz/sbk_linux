@@ -27,6 +27,7 @@ public:
                                                  std::stop_token cancellation = {});
     void request_stop() noexcept;
     [[nodiscard]] bool stop();
+    [[nodiscard]] domain::RuntimeLifecycle lifecycle() const;
     [[nodiscard]] RuntimeDiagnostics diagnostics() const;
     [[nodiscard]] std::shared_ptr<const platform::HardwareViewEnvelope> view() const noexcept;
     [[nodiscard]] std::shared_ptr<const platform::HardwareViewEnvelope> view(domain::RegistryVersion expected) const noexcept;

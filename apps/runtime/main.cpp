@@ -1,4 +1,5 @@
 #include <sbk_edge/config/hardware_loader.hpp>
+#include <sbk_edge/platform/linux/process_support.hpp>
 
 #ifdef SBK_EDGE_ENABLE_LAB_CLI
 #include "lab_process.hpp"
@@ -13,13 +14,18 @@
 #include <chrono>
 #include <optional>
 #include <filesystem>
-#include <iostream>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace {
 using Json = nlohmann::json;
+
+int emit_stdout(const std::string& payload, int exit_code) {
+    sbk::edge::platform::linux::BoundedStdout output;
+    if (!output.ready() || !output.write_payload(payload)) { return 8; }
+    return output.finish() ? exit_code : 8;
+}
 
 Json envelope(std::string_view status) {
     return {{"status", status}, {"validation_scope", "configuration_only"},
@@ -29,8 +35,7 @@ Json envelope(std::string_view status) {
 int report_error(std::string_view code, std::string_view message, int exit_code) {
     auto output = envelope("error");
     output["errors"] = Json::array({{{"code", code}, {"path", ""}, {"message", message}}});
-    std::cout << output.dump(2) << '\n';
-    return exit_code;
+    return emit_stdout(output.dump(2) + '\n', exit_code);
 }
 
 Json inventory_json(const sbk::edge::domain::HardwareInventory& inventory) {
@@ -82,19 +87,17 @@ int run(int argc, char** argv) {
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
         if (argument == "--help") {
-            std::cout << "Usage: sbk-edge-runtime --validate-hardware --hardware-config FILE\n"
+            return emit_stdout("Usage: sbk-edge-runtime --validate-hardware --hardware-config FILE\n"
 #ifdef SBK_EDGE_ENABLE_LAB_CLI
                          "       sbk-edge-runtime --run-lab --hardware-config FILE [--duration-ms N]\n"
                          "Lab duration: 1..86400000 ms after startup; omitted means wait for SIGINT/SIGTERM.\n"
                          "Lab stdout: JSON Lines; exit 0 clean stop, 6 startup, 7 runtime/cleanup, 8 output IO.\n"
 #endif
                          "Validate declared hardware only; no OS resource resolution or device IO.\n"
-                         "Exit: 0 valid, 2 usage, 3 input IO, 4 invalid config, 5 internal error.\n";
-            return 0;
+                         "Exit: 0 valid, 2 usage, 3 input IO, 4 invalid config, 5 internal error, 8 output IO.\n", 0);
         }
         if (argument == "--version") {
-            std::cout << "sbk-edge-runtime " << SBK_EDGE_VERSION << '\n';
-            return 0;
+            return emit_stdout(std::string("sbk-edge-runtime ") + SBK_EDGE_VERSION + '\n', 0);
         }
         if (argument == "--validate-hardware" && !validate) {
             validate = true;
@@ -143,11 +146,10 @@ int run(int argc, char** argv) {
             {"rs485", result.inventory->rs485_ports.size()},
             {"ethernet", result.inventory->ethernet_ports.size()}};
     }
-    std::cout << output.dump(2) << '\n';
     spdlog::info("Configuration-only hardware validation completed (valid={}).", result.valid());
-    if (result.valid()) { return 0; }
-    return !result.diagnostics.empty() &&
-        result.diagnostics.front().code == sbk::edge::domain::DiagnosticCode::input_io_error ? 3 : 4;
+    const auto exit_code = result.valid() ? 0 : (!result.diagnostics.empty() &&
+        result.diagnostics.front().code == sbk::edge::domain::DiagnosticCode::input_io_error ? 3 : 4);
+    return emit_stdout(output.dump(2) + '\n', exit_code);
 }
 }  // namespace
 

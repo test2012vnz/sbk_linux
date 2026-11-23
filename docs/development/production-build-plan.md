@@ -272,6 +272,12 @@ P2 phía trên đã hoàn thành native: run-lab/JSONL/duration/signals, bounded
 - Kiểm thử: negative fake/mixed binding, duplicate physical resource, permission/identity race và cleanup; PTY/virtual NIC trong môi trường thử cách ly chỉ chứng minh OS boundary; direction/timing/half-duplex, Ethernet và resource thật cần board/HIL. Không gọi probe thành công là thiết bị đã trả lời Modbus hoặc áp dụng control.
 - Hoàn thành khi: variant production chạy được capability thật đã khai báo, từ chối profile/mock sai, status/readiness trung thực và dependency graph không có mock/lab. Trước khi sửa code P3 cần chốt adapter contract và target capability cụ thể; chưa có board không cản P1/P2.
 
+Các risk/debt cụ thể cần đóng ở P3, đã đối chiếu trong [nhận xét A–E](g0.2-review-a-e.md):
+
+- Epoch early boot: LinuxRuntimeEpochProvider hiện dùng GRND_NONBLOCK, EAGAIN fail-fast theo policy lab. CRNG chưa sẵn sàng có thể làm gateway production thất bại lúc boot. Thiết kế production cần retry riêng EAGAIN bằng backoff có deadline/cancellation và policy supervision/boot-health phù hợp; giữ bounded EINTR/partial-read handling, không fallback timestamp/PID hoặc bỏ xác minh identity. Đây là yêu cầu thiết kế, chưa có retry implementation hoặc cold-boot/HIL evidence. Xem [getrandom(2)](https://man7.org/linux/man-pages/man2/getrandom.2.html).
+- Domain lab coupling: hardware_registry.cpp đang kiểm mock_ethernet/mock_rs485, prefix mock physical ID và SimulationProvenance. Production phải chuyển phần xác thực cụ thể sang adapter/binding contract được tin cậy, để generic domain giữ invariants về key/version/required/conflict/lifetime. Gate kiểm cả literal/source dependency và negative fake/mixed binding; không chỉ bỏ các guard hiện có rồi nhận binding tùy ý.
+- OS file input target: R1 hiện chọn Linux file_input.cpp trong platform chung để config không link concrete resource backend. Nếu cần tách OS/host khác, tạo leaf target file-input theo public contract và chọn implementation, thay vì đưa dependency config qua toàn bộ platform_linux chứa resource/process/epoch adapters. Root build vẫn Linux-only; ghi chú này không triển khai hoặc công bố Windows support.
+
 ### P4 — Cross-build, packaging và release CI
 
 - Mục tiêu: tạo app payload đúng target, có provenance và loại thành phần lab/source/secret bằng gate tự động.

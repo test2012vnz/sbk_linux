@@ -1,5 +1,6 @@
 #include <sbk_edge/domain/hardware_registry.hpp>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <utility>
@@ -14,15 +15,7 @@ struct Declaration {
     std::string path;
 };
 
-ResourceKind peripheral_kind(const std::string& kind) {
-    if (kind == "wifi") { return ResourceKind::wifi; }
-    if (kind == "bluetooth") { return ResourceKind::bluetooth; }
-    if (kind == "cellular") { return ResourceKind::cellular; }
-    if (kind == "rtc") { return ResourceKind::rtc; }
-    return ResourceKind::watchdog;
-}
-
-std::map<ResourceKey, Declaration> declarations(const HardwareInventory& inventory) {
+std::optional<std::map<ResourceKey, Declaration>> declarations(const HardwareInventory& inventory) {
     std::map<ResourceKey, Declaration> result;
     for (std::size_t i = 0; i < inventory.rs485_ports.size(); ++i) {
         const auto& port = inventory.rs485_ports[i];
@@ -37,7 +30,9 @@ std::map<ResourceKey, Declaration> declarations(const HardwareInventory& invento
             ResourceSelector{kind, port.selector}, "/ethernet_ports/" + std::to_string(i)});
     }
     for (const auto& item : inventory.peripherals) {
-        result.emplace(ResourceKey{peripheral_kind(item.kind), {}}, Declaration{item.present, item.required,
+        const auto kind = peripheral_kind_from_name(item.kind);
+        if (!kind) { return std::nullopt; }
+        result.emplace(ResourceKey{*kind, {}}, Declaration{item.present, item.required,
             item.adapter, item.device.empty() ? std::nullopt :
                 std::optional(ResourceSelector{ResourceSelectorKind::device_path, item.device}), "/" + item.kind});
     }
@@ -88,7 +83,8 @@ RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profil
     }
     if (!version.epoch.valid() || version.generation != 1) { return {nullptr, RegistryError::registry_version_mismatch}; }
     const auto expected = declarations(profile->inventory());
-    if (report.batch_error || report.entries.size() != expected.size() || report.diagnostics.size() > 32) {
+    if (!expected) { return {nullptr, RegistryError::invalid_profile}; }
+    if (report.batch_error || report.entries.size() != expected->size() || report.diagnostics.size() > 32) {
         return {nullptr, RegistryError::invalid_resolution};
     }
     std::set<ResourceKey> seen;
@@ -99,8 +95,8 @@ RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profil
     for (const auto& item : report.entries) {
         if (item.key.id.size() > 64 || item.adapter.size() > 32 || item.config_path.size() > 128 ||
             (item.selector && item.selector->value.size() > 256)) { return {nullptr, RegistryError::invalid_resolution}; }
-        const auto declared = expected.find(item.key);
-        if (declared == expected.end() || !seen.insert(item.key).second) { return {nullptr, RegistryError::invalid_resolution}; }
+        const auto declared = expected->find(item.key);
+        if (declared == expected->end() || !seen.insert(item.key).second) { return {nullptr, RegistryError::invalid_resolution}; }
         const auto& wanted = declared->second;
         if (item.required != wanted.required || item.adapter != wanted.adapter || item.selector != wanted.selector ||
             item.config_path != wanted.path) { return {nullptr, RegistryError::invalid_resolution}; }

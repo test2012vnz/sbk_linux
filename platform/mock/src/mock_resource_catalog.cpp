@@ -85,7 +85,7 @@ bool normalize_selector(ResourceSelector& selector) {
             });
         }
         case ResourceSelectorKind::interface_name:
-            return value.size() <= 15 && std::all_of(value.begin(), value.end(), [](char c) {
+            return value != "." && value != ".." && value.size() <= 15 && std::all_of(value.begin(), value.end(), [](char c) {
                 return ascii_letter(c) || ascii_digit(c) || c == '_' || c == '.' || c == '-';
             });
         case ResourceSelectorKind::mac_address:
@@ -144,8 +144,7 @@ std::optional<ResourceErrorCode> inventory_error(const HardwareInventory& invent
     }
     std::set<std::string> peripherals;
     for (const auto& peripheral : inventory.peripherals) {
-        if ((peripheral.kind != "wifi" && peripheral.kind != "bluetooth" && peripheral.kind != "cellular" &&
-             peripheral.kind != "rtc" && peripheral.kind != "watchdog") ||
+        if (!peripheral_kind_from_name(peripheral.kind) ||
             !peripherals.insert(peripheral.kind).second || (!peripheral.present && peripheral.required) ||
             peripheral.adapter.size() > 32 || peripheral.device.size() > 256 || peripheral.allowed_modes.size() > 2 ||
             std::any_of(peripheral.allowed_modes.begin(), peripheral.allowed_modes.end(),

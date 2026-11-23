@@ -13,7 +13,8 @@ if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")
 
   add_executable(sbk-edge-runtime main.cpp lab_process.cpp)
   target_link_libraries(sbk-edge-runtime PRIVATE
-    sbk_edge_build_options sbk::edge::config sbk::edge::lab_runtime nlohmann_json::nlohmann_json spdlog::spdlog)
+    sbk_edge_build_options sbk::edge::config sbk::edge::lab_runtime sbk::edge::platform_linux
+    nlohmann_json::nlohmann_json spdlog::spdlog)
   target_compile_definitions(sbk-edge-runtime PRIVATE SBK_EDGE_ENABLE_LAB_CLI=1)
   target_compile_definitions(sbk-edge-runtime PRIVATE SBK_EDGE_VERSION="${PROJECT_VERSION}")
   install(TARGETS sbk-edge-runtime RUNTIME DESTINATION bin COMPONENT Runtime)

@@ -3,7 +3,7 @@
 Ngày cập nhật: 23/11/2026  
 Phạm vi: G0.2 bước 3, thư viện resolver/factory mock và unit test native Linux.
 
-Backend nhận inventory đã validate, resolve RS485/Ethernet qua catalog mô phỏng và tạo owner có quyền giữ tài nguyên độc quyền. Target CMake là `sbk::edge::platform_mock`. Chương trình `sbk-edge-runtime` vẫn chỉ có CLI validation G0.1; chưa tích hợp run-lab, registry, worker hoặc polling protocol.
+Backend nhận inventory đã validate, resolve RS485/Ethernet qua catalog mô phỏng và tạo owner có quyền giữ tài nguyên độc quyền. Target CMake là `sbk::edge::platform_mock`. Từ P2, executable đã tích hợp run-lab/registry/worker; bài này tập trung backend bước 3. Polling protocol/driver thật vẫn chưa triển khai.
 
 Contract chung tại [resource-registry-contract.md](../architecture/resource-registry-contract.md). Bài này mô tả interface và hành vi đã có trong bước 3.
 
@@ -18,6 +18,8 @@ Contract chung tại [resource-registry-contract.md](../architecture/resource-re
 | Test | [mock_resource_test.cpp](../../tests/unit/platform/mock_resource_test.cpp) | Fixture, alias/conflict, factory lifetime, concurrency và fault/cancellation |
 
 Domain không phụ thuộc JSON, SDK, Linux syscall hoặc IPC. Backend mock không đọc `/dev`, không truy vấn NIC host và không ghi network policy. Không có dependency bên thứ ba mới; test concurrency dùng Threads của toolchain.
+
+S3 của [review lần hai](g0.2-second-review.md) đồng bộ interface_name với Linux: reject chính xác `.` và `..` ở normalize_selector, cho cả explicit catalog và inventory model. Tên hợp lệ có dấu chấm như eth.0, .eth, ..eth vẫn được nhận. Schema giữ version 1, validator cũng chặn hai tên cấm trước khi runtime prepare; không tự đổi selector hoặc fallback NIC.
 
 ## 2 Khởi tạo catalog
 
@@ -116,5 +118,7 @@ Chạy riêng bộ test backend:
 Profile 1 RS485/1 Ethernet và 3 RS485/4 Ethernet có singleton absent. Profile 2 RS485/2 Ethernet có 5 peripheral present nhưng optional, nên resolve được các port và trả 5 reason adapter_not_supported. Runtime Degraded cho trường hợp này là yêu cầu bước 5, chưa có runtime aggregate ở bước 3.
 
 ## 8 Các phần tiếp theo
+
+T6 dùng peripheral_kind_from_name chung với domain để chuyển closed set; unknown/empty không fallback watchdog. Mock catalog reject inventory kind không hợp lệ, resolver trả batch resolution_contract_violation nếu gặp kind lạ. Enum/wire/schema giữ nguyên; test oracle kiểm từng enum tường minh. [Nghiệm thu T1–T8](../releases/g0.2-third-review-native.md) ghi toàn bộ mock regression cùng test mới.
 
 Bước 4 có [registry/status/hash](hardware-registry.md); bước 5 có [runtime/worker/heartbeat](runtime-lab-engine.md) và MockResourceProbe. Tổng 203/203 CTest pass ba preset; [nghiệm thu bước 5](../releases/g0.2-step5-native.md) phân tách native/UID test. Bước 6 mới thêm CLI run-lab và signals. Mock không mô phỏng phản hồi Modbus/IEC104, timing điện, modem/RF hoặc boot A/B. CLI validation và runtime diagnostics vẫn giữ resources_verified=false, ready_for_control=false.

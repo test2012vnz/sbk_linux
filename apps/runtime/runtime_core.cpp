@@ -1,5 +1,6 @@
 #include <sbk_edge/runtime/runtime_core.hpp>
 
+#include <algorithm>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -18,7 +19,7 @@ bool valid_policy(const RuntimePolicy& policy) {
         policy.shutdown_timeout >= 1ms && policy.shutdown_timeout <= 5s &&
         policy.worker.interval >= 1ms && policy.worker.interval <= 1s &&
         policy.worker.probe_timeout >= 1ms && policy.worker.probe_timeout <= 2s &&
-        policy.heartbeat_timeout > policy.worker.interval && policy.heartbeat_timeout <= 5s &&
+        policy.heartbeat_timeout > policy.worker.interval + policy.worker.probe_timeout && policy.heartbeat_timeout <= 5s &&
         policy.monitor_interval >= 1ms && policy.monitor_interval <= 100ms &&
         policy.monitor_interval < policy.heartbeat_timeout && policy.worker.queue_capacity >= 1 &&
         policy.worker.queue_capacity <= 64 && policy.max_workers >= 1 && policy.max_workers <= 128;
@@ -36,6 +37,41 @@ struct ForwardStop {
     std::stop_source source;
     void operator()() const noexcept { source.request_stop(); }
 };
+bool genuine_fault(const std::optional<ResourceErrorCode>& reason) {
+    return reason && reason != ResourceErrorCode::resource_operation_cancelled;
+}
+RuntimeFailure resolution_failure(const ResolutionReport& report) {
+    if (report.batch_error) {
+        return {report.batch_error->code == ResourceErrorCode::resource_deadline_exceeded
+            ? RuntimeError::startup_timeout : RuntimeError::resolution_failed,
+            report.batch_error->resource_key, report.batch_error->code};
+    }
+    for (const auto& entry : report.entries) {
+        if (entry.reason == ResourceErrorCode::physical_resource_conflict ||
+            entry.reason == ResourceErrorCode::resolution_contract_violation) {
+            return {RuntimeError::resolution_failed, entry.key, entry.reason};
+        }
+        bool invalid = false;
+        switch (entry.outcome) {
+            case ResolutionOutcome::resolved:
+                invalid = !entry.binding || entry.reason || entry.binding->key != entry.key ||
+                    entry.binding->physical_id.value.empty() || entry.binding->backend_context_id == 0;
+                break;
+            case ResolutionOutcome::unresolved:
+                invalid = !entry.reason || entry.binding.has_value();
+                if (!invalid && entry.required) { return {RuntimeError::resolution_failed, entry.key, entry.reason}; }
+                break;
+            case ResolutionOutcome::not_declared:
+                invalid = entry.required || entry.reason || entry.binding;
+                break;
+            default: invalid = true; break;
+        }
+        if (invalid) {
+            return {RuntimeError::resolution_failed, entry.key, ResourceErrorCode::resolution_contract_violation};
+        }
+    }
+    return {RuntimeError::resolution_failed, {}, ResourceErrorCode::resolution_contract_violation};
+}
 }  // namespace
 
 class RuntimeCore::Impl {
@@ -80,11 +116,9 @@ public:
             if (prepared.failure) { return abort_start(*prepared.failure); }
             const auto& report = prepared.report;
             if (!report.resolution_allowed()) {
-                if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
-                RuntimeFailure failure{RuntimeError::resolution_failed, {}, {}};
-                if (!report.diagnostics.empty()) {
-                    failure.resource = report.diagnostics.front().resource_key;
-                    failure.detail = report.diagnostics.front().code;
+                const auto failure = resolution_failure(report);
+                if (failure.detail == ResourceErrorCode::resource_operation_cancelled) {
+                    if (const auto interrupted = startup_interruption(deadline)) { return abort_start(*interrupted); }
                 }
                 return abort_start(failure);
             }
@@ -93,7 +127,12 @@ public:
             }
             const auto epoch = dependencies_.epochs->create({clock_, deadline, stop_.get_token()});
             if (!epoch.successful()) {
-                if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
+                if (epoch.error == EpochError::cancelled) {
+                    if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
+                }
+                if (epoch.error == EpochError::deadline_exceeded) {
+                    return abort_start({RuntimeError::startup_timeout, {}, ResourceErrorCode::resource_deadline_exceeded});
+                }
                 return abort_start({RuntimeError::epoch_failed, {}, {}});
             }
             auto built = build_registry(loaded.profile, report, {*epoch.epoch, 1});
@@ -113,8 +152,12 @@ public:
                 try {
                     auto acquired = resources->create(*entry.binding, {clock_, deadline, stop_.get_token()});
                     if (!acquired.successful()) {
+                        const auto reason = acquired.error ? acquired.error->code : ResourceErrorCode::resource_initialization_failed;
+                        latch(entry.key, reason);
+                        if (entry.required && reason != ResourceErrorCode::resource_operation_cancelled) {
+                            return abort_start(initialization_failure(entry.key, failures_.at(entry.key).reason, deadline));
+                        }
                         if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
-                        latch(entry.key, acquired.error ? acquired.error->code : ResourceErrorCode::resource_initialization_failed);
                         if (entry.required) { return abort_start({RuntimeError::initialization_failed, entry.key, failures_.at(entry.key).reason}); }
                         continue;
                     }
@@ -126,14 +169,21 @@ public:
                         workers_.push_back({entry.key, entry.required, shared});
                     }
                     if (!shared->start()) {
+                        const auto reason = shared->observation().status.reason;
+                        if (genuine_fault(reason)) {
+                            latch(entry.key, *reason);
+                            if (entry.required) {
+                                return abort_start(initialization_failure(entry.key, failures_.at(entry.key).reason, deadline));
+                            }
+                        }
                         if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
-                        latch(entry.key, ResourceErrorCode::resource_initialization_failed);
+                        latch(entry.key, reason.value_or(ResourceErrorCode::resource_initialization_failed));
                         if (entry.required) { return abort_start({RuntimeError::initialization_failed, entry.key, failures_.at(entry.key).reason}); }
                     }
                 } catch (...) {
-                    if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
                     latch(entry.key, ResourceErrorCode::resource_initialization_failed);
                     if (entry.required) { return abort_start({RuntimeError::initialization_failed, entry.key, failures_.at(entry.key).reason}); }
+                    if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
                 }
             }
             while (true) {
@@ -144,6 +194,12 @@ public:
                 for (const auto& record : workers_) {
                     const auto observed = record.worker->observation();
                     if (observed.status.reason || observed.finished) {
+                        if (genuine_fault(observed.status.reason)) {
+                            latch(record.key, *observed.status.reason);
+                            if (record.required) {
+                                return abort_start(initialization_failure(record.key, failures_.at(record.key).reason, deadline));
+                            }
+                        }
                         if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
                         latch(record.key, observed.status.reason.value_or(ResourceErrorCode::resource_initialization_failed));
                         if (record.required) { return abort_start({RuntimeError::initialization_failed, record.key, failures_.at(record.key).reason}); }
@@ -156,7 +212,9 @@ public:
             if (const auto failure = startup_interruption(deadline)) { return abort_start(*failure); }
             auto update = collect(false);
             if (const auto failure = required_failure(update)) {
-                if (const auto interruption = startup_interruption(deadline)) { return abort_start(*interruption); }
+                if (!genuine_fault(failure->detail)) {
+                    if (const auto interruption = startup_interruption(deadline)) { return abort_start(*interruption); }
+                }
                 return abort_start(*failure);
             }
             update.lifecycle = aggregate(update);
@@ -202,6 +260,10 @@ public:
         std::lock_guard lock(state_mutex_);
         return state_.cleanup_complete;
     }
+    RuntimeLifecycle lifecycle() const {
+        std::lock_guard lock(state_mutex_);
+        return state_.lifecycle;
+    }
     RuntimeDiagnostics diagnostics() const {
         RuntimeDiagnostics result;
         { std::lock_guard lock(state_mutex_); result = state_; }
@@ -230,6 +292,11 @@ private:
     void latch(const ResourceKey& key, ResourceErrorCode reason, bool heartbeat = false) {
         failures_.try_emplace(key, WorkerFault{reason, heartbeat});
     }
+    RuntimeFailure initialization_failure(const ResourceKey& key, ResourceErrorCode reason,
+                                          MonotonicTime deadline) const {
+        return {reason == ResourceErrorCode::resource_deadline_exceeded && clock_.now() >= deadline
+            ? RuntimeError::startup_timeout : RuntimeError::initialization_failed, key, reason};
+    }
     std::optional<RuntimeFailure> startup_interruption(MonotonicTime deadline) const {
         if (stop_.stop_requested()) { return RuntimeFailure{RuntimeError::cancelled, {}, {}}; }
         if (clock_.now() >= deadline) { return RuntimeFailure{RuntimeError::startup_timeout, {}, ResourceErrorCode::resource_deadline_exceeded}; }
@@ -244,8 +311,10 @@ private:
         // Only bootstrap mutates workers_, before any call to collect().
         for (const auto& record : workers_) {
             const auto observed = record.worker->observation();
-            auto found = std::find_if(update.resources.begin(), update.resources.end(), [&](const auto& resource) { return resource.key == record.key; });
-            if (found == update.resources.end() || observed.status.key != record.key) {
+            // initial_status preserves the immutable registry's key order.
+            auto found = std::lower_bound(update.resources.begin(), update.resources.end(), record.key,
+                [](const auto& resource, const auto& key) { return resource.key < key; });
+            if (found == update.resources.end() || found->key != record.key || observed.status.key != record.key) {
                 throw std::runtime_error("Invalid worker observation identity.");
             }
             *found = observed.status;
@@ -316,6 +385,20 @@ private:
     }
     RuntimeStartResult abort_start(RuntimeFailure failure) {
         const bool complete = cleanup_workers();
+        if (failure.code == RuntimeError::cancelled) {
+            // A required probe may report its genuine result while cleanup is
+            // joining it. Only cancellation without a real fault is a clean stop.
+            try {
+                for (const auto& record : workers_) {
+                    if (!record.required) { continue; }
+                    const auto observed = record.worker->observation();
+                    if (genuine_fault(observed.status.reason)) {
+                        failure = {RuntimeError::initialization_failed, record.key, observed.status.reason};
+                        break;
+                    }
+                }
+            } catch (...) { failure = {RuntimeError::internal_error, {}, {}}; }
+        }
         {
             std::lock_guard lock(state_mutex_);
             state_.failure = failure;
@@ -422,6 +505,7 @@ RuntimeStartResult RuntimeCore::start_profile(std::shared_ptr<const HardwareProf
 }
 void RuntimeCore::request_stop() noexcept { impl_->request_stop(); }
 bool RuntimeCore::stop() { return impl_->stop(); }
+RuntimeLifecycle RuntimeCore::lifecycle() const { return impl_->lifecycle(); }
 RuntimeDiagnostics RuntimeCore::diagnostics() const { return impl_->diagnostics(); }
 std::shared_ptr<const HardwareViewEnvelope> RuntimeCore::view() const noexcept { return impl_->view(); }
 std::shared_ptr<const HardwareViewEnvelope> RuntimeCore::view(RegistryVersion expected) const noexcept { return impl_->view(expected); }

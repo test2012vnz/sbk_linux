@@ -59,7 +59,13 @@ Queue chỉ chứa deadline của yêu cầu health probe, không có control co
 
 Mỗi context có queue FIFO giới hạn. Periodic probe không được enqueue vô hạn; worker tự lập lịch lại sau lần xử lý thực. Khi lấy một job, deadline thực là min(deadline của job, now + probe_timeout). Job đã hết hạn bị bỏ trước thực thi; queue đầy trả full; stop bỏ các job còn chờ và không replay sau reconnect/restart.
 
+Expiry hiện được prune từ head FIFO, không phải quét deadline toàn queue. Nếu caller gửi deadline không tăng dần, job expired phía sau có thể còn chiếm capacity tới khi đến head hoặc cleanup; nó vẫn bị bỏ trước dispatch. Không có cam kết EDF hoặc loại expired ngay lúc đồng hồ qua deadline.
+
 Worker chỉ cập nhật last_progress/completed sau probe thực sự trả về; lỗi probe vẫn là một vòng xử lý hoàn tất nhưng health không healthy. Coordinator không phát heartbeat thay worker. Probe timeout được báo worker_failed với detail deadline; heartbeat_expired dành cho trường hợp monitor thấy thiếu tiến độ theo heartbeat budget. Worker chưa từng có progress được kiểm từ thời điểm observation ban đầu.
+
+Worker finish hiện chuyển health về Stopped và giữ reason, đồng thời finished true. Vì vậy worker đã dừng có reason lỗi không đồng nghĩa dừng sạch; core latch reason và phân loại runtime failure. Failed trước finish có thể được quan sát giữa hai lần lock, không phải store luôn vô hình. Không thay đổi semantics này trong lượt đối chiếu A–E.
+
+S2 của [review lần hai](g0.2-second-review.md) giữ genuine ProbeResult khi cancellation chồng ngay đường return: explicit error khác cancelled hoặc unavailable không kèm error vẫn được lưu. Cancellation thuần hoặc success bị hủy tại checkpoint đó không tạo thêm progress/completed. Khi không cancellation, policy timeout/deadline giữ nguyên. finish chuyển health về Stopped nhưng giữ reason, để core phân biệt fault thật với clean stop; optional fault cũng giữ reason theo logical ID. Regression dùng ResourceProbe có semaphore/stop source và ThreadResourceWorker thật, không thay worker bằng double.
 
 Lỗi required sau commit đưa runtime qua đường dừng do lỗi, giải phóng tất cả owner và kết thúc Failed. Optional fault làm Degraded, request stop/join context lỗi và giữ reason theo ID. Probe/observer mặc định đọc model/capability trong catalog, không giả lập phản hồi thiết bị Modbus.
 
@@ -71,7 +77,7 @@ Lỗi required sau commit đưa runtime qua đường dừng do lỗi, giải ph
 | probe timeout | 200 ms | 1–2000 ms |
 | queue capacity mỗi context | 16 | 1–64 |
 | startup timeout | 2000 ms | 1–5000 ms |
-| heartbeat timeout | 600 ms | Lớn hơn worker interval, tối đa 5000 ms |
+| heartbeat timeout | 600 ms | Lớn hơn tổng worker interval + probe timeout, tối đa 5000 ms |
 | monitor interval | 20 ms | 1–100 ms và nhỏ hơn heartbeat timeout |
 | shutdown timeout | 2000 ms | 1–5000 ms |
 | max worker/observer contexts | 128 | 1–128 |
@@ -80,9 +86,15 @@ Budget là giới hạn lab; số context thực suy từ inventory đã resolve
 
 Policy sai bị reject trước acquire. Deadline dùng steady clock; không dùng UTC hoặc timestamp/PID làm identity. Không có migration persistent/config/schema trong bước này.
 
+T5 yêu cầu heartbeat_timeout > worker.interval + worker.probe_timeout, sau khi kiểm bounds hai số hạng. Bằng tổng hoặc nhỏ hơn trả invalid_policy trước ownership; default 100/200/600 ms giữ nguyên. Khi chọn policy cần thêm scheduling margin theo tải, không coi đây là hard realtime. Regression slow-healthy dùng probe 700 ms trong deadline 1000 ms, interval 20 ms và heartbeat 1200 ms. Heartbeat fault dùng probe test cố ý vượt deadline nhưng vẫn tôn trọng cancellation; không dùng policy sai hoặc heartbeat giả để tạo test stall.
+
+T3 giữ genuine required fault ở startup dù cancellation đến sau: lỗi acquire, worker creation/start, first-progress và lỗi trả về trong cleanup không bị thay bằng cancelled. Cancel thuần vẫn Stopped khi cleanup đủ; optional fault không tự trở thành fatal. Startup chưa commit không có published view. Chi tiết ưu tiên lỗi tại [RuntimeCore](runtime-core-variants.md).
+
 ## 6 Stop và cleanup
 
 request_stop() gửi cancellation và đánh thức các vòng chờ. stop() có thể gọi lặp hoặc đồng thời; nó chờ startup/coordinator kết thúc và join một lần. Stop trước start kết thúc instance; start sau đó bị reject. External stop token từ start tiếp tục yêu cầu dừng khi đã Running.
+
+Diagnostics của instance có shortcut created → stopped hoặc starting → stopped khi chưa commit và cleanup đủ; khi đó view() vẫn rỗng. lifecycle_transition_allowed là bảng cho các status đã publish trong store, không áp cho shortcut không có view. Consumer IPC phải phân biệt scope này; không nới bảng published transition để bỏ stopping/cleanup gate.
 
 request_stop dành cho thread thông thường, không có contract async-signal-safe. P2 dùng ProcessSignalBridge/sigtimedwait để chuyển signal sang thread context trước khi gọi engine, không gọi trực tiếp từ POSIX signal handler.
 
@@ -109,4 +121,8 @@ Sau P1 tách core/facade, bộ hiện tại đạt 215/215 CTest trên cả ba p
 
 P2/G0.2 bước 6 đã nối executable qua [CLI/process adapter](runtime-lab-cli.md). Sau duyệt bổ sung, core phân biệt clean shutdown/cancellation với genuine required fault khi stop đến trong monitor observation, tại stopping và terminal publication; không đổi API hoặc schema. Hai regression xác định cùng 13 process case đưa tổng mốc P2 lên 218/218 CTest trên ba preset. Xem [nghiệm thu P2](../releases/p2-runtime-cli-native.md); số 203/215 phía trên thuộc mốc bước 5/P1.
 
-Review R4 bỏ copy WorkerRecord vector ở first-progress/collect sau khi collection đã frozen; diagnostics có thể trùng startup vẫn dùng snapshot dưới lock. Không đổi lifecycle, deadline hoặc fault semantics. Kết quả hiện tại 227/227 ba preset, xem [technical review fixes](file-input-and-review-fixes.md) và [nghiệm thu review](../releases/g0.2-review-native.md).
+Review R4 bỏ copy WorkerRecord vector ở first-progress/collect sau khi collection đã frozen; diagnostics có thể trùng startup vẫn dùng snapshot dưới lock. Không đổi lifecycle, deadline hoặc fault semantics. Mốc R1–R4 đạt 227/227 ba preset, xem [technical review fixes](file-input-and-review-fixes.md) và [nghiệm thu review](../releases/g0.2-review-native.md).
+
+S4 thêm lifecycle() cho quan sát enum nhẹ khi start/stop đồng thời. collect dùng lower_bound theo ResourceKey trên status vector có thứ tự từ immutable registry; kiểm lại key trước khi dùng. Không dùng vị trí JSON làm identity; regression có đảo thứ tự cả hai collection và optional resource không resolve. Diagnostics API/copy trong startup vẫn giữ nguyên.
+
+S1–S4 đạt 252/252 CTest Debug/Release/ASan tại [nghiệm thu lần hai](../releases/g0.2-second-review-native.md). T1–T8 hiện đạt 280/280 ba preset và 159/159 TSan tại [nghiệm thu lần ba](../releases/g0.2-third-review-native.md). Các số 203/215/218/227/252 thuộc các snapshot trước.

@@ -1,4 +1,5 @@
 #include "lab_process.hpp"
+#include "lab_exit_policy.hpp"
 
 #include <sbk_edge/platform/linux/process_support.hpp>
 #include <sbk_edge/runtime/lab_runtime.hpp>
@@ -160,15 +161,15 @@ int run_lab_process(const std::filesystem::path& config, std::optional<std::chro
             const auto deadline = duration ? std::chrono::steady_clock::now() + *duration : std::chrono::steady_clock::time_point::max();
             if (!output.write_line(snapshot_event("started", engine).dump())) {
                 const bool cleaned = engine.stop();
-                return cleaned ? 8 : 7;
+                return detail::lab_output_failure_exit(0, true, cleaned, engine.diagnostics());
             }
             while (true) {
-                const auto diagnostics = engine.diagnostics();
-                if (diagnostics.lifecycle == RuntimeLifecycle::failed) { exit_code = 7; break; }
+                const auto lifecycle = engine.lifecycle();
+                if (lifecycle == RuntimeLifecycle::failed) { exit_code = 7; break; }
                 if (signals.error_number() != 0) { exit_code = 5; reason = "signal_error"; break; }
                 if (signals.received_signal() != 0) { reason = signal_reason(signals.received_signal()); break; }
                 if (std::chrono::steady_clock::now() >= deadline) { reason = "duration"; break; }
-                if (diagnostics.lifecycle == RuntimeLifecycle::stopped) { exit_code = 7; reason = "unexpected_stop"; break; }
+                if (lifecycle == RuntimeLifecycle::stopped) { exit_code = 7; reason = "unexpected_stop"; break; }
                 signals.wait_until(std::min(deadline, std::chrono::steady_clock::now() + process_observation_interval));
             }
         }
@@ -184,7 +185,9 @@ int run_lab_process(const std::filesystem::path& config, std::optional<std::chro
         final["stop_reason"] = reason;
         final["received_signal"] = signals.received_signal();
         final["exit_code"] = exit_code;
-        if (!output.write_line(final.dump())) { return exit_code == 7 ? 7 : 8; }
+        if (!output.write_line(final.dump())) {
+            return detail::lab_output_failure_exit(exit_code, started.successful(), cleaned, diagnostics);
+        }
         if (!output.finish() && exit_code == 0) { return 8; }
         return exit_code;
     } catch (const std::exception&) {

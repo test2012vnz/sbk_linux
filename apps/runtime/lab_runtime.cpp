@@ -63,6 +63,7 @@ RuntimeStartResult LabRuntime::start_profile(std::shared_ptr<const HardwareProfi
 }
 void LabRuntime::request_stop() noexcept { impl_->core.request_stop(); }
 bool LabRuntime::stop() { return impl_->core.stop(); }
+RuntimeLifecycle LabRuntime::lifecycle() const { return impl_->core.lifecycle(); }
 RuntimeDiagnostics LabRuntime::diagnostics() const { return impl_->core.diagnostics(); }
 std::shared_ptr<const HardwareViewEnvelope> LabRuntime::view() const noexcept { return impl_->core.view(); }
 std::shared_ptr<const HardwareViewEnvelope> LabRuntime::view(RegistryVersion expected) const noexcept { return impl_->core.view(expected); }

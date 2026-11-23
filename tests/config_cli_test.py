@@ -1,5 +1,6 @@
 """Check the shipped CLI contract against the actual executable."""
 import json
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -93,6 +94,23 @@ class HardwareCliTest(unittest.TestCase):
             self.assertEqual(final["profile_errors"][0]["code"], "noncanonical_device_path")
             self.assertIsNone(final["registry"])
 
+    def test_reserved_interface_names_are_rejected_by_both_modes(self):
+        document = json.loads((SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json").read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "hardware.json"
+            for name in (".", ".."):
+                with self.subTest(name=name):
+                    document["ethernet_ports"][0]["match"] = {"name": name}
+                    path.write_text(json.dumps(document))
+                    result = self.validate(path)
+                    self.assertEqual(result.returncode, 4)
+                    self.assertEqual(json.loads(result.stdout)["errors"][0]["code"], "schema_violation")
+                    lab = self.run_cli("--run-lab", "--hardware-config", path, "--duration-ms", "1")
+                    self.assertEqual(lab.returncode, 4)
+                    final = json.loads(lab.stdout.splitlines()[-1])
+                    self.assertEqual(final["profile_errors"][0]["code"], "schema_violation")
+                    self.assertIsNone(final["registry"])
+
     def test_embedded_schema_works_without_source_working_directory(self):
         fixture = SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json"
         with tempfile.TemporaryDirectory() as temp:
@@ -100,6 +118,51 @@ class HardwareCliTest(unittest.TestCase):
                                      str(fixture)], cwd=temp, capture_output=True, text=True,
                                     timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_output_failure_is_reported_in_every_nonlab_mode(self):
+        fixture = SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json"
+        for arguments in (("--help",), ("--version",), (), ("--unknown",),
+                          ("--validate-hardware", "--hardware-config", str(fixture)),
+                          ("--validate-hardware", "--hardware-config", "/missing/config.json")):
+            with self.subTest(arguments=arguments), open("/dev/full", "wb") as output:
+                result = subprocess.run([str(BINARY), *arguments], stdout=output,
+                                        stderr=subprocess.PIPE, timeout=3, check=False)
+                self.assertEqual(result.returncode, 8, result.stderr)
+
+    def test_closed_and_full_pipes_return_output_error(self):
+        for full in (False, True):
+            with self.subTest(full=full):
+                read_fd, write_fd = os.pipe2(os.O_NONBLOCK)
+                try:
+                    if full:
+                        fcntl.fcntl(write_fd, fcntl.F_SETPIPE_SZ, 4096)
+                        os.write(write_fd, b"x" * 4096)
+                    else:
+                        os.close(read_fd)
+                        read_fd = -1
+                    result = subprocess.run([str(BINARY), "--help"], stdout=write_fd,
+                                            stderr=subprocess.PIPE, timeout=3, check=False)
+                    self.assertEqual(result.returncode, 8, result.stderr)
+                finally:
+                    os.close(write_fd)
+                    if read_fd >= 0:
+                        os.close(read_fd)
+
+    def test_large_inventory_is_output_completely(self):
+        document = json.loads((SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json").read_text())
+        serial, ethernet = document["rs485_ports"][0], document["ethernet_ports"][0]
+        document["rs485_ports"] = [dict(serial, id=f"s{i:02d}" + "s" * 61,
+                                           device="/dev/" + str(i) + "s" * 240) for i in range(64)]
+        document["ethernet_ports"] = [dict(ethernet, id=f"e{i:02d}" + "e" * 61,
+                                              match={"of_path": "/soc/" + str(i) + "e" * 240})
+                                      for i in range(64)]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "hardware.json"
+            path.write_text(json.dumps(document))
+            result = self.validate(path)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertGreater(len(result.stdout), 32768)
+            self.assertEqual(json.loads(result.stdout)["port_counts"], {"rs485": 64, "ethernet": 64})
 
 
 if __name__ == "__main__":

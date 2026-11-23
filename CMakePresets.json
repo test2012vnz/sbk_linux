@@ -14,7 +14,9 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "SBK_EDGE_BUILD_VARIANT": "development",
-        "BUILD_TESTING": "ON"
+        "BUILD_TESTING": "ON",
+        "SBK_EDGE_ENABLE_SANITIZERS": "OFF",
+        "SBK_EDGE_ENABLE_THREAD_SANITIZER": "OFF"
       }
     },
     {
@@ -45,6 +47,16 @@
       "cacheVariables": {
         "SBK_EDGE_ENABLE_SANITIZERS": "ON"
       }
+    },
+    {
+      "name": "linux-tsan",
+      "displayName": "Linux ThreadSanitizer (Clang 19)",
+      "inherits": "linux-debug",
+      "binaryDir": "${sourceDir}/build/linux-tsan",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++-19",
+        "SBK_EDGE_ENABLE_THREAD_SANITIZER": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -61,6 +73,11 @@
     {
       "name": "linux-asan",
       "configurePreset": "linux-asan",
+      "jobs": 2
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan",
       "jobs": 2
     }
   ],
@@ -96,6 +113,25 @@
       "execution": {
         "noTestsAction": "error",
         "timeout": 30
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan",
+      "environment": {
+        "TSAN_OPTIONS": "halt_on_error=1"
+      },
+      "filter": {
+        "include": {
+          "label": "concurrency"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 90
       }
     }
   ]

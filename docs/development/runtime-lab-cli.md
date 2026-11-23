@@ -15,7 +15,7 @@ Chạy từ root repository trong Linux sau build:
 
 Bỏ --duration-ms để chạy tới khi SIGINT/SIGTERM hoặc runtime required fault. Duration là số nguyên thập phân 1..86400000, đơn vị milliseconds; không chấp nhận 0, dấu, phần thập phân, trailing text hoặc overflow. Đồng hồ steady/monotonic bắt đầu tính duration ngay sau startup thành công; startup/cleanup có budget riêng của RuntimePolicy. Không dùng UTC để hết hạn lần chạy.
 
---validate-hardware giữ JSON configuration-only và exit code cũ; --help/--version vẫn là text. Validation và run-lab loại trừ nhau; duplicate mode/path/duration, thiếu tham số hoặc duration đi cùng validation là usage error. Help/version được xử lý tại vị trí parser gặp chúng, không khởi động engine. Không hỗ trợ dạng --duration-ms=N trong P2.
+--validate-hardware giữ JSON configuration-only, --help/--version vẫn là text. Khi stdout hoạt động, các exit code cũ giữ nguyên; T1 bổ sung exit 8 cho lỗi stdout ở mọi nhánh ngoài lab. Validation và run-lab loại trừ nhau; duplicate mode/path/duration, thiếu tham số hoặc duration đi cùng validation là usage error. Help/version được xử lý tại vị trí parser gặp chúng, không khởi động engine. Không hỗ trợ dạng --duration-ms=N trong P2.
 
 Chỉ development target định nghĩa SBK_EDGE_ENABLE_LAB_CLI, compile lab_process.cpp và link LabRuntime. Nếu main được compile không có define này, lab handler/help bị loại và --run-lab bị từ chối. Validation-only test executable dùng đúng main nhưng không có lab dependency, không được install và không phải production app. Root production configure vẫn bị chặn bởi gate P1 vì chưa có real backend/bootstrap.
 
@@ -66,13 +66,15 @@ Lỗi setup/exception có thể chỉ cung cấp base event cùng failure/stop_r
 
 Signal đầu tiên được giữ làm received_signal; signal lặp được tiêu thụ trong thời gian bridge sống. Wait interval 50 ms; process quan sát terminal/timeout mỗi tối đa 20 ms. finish join waiter, drain pending có giới hạn rồi khôi phục mask gốc trên cùng thread, sau khi runtime workers đã dừng. Không hỗ trợ SIGKILL, không cam kết chống signal flood hoặc signal mới đến sau khi bridge đã đóng.
 
+Hiện app không spawn helper/child. Nếu bổ sung spawn khi bridge/writer đang sống, spawn policy phải xét cả SIGPIPE đang ignore trên toàn process và SIGINT/SIGTERM mask của thread gọi; child kế thừa các trạng thái liên quan qua fork/exec. Thiết lập disposition/mask của child bằng cơ chế spawn phù hợp, không đổi global parent policy trong lúc writer đang hoạt động. Xem [execve](https://man7.org/linux/man-pages/man2/execve.2.html), [sigprocmask](https://man7.org/linux/man-pages/man2/sigprocmask.2.html) và [đối chiếu B7](g0.2-review-a-e.md). Chưa có spawn implementation hoặc test child trong scope hiện tại.
+
 Linux tạm điều chỉnh mask của thread đang sigtimedwait trong kernel. Vì vậy integration kiểm main/worker/coordinator còn block hai signal và cho phép riêng waiter có mask tạm thời khác, cùng kiểm xử lý signal thực tế; xem [do_sigtimedwait của Linux](https://github.com/torvalds/linux/blob/master/kernel/signal.c). Không dùng SigBlk của waiter để kết luận có async handler.
 
 P2 integration phát hiện stop tới giữa loop stop check và health observation có thể làm core báo worker_failed cho worker đã Stopped hợp lệ. Core hiện phân loại shutdown/cancellation riêng tại monitor, stopping và terminal publication: chỉ bỏ qua trạng thái stop/cancel hợp lệ khi shutdown đã được yêu cầu; genuine required fault vẫn Failed và giữ primary/cleanup failure. Regression worker double phát stop ngay trong observation, kiểm cả clean stop lẫn genuine resource fault.
 
 ## 5 Output I/O và exit code
 
-[BoundedStdout](../../platform/linux/src/process_support.cpp) là single writer cho lab stdout. Nó tạm đặt O_NONBLOCK, ignore SIGPIPE, xử lý partial write/EINTR/EAGAIN và poll theo deadline 250 ms cho mỗi dòng dưới 64 KiB; finish khôi phục flags/disposition. Không có queue output vô hạn. Xem [write](https://man7.org/linux/man-pages/man2/write.2.html) và [poll](https://man7.org/linux/man-pages/man2/poll.2.html) về partial write và readiness.
+[BoundedStdout](../../platform/linux/src/process_support.cpp) là single writer cho stdout. Nó tạm đặt O_NONBLOCK, ignore SIGPIPE, xử lý partial write/EINTR/EAGAIN và poll theo deadline 250 ms cho mỗi payload; finish khôi phục flags/disposition. Lab write_line vẫn giới hạn dòng gồm newline tối đa 64 KiB. Non-lab write_payload giữ nguyên pretty JSON/text và newline của caller, tối đa 2 MiB, không cắt inventory theo giới hạn dòng lab. Bounds của schema (tối đa 64+64 port, chuỗi có giới hạn) và diagnostic đảm bảo payload validation thấp hơn trần này. Không có writer lồng nhau khi main dispatch run-lab hoặc queue output vô hạn. Xem [write](https://man7.org/linux/man-pages/man2/write.2.html) và [poll](https://man7.org/linux/man-pages/man2/poll.2.html) về partial write và readiness.
 
 Deadline này giới hạn chờ trên pipe/socket không blocking; không là bảo đảm hard realtime cho regular-file/storage I/O trong kernel. Đóng reader được nhận biết ở lần write tiếp theo; stdout không là control channel hoặc heartbeat. Khi write lỗi, engine vẫn phải cleanup, không tiếp tục chạy âm thầm vì không ghi được event.
 
@@ -90,6 +92,10 @@ Deadline này giới hạn chờ trên pipe/socket không blocking; không là b
 Review R1–R3 giữ format_version/exit contract: file input descriptor-pinned chặn FIFO/special file trước readable open, trailing selector slash bị validation chặn exit 4, hash/provider failure đúng internal_error/exit 5 thay vì profile_failed/exit 4. Linux cần procfs descriptor access, không fallback unsafe. Xem [technical file input/error fixes](file-input-and-review-fixes.md).
 
 Failure output/restore xảy ra sau event cuối có thể làm OS exit status khác exit_code đã ghi trước đó; caller lấy process status làm chuẩn. Normal signal stop không trả 128+signal. Usage/validation stderr logging giữ cơ chế cũ; stdout lab chỉ dùng writer có giới hạn.
+
+S1 của [review lần hai](g0.2-second-review.md) sửa nhánh started-output failure: sau engine.stop phải xét diagnostics, không dùng cleanup thành công làm bằng chứng runtime thành công. Helper nội bộ lab_exit_policy.hpp giữ exit 7 khi runtime đã Failed sau startup, cleanup chưa đủ/có cleanup_failure hoặc đã có exit 7; output failure với runtime sạch trả 8. Startup rejection có cleanup đủ vẫn theo output-error policy 8 khi không thể ghi lỗi. Không đổi JSONL/enum hoặc thêm fault-injection CLI option. Unit matrix không cần ptrace; fault injection trên child riêng được dùng để kiểm lại đường process thật ngoài suite.
+
+S4 dùng lifecycle() trong vòng poll 20 ms. Getter chỉ đọc enum dưới state mutex; diagnostics đầy đủ chỉ lấy khi dựng event/xét kết quả cuối. Đây là quan sát tức thời riêng, không thay immutable registry/status envelope hoặc tạo transaction mới giữa hai view.
 
 ## 6 Build, test và giới hạn
 

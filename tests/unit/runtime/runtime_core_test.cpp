@@ -89,11 +89,9 @@ public:
             ethernet_binding.selector, ResolutionOutcome::resolved, ethernet_binding.physical_id,
             ethernet_binding, {}, "/ethernet_ports/0"});
         for (const auto& peripheral : inventory.peripherals) {
-            const auto kind = peripheral.kind == "wifi" ? ResourceKind::wifi :
-                peripheral.kind == "bluetooth" ? ResourceKind::bluetooth :
-                peripheral.kind == "cellular" ? ResourceKind::cellular :
-                peripheral.kind == "rtc" ? ResourceKind::rtc : ResourceKind::watchdog;
-            result.report.entries.push_back({{kind, {}}, false, {}, {}, ResolutionOutcome::not_declared,
+            const auto kind = peripheral_kind_from_name(peripheral.kind);
+            if (!kind) { throw std::runtime_error("Invalid fixture peripheral."); }
+            result.report.entries.push_back({{*kind, {}}, false, {}, {}, ResolutionOutcome::not_declared,
                 {}, {}, {}, "/" + peripheral.kind});
         }
         if (fault_ == PreparationFault::missing_factory) { result.resources.reset(); }
@@ -119,7 +117,9 @@ RuntimeCoreDependencies dependencies(const std::shared_ptr<Counters>& counters,
 TEST(RuntimeCore, InjectedBackendRunsWorkersAndPreservesImmutableView) {
     const auto counters = std::make_shared<Counters>();
     RuntimeCore engine({}, dependencies(counters));
+    EXPECT_EQ(engine.lifecycle(), RuntimeLifecycle::created);
     ASSERT_TRUE(engine.start_profile(profile()).successful());
+    EXPECT_EQ(engine.lifecycle(), RuntimeLifecycle::running);
     const auto old = engine.view();
     ASSERT_NE(old, nullptr);
     EXPECT_EQ(counters->preparations, 1);
@@ -132,6 +132,7 @@ TEST(RuntimeCore, InjectedBackendRunsWorkersAndPreservesImmutableView) {
     EXPECT_EQ(engine.request_probe({ResourceKind::rs485, "rs485_1"}, std::chrono::steady_clock::now() + 1s),
         ProbeEnqueueResult::accepted);
     ASSERT_TRUE(engine.stop());
+    EXPECT_EQ(engine.lifecycle(), RuntimeLifecycle::stopped);
     EXPECT_EQ(counters->owners, 0);
     EXPECT_EQ(engine.view(old->registry().version())->status().lifecycle(), RuntimeLifecycle::stopped);
     EXPECT_EQ(old->status().lifecycle(), RuntimeLifecycle::running);
@@ -343,4 +344,176 @@ TEST_P(ShutdownObservation, DistinguishesCleanStopFromRealFaultAfterLoopStopChec
     }
 }
 INSTANTIATE_TEST_SUITE_P(ShutdownBoundary, ShutdownObservation, testing::Bool());
+
+enum class StartupBoundary {
+    resolution_fault, resolution_cancel, acquire_fault, acquire_cancel,
+    epoch_fault, epoch_cancel, worker_fault, worker_cancel, worker_throw, observation_fault
+};
+class LateCancelResources final : public ResourceFactory {
+public:
+    LateCancelResources(std::stop_source cancellation, bool fault)
+        : cancellation_(std::move(cancellation)), fault_(fault) {}
+    ResourceOwnerResult create(const ResourceBinding& binding, const ResourceOperation&) const override {
+        const auto reason = fault_ ? ResourceErrorCode::resource_unavailable : ResourceErrorCode::resource_operation_cancelled;
+        cancellation_.request_stop();
+        return {{}, ResourceDiagnostic{reason, ResourceStage::initialization, binding.key, {}, {}}};
+    }
+private:
+    const std::stop_source cancellation_;
+    const bool fault_;
+};
+class LateCancelEpochs final : public RuntimeEpochProvider {
+public:
+    LateCancelEpochs(std::stop_source cancellation, bool fault)
+        : cancellation_(std::move(cancellation)), fault_(fault) {}
+    EpochResult create(const ResourceOperation&) const override {
+        cancellation_.request_stop();
+        return {{}, fault_ ? EpochError::entropy_unavailable : EpochError::cancelled};
+    }
+private:
+    const std::stop_source cancellation_;
+    const bool fault_;
+};
+class LateCancelBackend final : public RuntimeBackend {
+public:
+    LateCancelBackend(std::shared_ptr<Counters> counters, std::stop_source cancellation, StartupBoundary stage)
+        : delegate_(std::move(counters)), cancellation_(std::move(cancellation)), stage_(stage) {}
+    RuntimePreparation prepare(const HardwareProfile& input, const ResourceOperation& operation) const override {
+        auto result = delegate_.prepare(input, operation);
+        if (stage_ == StartupBoundary::resolution_fault || stage_ == StartupBoundary::resolution_cancel) {
+            auto& entry = result.report.entries.front();
+            entry.binding.reset(); entry.outcome = ResolutionOutcome::unresolved;
+            entry.reason = stage_ == StartupBoundary::resolution_fault ? ResourceErrorCode::adapter_not_supported
+                : ResourceErrorCode::resource_operation_cancelled;
+            // A presentation warning must never replace the full fatal entry.
+            result.report.diagnostics.push_back({ResourceErrorCode::resource_not_found,
+                ResourceStage::resolution, ResourceKey{ResourceKind::rtc, {}}, {}, {}});
+            cancellation_.request_stop();
+        } else if (stage_ == StartupBoundary::acquire_fault || stage_ == StartupBoundary::acquire_cancel) {
+            result.resources = std::make_shared<LateCancelResources>(cancellation_, stage_ == StartupBoundary::acquire_fault);
+        }
+        return result;
+    }
+private:
+    const TestBackend delegate_;
+    const std::stop_source cancellation_;
+    const StartupBoundary stage_;
+};
+class LateCancelWorker final : public ResourceWorker {
+public:
+    LateCancelWorker(std::unique_ptr<ResourceOwner> owner, std::stop_source cancellation, StartupBoundary stage)
+        : owner_(std::move(owner)), cancellation_(std::move(cancellation)), stage_(stage) {}
+    bool start() override {
+        if (stage_ == StartupBoundary::observation_fault) { return true; }
+        cancellation_.request_stop();
+        return false;
+    }
+    ProbeEnqueueResult enqueue_probe(MonotonicTime) override { return ProbeEnqueueResult::stopped; }
+    WorkerObservation observation() const override {
+        WorkerObservation result;
+        result.status.key = owner_->binding().key;
+        result.status.reason = stage_ == StartupBoundary::worker_cancel ? ResourceErrorCode::resource_operation_cancelled
+            : ResourceErrorCode::resource_initialization_failed;
+        result.finished = true;
+        if (stage_ == StartupBoundary::observation_fault) { cancellation_.request_stop(); }
+        return result;
+    }
+    void request_stop() noexcept override { owner_->release(); }
+    bool wait_stopped(MonotonicTime) override { return true; }
+    void join() override { owner_->release(); }
+private:
+    const std::unique_ptr<ResourceOwner> owner_;
+    const std::stop_source cancellation_;
+    const StartupBoundary stage_;
+};
+class LateCancelWorkers final : public ResourceWorkerFactory {
+public:
+    LateCancelWorkers(std::stop_source cancellation, StartupBoundary stage)
+        : cancellation_(std::move(cancellation)), stage_(stage) {}
+    std::unique_ptr<ResourceWorker> create(std::unique_ptr<ResourceOwner> owner,
+        std::shared_ptr<const ResourceProbe>, WorkerPolicy, std::stop_token) const override {
+        if (stage_ == StartupBoundary::worker_throw) {
+            cancellation_.request_stop();
+            throw std::runtime_error("Injected worker creation failure.");
+        }
+        return std::make_unique<LateCancelWorker>(std::move(owner), cancellation_, stage_);
+    }
+private:
+    const std::stop_source cancellation_;
+    const StartupBoundary stage_;
+};
+class StartupCancellationPriority : public testing::TestWithParam<StartupBoundary> {};
+TEST_P(StartupCancellationPriority, RealFailureSurvivesLaterCancellationWithoutPartialPublication) {
+    const auto stage = GetParam();
+    const auto counters = std::make_shared<Counters>();
+    std::stop_source cancellation;
+    auto injected = dependencies(counters);
+    injected.backend = std::make_shared<LateCancelBackend>(counters, cancellation, stage);
+    if (stage == StartupBoundary::epoch_fault || stage == StartupBoundary::epoch_cancel) {
+        injected.epochs = std::make_shared<LateCancelEpochs>(cancellation, stage == StartupBoundary::epoch_fault);
+    }
+    if (stage == StartupBoundary::worker_fault || stage == StartupBoundary::worker_cancel ||
+        stage == StartupBoundary::worker_throw || stage == StartupBoundary::observation_fault) {
+        injected.workers = std::make_shared<LateCancelWorkers>(cancellation, stage);
+    }
+    RuntimeCore engine({}, std::move(injected));
+    const auto result = engine.start_profile(profile(), cancellation.get_token());
+    ASSERT_TRUE(result.failure);
+    const bool clean_cancel = stage == StartupBoundary::resolution_cancel || stage == StartupBoundary::acquire_cancel ||
+        stage == StartupBoundary::epoch_cancel || stage == StartupBoundary::worker_cancel;
+    const auto expected = clean_cancel ? RuntimeError::cancelled : stage == StartupBoundary::epoch_fault ? RuntimeError::epoch_failed
+        : stage == StartupBoundary::resolution_fault ? RuntimeError::resolution_failed : RuntimeError::initialization_failed;
+    EXPECT_EQ(result.failure->code, expected);
+    if (stage == StartupBoundary::resolution_fault) {
+        EXPECT_EQ(result.failure->resource, (ResourceKey{ResourceKind::rs485, "rs485_1"}));
+        EXPECT_EQ(result.failure->detail, ResourceErrorCode::adapter_not_supported);
+    }
+    EXPECT_EQ(engine.view(), nullptr);
+    EXPECT_EQ(counters->owners, 0);
+    EXPECT_TRUE(engine.diagnostics().cleanup_complete);
+    EXPECT_EQ(engine.lifecycle(), clean_cancel ? RuntimeLifecycle::stopped : RuntimeLifecycle::failed);
+}
+INSTANTIATE_TEST_SUITE_P(StartupBoundaries, StartupCancellationPriority, testing::Values(
+    StartupBoundary::resolution_fault, StartupBoundary::resolution_cancel,
+    StartupBoundary::acquire_fault, StartupBoundary::acquire_cancel, StartupBoundary::epoch_fault, StartupBoundary::epoch_cancel,
+    StartupBoundary::worker_fault, StartupBoundary::worker_cancel, StartupBoundary::worker_throw, StartupBoundary::observation_fault));
+
+class FatalReportBackend final : public RuntimeBackend {
+public:
+    FatalReportBackend(std::shared_ptr<Counters> counters, unsigned scenario)
+        : delegate_(std::move(counters)), scenario_(scenario) {}
+    RuntimePreparation prepare(const HardwareProfile& input, const ResourceOperation& operation) const override {
+        auto result = delegate_.prepare(input, operation);
+        auto& serial = result.report.entries.front();
+        serial.required = false;
+        if (scenario_ == 0) {
+            result.report.batch_error = ResourceDiagnostic{ResourceErrorCode::resource_deadline_exceeded,
+                ResourceStage::resolution, {}, {}, {}};
+        } else if (scenario_ == 1) {
+            serial.reason = ResourceErrorCode::physical_resource_conflict;
+        } else {
+            serial.binding->key.id = "wrong_binding";
+        }
+        result.report.diagnostics.clear();
+        return result;
+    }
+private:
+    const TestBackend delegate_;
+    const unsigned scenario_;
+};
+class FatalResolutionCause : public testing::TestWithParam<unsigned> {};
+TEST_P(FatalResolutionCause, BatchAndContractErrorsDoNotDependOnDiagnosticProjection) {
+    const auto counters = std::make_shared<Counters>();
+    auto injected = dependencies(counters);
+    injected.backend = std::make_shared<FatalReportBackend>(counters, GetParam());
+    RuntimeCore engine({}, std::move(injected));
+    const auto result = engine.start_profile(profile());
+    ASSERT_TRUE(result.failure);
+    EXPECT_EQ(result.failure->code, GetParam() == 0 ? RuntimeError::startup_timeout : RuntimeError::resolution_failed);
+    EXPECT_EQ(result.failure->detail, GetParam() == 0 ? ResourceErrorCode::resource_deadline_exceeded :
+        GetParam() == 1 ? ResourceErrorCode::physical_resource_conflict : ResourceErrorCode::resolution_contract_violation);
+    EXPECT_EQ(counters->owners, 0);
+    EXPECT_EQ(engine.view(), nullptr);
+}
+INSTANTIATE_TEST_SUITE_P(FatalReport, FatalResolutionCause, testing::Range(0U, 3U));
 }  // namespace

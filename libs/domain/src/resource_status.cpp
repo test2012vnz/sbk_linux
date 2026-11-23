@@ -1,7 +1,8 @@
 #include <sbk_edge/domain/resource_status.hpp>
 
-#include <limits>
-#include <set>
+#include <algorithm>
+#include <cstdint>
+#include <vector>
 
 namespace sbk::edge::domain {
 namespace {
@@ -74,7 +75,10 @@ bool lifecycle_transition_allowed(RuntimeLifecycle from, RuntimeLifecycle to) no
 ResourceStatusSnapshot::ResourceStatusSnapshot(const StatusUpdate& update, std::uint64_t revision)
     : data_([&update] {
         auto copy = update;
-        std::sort(copy.resources.begin(), copy.resources.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+        const auto by_key = [](const auto& a, const auto& b) { return a.key < b.key; };
+        if (!std::is_sorted(copy.resources.begin(), copy.resources.end(), by_key)) {
+            std::sort(copy.resources.begin(), copy.resources.end(), by_key);
+        }
         return copy;
     }()), revision_(revision) {}
 
@@ -101,12 +105,17 @@ StatusBuildResult build_status_snapshot(const HardwareRegistry& registry, const 
         now < update.observed_at || update.resources.size() != registry.entries().size()) {
         return {nullptr, RegistryError::invalid_status};
     }
-    std::set<ResourceKey> seen;
+    std::vector<std::uint8_t> seen(registry.entries().size(), 0);
     const bool must_be_ready = update.lifecycle == RuntimeLifecycle::running || update.lifecycle == RuntimeLifecycle::degraded;
     for (const auto& status : update.resources) {
-        if (status.key.id.size() > 64 || !seen.insert(status.key).second) { return {nullptr, RegistryError::invalid_status}; }
+        if (status.key.id.size() > 64) { return {nullptr, RegistryError::invalid_status}; }
         const auto* declared = registry.find(status.key);
-        if (!declared || !valid_availability(status.availability) || !valid_health(status.health) || !valid_reason(status.reason) ||
+        if (!declared) { return {nullptr, RegistryError::invalid_status}; }
+        // Index is local to this immutable registry; ResourceKey remains identity.
+        const auto index = static_cast<std::size_t>(declared - registry.entries().data());
+        if (seen[index] != 0) { return {nullptr, RegistryError::invalid_status}; }
+        seen[index] = 1;
+        if (!valid_availability(status.availability) || !valid_health(status.health) || !valid_reason(status.reason) ||
             status.observed_at < MonotonicTime{} || status.observed_at > update.observed_at ||
             (status.last_progress_at && (*status.last_progress_at < MonotonicTime{} || *status.last_progress_at > status.observed_at)) ||
             (status.simulated_link && (status.key.kind != ResourceKind::ethernet ||

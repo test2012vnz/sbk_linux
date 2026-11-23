@@ -6,7 +6,7 @@ Trạng thái: đã có schema, loader và CLI kiểm tra trên Linux; P2 đã t
 
 [Hướng dẫn backend mock](mock-resource-backend.md) mô tả phần bước 3 đã triển khai; adapter declaration được validator nhận diện không đồng nghĩa backend tương ứng đã hỗ trợ tài nguyên đó.
 
-[Profile và registry](hardware-registry.md) mô tả API load_profile_text/load_profile_file và SHA-256 trên cùng buffer đã validate. API validation/CLI dưới đây giữ nguyên format và exit code, không tự xuất raw profile hoặc khởi động runtime.
+[Profile và registry](hardware-registry.md) mô tả API load_profile_text/load_profile_file và SHA-256 trên cùng buffer đã validate. API validation/CLI dưới đây giữ nguyên format, không tự xuất raw profile hoặc khởi động runtime; T1 bổ sung exit 8 khi stdout lỗi.
 
 ## Nguồn và cách chạy
 
@@ -74,6 +74,8 @@ Từ chối JSON trùng key, UTF-8/JSON lỗi, version không hỗ trợ, cấu 
 
 Sau review R1–R2, selector device/device-tree không được có slash cuối; validator không tự normalize. Linux file input pin object bằng O_PATH, kiểm regular type trước readable open rồi đọc cùng object qua descriptor/procfs với identity check và giới hạn byte. Symlink tới regular file được hỗ trợ; thiếu capability/permission trả input_io_error. Validate/hash dùng cùng buffer đã đọc; không cung cấp transactional filesystem snapshot hoặc hard deadline cho storage I/O. Xem [technical file input và review fixes](file-input-and-review-fixes.md); schema v1 và các fixture hợp lệ giữ nguyên.
 
+S3 của [review lần hai](g0.2-second-review.md) reject chính xác match.name `.` và `..` bằng schema; mock catalog/inventory normalization cũng reject hai tên này. Hai CLI mode đều schema_violation/exit 4, không publish registry. Tên có dấu chấm khác như eth.0, .eth, ..eth vẫn hợp lệ. Giữ schema_version 1; lab config cũ dùng hai tên bị cấm cần sửa selector tường minh, không tự đổi sang NIC khác.
+
 ## Exit code và kết quả
 
 | Exit | Ý nghĩa |
@@ -83,6 +85,9 @@ Sau review R1–R2, selector device/device-tree không được có slash cuối
 | 3 | Không đọc được input hoặc không phải regular file |
 | 4 | Config không hợp lệ, quá lớn/phức tạp hoặc version không hỗ trợ |
 | 5 | Lỗi nội bộ không thể hoàn tất validation |
+| 8 | Không ghi/khôi phục stdout thành công |
+
+T1 đưa cả validation/help/version/parser error qua bounded writer; lỗi stdout ưu tiên exit 8 thay cho exit thông thường. Pretty JSON/text và inventory đầy đủ được giữ, payload tối đa 2 MiB; lab có giới hạn dòng riêng. Deadline 250 ms giới hạn chờ pipe/socket, không cam kết deadline cứng cho storage I/O. Xem [stdout contract](runtime-lab-cli.md).
 
 Kết quả bình thường luôn có:
 
