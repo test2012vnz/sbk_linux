@@ -4,6 +4,8 @@ string(JSON SBK_EDGE_LOCK_VERSION GET "${SBK_EDGE_DEPENDENCY_LOCK}" schema_versi
 if(NOT SBK_EDGE_LOCK_VERSION EQUAL 1)
   message(FATAL_ERROR "Unsupported dependency lock schema")
 endif()
+string(JSON SBK_EDGE_OPENSSL_MIN_VERSION GET "${SBK_EDGE_DEPENDENCY_LOCK}"
+  system_dependencies openssl_crypto api_min_version)
 
 function(sbk_edge_fetch_dependency name)
   string(JSON dep_version GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${name} version)

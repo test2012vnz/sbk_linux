@@ -78,6 +78,21 @@ class HardwareCliTest(unittest.TestCase):
             result = self.validate(file)
             self.assertEqual(result.returncode, 3)
 
+    def test_trailing_selector_is_rejected_consistently_by_both_modes(self):
+        document = json.loads((SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json").read_text())
+        document["rs485_ports"][0]["device"] += "/"
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "hardware.json"
+            path.write_text(json.dumps(document))
+            result = self.validate(path)
+            self.assertEqual(result.returncode, 4)
+            self.assertEqual(json.loads(result.stdout)["errors"][0]["code"], "noncanonical_device_path")
+            lab = self.run_cli("--run-lab", "--hardware-config", path, "--duration-ms", "1")
+            self.assertEqual(lab.returncode, 4)
+            final = json.loads(lab.stdout.splitlines()[-1])
+            self.assertEqual(final["profile_errors"][0]["code"], "noncanonical_device_path")
+            self.assertIsNone(final["registry"])
+
     def test_embedded_schema_works_without_source_working_directory(self):
         fixture = SOURCE / "configs/lab/lab-1rs485-1eth.hardware.json"
         with tempfile.TemporaryDirectory() as temp:

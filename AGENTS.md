@@ -81,4 +81,11 @@
 - Lỗi tìm thấy trên board được đưa về cùng codebase, bổ sung regression phù hợp và chạy lại test bị ảnh hưởng trên host/QEMU/target. Không tạo nhánh firmware riêng chỉ để xử lý số cổng khác nhau.
 - Mock slot pass không phải boot A/B pass; QEMU pass không phải HIL pass. Không suy ra khả năng production từ build thành công.
 - Khi bàn giao, nêu thay đổi, cách kiểm tra, kết quả thực tế và phần chưa kiểm chứng. Artifact cần truy vết commit/build, target, config/profile, dependency và checksum khi có.
-- Cập nhật tài liệu cùng thay đổi ảnh hưởng schema, wire contract, ownership, lifecycle, hardware behavior hoặc OTA. Chỉ chạy lại/mở rộng test khi thay đổi hoặc kết quả mới cần đến.
+- Cập nhật tài liệu kỹ thuật theo mục 11. Chỉ chạy lại/mở rộng test khi thay đổi hoặc kết quả mới cần đến.
+
+## 11 Đồng bộ tài liệu kỹ thuật với mã nguồn
+
+- Mỗi đợt triển khai hoặc chỉnh sửa mã nguồn phải tạo/cập nhật tài liệu kỹ thuật tương ứng trong cùng đợt thay đổi, trước khi bàn giao. Khi dùng commit/PR, tài liệu đi cùng thay đổi mã nguồn liên quan; không để thành công việc bổ sung không có đầu ra.
+- Cập nhật đúng tài liệu của component trong `docs/architecture/`, `docs/protocols/`, `docs/development/`, `docs/operations/` hoặc README kỹ thuật liên quan. Kế hoạch tổng/changelog không thay thế đặc tả kỹ thuật của phần đã triển khai.
+- Tài liệu phản ánh hành vi thực tế, interface/config/schema, ownership/lifecycle, xử lý lỗi, tương thích/migration và cách build/chạy/kiểm thử khi các nội dung đó bị ảnh hưởng. Với thay đổi nội bộ không đổi contract, cập nhật ghi chú kỹ thuật hoặc evidence phù hợp và nêu rõ contract được giữ nguyên.
+- Phân biệt thiết kế, phần đã triển khai và kết quả đã kiểm chứng; không công bố test chưa chạy hoặc tính năng chưa có. Khi bàn giao, dẫn tài liệu đã cập nhật cùng phần còn chưa kiểm chứng.

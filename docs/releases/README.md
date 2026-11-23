@@ -9,3 +9,15 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 [Public include sbk_edge](include-layout.md): điều chỉnh cấu trúc header theo yêu cầu, giữ namespace và kiểm thử lại ba preset.
 
 [G0.1 trên GitHub](g0.1-github.md): commit source, xác minh repo private và kết quả hosted CI Debug/Release thực tế.
+
+[G0.2 bước 3 native](g0.2-step3-native.md): resolver/factory mock, 44 test mới và 90/90 mục CTest trên Debug/Release/ASan; chưa có hosted CI G0.2, registry hoặc runtime lab.
+
+[G0.2 bước 4 native](g0.2-step4-native.md): profile/hash, registry/status/store/epoch, thêm 76 test và 166/166 mục CTest trên ba preset; checksum/source input archive và staging dependency mới. Chưa tích hợp runtime main hoặc có hosted CI bước 4.
+
+[G0.2 bước 5 native](g0.2-step5-native.md): Runtime engine, startup/worker/heartbeat/queue/cleanup, thêm 37 test và 203/203 ba preset, ba profile UID 65534. Main validation chưa đổi; CLI lab/process signals thuộc bước 6.
+
+[P1 RuntimeCore và variant native](p1-runtime-core-native.md): tách core/facade, gate production trước dependency fetch; 215/215 CTest Debug/Release/ASan, ba profile lab và 11 core tests UID 65534. Sửa startup cancellation race với regression tường minh; CLI checksum giữ nguyên, chưa có real backend/production daemon hoặc target/HIL.
+
+[P2 CLI/process native](p2-runtime-cli-native.md): đóng G0.2 bước 6 native với run-lab/duration/signals, JSONL, bounded stdout, 218/218 CTest; thêm hai core shutdown regressions sau duyệt bổ sung. Ba profile lab, 13 core tests và 13 process case pass Release UID 65534; staging vẫn là development x86_64.
+
+[G0.2 review R1–R4 native](g0.2-review-native.md): sửa FIFO check/open race, canonical selector, internal hash error; giảm copy/allocation, 227/227 ba preset, các nhóm Release UID 65534, source/artifact checksum và phép đo native có giới hạn.

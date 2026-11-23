@@ -2,12 +2,17 @@
 
 Gateway năng lượng và bộ điều khiển EMS trên Linux, phát triển từ Aster ESP32 cho nhiều board. Hardware inventory được cấu hình bằng file; mẫu hai Ethernet có vai trò WAN/LAN. Thiết kế gồm northbound Modbus TCP/IEC104, MQTT, VPN IPsec và OTA phục hồi.
 
-Trạng thái hiện tại: đã triển khai G0.1 native Linux với CLI kiểm tra hardware config và inventory đa board. Debug, Release và ASan/UBSan đều qua 46/46 mục CTest. Chưa có daemon polling/control, QEMU/HIL hoặc image production.
+Trạng thái hiện tại: G0.2/P2 và review R1–R4 đã hoàn thành native, gồm validation, runtime lab, duration và SIGINT/SIGTERM. Debug, Release và ASan/UBSan qua 227/227 mục CTest. JSON Lines lab luôn báo simulated=true, resources_verified=false và ready_for_control=false. Production configure vẫn bị chặn vì chưa có real I/O backend/bootstrap; chưa có QEMU/HIL hoặc image production.
 
 - [Kế hoạch phát triển](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md): phạm vi, kiến trúc, công nghệ, backlog, nghiệm thu và đợt G0.1 ở mục 20.
 - [Quy tắc phát triển](AGENTS.md): phạm vi công việc và duyệt kế hoạch trước khi chỉnh sửa mã nguồn.
 - [Cấu trúc repository](docs/development/repository-layout.md): cây thư mục, module boundary, config/schema và build artifact.
 - [Bảo vệ phần mềm và deploy production](docs/architecture/production-security.md): source/binary, quyền truy cập, Secure Boot, mã hóa và bảo vệ khóa.
+- [RuntimeCore và build variant](docs/development/runtime-core-variants.md), [nghiệm thu P1](docs/releases/p1-runtime-core-native.md): core không link backend cụ thể, facade lab giữ API và kiểm gate production.
+- [CLI runtime lab P2](docs/development/runtime-lab-cli.md) và [nghiệm thu P2](docs/releases/p2-runtime-cli-native.md): JSONL, duration/signals, exit code, output I/O và sửa shutdown race đã duyệt bổ sung.
+- [Review R1–R4](docs/development/g0.2-precommit-review.md), [technical fixes](docs/development/file-input-and-review-fixes.md) và [nghiệm thu hiện tại](docs/releases/g0.2-review-native.md): sửa input FIFO race, canonical selector, hash error và giảm copy/allocation.
+- [Kế hoạch tách lab/mock và build production](docs/development/production-build-plan.md): P1–P2 đã xong native; backend thật, cross-build, đóng gói và phát hành ở các bước sau.
+- [Contract tài nguyên phần cứng](docs/architecture/resource-registry-contract.md), [backend mock](docs/development/mock-resource-backend.md), [registry](docs/development/hardware-registry.md) và [runtime lifecycle](docs/development/runtime-lab-engine.md): xem [nghiệm thu bước 5](docs/releases/g0.2-step5-native.md) cho phạm vi native hiện tại.
 - [Build/test Linux](docs/development/linux-build.md), [hardware config v1](docs/development/hardware-config-v1.md), [nghiệm thu G0.1](docs/releases/g0.1-native.md) và [nghiệm thu đổi tên](docs/releases/g0.1-rename.md).
 - Public include hiện dùng `sbk_edge/<module>/`, namespace `sbk::edge`; xem [nghiệm thu cấu trúc include](docs/releases/include-layout.md).
 
@@ -33,6 +38,7 @@ cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
 ./build/linux-debug/apps/runtime/sbk-edge-runtime --validate-hardware --hardware-config configs/lab/lab-3rs485-4eth.hardware.json
+./build/linux-debug/apps/runtime/sbk-edge-runtime --run-lab --hardware-config configs/lab/lab-3rs485-4eth.hardware.json --duration-ms 1000
 ```
 
-Kết quả valid chỉ xác nhận cấu hình khai báo. Output luôn ghi `resources_verified: false` và `ready_for_control: false`; chương trình G0.1 không mở thiết bị hoặc đổi cấu hình mạng.
+Kết quả validation valid chỉ xác nhận cấu hình khai báo. Run-lab chạy adapter mô phỏng, không mở field device hoặc đổi mạng. Cả hai mode đều giữ resources_verified=false và ready_for_control=false.

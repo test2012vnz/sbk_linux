@@ -1,5 +1,14 @@
 {
   "schema_version": 1,
+  "system_dependencies": {
+    "openssl_crypto": {
+      "api_min_version": "3.0",
+      "native_package": "libssl-dev",
+      "production_series": "3.5",
+      "version_policy": "Distro package for native; exact package/library in build evidence. Product SDK pins production version.",
+      "license": "Apache-2.0"
+    }
+  },
   "dependencies": {
     "nlohmann_json": {
       "version": "3.12.0",

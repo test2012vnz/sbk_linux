@@ -1,4 +1,4 @@
-# Build và kiểm thử Linux G0.1
+# Build và kiểm thử Linux
 
 ## Môi trường
 
@@ -10,7 +10,7 @@ Trên Ubuntu có sẵn, các package tối thiểu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential cmake ninja-build ca-certificates git python3
+sudo apt-get install --no-install-recommends build-essential cmake ninja-build ca-certificates git python3 libssl-dev
 ```
 
 WSL lab mới được cài và công cụ build được chuẩn bị bằng root. Đây không phải policy tài khoản production; UID/sandbox thật của các service chưa được triển khai.
@@ -55,7 +55,7 @@ Có thể chuẩn bị trước archive với tên `<name>-<version>.tar.gz` và
 
 Schema được nhúng qua generated header trong build directory. Không sửa header generated; sửa [schema nguồn](../../schemas/hardware.schema.json) rồi build lại.
 
-Các thư viện nghiệp vụ có dependency tường minh. `sbk_edge_domain` là INTERFACE target thuần C++ trong G0.1; `sbk_edge_config` chứa loader/validator. Chỉ các module có implementation mới được đưa vào CMake.
+Các thư viện có dependency tường minh. Bước 4 chuyển `sbk::edge::domain` và `sbk::edge::platform` thành STATIC cho registry/status/store, giữ public include/alias; `platform_mock` và `platform_linux` cung cấp backend mock/OS epoch. `sbk_edge_config` chứa loader/validator và profile hash OpenSSL Crypto. Minimum API OpenSSL 3.0 lấy từ dependency lock; version package/library native ghi trong evidence. Domain không link JSON/OpenSSL hoặc SDK.
 
 ## Dùng CLI
 
@@ -65,11 +65,36 @@ Các thư viện nghiệp vụ có dependency tường minh. `sbk_edge_domain` l
   --hardware-config configs/lab/lab-3rs485-4eth.hardware.json
 ```
 
-Xem [hardware config v1](hardware-config-v1.md) cho scope, adapter/giới hạn và exit code. CLI chưa phải daemon runtime và chưa chạy field IO/control.
+Xem [hardware config v1](hardware-config-v1.md) cho validation scope, adapter/giới hạn và exit code. P2 đã thêm runtime lab mô phỏng; chưa chạy field IO/control hoặc production daemon.
+
+```sh
+./build/linux-debug/apps/runtime/sbk-edge-runtime \
+  --run-lab \
+  --hardware-config configs/lab/lab-3rs485-4eth.hardware.json \
+  --duration-ms 1000
+```
+
+Duration 1..86400000 ms sau startup; bỏ duration để chờ SIGINT/SIGTERM. Lab dùng JSON Lines version 1 và exit 0/2/3/4/5/6/7/8 theo [CLI/process contract](runtime-lab-cli.md). Parser/validation giữ output cũ. Không dùng raw signal handler để gọi request_stop.
 
 Unit tests dùng GoogleTest/CTest; `tests/config_cli_test.py` dùng Python standard library để kiểm process/JSON output/exit code thực tế. Không cần pytest cho nhóm smoke CLI này; pytest vẫn là lựa chọn integration/QEMU về sau.
 
+Bộ bước 3 có 90 mục CTest; bước 4 thêm 76 test profile/registry/status/store/epoch, tổng 166 mục. Xem [backend mock](mock-resource-backend.md), [registry](hardware-registry.md) và hồ sơ nghiệm thu trong docs/releases để phân biệt kết quả từng đợt. CLI lab được bổ sung sau đó ở P2.
+
+[Nghiệm thu bước 4](../releases/g0.2-step4-native.md) ghi 166/166 pass cả ba preset, source input archive và checksum artifact/dependency; kết quả này chỉ là native Linux.
+
+Bước 5 thêm target `sbk::edge::lab_runtime` và 37 test, tại mốc đó đạt 203/203 pass Debug/Release/ASan; ba case profile Release pass UID 65534. Xem [runtime lifecycle](runtime-lab-engine.md) và [nghiệm thu bước 5](../releases/g0.2-step5-native.md). Executable tại mốc đó chưa link engine; P2 đã đổi executable để chạy lab và có checksum riêng.
+
+P1 tách `sbk::edge::runtime_core` cùng facade lab, thêm 11 core tests và một nhóm kiểm build variant gồm 6 case Python. Cả ba preset đạt 215/215 CTest; ba profile lab và 11 core tests pass Release UID 65534. Link command của core test không có lab/mock/Linux backend; xem [technical core/variant](runtime-core-variants.md) và [nghiệm thu P1](../releases/p1-runtime-core-native.md).
+
 ## Staging native và giới hạn deploy
+
+P2/G0.2 bước 6 đạt 218/218 CTest trên ba preset; ba profile lab, 13 core tests và 13 process unittest pass Release UID 65534. Có hai regression phân biệt clean shutdown/genuine fault sau loop stop check, cùng guard compile main không có lab handler. Xem [nghiệm thu P2](../releases/p2-runtime-cli-native.md). Các kết quả 203/215 bên trên là mốc lịch sử, không phải tổng hiện tại.
+
+Sau review R1–R4, tổng hiện tại là 227/227 CTest trên Debug/Release/ASan. Stage mới ở build/g0.2-review-native-stage; checksum/log và nonroot results tại [nghiệm thu review](../releases/g0.2-review-native.md). Linux file input cần O_PATH/fstat và procfs descriptor access; target platform chung chọn adapter này, config private-link platform, core không link concrete resource backend. Không cần SDK/BSP để chạy native; thiếu file-input capability trả I/O failure. Xem [technical file input/error/optimization](file-input-and-review-fixes.md).
+
+[Kế hoạch build production](production-build-plan.md) thiết kế variant/target, cross-build, staging allowlist, debug symbols riêng và release/OTA gate. P1 đã tách [RuntimeCore và build variant](runtime-core-variants.md); chưa có production daemon hoặc real I/O backend. BUILD_TESTING=OFF trong development vẫn build lab/mock; production loại nhánh lab/mock ở module CMake nhưng root configure chủ động bị chặn trước dependency fetch vì backend thật chưa có.
+
+Preset configure `linux-production-check` kiểm gate này: `cmake --preset linux-production-check` phải kết thúc lỗi có marker `SBK_EDGE_PRODUCTION_UNAVAILABLE`. Đây không phải build preset phát hành. Không có tùy chọn bypass để ship validation CLI thành production; các lệnh cross-build production trong kế hoạch vẫn là minh họa tương lai.
 
 CMake có install component tối thiểu cho CLI và license notices của dependency runtime trực tiếp:
 
@@ -78,6 +103,8 @@ cmake --install build/linux-release --prefix "$PWD/build/sbk-edge-native-stage" 
 ```
 
 Staging này phục vụ kiểm tra native artifact, chưa là rootfs/image production hoặc gói RAUC. Không chứa source nghiệp vụ; giữ debug symbols trong build gốc để chẩn đoán. Dependency/OS runtime cần thiết và nghĩa vụ license của image hoàn chỉnh còn thuộc packaging target.
+
+Bước 4 kiểm bản staging riêng ở `build/g0.2-step4-native-stage/`, giữ staging G0.1 trước đó. Binary hiện cần `libcrypto.so.3` của OS ngoài các thư viện C/C++ thông thường; native staging không bundle thư viện OpenSSL. SDK/rootfs target cần package thư viện và nghĩa vụ license tương ứng. Kiểm dependency bằng readelf/ldd trước khi deploy đúng ABI; install component hiện tại chưa là image tự chứa.
 
 Artifact hiện là Linux x86_64. Không copy binary này lên board ARM64 rồi coi là deploy đúng; target cần ABI/toolchain/sysroot và các gate riêng.
 

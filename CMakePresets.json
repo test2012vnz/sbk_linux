@@ -13,6 +13,7 @@
       "binaryDir": "${sourceDir}/build/linux-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "SBK_EDGE_BUILD_VARIANT": "development",
         "BUILD_TESTING": "ON"
       }
     },
@@ -23,6 +24,17 @@
       "binaryDir": "${sourceDir}/build/linux-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-production-check",
+      "displayName": "Production gate check (expected rejection until real backend exists)",
+      "inherits": "linux-release",
+      "binaryDir": "${sourceDir}/build/linux-production-check",
+      "cacheVariables": {
+        "SBK_EDGE_BUILD_VARIANT": "production",
+        "BUILD_TESTING": "OFF",
+        "SBK_EDGE_ENABLE_SANITIZERS": "OFF"
       }
     },
     {

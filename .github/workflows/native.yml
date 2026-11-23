@@ -22,12 +22,13 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build python3
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build python3 libssl-dev
       - name: Record toolchain
         run: |
           cmake --version
           g++ --version
           ninja --version
+          openssl version
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build

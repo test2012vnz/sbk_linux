@@ -1,6 +1,12 @@
 # Hardware config v1 trong G0.1
 
-Trạng thái: đã có schema, loader và CLI kiểm tra trên Linux. Đây là kiểm tra cấu hình khai báo; resolver/HardwareRegistry, driver và trạng thái sẵn sàng điều khiển thuộc đợt tiếp theo.
+Trạng thái: đã có schema, loader và CLI kiểm tra trên Linux; P2 đã tích hợp runtime lab với profile/hash, registry/status/store và backend mock. Validation chỉ kiểm cấu hình khai báo. Resolver/driver thật và trạng thái sẵn sàng điều khiển thuộc đợt tiếp theo.
+
+[Contract tài nguyên phần cứng và HardwareRegistry](../architecture/resource-registry-contract.md) chốt đầu ra bước 2 G0.2, giữ schema v1 và quy định resolution, required/optional, ownership và status. Contract này chưa thay đổi hành vi CLI G0.1 dưới đây.
+
+[Hướng dẫn backend mock](mock-resource-backend.md) mô tả phần bước 3 đã triển khai; adapter declaration được validator nhận diện không đồng nghĩa backend tương ứng đã hỗ trợ tài nguyên đó.
+
+[Profile và registry](hardware-registry.md) mô tả API load_profile_text/load_profile_file và SHA-256 trên cùng buffer đã validate. API validation/CLI dưới đây giữ nguyên format và exit code, không tự xuất raw profile hoặc khởi động runtime.
 
 ## Nguồn và cách chạy
 
@@ -65,6 +71,8 @@ Role WAN/LAN, IP và serial operating parameters thuộc cấu hình công trìn
 Đây là trần bảo vệ parser/config, không tuyên bố target đáp ứng 64 bus hoặc 10.000 thiết bị. Device/ID/selector và field khác còn có giới hạn nhỏ hơn trong schema. Không thực hiện I/O thiết bị hoặc cấp worker theo các giá trị trên ở G0.1.
 
 Từ chối JSON trùng key, UTF-8/JSON lỗi, version không hỗ trợ, cấu trúc/giới hạn sai, selector/ID trùng và adapter binding không hợp lệ. Diagnostic schema không chép lại instance value từ error message upstream. Chỉ đọc regular file với số byte giới hạn; directory và FIFO bị reject.
+
+Sau review R1–R2, selector device/device-tree không được có slash cuối; validator không tự normalize. Linux file input pin object bằng O_PATH, kiểm regular type trước readable open rồi đọc cùng object qua descriptor/procfs với identity check và giới hạn byte. Symlink tới regular file được hỗ trợ; thiếu capability/permission trả input_io_error. Validate/hash dùng cùng buffer đã đọc; không cung cấp transactional filesystem snapshot hoặc hard deadline cho storage I/O. Xem [technical file input và review fixes](file-input-and-review-fixes.md); schema v1 và các fixture hợp lệ giữ nguyên.
 
 ## Exit code và kết quả
 

@@ -174,6 +174,20 @@ TEST(HardwareConfig, RejectsNoncanonicalDeviceTreeSelector) {
     expect_invalid(document, DiagnosticCode::noncanonical_device_path);
 }
 
+class TrailingSelectorTest : public testing::TestWithParam<unsigned> {};
+TEST_P(TrailingSelectorTest, RejectedBeforeResourceResolution) {
+    auto document = lab_document();
+    switch (GetParam()) {
+        case 0: document["rs485_ports"][0]["device"] = "/dev/sbk-edge/serial/"; break;
+        case 1: document["ethernet_ports"][0]["match"] = {{"of_path", "/soc/gmac0/"}}; break;
+        case 2: document["rtc"] = {{"present", true}, {"device", "/dev/rtc0/"}}; break;
+        case 3: document["watchdog"] = {{"present", true}, {"device", "/dev/watchdog0/"}}; break;
+        default: FAIL() << "Unknown selector scenario.";
+    }
+    expect_invalid(document, DiagnosticCode::noncanonical_device_path);
+}
+INSTANTIATE_TEST_SUITE_P(CanonicalSelectors, TrailingSelectorTest, testing::Range(0U, 4U));
+
 TEST(HardwareConfig, UnknownAdapterIsRejected) {
     HardwareConfigLoader loader;
     const auto result = loader.load_file(source_path("tests/fixtures/unsupported-adapter.hardware.json"));

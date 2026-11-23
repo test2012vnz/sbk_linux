@@ -1,7 +1,7 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.17  
+Phiên bản tài liệu: 0.26  
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
@@ -1551,7 +1551,7 @@ Không có migration dữ liệu production; consumer C++ cần đổi public in
 
 ### 23.1 Trạng thái và mục tiêu
 
-Đã hoàn thành riêng bước 1 theo yêu cầu người dùng: G0.1 được push lên GitHub và CI Debug/Release đã pass. Các bước 2–6 về source/runtime G0.2 vẫn chờ duyệt. G0.1 hiện có validation CLI; G0.2 bổ sung runtime lab có vòng đời thực và tài nguyên mô phỏng theo inventory. Liên quan phần native lifecycle PL04 và phần resolver/registry PL09. PoC ZeroMQ của PL05 được tách thành G0.3 tiếp sau, trước Config owner/API; giữ bộ công nghệ ở mục 19.
+Đã hoàn thành bước 1: G0.1 được push lên GitHub và CI Debug/Release đã pass. Bước 2 chốt [contract tài nguyên](docs/architecture/resource-registry-contract.md); bước 3–4 có backend/registry. Bước 5 đã được duyệt và triển khai LabRuntime engine, worker/observer, required first-progress gate, heartbeat, queue và stop/cleanup. Thêm 37 test, tổng 203/203 CTest pass Debug/Release/ASan; ba profile Release pass UID 65534. Xem [technical runtime](docs/development/runtime-lab-engine.md) và [nghiệm thu bước 5](docs/releases/g0.2-step5-native.md). P1–P2/bước 6 đã có core/variant và CLI lab/duration/signals; kết quả hiện tại 218/218 trên ba preset tại mục 23.11. Liên quan PL04/PL09; PoC ZeroMQ PL05 tiếp theo ở G0.3 trước Config owner/API, giữ bộ công nghệ mục 19.
 
 Đầu ra: cùng `sbk-edge-runtime` đọc profile lab, resolve tài nguyên mô phỏng, tạo một owner/context cho mỗi RS485 đã được chấp nhận, chạy heartbeat và dừng có kiểm soát. Registry/view có profile identity, runtime epoch/generation và lifetime rõ ràng; consumer không giữ mutable pointer vào state nội bộ.
 
@@ -1562,11 +1562,13 @@ Chế độ mới chỉ dành cho lab, phải được yêu cầu rõ và hardwa
 | Bước | Công việc | Kết quả cần có |
 | --- | --- | --- |
 | 1 | Đóng mốc G0.1 trên GitHub — đã xong | Repo private; source commit `c69af50`; run `45102295770` completed/success, Debug và Release đều pass; [evidence](docs/releases/g0.1-github.md). Không đổi visibility/tên repo |
-| 2 | Đặc tả resource/registry contract | Tách khai báo hardware, kết quả resolve, availability và runtime health; stable port ID, physical mock identity, required/optional, epoch/generation và error reason |
-| 3 | Resolver và factory mock | Resolve RS485 mock cùng Ethernet lab; chặn hai logical ID dùng chung một mock resource, không fallback từ adapter/tài nguyên lỗi sang tài nguyên khác |
-| 4 | HardwareRegistry immutable | Chỉ publish registry hợp lệ sau kiểm required/resource conflict; view còn sống an toàn khi service dừng; status thay đổi có revision riêng, không sửa topology ngầm |
-| 5 | Runtime lifecycle lab | Trạng thái Created/Starting/Running/Degraded/Stopping/Stopped/Failed; owner/context theo inventory, worker/queue có giới hạn và heartbeat monotonic; stop idempotent và cleanup khi startup lỗi |
-| 6 | CLI, regression và evidence | Thêm chế độ lab tách biệt với validation hiện có; test lifecycle/fault/signals, ba profile số cổng, Debug/Release/ASan và hướng dẫn chạy lại |
+| 2 | Đặc tả resource/registry contract — đã xong phần tài liệu | [Contract v1.3](docs/architecture/resource-registry-contract.md): declaration/resolve/status, identity, required/optional, ownership/lifetime, hash/version và ma trận RR01–RR22; cập nhật theo bước 3–5 |
+| 3 | Resolver và factory mock — đã xong native | RS485/Ethernet catalog và resolver, required/conflict gate, factory/RAII/lease độc quyền, fault/deadline/cancellation; 44 test mới, tổng 90/90 trên ba preset; chưa tích hợp CLI lab hoặc runtime |
+| 4 | HardwareRegistry immutable — đã xong library/native | Profile/hash, builder kiểm report/required/conflict, immutable registry/status/envelope, epoch provider, revision/freshness và lifetime/concurrency test; tổng 166/166 ba preset, [nghiệm thu](docs/releases/g0.2-step4-native.md); chưa nối vào main |
+| 5 | Runtime lifecycle lab — đã xong engine/native | LabRuntime start/stop với owner/worker/observer theo inventory, required first progress trước publish, optional Degraded, queue probe bounded, heartbeat/cleanup và exception safety; tổng 203/203 ba preset, [nghiệm thu](docs/releases/g0.2-step5-native.md); chưa nối CLI main |
+| 6 | CLI, regression và evidence — đã xong native P2 | Run-lab/duration/SIGINT/SIGTERM, JSONL/exit code/output bound, sửa shutdown race đã duyệt bổ sung; 218/218 Debug/Release/ASan, xem mục 23.11 |
+
+Bước 3–4 có backend/registry, bước 5 có runtime worker/startup/heartbeat chạy thật trong native test. Giữ schema/fixture, dependency lock và CLI validation trong bước 5; checksum executable bằng bước 4. OpenSSL native 3.0.13-0ubuntu3.16, API minimum 3.0; mục tiêu image OpenSSL 3.5 LTS giữ nguyên. Ma trận RR01–RR22 được kiểm dần; P2 đã có process signals và CLI lab; target/HIL vẫn chưa có. Mỗi lần triển khai đồng bộ technical docs theo mục 11 AGENTS.md.
 
 Nếu repo đích không còn private, dừng riêng việc publish source và báo rõ; không tự thay đổi quyền repo. Nếu hosted CI bị chặn do quyền/tài khoản/hạ tầng GitHub, ghi trạng thái chưa chạy/failed đúng nguyên nhân, tiếp tục phần native độc lập và không gọi local CTest là hosted CI pass.
 
@@ -1589,7 +1591,7 @@ Không tạo module/framework chỉ để lấp đầy cây thư mục. Các per
 
 ### 23.4 Tương thích và ranh giới triển khai
 
-Giữ hardware schema/config v1 và validation mode/exit code hiện tại. Chế độ dự kiến `--run-lab --hardware-config FILE`, có tùy chọn duration bounded cho test; SIGINT/SIGTERM yêu cầu stop có kiểm soát. Không cho bật validation và run mode đồng thời theo cách mơ hồ. Contract CLI/status chính xác được ghi cùng implementation.
+Giữ hardware schema/config v1 và validation mode/exit code hiện tại. P2 đã có `--run-lab --hardware-config FILE [--duration-ms N]`, duration 1..86400000 ms sau startup; SIGINT/SIGTERM yêu cầu stop có kiểm soát. Không cho bật validation và run mode đồng thời theo cách mơ hồ. Contract CLI/status/exit code tại [technical CLI/process](docs/development/runtime-lab-cli.md).
 
 Không có dữ liệu production cần migration. Generation của runtime lab không thay cho trusted board identity, release compatible hoặc security version OTA. Không hot-reload topology trong đợt này; restart tạo runtime epoch mới, không khôi phục command/lease từ lần chạy trước.
 
@@ -1602,11 +1604,53 @@ G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTT
 - Registry view immutable có lifetime an toàn; đảo collection giữ ID binding; generation/epoch phân biệt lần chạy và status revision không âm thầm đổi topology.
 - Start/stop, stop lặp và restart process không leak handle/thread hoặc treo; stress vòng đời có giới hạn. Heartbeat phản ánh tiến độ worker thực, deadline dùng monotonic clock.
 - CLI lab từ chối production profile; run duration kết thúc đúng và SIGINT/SIGTERM đưa process ra trong giới hạn lab 5 giây, không mở field device hoặc sửa host network. Readiness production/control luôn false.
-- Toàn bộ 46 mục CTest hiện tại tiếp tục pass; suite mới cùng Debug/Release/ASan pass. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hay lặp lại implementation.
+- Giữ regression G0.1 và các đợt trước; bộ hiện tại 218 mục CTest phải tiếp tục pass cùng suite mới trên Debug/Release/ASan. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hoặc lặp implementation.
 - Evidence ghi source/dependency/artifact, log và kết quả native/hosted CI riêng; không công bố QEMU/HIL hoặc bảo mật production khi chưa có test tương ứng.
 
 ### 23.6 Sau G0.2
 
 G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner SQLite/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
 
-Đã hoàn thành bước 1; source G0.1 và hosted CI có commit/run/result tại [báo cáo chốt mốc](docs/releases/g0.1-github.md). Chưa tạo source/config/test G0.2; các bước 2–6 chỉ triển khai sau khi được duyệt riêng.
+Đã hoàn thành bước 1–6 trong phạm vi native/library/CLI, gồm P1–P2. Native pass không thay cho hosted CI G0.2; run GitHub cũ chỉ chứng minh source G0.1 tại [báo cáo chốt mốc](docs/releases/g0.1-github.md). P2/bước 6 đã được duyệt và triển khai, xem mục 23.11; G0.3 cần kế hoạch/duyệt riêng trước thay source.
+
+### 23.7 Kế hoạch source bước 4
+
+Đã duyệt và hoàn thành [kế hoạch HardwareRegistry bước 4](docs/development/g0.2-step4-plan.md) trong phạm vi library/native. Có loader/profile hash trên cùng buffer validation, OpenSSL Crypto native, registry/status value types, store envelope trong process và epoch provider Linux. Thêm 76 test; cả ba preset đạt 166/166. Manifest/source input archive, artifact checksum và staging UID 65534 có tại [hồ sơ nghiệm thu](docs/releases/g0.2-step4-native.md). Worker/startup/heartbeat cùng CLI lab thuộc bước 5–6; chưa push source hoặc có QEMU/HIL/hosted CI bước 4.
+
+### 23.8 Nghiệm thu engine bước 5
+
+Đã triển khai phạm vi được duyệt tại [runtime lifecycle](docs/development/runtime-lab-engine.md). Các gate native đạt 203/203 trên ba preset; ba profile thực thi bằng UID 65534 đạt. Manifest có 58 source input, source archive và checksum library/test binary tại [nghiệm thu bước 5](docs/releases/g0.2-step5-native.md). Không thay main, schema/fixture hoặc dependency lock; chưa commit/push, không gọi old GitHub CI là bước 5 pass. Bước 6 sẽ nối cùng engine vào executable, thêm duration và signal/process integration.
+
+### 23.9 Kế hoạch tách lab/mock và build production
+
+Đã lập [kế hoạch và flow production](docs/development/production-build-plan.md). P1–P2 đã được duyệt và triển khai theo mục 23.10–23.11; P3–P5 chờ duyệt. Lab/mock giữ trong repository để phát triển/regression; module production đã loại nhánh lab/mock nhưng root configure chủ động bị chặn vì backend thật chưa có. BUILD_TESTING=OFF trong development vẫn build lab/mock; registry còn policy lab-only và backend Linux có epoch và process signal/output adapters, chưa có field I/O.
+
+Kế hoạch chia P1 tách RuntimeCore và variant, P2 CLI lab tương ứng G0.2 bước 6, P3 backend Linux/production bootstrap, P4 cross-build/packaging/release CI, P5 board/HIL/OTA. Đề xuất làm P1 trước P2; G0.3 IPC và roadmap tính năng vẫn tiếp tục từ cùng core, tích hợp target khi có SDK/ABI/profile phù hợp. Mỗi bước có phạm vi, tương thích và gate kiểm thử riêng; duyệt một bước không đồng thời duyệt driver hoặc flash/OTA board.
+
+Tài liệu có flow dependency, startup/cleanup và release pipeline, cùng lệnh build/staging/debug split minh họa cho tương lai. Native Release hiện tại là development executable validation/lab trong phạm vi đã nghiệm thu; chưa có production daemon/image. Bản kế hoạch ban đầu chỉ cập nhật tài liệu; source P1 được thay sau duyệt, không thực hiện deploy.
+
+### 23.10 P1 RuntimeCore và build variant — đã hoàn thành native
+
+RuntimeCore nhận backend preparation/epoch qua interface; LabRuntime giữ API facade và tạo mock/Linux epoch tường minh. Hai target STATIC tách dependency: core không link lab/mock/Linux backend. CMake enum development/production, conditional module graph và preset linux-production-check đã có; root production configure fail trước fetch vì chưa có real resource backend/production bootstrap. Không có tùy chọn bypass để ship validation CLI thành production.
+
+Thêm 11 core tests và nhóm build-variant-contract gồm 6 case Python; tổng 215/215 CTest pass Debug/Release/ASan. Ba profile lab và 11 core tests pass Release UID 65534. Sửa race stop/worker observation ở startup và có regression tường minh. CLI validation giữ checksum, schema/fixture/dependency lock không đổi; chưa commit/push hoặc có hosted CI/QEMU/board/HIL cho P1.
+
+Xem [technical core/variant](docs/development/runtime-core-variants.md), [runtime lifecycle](docs/development/runtime-lab-engine.md) và [nghiệm thu P1](docs/releases/p1-runtime-core-native.md) cho source snapshot, link graph, artifact/log checksum và giới hạn. P2/G0.2 bước 6 đã hoàn thành native theo mục 23.11; bước tiếp theo là lập kế hoạch G0.3 IPC.
+
+### 23.11 P2/G0.2 bước 6 — CLI lab và process integration đã hoàn thành native
+
+Executable development đã có --run-lab --hardware-config FILE [--duration-ms N], duration 1..86400000 ms sau startup, JSON Lines format_version 1 và exit code có contract. Signal bridge block SIGINT/SIGTERM trước tạo workers, nhận bằng thread sigtimedwait rồi chuyển cancellation; stdout có payload/deadline bound, xử lý SIGPIPE/partial write và cleanup khi output lỗi. Validation mode giữ output/exit contract cũ; test-only main không có lab define/link từ chối lab mode và không được install.
+
+Integration phát hiện shutdown race trong core; người dùng đã duyệt [phạm vi bổ sung](docs/development/p2-shutdown-race-plan.md). Hai regression phân biệt clean stop/genuine fault sau loop stop check thất bại/đạt đúng trước sửa rồi đều pass sau sửa; không che lỗi thật bằng exit code CLI. Cả ba preset đạt 218/218 CTest. Ba profile lab, 13 core tests và 13 process case pass Release UID 65534.
+
+Snapshot 67 source input, 11 input tạo/sửa so với P1; manifest/log/archive và checksum native/staging tại [nghiệm thu P2](docs/releases/p2-runtime-cli-native.md). Xem [technical CLI/process](docs/development/runtime-lab-cli.md) và [core/variant](docs/development/runtime-core-variants.md). CLI development có checksum mới vì đã link lab runner; giữ checksum CLI cũ trong báo cáo lịch sử. Chưa commit/push hoặc có hosted CI P2, QEMU/board/HIL, field I/O hay production daemon/image. Không đổi schema/fixture/dependency lock hoặc thao tác board/network/OTA.
+
+G0.2 đóng trong phạm vi native/lab; bước tiếp theo của roadmap chung là kế hoạch G0.3 ZeroMQ/cppzmq + Protobuf cho IPC local status/query. Backend thật/cross-build và production gate tiếp tục theo P3–P5, cần scope/target và duyệt riêng.
+
+### 23.12 Review G0.2 R1–R4 trước commit — đã hoàn thành native
+
+Người dùng đã “duyệt R1–R4” trong [kế hoạch review](docs/development/g0.2-precommit-review.md), gồm sửa/tối ưu, tài liệu và chốt Git/CI. Review baseline đã tái hiện FIFO pathname check/open race làm treo CLI, selector trailing slash validation/runtime không thống nhất và hash-provider failure bị gộp nhầm invalid profile. Cả ba đã sửa; monitor/first-progress bỏ copy collection đã frozen, initial status reserve theo registry và input buffer reserve/read bounded.
+
+Source sau sửa đạt 227/227 CTest Debug/Release/ASan. Release UID/GID 65534 pass 5 file-input tests, 13 core tests, 3 lab profile, 9 validation và 15 process case. Snapshot 70 source input, 13 input mới/sửa so với P2, checksum/archive/log và quan sát CPU native có giới hạn tại [nghiệm thu review](docs/releases/g0.2-review-native.md); [technical file input/error/optimization](docs/development/file-input-and-review-fixes.md) ghi dependency/capability/compatibility. Giữ schema, dependency lock, enum và JSONL version.
+
+Linux file input dùng O_PATH/fstat và procfs để đọc pinned regular object, không fallback unsafe; không cam kết deadline cứng cho storage/kernel I/O. Core không link concrete resource backend, nhưng platform chung chọn OS file-input adapter. Production vẫn bị chặn, chưa có QEMU/board/HIL hoặc driver/IPsec/OTA. Kết quả hosted CI G0.2 phải được ghi riêng sau commit/push; các số 218/215 và CI G0.1 bên trên là mốc lịch sử.

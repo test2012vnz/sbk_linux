@@ -1,4 +1,5 @@
 #include <sbk_edge/config/hardware_loader.hpp>
+#include <sbk_edge/platform/file_input.hpp>
 
 #include "hardware_schema.hpp"
 
@@ -7,7 +8,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -58,7 +58,7 @@ private:
 
 bool canonical_path(const std::string& value) {
     const std::filesystem::path path(value);
-    if (!path.is_absolute() || path.lexically_normal().generic_string() != value) {
+    if (value.empty() || value.back() == '/' || !path.is_absolute() || path.lexically_normal().generic_string() != value) {
         return false;
     }
     return std::none_of(path.begin(), path.end(), [](const auto& part) {
@@ -275,24 +275,52 @@ ValidationResult HardwareConfigLoader::validate_text(std::string_view text) cons
     return result;
 }
 
+namespace {
+std::optional<std::string> read_input(const std::filesystem::path& path, ValidationResult& error_result) {
+    auto loaded = platform::read_regular_file(path, max_config_bytes);
+    if (!loaded.successful()) {
+        if (loaded.error == platform::FileInputError::too_large) {
+            error_result = failure(DiagnosticCode::input_too_large, "Hardware config exceeds the 1 MiB limit.");
+        } else {
+            error_result = failure(DiagnosticCode::input_io_error, "Hardware config must be an accessible regular file.");
+        }
+        return std::nullopt;
+    }
+    return std::move(loaded.bytes);
+}
+}  // namespace
+
 ValidationResult HardwareConfigLoader::load_file(const std::filesystem::path& path) const {
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error) || error) {
-        return failure(DiagnosticCode::input_io_error,
-                       "Hardware config must be an accessible regular file.");
+    ValidationResult error_result;
+    const auto text = read_input(path, error_result);
+    return text ? validate_text(*text) : std::move(error_result);
+}
+
+ProfileLoadResult HardwareConfigLoader::load_profile_text(std::string_view text) const {
+    return load_profile_text(text, OpenSslProfileHasher{});
+}
+ProfileLoadResult HardwareConfigLoader::load_profile_text(std::string_view text, const ProfileHasher& hasher) const {
+    if (text.size() > max_config_bytes) { return {nullptr, validate_text(text).diagnostics, std::nullopt}; }
+    const std::string buffer(text);
+    auto validated = validate_text(buffer);
+    if (!validated.valid()) { return {nullptr, std::move(validated.diagnostics), std::nullopt}; }
+    try {
+        const auto hash = hasher.digest(buffer);
+        if (!hash || hash->size() != 64 || !std::all_of(hash->begin(), hash->end(), [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            })) { return {nullptr, {}, ProfileLoadFailure::hash_failed}; }
+        return {std::shared_ptr<const domain::HardwareProfile>(new domain::HardwareProfile(*validated.inventory, *hash)), {}, std::nullopt};
+    } catch (const std::exception&) {
+        // Do not echo provider exceptions or input bytes.
+        return {nullptr, {}, ProfileLoadFailure::hash_failed};
     }
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return failure(DiagnosticCode::input_io_error, "Cannot open hardware config.");
-    }
-    // Read at most the allowed size plus one byte, including when a file grows.
-    std::string text(max_config_bytes + 1, '\0');
-    input.read(text.data(), static_cast<std::streamsize>(text.size()));
-    const auto count = input.gcount();
-    if (input.bad() || (input.fail() && !input.eof())) {
-        return failure(DiagnosticCode::input_io_error, "Cannot read hardware config.");
-    }
-    text.resize(static_cast<std::size_t>(count));
-    return validate_text(text);
+}
+ProfileLoadResult HardwareConfigLoader::load_profile_file(const std::filesystem::path& path) const {
+    return load_profile_file(path, OpenSslProfileHasher{});
+}
+ProfileLoadResult HardwareConfigLoader::load_profile_file(const std::filesystem::path& path, const ProfileHasher& hasher) const {
+    ValidationResult error_result;
+    const auto text = read_input(path, error_result);
+    return text ? load_profile_text(*text, hasher) : ProfileLoadResult{nullptr, std::move(error_result.diagnostics), std::nullopt};
 }
 }  // namespace sbk::edge::config

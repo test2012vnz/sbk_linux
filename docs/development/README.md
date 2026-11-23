@@ -6,5 +6,12 @@ Hướng dẫn môi trường Linux, build/test, dependency, simulator/QEMU và 
 
 - [Build và kiểm thử Linux](linux-build.md).
 - [Hardware config v1](hardware-config-v1.md).
+- [Backend tài nguyên mô phỏng G0.2 bước 3](mock-resource-backend.md).
+- [HardwareRegistry và snapshot G0.2 bước 4](hardware-registry.md).
+- [Runtime lifecycle lab G0.2 bước 5](runtime-lab-engine.md).
+- [RuntimeCore và build variant P1](runtime-core-variants.md): core dùng interface, facade lab và gate production khi chưa có backend thật.
+- [CLI runtime lab P2/G0.2 bước 6](runtime-lab-cli.md): duration, JSONL, signal bridge, exit code/output I/O; [nghiệm thu](../releases/p2-runtime-cli-native.md).
+- [Review G0.2 R1–R4](g0.2-precommit-review.md) đã duyệt và triển khai; [file input/error/optimization](file-input-and-review-fixes.md) cùng [nghiệm thu 227/227 native](../releases/g0.2-review-native.md).
+- [Kế hoạch tách lab/mock, flow và build production](production-build-plan.md): P1–P2 đã có core/variant/CLI; backend thật, pipeline cross-build và packaging thuộc các bước sau.
 - [Baseline Aster ESP32](aster-baseline.md).
 - [Nghiệm thu G0.1 native](../releases/g0.1-native.md).

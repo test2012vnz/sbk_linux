@@ -1,10 +1,17 @@
 #include <sbk_edge/config/hardware_loader.hpp>
 
+#ifdef SBK_EDGE_ENABLE_LAB_CLI
+#include "lab_process.hpp"
+#endif
+
 #include <nlohmann/json.hpp>
 #include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/spdlog.h>
 
 #include <exception>
+#include <charconv>
+#include <chrono>
+#include <optional>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -66,12 +73,21 @@ Json inventory_json(const sbk::edge::domain::HardwareInventory& inventory) {
 
 int run(int argc, char** argv) {
     bool validate = false;
+#ifdef SBK_EDGE_ENABLE_LAB_CLI
+    bool lab = false;
+    std::optional<std::chrono::milliseconds> duration;
+#endif
     bool has_path = false;
     std::filesystem::path path;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
         if (argument == "--help") {
             std::cout << "Usage: sbk-edge-runtime --validate-hardware --hardware-config FILE\n"
+#ifdef SBK_EDGE_ENABLE_LAB_CLI
+                         "       sbk-edge-runtime --run-lab --hardware-config FILE [--duration-ms N]\n"
+                         "Lab duration: 1..86400000 ms after startup; omitted means wait for SIGINT/SIGTERM.\n"
+                         "Lab stdout: JSON Lines; exit 0 clean stop, 6 startup, 7 runtime/cleanup, 8 output IO.\n"
+#endif
                          "Validate declared hardware only; no OS resource resolution or device IO.\n"
                          "Exit: 0 valid, 2 usage, 3 input IO, 4 invalid config, 5 internal error.\n";
             return 0;
@@ -82,6 +98,20 @@ int run(int argc, char** argv) {
         }
         if (argument == "--validate-hardware" && !validate) {
             validate = true;
+#ifdef SBK_EDGE_ENABLE_LAB_CLI
+        } else if (argument == "--run-lab" && !lab) {
+            lab = true;
+        } else if (argument == "--duration-ms" && !duration && index + 1 < argc) {
+            const std::string_view text(argv[++index]);
+            std::uint32_t milliseconds = 0;
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), milliseconds);
+            constexpr std::uint32_t max_lab_duration_ms = 86'400'000;
+            if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || milliseconds == 0 ||
+                milliseconds > max_lab_duration_ms) {
+                return report_error("usage_error", "Lab duration must be an integer from 1 to 86400000 milliseconds.", 2);
+            }
+            duration = std::chrono::milliseconds(milliseconds);
+#endif
         } else if (argument == "--hardware-config" && !has_path && index + 1 < argc &&
                    !std::string_view(argv[index + 1]).starts_with("--")) {
             path = argv[++index];
@@ -90,6 +120,10 @@ int run(int argc, char** argv) {
             return report_error("usage_error", "Use --validate-hardware --hardware-config FILE.", 2);
         }
     }
+#ifdef SBK_EDGE_ENABLE_LAB_CLI
+    if (lab && !validate && has_path) { return sbk::edge::runtime::run_lab_process(path, duration); }
+    if (lab || duration) { return report_error("usage_error", "Select one mode; duration is only valid with --run-lab.", 2); }
+#endif
     if (!validate || !has_path) {
         return report_error("usage_error", "Use --validate-hardware --hardware-config FILE.", 2);
     }
