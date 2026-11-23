@@ -29,7 +29,7 @@ Trạng thái hiện tại: G0.2/P2 và review R1–R4 đã hoàn thành native,
 
 Phát triển bắt đầu trên Linux host, sau đó QEMU ARM64 và board thật bằng cùng codebase/contract/scenario. SDK/BSP của board được tích hợp ở luồng target. Kết quả host, QEMU và HIL được ghi riêng.
 
-Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. [GitHub CI G0.1](https://github.com/test2012vnz/sbk_linux/actions/runs/45102295770) đã pass cả Debug và Release tại commit source `c69af50`; xem [báo cáo chốt mốc](docs/releases/g0.1-github.md).
+Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. [GitHub CI G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass Debug và Release, mỗi job 227/227 CTest tại commit source `603bb32`; xem [báo cáo chốt mốc](docs/releases/g0.2-github.md). [Báo cáo G0.1](docs/releases/g0.1-github.md) giữ kết quả lịch sử.
 
 Build và chạy trong Linux (Ubuntu/WSL2):
 

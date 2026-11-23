@@ -21,3 +21,5 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 [P2 CLI/process native](p2-runtime-cli-native.md): đóng G0.2 bước 6 native với run-lab/duration/signals, JSONL, bounded stdout, 218/218 CTest; thêm hai core shutdown regressions sau duyệt bổ sung. Ba profile lab, 13 core tests và 13 process case pass Release UID 65534; staging vẫn là development x86_64.
 
 [G0.2 review R1–R4 native](g0.2-review-native.md): sửa FIFO check/open race, canonical selector, internal hash error; giảm copy/allocation, 227/227 ba preset, các nhóm Release UID 65534, source/artifact checksum và phép đo native có giới hạn.
+
+[G0.2 trên GitHub](g0.2-github.md): commit 603bb32, repo private và Native Linux run 45150475461 success; log xác nhận 227/227 CTest trên cả Debug và Release.

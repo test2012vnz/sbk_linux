@@ -112,7 +112,7 @@ Sau đợt đổi tên, executable là `sbk-edge-runtime`; staging mới ở `bu
 
 ## CI và evidence
 
-Workflow [native.yml](../../.github/workflows/native.yml) chạy Debug/Release trên runner Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Không đưa credential vào source hoặc cache. [Run G0.1](https://github.com/test2012vnz/sbk_linux/actions/runs/45102295770) đã pass cả hai job tại commit source `c69af50`; xem [báo cáo GitHub](../releases/g0.1-github.md). Kết quả hosted CI và ASan local được ghi riêng.
+Workflow [native.yml](../../.github/workflows/native.yml) chạy Debug/Release trên runner Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Không đưa credential vào source hoặc cache. [Run G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass cả hai job, mỗi job 227/227 CTest tại source commit 603bb32; xem [báo cáo GitHub](../releases/g0.2-github.md). Kết quả hosted CI và ASan local được ghi riêng; [G0.1](../releases/g0.1-github.md) là mốc lịch sử.
 
 [Xem baseline ESP32](aster-baseline.md) và báo cáo nghiệm thu trong `docs/releases/` cho trạng thái thực tế. Native pass không thay thế QEMU/HIL, physical IO, network/IPsec hoặc boot/OTA security gate.
 

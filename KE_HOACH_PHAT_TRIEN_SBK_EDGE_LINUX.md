@@ -1,7 +1,7 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.26  
+Phiên bản tài liệu: 0.27  
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
@@ -1551,7 +1551,7 @@ Không có migration dữ liệu production; consumer C++ cần đổi public in
 
 ### 23.1 Trạng thái và mục tiêu
 
-Đã hoàn thành bước 1: G0.1 được push lên GitHub và CI Debug/Release đã pass. Bước 2 chốt [contract tài nguyên](docs/architecture/resource-registry-contract.md); bước 3–4 có backend/registry. Bước 5 đã được duyệt và triển khai LabRuntime engine, worker/observer, required first-progress gate, heartbeat, queue và stop/cleanup. Thêm 37 test, tổng 203/203 CTest pass Debug/Release/ASan; ba profile Release pass UID 65534. Xem [technical runtime](docs/development/runtime-lab-engine.md) và [nghiệm thu bước 5](docs/releases/g0.2-step5-native.md). P1–P2/bước 6 đã có core/variant và CLI lab/duration/signals; kết quả hiện tại 218/218 trên ba preset tại mục 23.11. Liên quan PL04/PL09; PoC ZeroMQ PL05 tiếp theo ở G0.3 trước Config owner/API, giữ bộ công nghệ mục 19.
+Đã hoàn thành bước 1–6 và review R1–R4: contract, backend mock, profile/registry/status, RuntimeCore/variant, worker lifecycle và CLI lab/duration/signals. Source commit 603bb32 đã push lên repo private; native Debug/Release/ASan và hosted Debug/Release đều đạt 227/227 CTest, xem mục 23.12 và [báo cáo chốt Git/CI](docs/releases/g0.2-github.md). Các số 90/166/203/215/218 ở từng đợt là mốc lịch sử. Liên quan PL04/PL09; PoC ZeroMQ PL05 tiếp theo ở G0.3 trước Config owner/API, giữ bộ công nghệ mục 19.
 
 Đầu ra: cùng `sbk-edge-runtime` đọc profile lab, resolve tài nguyên mô phỏng, tạo một owner/context cho mỗi RS485 đã được chấp nhận, chạy heartbeat và dừng có kiểm soát. Registry/view có profile identity, runtime epoch/generation và lifetime rõ ràng; consumer không giữ mutable pointer vào state nội bộ.
 
@@ -1604,14 +1604,14 @@ G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTT
 - Registry view immutable có lifetime an toàn; đảo collection giữ ID binding; generation/epoch phân biệt lần chạy và status revision không âm thầm đổi topology.
 - Start/stop, stop lặp và restart process không leak handle/thread hoặc treo; stress vòng đời có giới hạn. Heartbeat phản ánh tiến độ worker thực, deadline dùng monotonic clock.
 - CLI lab từ chối production profile; run duration kết thúc đúng và SIGINT/SIGTERM đưa process ra trong giới hạn lab 5 giây, không mở field device hoặc sửa host network. Readiness production/control luôn false.
-- Giữ regression G0.1 và các đợt trước; bộ hiện tại 218 mục CTest phải tiếp tục pass cùng suite mới trên Debug/Release/ASan. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hoặc lặp implementation.
+- Giữ regression G0.1 và các đợt trước; bộ hiện tại 227 mục CTest phải tiếp tục pass cùng suite mới trên Debug/Release/ASan. Test nhắm hành vi, fault và lifetime, không kiểm placeholder hoặc lặp implementation.
 - Evidence ghi source/dependency/artifact, log và kết quả native/hosted CI riêng; không công bố QEMU/HIL hoặc bảo mật production khi chưa có test tương ứng.
 
 ### 23.6 Sau G0.2
 
 G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner SQLite/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
 
-Đã hoàn thành bước 1–6 trong phạm vi native/library/CLI, gồm P1–P2. Native pass không thay cho hosted CI G0.2; run GitHub cũ chỉ chứng minh source G0.1 tại [báo cáo chốt mốc](docs/releases/g0.1-github.md). P2/bước 6 đã được duyệt và triển khai, xem mục 23.11; G0.3 cần kế hoạch/duyệt riêng trước thay source.
+Đã hoàn thành bước 1–6 trong phạm vi native/library/CLI, gồm P1–P2 và review R1–R4. Hosted CI G0.2 đã pass cả Debug/Release tại source 603bb32, xem [báo cáo chốt mốc](docs/releases/g0.2-github.md); kết quả native được ghi riêng. G0.3 cần kế hoạch/duyệt riêng trước thay source.
 
 ### 23.7 Kế hoạch source bước 4
 
@@ -1653,4 +1653,6 @@ Người dùng đã “duyệt R1–R4” trong [kế hoạch review](docs/devel
 
 Source sau sửa đạt 227/227 CTest Debug/Release/ASan. Release UID/GID 65534 pass 5 file-input tests, 13 core tests, 3 lab profile, 9 validation và 15 process case. Snapshot 70 source input, 13 input mới/sửa so với P2, checksum/archive/log và quan sát CPU native có giới hạn tại [nghiệm thu review](docs/releases/g0.2-review-native.md); [technical file input/error/optimization](docs/development/file-input-and-review-fixes.md) ghi dependency/capability/compatibility. Giữ schema, dependency lock, enum và JSONL version.
 
-Linux file input dùng O_PATH/fstat và procfs để đọc pinned regular object, không fallback unsafe; không cam kết deadline cứng cho storage/kernel I/O. Core không link concrete resource backend, nhưng platform chung chọn OS file-input adapter. Production vẫn bị chặn, chưa có QEMU/board/HIL hoặc driver/IPsec/OTA. Kết quả hosted CI G0.2 phải được ghi riêng sau commit/push; các số 218/215 và CI G0.1 bên trên là mốc lịch sử.
+Linux file input dùng O_PATH/fstat và procfs để đọc pinned regular object, không fallback unsafe; không cam kết deadline cứng cho storage/kernel I/O. Core không link concrete resource backend, nhưng platform chung chọn OS file-input adapter. Production vẫn bị chặn, chưa có QEMU/board/HIL hoặc driver/IPsec/OTA.
+
+Đã push source [603bb32](https://github.com/test2012vnz/sbk_linux/commit/603bb322744410df23f8936eb73fb4a8ef9f0848), giữ repo private. [GitHub run 45150475461](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) completed/success; log xác nhận Debug và Release đều 227/227 CTest. Source 70 input giữ đúng bytes đã nghiệm thu. [Báo cáo Git/CI](docs/releases/g0.2-github.md) lưu run/job/checksum; commit tài liệu kết quả sau CI chỉ chứa Markdown và dùng skip ci. Các số 218/215 và CI G0.1 bên trên là mốc lịch sử. G0.2 đã đóng phạm vi lab/native/CI; bước tiếp theo là lập kế hoạch G0.3 IPC để duyệt.
