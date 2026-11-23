@@ -24,9 +24,11 @@ Local checkpoint CP3 mới nhất: Debug/Release/ASan 280/280 mỗi preset; TSan
 | Quy trình checkpoint | Vòng nhỏ focused; full matrix ở milestone, dùng lại evidence khi input không đổi | `docs/development/testing-checkpoints.md` |
 | Kế hoạch tiếp theo | G0.3 IPC chỉ đọc: contract → codec → query → bootstrap/subscription → CP3 | `docs/development/g0.3-ipc-plan.md`; chưa duyệt source |
 
-## Git và checkpoint đang chốt
+## Git và checkpoint đã chốt
 
-Người dùng đã yêu cầu commit/push S1–S4/T1–T8, tài liệu checkpoint và session. Baseline main trước push là 2860d471e91acadca8cc6b9f36896647b22d76de. Đã xác minh remote private, có quyền push và remote main khớp baseline. Đang chuẩn bị commit; commit source/run CI sẽ được cập nhật sau khi push và quan sát kết quả thật.
+Đã push S1–S4/T1–T8 cùng tài liệu checkpoint/session vào main bằng commit [bee60bf](https://github.com/test2012vnz/sbk_linux/commit/bee60bf2e45b9416b6ad94da2d72f5129f411572), 54 file. Baseline trước push là 2860d471e91acadca8cc6b9f36896647b22d76de; repo private, push thường không force. Cả 73 committed source input khớp snapshot native.
+
+[GitHub run 45175546186](https://github.com/test2012vnz/sbk_linux/actions/runs/45175546186) completed/success trên đúng bee60bf: Debug/Release/ASan 280/280 mỗi job, TSan 159/159. Đã kiểm API và log bốn job; [báo cáo Git/CI](docs/releases/g0.2-review3-github.md) lưu số liệu/checksum. Đây là CP3 đã chốt; không chạy lại local matrix khi chỉ bổ sung Markdown. Commit tài liệu kết quả sau source dùng `[skip ci]`, giữ source nguyên byte.
 
 Source snapshot local mới nhất: 73 source/build/schema/fixture/workflow input, aggregate SHA-256 `d7cb6f7a0ab76011ec778f6f6af43ebbbcdd67eea4f11676bf200c315f5e57aa`. Evidence local `build/evidence/t1-t8/manifest.json` và stage `build/g0.2-review3-native-stage/` được ignore; không đưa build/cache/binary/log hoặc credential vào Git.
 

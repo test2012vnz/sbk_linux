@@ -109,7 +109,7 @@ Mốc review R1–R4 đạt 227/227 CTest trên Debug/Release/ASan. Stage ở bu
 
 Tại mốc S1–S4, bộ test đạt 252/252 ba preset; stage build/g0.2-review2-native-stage và source/artifact evidence tại [nghiệm thu lần hai](../releases/g0.2-second-review-native.md). Dùng các lệnh preset như trên; thêm target test nội bộ sbk-edge-lab-exit-policy-tests. CI của 603bb32 không đại diện cho source mới.
 
-T1–T8 hiện đạt 280/280 Debug/Release/ASan và 159/159 TSan concurrency. Stage riêng build/g0.2-review3-native-stage, source snapshot 73 input và evidence ở [nghiệm thu lần ba](../releases/g0.2-third-review-native.md). Thêm sbk-edge-process-output-tests để kiểm payload bound/restore; main không có lab define cũng dùng writer Linux nhưng core-test vẫn không link concrete resource backend. Source/workflow mới chưa commit/push hoặc có hosted CI.
+T1–T8 hiện đạt 280/280 Debug/Release/ASan và 159/159 TSan concurrency. Stage riêng build/g0.2-review3-native-stage, source snapshot 73 input và evidence ở [nghiệm thu lần ba](../releases/g0.2-third-review-native.md). Thêm sbk-edge-process-output-tests để kiểm payload bound/restore; main không có lab define cũng dùng writer Linux nhưng core-test vẫn không link concrete resource backend. Source/workflow đã push bee60bf và [hosted CI](../releases/g0.2-review3-github.md) pass cả bốn job.
 
 [Kế hoạch build production](production-build-plan.md) thiết kế variant/target, cross-build, staging allowlist, debug symbols riêng và release/OTA gate. P1 đã tách [RuntimeCore và build variant](runtime-core-variants.md); chưa có production daemon hoặc real I/O backend. BUILD_TESTING=OFF trong development vẫn build lab/mock; production loại nhánh lab/mock ở module CMake nhưng root configure chủ động bị chặn trước dependency fetch vì backend thật chưa có.
 
@@ -131,7 +131,7 @@ Sau đợt đổi tên, executable là `sbk-edge-runtime`; staging mới ở `bu
 
 ## CI và evidence
 
-Workflow [native.yml](../../.github/workflows/native.yml) được T7–T8 mở rộng thành Debug/Release/ASan và một job TSan riêng trên Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Job TSan cài Clang 19/runtime rồi configure/build/test preset concurrency. Không đưa credential vào source hoặc cache. Chưa commit/push hoặc chạy hosted CI cho thay đổi này. [Run G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass hai job Debug/Release, mỗi job 227/227 CTest tại source commit 603bb32; xem [báo cáo GitHub](../releases/g0.2-github.md). Kết quả hosted CI và sanitizer local được ghi riêng; [G0.1](../releases/g0.1-github.md) là mốc lịch sử.
+Workflow [native.yml](../../.github/workflows/native.yml) được T7–T8 mở rộng thành Debug/Release/ASan và một job TSan riêng trên Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Job TSan cài Clang 19/runtime rồi configure/build/test preset concurrency. Không đưa credential vào source hoặc cache. [Run 45175546186](https://github.com/test2012vnz/sbk_linux/actions/runs/45175546186) đã pass Debug/Release/ASan 280/280 mỗi job và TSan 159/159 tại source bee60bf; xem [báo cáo checkpoint Git/CI](../releases/g0.2-review3-github.md). [R1–R4](../releases/g0.2-github.md) và [G0.1](../releases/g0.1-github.md) là mốc lịch sử; kết quả hosted và local được ghi riêng.
 
 [Xem baseline ESP32](aster-baseline.md) và báo cáo nghiệm thu trong `docs/releases/` cho trạng thái thực tế. Native pass không thay thế QEMU/HIL, physical IO, network/IPsec hoặc boot/OTA security gate.
 

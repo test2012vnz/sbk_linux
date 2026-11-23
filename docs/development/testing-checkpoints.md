@@ -62,7 +62,7 @@ Sau khi test đã pass, chỉ chạy lại hoặc mở rộng khi có source/inp
 
 ## Checkpoint hiện tại và CI
 
-G0.2 S1–S4/T1–T8 là CP3: local đã có 280/280 Debug/Release/ASan, 159/159 TSan và nonroot/staging. Lần commit/push theo yêu cầu hiện tại dùng lại source snapshot đã nghiệm thu, sau đó kiểm CI của đúng commit; không chạy lại full local matrix.
+G0.2 S1–S4/T1–T8 đã chốt CP3: local có 280/280 Debug/Release/ASan, 159/159 TSan và nonroot/staging; [GitHub CI bee60bf](../releases/g0.2-review3-github.md) pass cả bốn job với tổng tương ứng. Commit/push dùng lại source snapshot đã nghiệm thu rồi kiểm CI đúng commit, không chạy lại full local matrix.
 
 Workflow hiện có vẫn chạy full Debug/Release/ASan và TSan subset trên mỗi push/PR. Chính sách trên đã áp dụng cho vòng phát triển local; chưa có tự động phân mức trong CI. Commit chỉ Markdown ghi kết quả có thể dùng `[skip ci]`; không dùng skip để tránh kiểm thay đổi code/build/schema/test.
 

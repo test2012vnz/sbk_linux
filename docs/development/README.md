@@ -15,8 +15,8 @@ Hướng dẫn môi trường Linux, build/test, dependency, simulator/QEMU và 
 - [CLI runtime lab P2/G0.2 bước 6](runtime-lab-cli.md): duration, JSONL, signal bridge, exit code/output I/O; [nghiệm thu](../releases/p2-runtime-cli-native.md).
 - [Review G0.2 R1–R4](g0.2-precommit-review.md) đã duyệt và triển khai; [file input/error/optimization](file-input-and-review-fixes.md) cùng [nghiệm thu 227/227 native](../releases/g0.2-review-native.md).
 - [Chốt G0.2 Git/CI](../releases/g0.2-github.md): source 603bb32 và hai hosted job Debug/Release đã pass 227/227.
-- [Rà soát G0.2 lần hai](g0.2-second-review.md): S1–S4 đã duyệt và triển khai; [nghiệm thu native](../releases/g0.2-second-review-native.md) ghi 252/252 ba preset, regression red/green và quan sát tối ưu. Source mới chưa commit/push.
-- [Rà soát sâu lần ba](g0.2-third-review.md) và [đối chiếu nhận xét A–E](g0.2-review-a-e.md): T1–T8 đã được duyệt và triển khai; [nghiệm thu](../releases/g0.2-third-review-native.md) ghi 280/280 ba preset và 159/159 TSan. Source/workflow mới chưa commit/push hoặc chạy hosted CI.
+- [Rà soát G0.2 lần hai](g0.2-second-review.md): S1–S4 đã duyệt và triển khai; [nghiệm thu native](../releases/g0.2-second-review-native.md) ghi mốc 252/252 ba preset, regression red/green và quan sát tối ưu. Source đã gộp vào bee60bf.
+- [Rà soát sâu lần ba](g0.2-third-review.md) và [đối chiếu nhận xét A–E](g0.2-review-a-e.md): T1–T8 đã duyệt, triển khai và [nghiệm thu native](../releases/g0.2-third-review-native.md); [Git/CI bee60bf](../releases/g0.2-review3-github.md) pass 280/280 Debug/Release/ASan, 159/159 TSan.
 - [Kế hoạch tách lab/mock, flow và build production](production-build-plan.md): P1–P2 đã có core/variant/CLI; backend thật, pipeline cross-build và packaging thuộc các bước sau.
 - [Baseline Aster ESP32](aster-baseline.md).
 - [Nghiệm thu G0.1 native](../releases/g0.1-native.md).

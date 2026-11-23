@@ -1,7 +1,7 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.30
+Phiên bản tài liệu: 0.31
 Ngày cập nhật: 23/11/2026  
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
@@ -1678,6 +1678,12 @@ Source gồm S1–S4/T1–T8 vẫn chưa commit/push; workflow mới chưa có h
 Theo yêu cầu người dùng ngày 23/11/2026, vòng sửa nhỏ chỉ incremental build/focused regression (CP0), xong component chạy nhóm liên quan (CP1), nối component kiểm tích hợp (CP2), kết thúc milestone mới chốt full Debug/Release/ASan/TSan (CP3). Dùng lại kết quả khi source/schema/fixture/dependency/toolchain/flags không đổi; chỉ Markdown không chạy lại build/CTest. Chi tiết tại [checkpoint kiểm thử](docs/development/testing-checkpoints.md), rule mục 10 và [SESSION.md](SESSION.md).
 
 Lần commit/push S1–S4/T1–T8 là CP3 của G0.2, dùng lại local evidence đã có rồi kiểm hosted CI của đúng source commit. Workflow hiện vẫn full trên mỗi push/PR; đề xuất tự động phân mức CI được ghi riêng, chưa sửa workflow ngoài T7–T8 đã duyệt. Commit Markdown ghi kết quả không cần lặp lại CI source.
+
+### 23.16 Commit checkpoint G0.2 và xác minh CI
+
+Đã push [bee60bf](https://github.com/test2012vnz/sbk_linux/commit/bee60bf2e45b9416b6ad94da2d72f5129f411572) lên main, gồm 54 file S1–S4/T1–T8, rule/checkpoint, session và kế hoạch G0.3. Cả 73 committed source input khớp source đã nghiệm thu native; không chạy lại full local matrix vì chỉ bổ sung Markdown. Repo vẫn private, push thường không force.
+
+[Run 45175546186](https://github.com/test2012vnz/sbk_linux/actions/runs/45175546186) completed/success: Debug/Release/ASan 280/280 mỗi job, TSan 159/159; API và log đủ bốn job đã đối chiếu. [Báo cáo Git/CI](docs/releases/g0.2-review3-github.md) ghi checksum/log/toolchain; [SESSION](SESSION.md) lưu checkpoint và bước tiếp theo. Commit tài liệu kết quả chỉ Markdown với skip ci, source CI vẫn gắn đúng bee60bf. Những ghi chú chưa push trong các mốc native trước là trạng thái tại thời điểm nghiệm thu đó.
 
 ## 24 Kế hoạch G0.3 IPC chỉ đọc
 

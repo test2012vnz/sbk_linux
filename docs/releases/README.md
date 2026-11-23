@@ -24,6 +24,8 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 
 [G0.2 trên GitHub](g0.2-github.md): commit 603bb32, repo private và Native Linux run 45150475461 success; log xác nhận 227/227 CTest trên cả Debug và Release.
 
-[S1–S4 sau review lần hai native](g0.2-second-review-native.md): ưu tiên runtime fault khi output/stop chồng nhau, tên interface, lifecycle getter và collect theo key; 252/252 Debug/Release/ASan. Source mới chưa commit/push hoặc có hosted CI.
+[S1–S4 sau review lần hai native](g0.2-second-review-native.md): ưu tiên runtime fault khi output/stop chồng nhau, tên interface, lifecycle getter và collect theo key; mốc 252/252 Debug/Release/ASan. Source sau đó gộp vào bee60bf cùng T1–T8.
 
-[T1–T8 sau review lần ba native](g0.2-third-review-native.md): giữ lỗi startup trước late cancellation, primary resolution đúng resource, bounded stdout mọi mode, heartbeat budget, status allocation và mapping. 280/280 Debug/Release/ASan, 159/159 TSan Clang 19; workflow thêm sanitizer, chưa chạy hosted CI.
+[T1–T8 sau review lần ba native](g0.2-third-review-native.md): giữ lỗi startup trước late cancellation, primary resolution đúng resource, bounded stdout mọi mode, heartbeat budget, status allocation và mapping. 280/280 Debug/Release/ASan, 159/159 TSan Clang 19.
+
+[Chốt Git/CI S1–S4/T1–T8](g0.2-review3-github.md): source bee60bf, run 45175546186 success; cả bốn job hosted Debug/Release/ASan/TSan pass với tổng như native. Bổ sung checkpoint và SESSION, dùng lại local evidence source không đổi.

@@ -13,7 +13,7 @@ Trạng thái hiện tại: G0.2/P2 cùng review R1–R4, S1–S4 và T1–T8 đ
 - [CLI runtime lab P2](docs/development/runtime-lab-cli.md) và [nghiệm thu P2](docs/releases/p2-runtime-cli-native.md): JSONL, duration/signals, exit code, output I/O và sửa shutdown race đã duyệt bổ sung.
 - [Review R1–R4](docs/development/g0.2-precommit-review.md), [technical fixes](docs/development/file-input-and-review-fixes.md) và [nghiệm thu đợt R1–R4](docs/releases/g0.2-review-native.md): sửa input FIFO race, canonical selector, hash error và giảm copy/allocation.
 - [Review lần hai S1–S4](docs/development/g0.2-second-review.md) và [nghiệm thu native mới](docs/releases/g0.2-second-review-native.md): giữ ưu tiên runtime fault khi output/stop chồng nhau, chặn tên interface sai và giảm chi phí poll/collect.
-- [Nghiệm thu T1–T8](docs/releases/g0.2-third-review-native.md): stdout mọi mode, đúng nguyên nhân startup/resolution, heartbeat budget, status allocation, mapping và sanitizer CI. Source mới chưa commit/push hoặc có hosted CI.
+- [Nghiệm thu T1–T8](docs/releases/g0.2-third-review-native.md): stdout mọi mode, đúng nguyên nhân startup/resolution, heartbeat budget, status allocation, mapping và sanitizer CI; [chốt Git/CI bee60bf](docs/releases/g0.2-review3-github.md) đã pass bốn job.
 - [Kế hoạch tách lab/mock và build production](docs/development/production-build-plan.md): P1–P2 đã xong native; backend thật, cross-build, đóng gói và phát hành ở các bước sau.
 - [Contract tài nguyên phần cứng](docs/architecture/resource-registry-contract.md), [backend mock](docs/development/mock-resource-backend.md), [registry](docs/development/hardware-registry.md) và [runtime lifecycle](docs/development/runtime-lab-engine.md): xem [nghiệm thu bước 5](docs/releases/g0.2-step5-native.md) cho phạm vi native hiện tại.
 - [Build/test Linux](docs/development/linux-build.md), [hardware config v1](docs/development/hardware-config-v1.md), [nghiệm thu G0.1](docs/releases/g0.1-native.md) và [nghiệm thu đổi tên](docs/releases/g0.1-rename.md).
@@ -32,7 +32,7 @@ Trạng thái hiện tại: G0.2/P2 cùng review R1–R4, S1–S4 và T1–T8 đ
 
 Phát triển bắt đầu trên Linux host, sau đó QEMU ARM64 và board thật bằng cùng codebase/contract/scenario. SDK/BSP của board được tích hợp ở luồng target. Kết quả host, QEMU và HIL được ghi riêng.
 
-Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. [GitHub CI G0.2](https://github.com/test2012vnz/sbk_linux/actions/runs/45150475461) đã pass Debug và Release, mỗi job 227/227 CTest tại commit source `603bb32`; xem [báo cáo chốt mốc](docs/releases/g0.2-github.md). S1–S4 hiện chưa commit/push, chưa có hosted CI cho source mới. [Báo cáo G0.1](docs/releases/g0.1-github.md) giữ kết quả lịch sử.
+Các README trong thư mục phân biệt trách nhiệm dự kiến và phần đã triển khai; xem báo cáo nghiệm thu để biết phạm vi đã kiểm chứng. [GitHub CI mới](https://github.com/test2012vnz/sbk_linux/actions/runs/45175546186) đã pass Debug/Release/ASan 280/280 mỗi job và TSan 159/159 tại commit source `bee60bf`; xem [báo cáo chốt checkpoint](docs/releases/g0.2-review3-github.md). [Mốc R1–R4](docs/releases/g0.2-github.md) và [G0.1](docs/releases/g0.1-github.md) giữ kết quả lịch sử.
 
 Build và chạy trong Linux (Ubuntu/WSL2):
 
