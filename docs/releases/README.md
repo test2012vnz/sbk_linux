@@ -38,6 +38,6 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 
 [G0.3.4 status subscription native](g0.3.4-status-native.md): PUB/SUB cùng cache/cursor query, consumer bootstrap/resync/freshness, status-role gate và hai listener đóng trước ZAP. CP2 Debug 372/373 rồi sửa một assertion harness và focused 2/2 pass; status 31 và query 20 được kiểm trên Debug/ASan/UBSan/TSan/Release nonroot theo phạm vi reuse ghi rõ trong báo cáo. Process và query hai chiều giữa artifact G0.3.3/G0.3.4 đạt; chưa CP3/CI/target hoặc OTA.
 
-[Chốt G0.3 native CP3](g0.3-native.md): R1–R6/O1–O2 đã sửa, Debug coverage 386 qua các checkpoint, Release/ASan 386/386, TSan 220/220; nonroot query/status/process, foreign UID và query cohort đạt. Source 131 input/hash/archive cùng frozen Release lab; chưa commit/CI/target/production hoặc OTA.
+[Chốt G0.3 native CP3](g0.3-native.md): R1–R6/O1–O2 đã sửa, Debug coverage 386 qua các checkpoint, Release/ASan 386/386, TSan 220/220; nonroot query/status/process, foreign UID và query cohort đạt. Source 131 input/hash/archive cùng frozen Release lab; kết quả publication ghi riêng bên dưới, chưa target/production hoặc OTA.
 
-[Publication Git/CI G0.3](g0.3-github.md): đợt commit/push theo yêu cầu sau CP3, giữ snapshot source đã nghiệm thu và quyết định config dạng file; kết quả hosted CI ghi riêng theo đúng source commit.
+[Publication Git/CI G0.3](g0.3-github.md): a725eb3 đã push, run 45421533819 completed/success đúng source commit. Debug/Release/ASan mỗi job 385 pass +1 optional compiler-probe skip trong inventory 386; TSan 220/220, không skip. Giữ source snapshot CP3 và quyết định config file; không commit UI hoặc build/cache/credential.
