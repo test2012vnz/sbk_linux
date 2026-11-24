@@ -1,0 +1,98 @@
+#pragma once
+#include <sbk_edge/ipc/types.hpp>
+
+#include <google/protobuf/descriptor.h>
+#include <array>
+#include <limits>
+#include <string_view>
+
+namespace sbk::edge::ipc::detail {
+// Allocation-free scan before the generated parser. Limits apply to the whole
+// envelope, including unknown fields; singular/oneof merge ambiguity is denied.
+class WireReader {
+public:
+    explicit WireReader(std::string_view bytes) : bytes_(bytes) {}
+    bool empty() const { return bytes_.empty(); }
+    bool varint(std::uint64_t& value) {
+        value = 0;
+        for (unsigned i = 0; i < 10; ++i) {
+            if (bytes_.empty()) { return false; }
+            const auto byte = static_cast<unsigned char>(bytes_.front()); bytes_.remove_prefix(1);
+            if (i == 9 && byte > 1) { return false; }
+            value |= static_cast<std::uint64_t>(byte & 0x7fU) << (7U * i);
+            if ((byte & 0x80U) == 0) { return true; }
+        }
+        return false;
+    }
+    bool block(std::size_t length, std::string_view& out) {
+        if (length > bytes_.size()) { return false; }
+        out = bytes_.substr(0, length); bytes_.remove_prefix(length); return true;
+    }
+    bool sized_block(std::string_view& out) {
+        std::uint64_t length{};
+        return varint(length) && length <= bytes_.size() && block(static_cast<std::size_t>(length), out);
+    }
+private:
+    std::string_view bytes_;
+};
+struct WireBudget { std::size_t fields{}, unknown{}; };
+inline std::optional<CodecError> scan_wire(std::string_view bytes, const google::protobuf::Descriptor& descriptor,
+                                         int depth, WireBudget& budget) {
+    using Field = google::protobuf::FieldDescriptor;
+    if (depth > limits::recursion || descriptor.field_count() > 64 || descriptor.oneof_decl_count() > 64) {
+        return CodecError::resource_limit;
+    }
+    std::array<std::size_t, 64> counts{};
+    std::array<bool, 64> oneofs{};
+    WireReader reader(bytes);
+    while (!reader.empty()) {
+        if (++budget.fields > limits::fields) { return CodecError::resource_limit; }
+        std::uint64_t tag{};
+        if (!reader.varint(tag) || tag >> 3 == 0 || tag >> 3 > 536870911U) { return CodecError::malformed_wire; }
+        const auto type = tag & 7U;
+        if (type != 0 && type != 1 && type != 2 && type != 5) { return CodecError::malformed_wire; }
+        const auto* field = descriptor.FindFieldByNumber(static_cast<int>(tag >> 3));
+        if (field) {
+            auto& count = counts[static_cast<std::size_t>(field->index())]; ++count;
+            if (!field->is_repeated() && count > 1) { return CodecError::malformed_wire; }
+            if (field->containing_oneof()) {
+                auto& seen = oneofs[static_cast<std::size_t>(field->containing_oneof()->index())];
+                if (seen) { return CodecError::malformed_wire; } seen = true;
+            }
+            if (field->is_repeated()) {
+                const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources : limits::features;
+                if (count > cap) { return CodecError::resource_limit; }
+            }
+            const bool length_delimited = field->type() == Field::TYPE_MESSAGE || field->type() == Field::TYPE_STRING || field->type() == Field::TYPE_BYTES;
+            if (type != (length_delimited ? 2U : 0U)) { return CodecError::malformed_wire; }
+        } else {
+            // Future payload tags occupy 16..63. An unknown oneof member must
+            // not leave an older, known body looking like the selected payload.
+            if (descriptor.full_name() == "sbk.edge.ipc.runtime_read.v1.Envelope" && (tag >> 3) >= 16 && (tag >> 3) <= 63) {
+                return CodecError::invalid_message;
+            }
+            if (++budget.unknown > limits::unknown_fields) { return CodecError::resource_limit; }
+        }
+        if (type == 0) {
+            std::uint64_t value{};
+            if (!reader.varint(value)) { return CodecError::malformed_wire; }
+            if (field && ((field->type() == Field::TYPE_BOOL && value > 1) ||
+                (field->type() == Field::TYPE_UINT32 && value > std::numeric_limits<std::uint32_t>::max()) ||
+                (field->type() == Field::TYPE_ENUM && value > 2147483647U))) { return CodecError::malformed_wire; }
+        } else if (type == 2) {
+            std::string_view block;
+            if (!reader.sized_block(block)) { return CodecError::malformed_wire; }
+            if (field && field->type() == Field::TYPE_MESSAGE) {
+                if (const auto error = scan_wire(block, *field->message_type(), depth + 1, budget)) { return error; }
+            } else if (field) {
+                const auto cap = field->name() == "reason" ? std::size_t{128} : limits::text_id;
+                if (block.size() > cap) { return CodecError::resource_limit; }
+            }
+        } else {
+            std::string_view skipped;
+            if (!reader.block(type == 1 ? 8 : 4, skipped)) { return CodecError::malformed_wire; }
+        }
+    }
+    return std::nullopt;
+}
+}  // namespace sbk::edge::ipc::detail

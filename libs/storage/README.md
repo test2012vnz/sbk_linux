@@ -1,3 +1,3 @@
 # Storage
 
-Adapter SQLite, transaction, migration, checkpoint, retention và truy vấn có giới hạn. Mỗi database có writer owner rõ ràng. Manager sở hữu config/history, Connector sở hữu outbox; storage không đặt transaction blocking vào control deadline path.
+Định hướng, chưa triển khai: backend file JSON/generation cho cấu hình, commit nguyên tử và recovery; adapter SQLite cho history/event/audit/outbox, migration, checkpoint, retention và truy vấn có giới hạn. Manager sở hữu file config/history, Connector sở hữu outbox; mỗi store có writer owner rõ ràng. Config không lưu trong SQLite và storage không đặt I/O blocking vào control deadline path.

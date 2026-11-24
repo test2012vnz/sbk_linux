@@ -81,3 +81,50 @@ add_executable(sbk-edge-process-output-tests unit/platform/process_output_test.c
 target_link_libraries(sbk-edge-process-output-tests PRIVATE
   sbk_edge_build_options sbk::edge::platform_linux GTest::gtest_main)
 gtest_discover_tests(sbk-edge-process-output-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15)
+
+add_executable(sbk-edge-ipc-tests unit/ipc/codec_test.cpp unit/ipc/time_compatibility_test.cpp unit/ipc/projection_test.cpp)
+target_include_directories(sbk-edge-ipc-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-ipc-tests PRIVATE sbk_edge_build_options sbk::edge::ipc sbk_edge_ipc_wire
+  sbk::edge::platform_mock sbk::edge::platform_linux sbk::edge::runtime_core nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_definitions(sbk-edge-ipc-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-ipc-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 30 LABELS ipc)
+if(SBK_EDGE_HOST_PROTOC)
+  set(ipc_test_protoc "${SBK_EDGE_HOST_PROTOC}")
+else()
+  set(ipc_test_protoc "$<TARGET_FILE:protobuf::protoc>")
+endif()
+add_test(NAME ipc-protoc-contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/unit/ipc/protoc_contract_test.py"
+  "${CMAKE_COMMAND}" "${PROJECT_SOURCE_DIR}" "${ipc_test_protoc}" "${protobuf_VERSION}")
+set_tests_properties(ipc-protoc-contract PROPERTIES TIMEOUT 30 LABELS ipc)
+add_test(NAME ipc-schema-contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/unit/ipc/schema_contract_test.py"
+  "${PROJECT_BINARY_DIR}/libs/ipc/generated/runtime-read-v1.descriptor.pb"
+  "${PROJECT_SOURCE_DIR}/tests/fixtures/ipc/v1/descriptor.sha256")
+set_tests_properties(ipc-schema-contract PROPERTIES TIMEOUT 10 LABELS ipc)
+add_test(NAME ipc-toolchain-contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/unit/ipc/toolchain_contract_test.py"
+  "${PROJECT_SOURCE_DIR}" "${CMAKE_COMMAND}")
+set_tests_properties(ipc-toolchain-contract PROPERTIES TIMEOUT 90 LABELS ipc SKIP_RETURN_CODE 77)
+add_executable(sbk-edge-ipc-query-tests unit/ipc/query_test.cpp)
+target_include_directories(sbk-edge-ipc-query-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit"
+  "${PROJECT_SOURCE_DIR}/libs/ipc/transport")
+target_link_libraries(sbk-edge-ipc-query-tests PRIVATE sbk_edge_build_options sbk::edge::ipc_transport
+  sbk::edge::lab_runtime sbk_edge_cppzmq sbk_edge_ipc_wire GTest::gtest_main)
+target_compile_definitions(sbk-edge-ipc-query-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-ipc-query-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  TEST_LIST sbk_edge_query_cases PROPERTIES TIMEOUT 30 LABELS ipc_transport)
+# CMake 3.28 GoogleTest flattens a multi-label property list during discovery.
+# Apply it after the generated test include, so the TSan preset sees every case.
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/ipc_query_labels.cmake")
+add_test(NAME ipc-query-process COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/ipc_query_test.py"
+  "$<TARGET_FILE:sbk-edge-ipc-lab>" "${PROJECT_SOURCE_DIR}")
+set_tests_properties(ipc-query-process PROPERTIES TIMEOUT 30 LABELS ipc_transport)
+add_executable(sbk-edge-ipc-status-tests unit/ipc/status_state_test.cpp unit/ipc/status_transport_test.cpp)
+target_include_directories(sbk-edge-ipc-status-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/libs/ipc/transport")
+target_link_libraries(sbk-edge-ipc-status-tests PRIVATE sbk_edge_build_options sbk::edge::ipc_transport
+  sbk::edge::lab_runtime sbk_edge_cppzmq sbk_edge_ipc_wire GTest::gtest_main)
+target_compile_definitions(sbk-edge-ipc-status-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-ipc-status-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  TEST_LIST sbk_edge_status_cases PROPERTIES TIMEOUT 30 LABELS ipc_status)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/ipc_status_labels.cmake")
+add_test(NAME ipc-status-process COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/ipc_status_test.py"
+  "$<TARGET_FILE:sbk-edge-ipc-lab>" "${PROJECT_SOURCE_DIR}")
+set_tests_properties(ipc-status-process PROPERTIES TIMEOUT 30 LABELS ipc_status)

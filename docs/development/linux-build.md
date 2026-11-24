@@ -10,7 +10,7 @@ Trên Ubuntu có sẵn, các package tối thiểu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential cmake ninja-build ca-certificates git python3 libssl-dev
+sudo apt-get install --no-install-recommends build-essential cmake ninja-build ca-certificates git python3 libssl-dev autoconf automake libtool pkg-config
 ```
 
 WSL lab mới được cài và công cụ build được chuẩn bị bằng root. Đây không phải policy tài khoản production; UID/sandbox thật của các service chưa được triển khai.
@@ -48,7 +48,7 @@ cmake --build --preset linux-tsan
 ctest --preset linux-tsan
 ```
 
-Preset đặt SBK_EDGE_ENABLE_THREAD_SANITIZER=ON, ASan/UBSan OFF, compiler clang++-19 theo PATH. Project targets nhận -fsanitize=thread khi compile/link, -g và frame pointer; không gộp với ASan. Clang TSan tạo PIE theo yêu cầu runtime. CTest chọn label concurrency trên registry/status/store/epoch, core và worker/lab-runtime; TSAN_OPTIONS=halt_on_error=1, không suppression hoặc skip lỗi runtime. Những process/signal/CLI tests vẫn chạy ở ma trận native thông thường. Production từ chối cả hai loại sanitizer; bật đồng thời trả SBK_EDGE_SANITIZER_CONFLICT trước fetch dependency.
+Preset đặt SBK_EDGE_ENABLE_THREAD_SANITIZER=ON, ASan/UBSan OFF, compiler clang++-19 theo PATH. Project targets nhận -fsanitize=thread khi compile/link, -g và frame pointer; không gộp với ASan. Clang TSan tạo PIE theo yêu cầu runtime. CTest chọn label concurrency trên registry/status/store/epoch, core, worker/lab-runtime và query IPC. G0.3.3 kiểm inventory để bảo đảm đủ cả hai label query; TSAN_OPTIONS=halt_on_error=1, không suppression hoặc skip lỗi runtime. Những process/signal/CLI tests vẫn chạy ở ma trận native thông thường. Production từ chối cả hai loại sanitizer; bật đồng thời trả SBK_EDGE_SANITIZER_CONFLICT trước fetch dependency.
 
 TSan cần kiểm tương thích compiler/runtime/kernel. Smoke GCC 13 ở WSL hiện tại lỗi unexpected memory mapping trước main; Clang 19.1.1 đã chạy sạch cùng smoke 3/3 lần. Đây là chọn toolchain cho test, không đổi compiler/dependency nghiệp vụ của Release. Không sửa ASLR/kernel để làm test pass; kết quả subset thực được ghi riêng trong nghiệm thu T1–T8.
 
@@ -67,6 +67,10 @@ wsl -d Ubuntu-24.04 --cd /mnt/d/Project/code_linux_v2
 [dependencies.lock.json](../../dependencies.lock.json) là nguồn version, URL và SHA-256 của nlohmann/json 3.12.0, json-schema-validator 2.4.0, spdlog 1.17.0 và GoogleTest 1.18.0. CMake tải ở configure time và xác minh hash. GoogleTest chỉ cần khi bật BUILD_TESTING.
 
 Có thể chuẩn bị trước archive với tên `<name>-<version>.tar.gz` vào `.cache/dependencies/`; CMake dùng file đó và vẫn kiểm SHA-256. Cache/build bị loại khỏi Git. Máy mới cần HTTPS tới upstream nếu chưa có cache; runtime validation không tải dependency/schema.
+
+G0.3.2B/G0.3.3 thêm Protobuf/Abseil, cppzmq và source-build static libzmq/libsodium theo cùng lock; xem [codec](ipc-codec.md) và [query transport](ipc-query-transport.md). Configure/build đầu cần C compiler và Autotools như danh sách package trên; compiler C được ghép cùng family với Clang C++. Lần build dependency đầu có thể dài hơn nhiều so với chạy test component, không phải lý do chạy lại full matrix sau mỗi chỉnh sửa. Giữ build/cache theo preset; nếu dùng `FETCHCONTENT_BASE_DIR` trên filesystem Linux để tránh I/O chậm của mounted drive, chọn directory cache persistent theo user/preset. Cache `/tmp` có thể mất object giữa các phiên; CMake/Ninja sẽ phải build lại dù source không đổi. Không dùng chung binary dependency build giữa sanitizer và Release.
+
+Native có thể dùng bản copy protoc từ đúng locked source với `SBK_EDGE_HOST_PROTOC` và SHA-256; không trỏ override vào output của chính graph đang build hoặc dùng system protoc khác version. ASan mode phải nhất quán giữa Protobuf/Abseil/runtime/generated code; workaround GCC upstream UBSan và hash/version gate được ghi ở technical codec. Query transport hiện fail rõ khi cross-build cho tới khi target ABI/sysroot được tích hợp, không lấy lib host ghép vào ARM.
 
 Schema được nhúng qua generated header trong build directory. Không sửa header generated; sửa [schema nguồn](../../schemas/hardware.schema.json) rồi build lại.
 
@@ -130,6 +134,8 @@ Artifact hiện là Linux x86_64. Không copy binary này lên board ARM64 rồi
 Sau đợt đổi tên, executable là `sbk-edge-runtime`; staging mới ở `build/sbk-edge-native-stage/`. Native staging/binary tên cũ được giữ trong build directory để đối chiếu evidence trước đổi tên, không thuộc install allowlist hiện tại. Các public include dùng `sbk_edge/`, namespace `sbk::edge`, CMake option dùng prefix `SBK_EDGE_`.
 
 ## CI và evidence
+
+G0.3.5 R4 chọn C/C++ trước FetchContent qua `cmake/CompilerPolicy.cmake`; preset linux-tsan khai báo cả clang-19/clang++-19. TSan từ chối compiler khác family/major, giữ lựa chọn explicit kể cả CC environment thay vì ghi đè cache đã enable. Cache TSan cũ C=GCC/C++=Clang cần directory mới; không sửa/xóa evidence cũ. `ipc-toolchain-contract` probe preset, inferred Clang, mixed CLI và mixed environment trong project nhỏ không fetch dependency. Host chỉ GCC thiếu optional Clang19/GCC pair trả skip 77 rõ ràng; preset TSan vẫn cần compiler thật. Các lượt [CP3 G0.3](../releases/g0.3-native.md) có đủ tool, toàn bộ compiler probes đạt và không skip.
 
 Workflow [native.yml](../../.github/workflows/native.yml) được T7–T8 mở rộng thành Debug/Release/ASan và một job TSan riêng trên Ubuntu 24.04, pin checkout bằng commit và chỉ có quyền đọc contents. Job TSan cài Clang 19/runtime rồi configure/build/test preset concurrency. Không đưa credential vào source hoặc cache. [Run 45175546186](https://github.com/test2012vnz/sbk_linux/actions/runs/45175546186) đã pass Debug/Release/ASan 280/280 mỗi job và TSan 159/159 tại source bee60bf; xem [báo cáo checkpoint Git/CI](../releases/g0.2-review3-github.md). [R1–R4](../releases/g0.2-github.md) và [G0.1](../releases/g0.1-github.md) là mốc lịch sử; kết quả hosted và local được ghi riêng.
 

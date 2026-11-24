@@ -96,11 +96,11 @@ Tài liệu này nằm tại `docs/development/repository-layout.md`. Root giữ
 | `libs/transport/` | Contract bus/giao dịch, scheduler và connection policy | Một physical bus có một owner; OS resource đi qua platform |
 | `libs/protocols/` | Adapter libmodbus, lib60870-C, libmosquitto | Giữ contract/profile; lifecycle phiên được service owner điều phối |
 | `libs/ipc/` | ZeroMQ/cppzmq, Protobuf boundary, RPC/snapshot/reconnect | Không biến queue thành persistence; không để control domain phụ thuộc thư viện IPC |
-| `libs/storage/` | SQLite transaction, migration, retention/checkpoint | Một writer owner trên mỗi database; không chặn control loop |
+| `libs/storage/` | File config atomic commit/recovery; SQLite data transaction, migration, retention/checkpoint | Một writer owner trên mỗi store; không chặn control loop |
 | `libs/observability/`, `libs/security/` | Log/metric, redaction, auth/credential primitives dùng chung | Giới hạn tài nguyên và giữ quyền tại service boundary |
 | `platform/` | Resolver/HardwareRegistry và adapter Linux/mock, lifecycle/network/update backend | Không rẽ nhánh model board trong domain; mock phải được khai báo rõ |
 | `board_profiles/` | Hardware và update-platform config theo inventory/layout | Đối chiếu với identity provision; không chứa private key hoặc credential thật |
-| `configs/` | Lab fixture hợp lệ và ví dụ config công trình đã loại secret | Không thay thế database cấu hình vận hành do Manager sở hữu |
+| `configs/` | Lab fixture hợp lệ và ví dụ config công trình đã loại secret | Không phải thư mục lưu config thật; file cấu hình vận hành nằm trong persistent store do Manager sở hữu |
 | `schemas/` | JSON Schema, IPC Protobuf, API contract và các schema version hóa | Mỗi contract có một nguồn; generated output nằm trong build directory |
 | `web_ui/` | Vue/TypeScript và HTTP client của frontend | Sinh danh sách cổng/capability từ API; Node chỉ cần ở môi trường build/test |
 | `cmake/` | Build modules, dependency pins và target toolchain files | Native build không phụ thuộc SDK target; không hard-code đường dẫn máy |
@@ -165,6 +165,6 @@ Phiên bản toolchain/dependency, source revision, target/profile và kết qu�
 
 1. G0.1: Linux host, build/native CI, domain/config loader, hardware schema/fixture và unit test.
 2. Resolver/HardwareRegistry/lifecycle và ZeroMQ/Protobuf theo gate reconnect/deadline.
-3. SQLite config transaction, Drogon API và snapshot consumer.
+3. Config owner file JSON/revision/atomic commit/recovery, Drogon API và snapshot consumer; SQLite history/event/audit/outbox theo workload riêng.
 4. Simulator qua protocol production, polling, control và UI; northbound theo contract đã chốt.
 5. QEMU/network/IPsec/OTA backend và các gate boot/HIL tương ứng. Đặc tả UpdateBackend/maintenance bắt đầu sớm trong G0/G1.

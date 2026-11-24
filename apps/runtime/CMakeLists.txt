@@ -18,4 +18,8 @@ if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")
   target_compile_definitions(sbk-edge-runtime PRIVATE SBK_EDGE_ENABLE_LAB_CLI=1)
   target_compile_definitions(sbk-edge-runtime PRIVATE SBK_EDGE_VERSION="${PROJECT_VERSION}")
   install(TARGETS sbk-edge-runtime RUNTIME DESTINATION bin COMPONENT Runtime)
+  # Separate development composition; deliberately no install rule.
+  add_executable(sbk-edge-ipc-lab ipc_lab.cpp)
+  target_link_libraries(sbk-edge-ipc-lab PRIVATE sbk_edge_build_options
+    sbk::edge::lab_runtime sbk::edge::ipc_transport nlohmann_json::nlohmann_json)
 endif()

@@ -29,3 +29,15 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 [T1–T8 sau review lần ba native](g0.2-third-review-native.md): giữ lỗi startup trước late cancellation, primary resolution đúng resource, bounded stdout mọi mode, heartbeat budget, status allocation và mapping. 280/280 Debug/Release/ASan, 159/159 TSan Clang 19.
 
 [Chốt Git/CI S1–S4/T1–T8](g0.2-review3-github.md): source bee60bf, run 45175546186 success; cả bốn job hosted Debug/Release/ASan/TSan pass với tổng như native. Bổ sung checkpoint và SESSION, dùng lại local evidence source không đổi.
+
+[G0.3.2A CURVE/ZAP auth spike native](g0.3.2a-zap-spike-native.md): standalone libzmq/libsodium pin, Z01–Z08 đạt CP1 ở UID 0 và 65534; xác nhận raw missing/unbind fail-open và controller chờ listener CLOSED trước REP close. Chưa có codec/transport tích hợp Runtime, CI spike hoặc board/HIL.
+
+[G0.3.2B schema/codec native](g0.3.2b-codec-native.md): common/runtime read proto, DTO/bounded codec/projection/pure compatibility-time validators, 38 C++ Debug và sanitizer cases; golden/descriptor/generator gates và variant smoke. Sửa mixed-ASan Protobuf ABI, ghi giới hạn GCC upstream UBSan; chưa có socket/Runtime composition hoặc OTA mới.
+
+[G0.3.3 query IPC native](g0.3.3-query-native.md): ROUTER/DEALER, ZAP/User-Id/role, endpoint/clock/session/deadline, byte ledger và lab composition; CP2 full Debug 339/339 trước review cuối, bản cuối 20 query cases pass Debug/ASan/TSan/Release nonroot cùng process integration. Pressure full-size/32 context, CURVE overhead fix và evidence reuse ghi riêng; PUB/subscription/target/production còn gate sau.
+
+[G0.3.4 status subscription native](g0.3.4-status-native.md): PUB/SUB cùng cache/cursor query, consumer bootstrap/resync/freshness, status-role gate và hai listener đóng trước ZAP. CP2 Debug 372/373 rồi sửa một assertion harness và focused 2/2 pass; status 31 và query 20 được kiểm trên Debug/ASan/UBSan/TSan/Release nonroot theo phạm vi reuse ghi rõ trong báo cáo. Process và query hai chiều giữa artifact G0.3.3/G0.3.4 đạt; chưa CP3/CI/target hoặc OTA.
+
+[Chốt G0.3 native CP3](g0.3-native.md): R1–R6/O1–O2 đã sửa, Debug coverage 386 qua các checkpoint, Release/ASan 386/386, TSan 220/220; nonroot query/status/process, foreign UID và query cohort đạt. Source 131 input/hash/archive cùng frozen Release lab; chưa commit/CI/target/production hoặc OTA.
+
+[Publication Git/CI G0.3](g0.3-github.md): đợt commit/push theo yêu cầu sau CP3, giữ snapshot source đã nghiệm thu và quyết định config dạng file; kết quả hosted CI ghi riêng theo đúng source commit.

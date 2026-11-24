@@ -28,6 +28,46 @@
       "sha256": "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744",
       "license": "MIT"
     },
+    "libzmq": {
+      "version": "4.3.5",
+      "commit": "622fc6dde99ee172ebaa9c8628d85a7a1995a21d",
+      "url": "https://codeload.github.com/zeromq/libzmq/tar.gz/622fc6dde99ee172ebaa9c8628d85a7a1995a21d",
+      "sha256": "65d021968f90d61fd50d8e50409bdd494b040602bfb043e1bd5647ab035db3b4",
+      "license": "MPL-2.0",
+      "transport_only": true
+    },
+    "libsodium": {
+      "version": "1.0.22-stable-2d174d5",
+      "commit": "2d174d5e060b7212fe82b594fdc189e5f36d0965",
+      "url": "https://codeload.github.com/jedisct1/libsodium/tar.gz/2d174d5e060b7212fe82b594fdc189e5f36d0965",
+      "sha256": "a57755e76f4be2d6251d425b89cb512283e1aa053b70a90845ab365a6b15ff17",
+      "license": "ISC",
+      "transport_only": true
+    },
+    "protobuf": {
+      "version": "36.2",
+      "cpp_runtime_version": "7.36.2",
+      "commit": "2c74169b34066ceb8ddb6b882fcb3fb32d737a55",
+      "url": "https://codeload.github.com/protocolbuffers/protobuf/tar.gz/2c74169b34066ceb8ddb6b882fcb3fb32d737a55",
+      "sha256": "ef957adfc3ec0e2794031697e6a94bbc213103cead96c26a1fccb0dbdadd3404",
+      "license": "BSD-3-Clause"
+    },
+    "abseil": {
+      "version": "20250512.1",
+      "commit": "76bb24329e8bf5f39704eb10d21b9a80befa7c81",
+      "url": "https://codeload.github.com/abseil/abseil-cpp/tar.gz/76bb24329e8bf5f39704eb10d21b9a80befa7c81",
+      "sha256": "ed8f7d9f39139c449e79fd19765e23c96fdb774172d32d191323d3e3ea06e5ff",
+      "license": "Apache-2.0",
+      "required_by": "protobuf"
+    },
+    "cppzmq": {
+      "version": "4.11.0",
+      "commit": "3bcbd9dad2f57180aacd4b4aea292a74f0de7ef4",
+      "url": "https://codeload.github.com/zeromq/cppzmq/tar.gz/3bcbd9dad2f57180aacd4b4aea292a74f0de7ef4",
+      "sha256": "af5d70daba8edcc7f1f98efc279eba8491bffea371cb8ed8828ca8a112b90a12",
+      "license": "MIT",
+      "transport_only": true
+    },
     "googletest": {
       "version": "1.18.0",
       "url": "https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.18.0",

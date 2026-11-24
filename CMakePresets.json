@@ -54,6 +54,7 @@
       "inherits": "linux-debug",
       "binaryDir": "${sourceDir}/build/linux-tsan",
       "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-19",
         "CMAKE_CXX_COMPILER": "clang++-19",
         "SBK_EDGE_ENABLE_THREAD_SANITIZER": "ON"
       }

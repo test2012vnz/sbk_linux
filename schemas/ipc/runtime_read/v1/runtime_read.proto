@@ -1,0 +1,173 @@
+syntax = "proto3";
+package sbk.edge.ipc.runtime_read.v1;
+import "common/v1/header.proto";
+
+message HelloRequest {
+  optional uint32 min_minor = 1;
+  optional uint32 max_minor = 2;
+  repeated string supported_features = 3;
+  repeated string required_features = 4;
+  optional Limits limits = 5;
+}
+message Limits {
+  optional uint32 request_bytes = 1;
+  optional uint32 reply_bytes = 2;
+  optional uint32 status_bytes = 3;
+}
+message HelloReply {
+  optional uint32 selected_minor = 1;
+  repeated string selected_features = 2;
+  optional uint32 feed_major = 3;
+  optional uint32 feed_minor = 4;
+  optional string feed_profile = 5;
+  optional Limits limits = 6;
+  optional string build_id = 7;
+}
+message ViewIdentity {
+  optional bytes runtime_epoch = 1;
+  optional uint64 generation = 2;
+  optional bytes profile_hash = 3;
+}
+message GetSnapshot { optional ViewIdentity expected_view = 1; }
+message GetServiceStatus {}
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  RS485 = 1;
+  ETHERNET = 2;
+  WIFI = 3;
+  BLUETOOTH = 4;
+  CELLULAR = 5;
+  RTC = 6;
+  WATCHDOG = 7;
+}
+message ResourceKey {
+  optional ResourceKind kind = 1;
+  optional string id = 2; // Empty but present for singleton resources.
+}
+enum Resolution {
+  RESOLUTION_UNSPECIFIED = 0;
+  RESOLVED = 1;
+  UNRESOLVED = 2;
+  NOT_DECLARED = 3;
+}
+enum ResourceReason {
+  RESOURCE_REASON_UNSPECIFIED = 0;
+  LAB_ENVIRONMENT_REQUIRED = 1;
+  ADAPTER_NOT_SUPPORTED = 2;
+  RESOURCE_NOT_FOUND = 3;
+  RESOURCE_AMBIGUOUS = 4;
+  PHYSICAL_RESOURCE_CONFLICT = 5;
+  RESOLUTION_CONTRACT_VIOLATION = 6;
+  RESOURCE_INITIALIZATION_FAILED = 7;
+  RESOURCE_DEADLINE_EXCEEDED = 8;
+  RESOURCE_OPERATION_CANCELLED = 9;
+  RESOURCE_UNAVAILABLE = 10;
+}
+enum Availability {
+  AVAILABILITY_UNSPECIFIED = 0;
+  UNKNOWN = 1;
+  AVAILABLE = 2;
+  UNAVAILABLE = 3;
+  NOT_APPLICABLE = 4;
+}
+enum Health {
+  HEALTH_UNSPECIFIED = 0;
+  NOT_STARTED = 1;
+  STARTING = 2;
+  HEALTHY = 3;
+  DEGRADED = 4;
+  FAILED = 5;
+  STOPPED = 6;
+  HEALTH_NOT_APPLICABLE = 7;
+}
+enum Lifecycle {
+  LIFECYCLE_UNSPECIFIED = 0;
+  CREATED = 1;
+  LIFECYCLE_STARTING = 2;
+  RUNNING = 3;
+  LIFECYCLE_DEGRADED = 4;
+  STOPPING = 5;
+  LIFECYCLE_STOPPED = 6;
+  LIFECYCLE_FAILED = 7;
+}
+enum LinkState {
+  LINK_STATE_UNSPECIFIED = 0;
+  LINK_UNKNOWN = 1;
+  UP = 2;
+  DOWN = 3;
+}
+message ResourceRecord {
+  optional ResourceKey key = 1;
+  optional bool required = 2;
+  optional Resolution resolution = 3;
+  optional ResourceReason resolution_reason = 4;
+  optional Availability availability = 5;
+  optional Health health = 6;
+  optional ResourceReason status_reason = 7;
+  optional uint64 observation_age_ns = 8;
+  optional uint64 last_progress_age_ns = 9;
+  optional LinkState simulated_link = 10;
+}
+message Snapshot {
+  optional ViewIdentity view = 1;
+  optional string profile_id = 2;
+  optional uint32 profile_revision = 3;
+  optional uint32 profile_schema_version = 4;
+  optional uint64 status_revision = 5;
+  optional Lifecycle lifecycle = 6;
+  optional uint64 snapshot_age_ns = 7;
+  optional uint64 snapshot_max_age_ns = 8;
+  optional uint64 resource_max_age_ns = 9;
+  repeated ResourceRecord resources = 10;
+  optional bool simulated = 11;
+  optional bool resources_verified = 12;
+  optional bool ready_for_control = 13;
+}
+enum RuntimeError {
+  RUNTIME_ERROR_UNSPECIFIED = 0;
+  INVALID_STATE = 1;
+  INVALID_POLICY = 2;
+  PROFILE_FAILED = 3;
+  LAB_REQUIRED = 4;
+  EPOCH_FAILED = 5;
+  RESOLUTION_FAILED = 6;
+  REGISTRY_FAILED = 7;
+  INITIALIZATION_FAILED = 8;
+  STARTUP_TIMEOUT = 9;
+  WORKER_FAILED = 10;
+  HEARTBEAT_EXPIRED = 11;
+  PUBLISH_FAILED = 12;
+  CANCELLED = 13;
+  SHUTDOWN_TIMEOUT = 14;
+  INTERNAL_ERROR = 15;
+  INVALID_DEPENDENCIES = 16;
+}
+message RuntimeFailure {
+  optional RuntimeError code = 1;
+  optional ResourceKey resource = 2;
+  optional ResourceReason detail = 3;
+}
+message ServiceStatus {
+  optional Lifecycle lifecycle = 1;
+  optional bool startup_finished = 2;
+  optional bool cleanup_complete = 3;
+  optional RuntimeFailure failure = 4;
+  optional RuntimeFailure cleanup_failure = 5;
+  optional bool simulated = 6;
+  optional bool resources_verified = 7;
+  optional bool ready_for_control = 8;
+}
+message ViewUnavailable { optional sbk.edge.ipc.common.v1.ErrorCode reason = 1; }
+message Envelope {
+  optional sbk.edge.ipc.common.v1.Header header = 1;
+  oneof payload {
+    HelloRequest hello_request = 16;
+    HelloReply hello_reply = 17;
+    GetSnapshot get_snapshot = 18;
+    Snapshot snapshot = 19;
+    GetServiceStatus get_service_status = 20;
+    ServiceStatus service_status = 21;
+    ViewUnavailable view_unavailable = 22;
+    sbk.edge.ipc.common.v1.Error error = 23;
+  }
+}

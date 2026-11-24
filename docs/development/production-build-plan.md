@@ -215,6 +215,8 @@ Sau đó job release phải audit CMake/link metadata, ELF machine/interpreter/N
 | Evidence | Kết quả host/CI/QEMU/board/HIL tách riêng, log redacted, artifact checksum và các gate chưa đạt |
 | Package/bundle cuối | Version, compatibility, checksum và chữ ký xác minh được; signing private key không nằm trong payload hoặc gateway |
 
+Theo [thiết kế mở rộng service/OTA](../architecture/service-evolution-ota.md), manifest release tương lai còn ghi provide/require contract và feature của từng service, activation group, config/data schema read/write ranges, migration/data generation binding, allowed source/rollback release và trial health policy. Metadata compatibility phải nằm trong phạm vi chữ ký hoặc được bind bằng digest đã ký. Đây là yêu cầu P4/OTA, chưa thêm schema/generated manifest hoặc sửa build pipeline.
+
 Đường dẫn đề xuất: executable /usr/bin/sbk-edge-*, static assets/trust/notices trong vùng /usr/share/sbk-edge/ có phân nhóm; active config /etc/sbk-edge/, IPC/lock /run/sbk-edge/, state /var/lib/sbk-edge/ hoặc data mount do layout quy định. Recipe P4 phải chốt chính xác allowlist và quyền, không dựa vào tên folder để cấp quyền.
 
 Không nhúng cấu hình công trình, private identity/VPN/TLS key hoặc release signing key vào binary/ảnh dùng chung fleet. Hardware profile được chọn qua provisioning có version/compatible, có thể nằm trong image/profile package nếu thiết kế target quy định; app update không tự ghi đè active hardware profile/config/state/credential. Public CA/trust anchor được phép đóng gói theo policy version/rotation.
@@ -234,6 +236,10 @@ Frontend Vue/Vite khi triển khai được build từ lock riêng, chỉ cài d
 Mặc định release product đầu tiên đi qua rootfs A/B đã thiết kế; application payload là input của recipe image. Chưa mặc định có cơ chế app-only A/B riêng. Nếu cần app-only update phải thiết kế atomic switch, stop/start, health và rollback software/config/data thành kế hoạch riêng. Cài app thành công không đồng nghĩa boot A/B hoặc OTA đã pass.
 
 Theo [RAUC Basics](https://rauc.readthedocs.io/en/latest/basic.html), bundle chứa payload/manifest và yêu cầu chữ ký; tích hợp boot/health/layout vẫn là trách nhiệm của thiết kế target. Web/MQTT/Cloud chỉ tạo update job qua cùng UpdateBackend; một install owner. Rollback phải giữ tổ hợp software, hardware profile, data schema và security policy hợp lệ, không phá schema dùng chung trước khi xác nhận phiên bản mới.
+
+Đối với OTA thường xuyên, [service evolution](../architecture/service-evolution-ota.md) bổ sung gate: kiểm tập service/IPC sau activation trước cài; Manager và từng persistent owner prepare/migrate dữ liệu trong maintenance; giữ cặp software/data generation rollback hợp lệ. Trial mặc định chưa mở config write API. Sau confirm chỉ mở lại write khi policy rollback sau-confirm không âm thầm mất config mới; telemetry/credential/security counter có policy riêng. Không coi rootfs rollback tự sửa được data schema trên phân vùng dùng chung.
+
+Boot health phải kiểm required service graph, schema/IPC admission và local I/O progress theo target; không chỉ process/socket alive hoặc Cloud online. Application-only update là transaction riêng cả dependency group, có recovery/health/rollback; rootfs A/B tiếp tục là default đầu tiên. Giảm download bằng component selection/adaptive transfer là tối ưu sau correctness, vẫn xác minh artifact cuối. Flow và các gate power-cut/migration/old-new matrix ở tài liệu trên; chưa có updater hoặc board OTA evidence mới.
 
 Runtime dùng UID/device permission tối thiểu. net-agent sở hữu WAN/LAN, route/firewall/IPsec; update-agent/backend sở hữu ghi slot. Không chạy toàn bộ ứng dụng bằng root để tránh cấu hình quyền. systemd template chỉ áp dụng trên image có systemd; Buildroot/init khác cần LifecycleBackend tương ứng.
 

@@ -1,0 +1,140 @@
+#include <sbk_edge/ipc/query.hpp>
+#include <sbk_edge/runtime/lab_runtime.hpp>
+#include <nlohmann/json.hpp>
+#include <atomic>
+#include <iostream>
+#include <poll.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+using namespace sbk::edge;
+using namespace std::chrono_literals;
+using Json = nlohmann::json;
+void emit(Json value) { std::cout << value.dump() << '\n' << std::flush; }
+class LabClock final : public platform::linux::HostClockSource {
+public:
+    mutable std::atomic<bool> fault{false};
+    std::optional<platform::linux::HostClockSample> sample() const noexcept override {
+        auto value = clock_.sample(); if (value && fault.load()) { value->boottime_ns += 100'000'000; } return value;
+    }
+private:
+    platform::linux::LinuxHostClock clock_;
+};
+Json metrics(const ipc::QueryMetrics& m) {
+    return {{"event", "stats"}, {"received", m.received}, {"replied", m.replied}, {"denied", m.denied}, {"busy", m.busy},
+        {"expired", m.expired}, {"malformed", m.malformed}, {"resets", m.resets}, {"captures", m.captures},
+        {"pending_peak", m.pending_peak}, {"encoded_peak", m.encoded_peak}, {"encoded_live", m.encoded_live},
+        {"clock_failed", m.clock_failed}, {"failed", m.failed}, {"listener_closed", m.listener_closed}, {"zap_stopped", m.zap_stopped},
+        {"published", m.published}, {"publication_drops", m.publication_drops}};
+}
+const char* state_name(ipc::ConsumerState state) {
+    switch (state) {
+        case ipc::ConsumerState::disconnected: return "disconnected";
+        case ipc::ConsumerState::bootstrapping: return "bootstrapping";
+        case ipc::ConsumerState::synced: return "synced";
+        case ipc::ConsumerState::desynced: return "desynced";
+        case ipc::ConsumerState::no_view: return "no_view";
+    }
+    return "invalid";
+}
+Json consumer_stats(ipc::QueryClient& client) {
+    const auto view = client.view(); const auto metrics = client.status_metrics();
+    Json out{{"event", "consumer_stats"}, {"state", state_name(view.state)}, {"has_sample", bool(view.sample)},
+        {"received_events", metrics.received_events}, {"resync_attempts", metrics.resync_attempts}, {"resync_failures", metrics.resync_failures},
+        {"encoded_peak", metrics.encoded_peak}, {"buffered_events", metrics.buffered_events}, {"clock_failed", metrics.clock_failed}, {"stopped", metrics.stopped}};
+    if (view.sample) {
+        const auto& data = std::get<ipc::Snapshot>(view.sample->payload);
+        out["sequence"] = view.sample->header.sequence; out["sampled_ns"] = view.sample->header.sampled_ns;
+        out["resources"] = data.resources.size(); out["simulated"] = data.provenance.simulated;
+        out["ready_for_control"] = data.provenance.ready_for_control;
+        out["first_resource_usable"] = !data.resources.empty() && view.usable(data.resources.front().key);
+    }
+    return out;
+}
+}
+int main(int argc, char** argv) {
+    ::umask(0177); // Bootstrap before any Runtime/ZeroMQ thread; never changed later.
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "keys") {
+            for (auto name : {"server", "allowed", "denied", "unknown", "wrong-server"}) { ipc::create_lab_keypair(argv[2], name); }
+            emit({{"event", "keys_created"}}); return 0;
+        }
+        if (argc == 5 && std::string_view(argv[1]) == "serve") {
+            const std::filesystem::path directory(argv[2]), keys(argv[3]); runtime::LabRuntime runtime;
+            auto clock = std::make_shared<LabClock>();
+            ipc::QueryServerOptions options; options.endpoint_directory = directory; options.secret_key_file = keys / "server.secret";
+            options.peers = {{keys / "allowed.public", "lab-reader", true}, {keys / "denied.public", "lab-denied", false}};
+            options.runtime = {[&] { return runtime.view(); }, [&] { return runtime.diagnostics(); }}; options.clock = clock;
+            ipc::QueryServer server(std::move(options)); server.start(); emit({{"event", "listening"}});
+            bool running = false; std::string input;
+            for (;;) {
+                pollfd fd{STDIN_FILENO, POLLIN, 0}; const auto count = ::poll(&fd, 1, 50);
+                if (count < 0) { break; }
+                if (!count) { continue; }
+                char buffer[256]; const auto bytes = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+                if (bytes <= 0) { break; }
+                input.append(buffer, static_cast<std::size_t>(bytes));
+                if (input.size() > 1024) { throw std::runtime_error("lab_input_limit"); }
+                std::size_t newline{}; bool quit = false;
+                while ((newline = input.find('\n')) != std::string::npos) {
+                    const auto command = input.substr(0, newline); input.erase(0, newline + 1);
+                    if (command == "start" && !running) { const auto result = runtime.start(argv[4]); running = result.started; emit({{"event", "runtime_started"}, {"started", running}}); }
+                    else if (command == "stats") { auto data = metrics(server.metrics()); data["runtime_running"] = runtime.lifecycle() == domain::RuntimeLifecycle::running; emit(std::move(data)); }
+                    else if (command == "stop-ipc") { server.stop(); emit(metrics(server.metrics())); }
+                    else if (command == "clock-fault") { clock->fault = true; emit({{"event", "clock_fault_injected"}}); }
+                    else if (command == "quit") { quit = true; break; }
+                    else { emit({{"event", "invalid_command"}}); }
+                }
+                if (quit) { break; }
+            }
+            server.stop(); const bool stopped = runtime.stop(); auto final = metrics(server.metrics()); final["event"] = "stopped";
+            final["runtime_stopped"] = stopped; emit(std::move(final)); return 0;
+        }
+        if (argc == 5 && std::string_view(argv[1]) == "watch") {
+            const std::filesystem::path keys(argv[3]); const std::string name(argv[4]);
+            if (name != "allowed" && name != "denied" && name != "unknown") { throw std::runtime_error("lab_key_name"); }
+            auto clock = std::make_shared<LabClock>();
+            ipc::QueryClientOptions options{argv[2], keys / (name + ".secret"), keys / (name + ".public"), keys / "server.public", clock, true};
+            ipc::QueryClient client(std::move(options)); emit({{"event", "watching"}}); std::string input;
+            bool quit = false;
+            while (!quit) {
+                pollfd fd{STDIN_FILENO, POLLIN, 0}; const auto count = ::poll(&fd, 1, 50);
+                if (count < 0) { break; } if (!count) { continue; }
+                char buffer[256]; const auto bytes = ::read(STDIN_FILENO, buffer, sizeof(buffer)); if (bytes <= 0) { break; }
+                input.append(buffer, static_cast<std::size_t>(bytes)); if (input.size() > 1024) { throw std::runtime_error("lab_input_limit"); }
+                std::size_t newline{};
+                while ((newline = input.find('\n')) != std::string::npos) {
+                    const auto command = input.substr(0, newline); input.erase(0, newline + 1);
+                    if (command == "stats") { emit(consumer_stats(client)); }
+                    else if (command == "clock-fault") { clock->fault = true; emit({{"event", "clock_fault_injected"}}); }
+                    else if (command == "quit") { quit = true; break; }
+                    else { emit({{"event", "invalid_command"}}); }
+                }
+            }
+            client.stop(); auto final = consumer_stats(client); final["event"] = "consumer_stopped"; emit(std::move(final)); return 0;
+        }
+        if (argc == 8 && std::string_view(argv[1]) == "query") {
+            const std::filesystem::path keys(argv[3]); const std::string name(argv[4]);
+            if (name != "allowed" && name != "denied" && name != "unknown") { throw std::runtime_error("lab_key_name"); }
+            const std::string pin(argv[7]); if (pin != "server" && pin != "wrong-server") { throw std::runtime_error("lab_pin_name"); }
+            ipc::QueryClientOptions options{argv[2], keys / (name + ".secret"), keys / (name + ".public"), keys / (pin + ".public"), {}};
+            ipc::QueryClient client(std::move(options));
+            const auto timeout = std::stoi(argv[6]); if (timeout < 1 || timeout > 5000) { throw std::runtime_error("lab_timeout"); }
+            const auto query = std::string_view(argv[5]) == "snapshot" ? ipc::Query::snapshot : ipc::Query::service_status;
+            const auto answer = client.query(query, std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout));
+            Json out{{"event", "reply"}};
+            if (answer.failure) { out["failure"] = static_cast<int>(*answer.failure); }
+            if (answer.message) {
+                if (const auto* error = std::get_if<ipc::ErrorPayload>(&answer.message->payload)) { out["error"] = ipc::error_reason(*error); }
+                else if (const auto* snapshot = std::get_if<ipc::Snapshot>(&answer.message->payload)) {
+                    out["kind"] = "snapshot"; out["resources"] = snapshot->resources.size(); out["sequence"] = answer.message->header.sequence;
+                    out["status_revision"] = snapshot->status_revision; out["simulated"] = snapshot->provenance.simulated;
+                    out["ready_for_control"] = snapshot->provenance.ready_for_control;
+                } else { out["kind"] = "service_status"; }
+            }
+            emit(std::move(out)); return answer.successful() ? 0 : 2;
+        }
+        emit({{"error", "lab_usage"}}); return 1;
+    } catch (...) { emit({{"error", "lab_failure"}}); return 1; }
+}

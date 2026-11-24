@@ -1,8 +1,8 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.31
-Ngày cập nhật: 23/11/2026  
+Phiên bản tài liệu: 0.33
+Ngày cập nhật: 24/11/2026
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
 Board tham chiếu: TL536, có thể thay bằng board Linux khác  
@@ -239,7 +239,7 @@ flowchart TB
 
 ### 3.2 Công nghệ
 
-Lựa chọn công nghệ lõi được chốt ở mục 19. Tóm tắt: C++20/CMake/Ninja, Boost.Asio, Drogon, Vue 3/TypeScript/Vite, JSON Schema, ZeroMQ/cppzmq mang Protobuf qua transport IPC trên Unix domain socket và SQLite WAL.
+Lựa chọn công nghệ lõi được chốt ở mục 19. Tóm tắt: C++20/CMake/Ninja, Boost.Asio, Drogon, Vue 3/TypeScript/Vite, cấu hình bằng file JSON có schema/version, ZeroMQ/cppzmq mang Protobuf qua transport IPC trên Unix domain socket và SQLite WAL cho history/event/audit/outbox.
 
 Protocol dùng libmodbus, lib60870-C và libmosquitto. Mạng dùng backend NetworkManager/ModemManager, nftables và strongSwan; OTA dùng RAUC, libcurl và OpenSSL. Hardware và lifecycle vẫn đi qua adapter để thay backend theo board mà giữ core.
 
@@ -269,7 +269,7 @@ Native build, simulator và QEMU ARM64 là nền phát triển đầu tiên. Bui
 | BSP và device tree | Driver, pinmux, clock, PHY, UART/GPIO và tài nguyên kernel | Board package; thay qua image tương thích |
 | `hardware.json` | Model/revision, danh sách tài nguyên, ID logic, selector/device path, adapter và giới hạn capability | Provision theo board; đọc lúc boot; thay đổi topology qua maintenance và restart |
 | Device profile package | Register/point mapping của thiết bị ngoài board, model/firmware hỗ trợ và capability | Package version hóa; profile dữ liệu P1, tách khỏi hardware config và logic ghi đã nghiệm thu |
-| Cấu hình công trình | Vai trò WAN/LAN, IP/DHCP, bus baudrate/parity, device binding, APN, VPN và control policy | ConfigService/Manager, có revision và transaction |
+| Cấu hình công trình bằng file JSON | Vai trò WAN/LAN, IP/DHCP, bus baudrate/parity, device binding, APN, VPN và control policy | ConfigService/Manager là writer duy nhất, có revision và commit file nguyên tử |
 | Update platform config | Backend bootloader, slot mapping, layout ID và trust store OTA | Đóng gói theo board, có kiểm soát phiên bản; chỉ updater được dùng |
 
 Chọn JSON UTF-8 cho hardware config P0 và định nghĩa JSON Schema version 1. Đường dẫn mặc định dự kiến là `/etc/sbk-edge/hardware.json`; entrypoint có thể chọn một file qua tham số `--hardware-config`. Mỗi lần boot chỉ có một file active, không merge ngầm nhiều bản. Đường dẫn này là thiết kế triển khai, chưa phải file runtime đã tạo.
@@ -340,7 +340,7 @@ Tên adapter và các giới hạn trong ví dụ là contract dự kiến, khô
 
 Schema P0 dự trù collection DI/DO/AI/CAN có thể rỗng như ví dụ. Mỗi phần tử cần ID, selector/adapter, direction/range/polarity và required/optional phù hợp loại cổng; adapter và driver được triển khai theo phần cứng công trình. Output bổ sung trạng thái khởi tạo/an toàn, timeout và ownership. Khai báo CAN không tự có driver protocol BMS/CANopen; từng protocol cần profile và HIL riêng. Các phần mở rộng này lấy từ đối chiếu sản phẩm ở mục 17.
 
-Vai trò WAN/LAN thuộc cấu hình công trình. Biểu diễn JSON của phần cấu hình do Manager sở hữu có thể như sau; đây không phải một file persistent thứ hai song song với ConfigService:
+Vai trò WAN/LAN thuộc cấu hình công trình. Biểu diễn JSON của phần cấu hình do Manager sở hữu có thể như sau; file cấu hình là nguồn persistent chính của ConfigService, không giữ thêm một bản cấu hình authoritative trong SQLite:
 
 ```json
 {
@@ -574,6 +574,14 @@ P0 bao gồm tổng hợp PCC/PV/PCS, chống phát ngược, Solar ceiling, BES
 
 Cấu hình có schema version, revision, validation, transaction và migration. Mỗi thay đổi nhiều phần phải có quy trình recovery xác định. Cấu hình mạng/VPN bổ sung trạng thái staged/applied/confirmed; thay đổi nghiệp vụ có applied revision riêng.
 
+Theo yêu cầu người dùng ngày 24/11/2026, cấu hình persistent lưu bằng **file JSON UTF-8 dễ đọc/quản lý**, không lưu cấu hình gốc trong SQLite. Hardware config, cấu hình công trình, device profile và update-platform config giữ các lớp/owner riêng ở mục 3.4. Manager là writer duy nhất của cấu hình công trình; file sinh cho NetworkManager/strongSwan là kết quả apply, không tạo nguồn desired thứ hai.
+
+Định hướng PL06: tách file theo nhóm chức năng và commit một generation đầy đủ qua manifest/active pointer dạng file. Một commit nhiều file không được chỉ rename từng file rồi coi là transaction. File tạm và file đích ở cùng filesystem; ghi đủ dữ liệu, sync file, publish bằng rename và sync directory trước khi xác nhận saved. Generation và secret dependency phải bền vững trước khi active pointer tham chiếu tới chúng. Chi tiết thứ tự sync/lỗi thuộc contract PL06, chưa triển khai.
+
+Mỗi generation mang schema version, revision, nội dung cấu hình và metadata thay đổi đã loại secret; giữ bản tốt đã xác nhận với giới hạn số bản/dung lượng. Sau commit mới publish immutable snapshot; lỗi ở bước publish/sync phải được reconcile, không suy ra commit chắc chắn chưa xảy ra rồi ghi đè. Không ghi lại cấu hình mỗi heartbeat hoặc khi nội dung không đổi. Saved không đồng nghĩa applied.
+
+Người vận hành có thể đọc/backup và sửa candidate JSON qua quy trình import/reload được validate, hoặc maintenance đã dừng writer. Không sửa trực tiếp generation active khi Manager đang chạy hoặc tự apply mọi thay đổi từ file watcher. Secret/private key nằm trong file riêng có ACL phù hợp; JSON thông thường chỉ tham chiếu secret, export/GET không trả secret. Khởi động gặp file lỗi không tự ghi default đè dữ liệu.
+
 Backup có metadata board/capability và bản xem trước khác biệt. Restore kiểm tra ID, topology, schema, capacity và network conflict trước commit. Không sao chép Cloud identity/private key hoặc VPN credential giữa gateway theo mặc định. Runtime lease, target hết hạn và safety latch không được khôi phục như cấu hình thông thường.
 
 ### 8.2 Lịch sử và outbox
@@ -589,7 +597,7 @@ Backup có metadata board/capability và bản xem trước khác biệt. Restor
 
 Ví dụ dung lượng: 300 thiết bị × 100 point × một mẫu/10 giây = 3.000 point/giây. Nếu giả định 24 byte/point thì dữ liệu thô khoảng 6,22 GB/ngày theo đơn vị thập phân, chưa có index. Phải benchmark payload thực, batching và compression trước khi chốt retention.
 
-Tách quota cấu hình, history, outbox và log để history đầy không làm mất khả năng lưu cấu hình. Dùng WAL và chế độ đồng bộ phù hợp cho transaction quan trọng; vẫn thử power-cut với eMMC thật [R4]. Writer lưu trữ chạy ngoài vòng điều khiển.
+Tách quota file cấu hình, history, outbox và log để history đầy không làm mất khả năng lưu cấu hình. History/event/audit/outbox dùng SQLite WAL và chế độ đồng bộ phù hợp cho transaction quan trọng; file cấu hình dùng commit file/generation nguyên tử ở mục 8.1. Cả hai đường persistence vẫn thử power-cut với eMMC thật [R4]. Writer lưu trữ chạy ngoài vòng điều khiển.
 
 ### 8.3 Cloud và SCADA
 
@@ -718,7 +726,7 @@ Vai trò: LX = Linux/C++; INT = tích hợp thiết bị; FE = Web; NET = mạng
 | PL03 | Nền tảng | Spike/research | Đóng baseline Aster và ma trận chức năng/profile P0 | Snapshot nguồn, golden set và danh sách HIL cần làm | LX/INT/PO | 3 |
 | PL04 | Nền tảng | Story back-end | Dựng native build/lifecycle trước; bổ sung target preset trong luồng B | Host build và restart/stop có test; cross-build được xác nhận khi target có sẵn | LX | 8 |
 | PL05 | Nền tảng | Story back-end | Xây IPC có version, deadline và queue bounded | Test reconnect, message sai/quá lớn và consumer chậm đạt | LX | 5 |
-| PL06 | Nền tảng | Story back-end | Xây owner cấu hình với transaction, revision và applied state | Round-trip, CAS conflict, commit/apply lỗi có kết quả xác định | LX | 8 |
+| PL06 | Nền tảng | Story back-end | Xây owner cấu hình file JSON với atomic commit/recovery, revision và applied state | Round-trip, CAS conflict, commit/apply lỗi có kết quả xác định | LX | 8 |
 | PL07 | Nền tảng | Story back-end | Thiết lập CI, dependency lock và manifest artifact | Build/test tự động, version và checksum truy vết được | LX/QA | 5 |
 | PL08 | Phần cứng cấu hình | Story back-end | Định nghĩa hardware JSON Schema, loader và validator | Parse/version/semantic/resource limit, duplicate ID và config hỏng được kiểm tra | LX | 5 |
 | PL09 | Phần cứng cấu hình | Story back-end | Xây resolver và HardwareRegistry cùng generation | Mapping tài nguyên ổn định, required/optional, binding và IPC generation đạt | LX/NET | 8 |
@@ -1245,7 +1253,8 @@ Chọn bộ công nghệ dưới đây cho thiết kế sbk-edge-linux. Mục ti
 | Web UI | Vue 3, TypeScript, Vite, Vue Router, vue-i18n | Kế thừa frontend Aster; Node chỉ cần ở môi trường build/test, artifact Web được phục vụ trên gateway |
 | JSON/config | nlohmann/json và pboettch/json-schema-validator, JSON Schema Draft 7 | Hardware/profile/API JSON qua schema và semantic validator riêng; tách schema dialect khỏi `schema_version` sản phẩm [T2] |
 | IPC nội bộ | ZeroMQ/libzmq, cppzmq và Protobuf proto3 | ZeroMQ vận chuyển message qua `ipc://` trên Unix domain socket; Protobuf định nghĩa payload; RPC và snapshot tách pattern, có deadline/ACK/giới hạn ở tầng ứng dụng [T3][T16][T17][T19] |
-| Persistence | SQLite 3 WAL | Config, event/audit, outbox và history tổng hợp theo quota/retention; writer theo owner và chạy ngoài control loop [T4] |
+| Persistence cấu hình | File JSON UTF-8, schema/version và revision | Manager sở hữu commit file/generation nguyên tử, backup/recovery; secret ở file riêng theo ACL; không giữ bản config gốc trong SQLite |
+| Persistence dữ liệu | SQLite 3 WAL | Event/audit, outbox và history tổng hợp theo quota/retention; writer theo owner và chạy ngoài control loop [T4] |
 | Modbus | libmodbus upstream Linux | Southbound RTU/TCP client và northbound TCP server, bọc bằng RAII/owner/timeout; giữ mapping/profile Aster theo version [T5] |
 | IEC104 | lib60870-C với Linux HAL — người dùng đã xác nhận chọn | Northbound server, GI/telemetry/command và archive adapter; kế thừa contract/golden thay vì port ESP32 HAL vào Linux [T6] |
 | MQTT | libmosquitto client | MQTT/TLS trong Connector; hỗ trợ callback publish/connection, outbox bền vững vẫn do ứng dụng sở hữu [T7] |
@@ -1281,7 +1290,7 @@ Protobuf dùng cho payload IPC; field number/type/semantic đã phát hành đư
 
 #### Persistence
 
-Manager sở hữu config và journal/history database; Connector sở hữu outbox database. Mỗi database có một writer owner và checkpoint policy; reader lấy snapshot hoặc truy vấn có giới hạn. Cấu hình commit trong transaction trước publish revision, runtime không chờ history writer để ra quyết định.
+Manager sở hữu file cấu hình/generation và history/event/audit database; Connector sở hữu outbox database. Cấu hình gốc không lưu trong SQLite. Config commit/recovery journal và reset intent là file thuộc owner Manager; audit trong DB có thể là projection có định danh để reconcile, không trở thành nguồn cấu hình thứ hai. Mỗi database có một writer owner và checkpoint policy; reader lấy snapshot hoặc truy vấn có giới hạn. Cấu hình commit bền vững trước publish revision, runtime không chờ history writer để ra quyết định.
 
 History SQLite được partition theo thời gian khi cần, batch ghi, aggregate và retention/quota. Định dạng raw archive bổ sung chỉ chọn sau benchmark và không tạo database nguồn song song cho cùng cấu hình. Dùng backup API/checkpoint policy phù hợp, không copy riêng file `.db` đang WAL rồi coi là backup hoàn chỉnh.
 
@@ -1319,7 +1328,7 @@ Chốt công nghệ ở lượt này; minor/patch cụ thể được khóa tron
 
 1. CMake/Ninja/native preset, GoogleTest/CTest, spdlog và core types; giữ các module nhỏ có thể build độc lập.
 2. nlohmann/json, JSON Schema validator, hardware profile fixture và mock/real adapter contract.
-3. Boost.Asio, ZeroMQ/cppzmq/Protobuf, service lifecycle, config SQLite và API Drogon tối thiểu; kiểm owner loop, reconnect, deadline và queue trước khi nối đường điều khiển.
+3. Boost.Asio, ZeroMQ/cppzmq/Protobuf, service lifecycle, Config owner file JSON/revision/atomic commit và API Drogon tối thiểu; SQLite cho history/event/audit/outbox triển khai theo owner và workload riêng. Kiểm owner loop, reconnect, deadline và queue trước khi nối đường điều khiển.
 4. Vue UI kế thừa, simulator, libmodbus/lib60870/libmosquitto cùng golden/integration test.
 5. Image QEMU, systemd/network backend, IPsec, update-agent/libcurl/RAUC và boot A/B lab.
 6. Target presets, platform adapter và HIL/OTA của board thật; khóa version sau các gate phù hợp.
@@ -1358,7 +1367,7 @@ Các quy định thiết kế:
 5. Query và thao tác idempotent có retry bounded trong deadline. Control có dedup theo command ID và trạng thái, nhưng không hứa exactly-once khi crash/mất nguồn. Sau restart/reconnect không replay lệnh control cũ; recovery đọc trạng thái và tạo quyết định mới còn hiệu lực theo arbitration.
 6. PUB/SUB có thể mất message khi chưa có subscriber hoặc subscriber chậm. Consumer bootstrap/resync bằng snapshot có sequence/generation; khi thiếu dữ liệu và chưa resync phải báo stale/unavailable. Config commit/apply ACK, control và audit bền vững không dựa duy nhất vào PUB/SUB [T17].
 7. Đặt HWM khác 0, hard limit payload/multipart, giới hạn peer và queue ứng dụng theo memory budget. RPC dùng send không chặn, `ROUTER_MANDATORY=1`, `IMMEDIATE=1` cho DEALER, xử lý EAGAIN/EHOSTUNREACH, timeout và linger hữu hạn. Các tùy chọn này giảm queue/drop ngoài ý muốn; ACK/deadline vẫn thuộc ứng dụng [T18].
-8. ZeroMQ là IPC nội bộ; MQTT cloud vẫn dùng libmosquitto. SQLite vẫn sở hữu dữ liệu persistent; ZeroMQ không được coi là durable queue. Snapshot đến Connector vẫn phải kiểm age/quality trước encode Modbus/IEC104; mất IPC không được biến dữ liệu cũ thành GOOD.
+8. ZeroMQ là IPC nội bộ; MQTT cloud vẫn dùng libmosquitto. File JSON/generation lưu cấu hình, SQLite lưu history/event/audit/outbox theo owner; ZeroMQ không được coi là durable queue. Snapshot đến Connector vẫn phải kiểm age/quality trước encode Modbus/IEC104; mất IPC không được biến dữ liệu cũ thành GOOD.
 
 Gate nghiệm thu PL05 bổ sung: client khởi động trước server, kill/restart từng owner, reply mất sau dispatch, duplicate/expired request, đổi generation/boot epoch, subscriber khởi động muộn, queue đầy, payload/multipart quá giới hạn và peer không có quyền. Đo RAM/CPU/latency dưới tải cùng protocol; Runtime phải giữ control deadline khi Manager/Connector chậm hoặc restart. Đây là yêu cầu kiểm thử, chưa có PoC hoặc kết quả đo. Không cộng thêm story point ở lượt chọn thư viện này; rà lại effort PL05 khi kế hoạch triển khai cụ thể được lập.
 
@@ -1447,7 +1456,7 @@ Gate nghiệm thu:
 ### 20.6 Thứ tự sau G0.1
 
 1. G0.2: mock resource resolver, HardwareRegistry immutable và lifecycle theo mục 23. G0.3 tiếp theo triển khai PoC ZeroMQ/cppzmq/Protobuf theo gate mục 19.7.
-2. Config owner SQLite với revision/transaction; Drogon API tối thiểu và consumer snapshot; áp dụng các boundary đã thống nhất.
+2. Config owner file JSON với revision/atomic commit/recovery; Drogon API tối thiểu và consumer snapshot; áp dụng các boundary đã thống nhất. Định hướng file config được cập nhật theo yêu cầu ngày 24/11/2026.
 3. Modbus simulator qua transport production, polling và Web; sau đó IEC104/lib60870-C, Modbus northbound và MQTT theo contract đã đặc tả.
 4. QEMU ARM64 smoke/integration, rồi network/IPsec backend và OTA test backend/boot A/B theo các gate riêng. Đặc tả UpdateBackend và policy maintenance được viết sớm trong G0/G1, không chờ đến khi hoàn thiện chức năng nghiệp vụ.
 5. Khi target sẵn sàng, cross-build, resolver/driver thật, HIL và OTA board; cùng codebase và scenario.
@@ -1595,7 +1604,7 @@ Giữ hardware schema/config v1 và validation mode/exit code hiện tại. P2 �
 
 Không có dữ liệu production cần migration. Generation của runtime lab không thay cho trusted board identity, release compatible hoặc security version OTA. Không hot-reload topology trong đợt này; restart tạo runtime epoch mới, không khôi phục command/lease từ lần chạy trước.
 
-G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTTP/Web, ZeroMQ/Protobuf, VPN, OTA engine hoặc Secure Boot/storage encryption. Các quyền root/factory/provision và BSP target vẫn thuộc các đợt riêng. Native process/heartbeat pass chỉ chứng minh nền runtime lab, không phải field IO hoặc production readiness.
+G0.2 chưa triển khai Modbus polling, control thật, Config owner persistent, HTTP/Web, ZeroMQ/Protobuf, VPN, OTA engine hoặc Secure Boot/storage encryption. Các quyền root/factory/provision và BSP target vẫn thuộc các đợt riêng. Native process/heartbeat pass chỉ chứng minh nền runtime lab, không phải field IO hoặc production readiness.
 
 ### 23.5 Gate kiểm thử
 
@@ -1609,7 +1618,7 @@ G0.2 chưa triển khai Modbus polling, control thật, Config owner SQLite, HTT
 
 ### 23.6 Sau G0.2
 
-G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner SQLite/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
+G0.3: ZeroMQ/cppzmq + Protobuf, query/status qua IPC local với quyền endpoint, epoch/generation, deadline và bounded queue; kiểm reconnect/consumer chậm theo mục 19.7. Sau đó Config owner file JSON/revision, Drogon API và Modbus simulator/polling. Contract OTA/network được đặc tả sớm; QEMU và target/HIL tiếp tục theo các gate đã có.
 
 Đã hoàn thành bước 1–6 trong phạm vi native/library/CLI, gồm P1–P2 và review R1–R4. Hosted CI G0.2 đã pass cả Debug/Release tại source 603bb32, xem [báo cáo chốt mốc](docs/releases/g0.2-github.md); kết quả native được ghi riêng. G0.3 cần kế hoạch/duyệt riêng trước thay source.
 
@@ -1687,6 +1696,64 @@ Lần commit/push S1–S4/T1–T8 là CP3 của G0.2, dùng lại local evidence
 
 ## 24 Kế hoạch G0.3 IPC chỉ đọc
 
-[Kế hoạch G0.3](docs/development/g0.3-ipc-plan.md) chia thành contract/threat model, codec/dependency, query transport, bootstrap/status subscription và chốt native. Bắt đầu G0.3.1 bằng tài liệu envelope/version/error, boot/deadline, snapshot lifetime, bound và quyền peer. Source bước sau cần duyệt phạm vi riêng; chưa tự thêm ZeroMQ/Protobuf vào build hoặc nối control qua IPC.
+[Kế hoạch G0.3](docs/development/g0.3-ipc-plan.md) chia thành contract/threat model, auth spike, codec/dependency, query transport, bootstrap/status subscription và chốt native. **Đã đóng CP3 native/lab** sau G0.3.5/R1–R6/O1–O2 theo [báo cáo cuối](docs/releases/g0.3-native.md). [Contract/threat model 1.3](docs/architecture/ipc-contract.md), [technical query](docs/development/ipc-query-transport.md) và [status subscription](docs/development/ipc-status-subscription.md) phản ánh code hiện có. Tiếp theo lập kế hoạch Config owner file JSON; chưa có control qua IPC hoặc production gate mới.
 
 Runtime tiếp tục sở hữu bus và publish immutable envelope; consumer có thể restart/chậm mà không giữ state lock hoặc làm dừng workers. Kiểm CP0/CP1 theo component, CP2 khi nối process và CP3 một lần khi chốt G0.3. SQLite owner/API, giao thức northbound, IPsec/OTA và target/HIL vẫn theo các milestone sau.
+
+### 24.1 G0.3.1 hoàn thành đặc tả ở CP0
+
+Contract chỉ có Hello/GetSnapshot/GetServiceStatus, full Snapshot/ViewUnavailable feed. Chốt explicit presence/enum, clock mode cùng boot, effective age tăng khi queue/replay, cursor/bootstrap/resync và invalidate khi đổi identity. Candidate CURVE/ZAP dùng allowlist + pin và invariant ZAP binding sống tới sau listener; đây là giả thuyết theo source phải thử trước codec, không là auth đã pass. Budget là thiết kế lab, HWM không được coi là hard RSS/connection bound.
+
+G0.3.1 chỉ Markdown: contract mới, schema README, plan/indexes và SESSION; review nội dung/scenario/link/diff, không configure/build/CTest hoặc ghi IPC test pass. Source G0.2 và CI bee60bf giữ evidence cũ, không gắn kết quả 280/159 cho IPC chưa có. Clock/socket OS integration, byte ledger và RSS/FD đo ở G0.3.3–4; provider/auth feasibility đi trước qua G0.3.2A, `.proto`/codec còn bước B.
+
+### 24.2 Review budget clock kernel và auth ngày 24/11/2026
+
+Theo [review bốn điểm](docs/development/ipc-contract-review.md), pending 32 context và 2 MiB encoded app buffer là gate đồng thời: charge actual reply/copy/scratch trước allocate, không giả định zero-copy; hết credit trả BUSY. ROUTER 4×8 connection×256 KiB cho mô hình 8 MiB payload transport riêng, chưa tính PUB/overhead hoặc nhiều connection/principal; G0.3.3 phải đo thực tế.
+
+Clock guard có event checks và idle timer 100 ms, bracket ≤1 ms, offset discontinuity >5 ms từ fixed baseline và age margin 7 ms mỗi bên. Namespace mode mặc định; host_boot_only chỉ cho profile bare-metal kernel/global clock có evidence và duyệt trước enable, không fallback tự động. Đã đọc version/embedded config hai boot image mẫu TL536: 5.10.198 standard/RT97, TIME_NS=y; chưa xác nhận board chạy hay target cuối.
+
+Đầu G0.3.2 tách [A auth spike](docs/development/g0.3.2a-zap-spike-plan.md) trên libzmq/libsodium immutable pin, positive delivery và missing/error/stall/unbind/unknown-key, trước B codec. Nếu giả thuyết sai thì sửa auth design, không tiếp codec để hợp thức hóa. Lượt review này chỉ docs và khảo sát đọc image/upstream, chưa duyệt/chạy spike nguồn, không full matrix.
+
+### 24.3 G0.3.2A đạt CP1 native
+
+Sau review mục 24.2, người dùng đã “duyệt” A ngày 24/11/2026. Đã pin libzmq 4.3.5/libsodium 1.0.22 stable revision, build riêng private prefix, thêm PUB/SUB/ZAP/monitor harness. [Báo cáo A](docs/releases/g0.3.2a-zap-spike-native.md): 1/1 CTest group Z01–Z08 pass 3,38 s; chạy riêng UID/GID 65534 đạt, mỗi lượt reap 41 child và FD cuối bằng baseline. Root configure/graph pass; 72 input G0.2 giữ nguyên, chỉ lock thêm hai entry; không lặp full matrix.
+
+Missing/unbind ZAP khi PUB còn sống cho key lạ nhận fresh nonce; established peer tiếp tục nhận. Controller giữ REP bound đến sau listener CLOSED đạt, đã cập nhật contract 1.2 để không dựa riêng thứ tự API close. Đây là auth feasibility native, chưa chứng nhận RPC principal/role, full integration, budget/RSS/clock OS, CI spike, QEMU/board/HIL hoặc production. A/source/docs chưa commit/push. B codec/dependency/golden cần kế hoạch và duyệt riêng.
+
+### 24.4 Thiết kế mở rộng và OTA thường xuyên
+
+Theo yêu cầu ngày 24/11/2026, bổ sung [service evolution/OTA](docs/architecture/service-evolution-ota.md) và nâng thiết kế IPC 1.3 trước schema B. Common header tách payload từng service; version release/IPC/config/data schema độc lập. Hello bootstrap 1.0 thương lượng minor/required-optional feature, capability không cấp role. Base PUB feed giữ wire 1.0 riêng RPC để phục vụ consumer khác version; semantics/resource mới không tương thích phải nâng nhóm phụ thuộc hoặc chặn tổ hợp, không truncate snapshot.
+
+Release tương lai có signed compatibility manifest, exact old/new service matrix, schema read/write ranges và migration/data generation binding. Mặc định rootfs A/B; app-only update cần transaction/health/rollback riêng. Persistent owner migrate trong maintenance; health confirm kiểm local required service/I/O, rollback giữ software cùng dữ liệu phù hợp kể cả sau confirm, không âm thầm mất config mới hoặc replay control. B bổ sung representation/validator và fixture thuần I18–I21; updater/manifest schema/migration/target OTA chưa triển khai hoặc duyệt source. Lượt này chỉ Markdown/CP0, không lặp build/test A.
+
+### 24.5 G0.3.2B đạt CP1 schema và codec
+
+Người dùng đã duyệt B ngày 24/11/2026. Đã pin Protobuf 36.2/C++ runtime 7.36.2, Abseil 20250512.1 và cppzmq 4.11.0; cppzmq chỉ pin cho transport. Common header và Runtime read proto độc lập, DTO/codec/projection/pure clock-time-compatibility validators, bốn golden hex và whole descriptor baseline đã có. Hello bổ sung client frame limits để chọn minimum hai phía; unknown payload, enum/presence/budget/identity sai không thành usable data.
+
+[Báo cáo B](docs/releases/g0.3.2b-codec-native.md): 38 C++ Debug cases, descriptor và variant smoke đạt 40/40 CTest; generator gate 3/3 đạt riêng. ASan/UBSan codec 38/38, 1,429 s wall. Checkpoint bắt mixed-ASan Protobuf ABI crash và sửa mode nhất quán qua runtime/generated; GCC upstream dùng ASan vì constexpr UBSan issue, project/generated giữ cả hai. Không full matrix/CI/target mới. Runtime source/API/CLI/hardware schema giữ nguyên, executable không link IPC; B chưa có socket/session/Runtime composition hoặc OTA.
+
+Snapshot 104 input aggregate SHA-256 `a1807ae1143d0864f62bf013632fd09e2f36d7653388df45ca212e866f55d11d`, giữ nguyên 69/73 input G0.2 ngoài root CMake/helper/lock và tests CMake. Source/docs chưa commit/push. Bước tiếp theo trình phạm vi G0.3.3 query/OS clock/auth/session/actual buffer ledger/RSS/FD; duyệt B không tự duyệt integration.
+
+### 24.6 G0.3.3 đạt CP2 query native
+
+Người dùng đã duyệt G0.3.3 ngày 24/11/2026 theo [scope](docs/development/g0.3.3-query-transport-plan.md). Đã thêm query ROUTER/DEALER, endpoint lock/ACL, CURVE/ZAP/User-Id/role, trusted Linux boot/time-namespace/clock guard, session/deadline/retry, bounded mailbox/pending và encoded ledger; [technical query](docs/development/ipc-query-transport.md) ghi interface/lifecycle. Lab composition riêng trao đổi snapshot/status với LabRuntime; core/domain/hardware schema và CLI cũ giữ nguyên, không mở bus hoặc production gate.
+
+[Báo cáo CP2](docs/releases/g0.3.3-query-native.md): full Debug 339/339 trước review cuối; bản cuối 20 query cases pass Debug/ASan/UBSan/TSan và Release UID 65534, cùng multi-process. Inventory cuối 341 không là một lượt full 341/341 mới; dùng lại 320 case ngoài component không đổi theo checkpoint. Đã kiểm 32 pending/8 principal, pressure reply đủ 256 KiB và FD trở về baseline. Sửa CURVE overhead +33 trước plaintext cap, exception/framing/stop/context allocation cleanup và test-label/nonroot fixture.
+
+Snapshot 116 source inputs SHA `c1e8b21fae87c9ab0cf4a78698e7b808e0ac4ec4d075baa0e4d0323c2860da54`, giữ 97/104 input B nguyên byte và descriptor v1 không đổi. Source/docs chưa commit/push/CI; chưa có PUB/subscription, production ACL/isolation, target/QEMU/board/HIL hoặc OTA thực thi mới. Tiếp theo trình duyệt G0.3.4 bootstrap/status subscription/resync; CP3 chốt toàn G0.3 sau đó.
+
+### 24.7 G0.3.4 đạt CP2 status subscription native
+
+Người dùng đã duyệt bước tiếp theo ngày 24/11/2026 theo [scope G0.3.4](docs/development/g0.3.4-status-subscription-plan.md). PUB và query dùng chung cache/cursor/capture tối đa 5 Hz; hai socket cùng lock, cùng deadline closure trước ZAP. Status domain từ chối key thiếu role tại handshake. Consumer SUB/DEALER một owner, bootstrap/resync một request in-flight, immutable current kiểm age/clock; gap, silence và identity change vô hiệu dữ liệu. RPC còn sống không che PUB silence. Quota encoded atomic dùng chung process, giữ reserve control; không đổi wire/tag/descriptor/pin hoặc Runtime core.
+
+[Báo cáo G0.3.4](docs/releases/g0.3.4-status-native.md): CP2 full Debug 372/373; một assertion query cũ giả định quota riêng từng owner đã được sửa, focused 2/2 đạt trên bản cuối. Status 31 và query 20 có coverage Debug/ASan/UBSan/TSan/Release UID 65534 bằng lượt component và focused cuối, không nhận một lượt full 373/373 mới. Process integration và query hai chiều giữa artifact G0.3.3/G0.3.4 đạt. Full-size PUB pressure và FD/RSS được đo riêng; chưa là hard process memory bound.
+
+[Technical status](docs/development/ipc-status-subscription.md) và [SESSION](SESSION.md) lưu API, lifecycle, freshness, test reuse và evidence. Source/docs chưa commit/push/CI, chưa QEMU/board/HIL, production isolation/key provisioning hoặc OTA cài đặt/rollback. Bước tiếp theo là trình scope G0.3.5 review/chốt CP3, không tự mở tính năng hoặc chạy lại full matrix trong vòng nhỏ.
+
+### 24.8 G0.3.5/R1–R6/O1–O2 — đã đóng G0.3 ở CP3 native/lab
+
+Người dùng đã “duyệt tất cả” theo [review/kế hoạch](docs/development/g0.3.5-preclose-review.md). Đã thống nhất public feature catalog với wire đang dùng, sửa stale/old-view RPC làm mất current mới, public RPC invalidation/fatal diagnostics, compiler pair TSan trước Protobuf, options startup và expected view validation. Encode_into giảm dựng wire lặp; buffered event promote theo immutable ownership, giữ received_ns gốc. Không đổi proto/tag/descriptor/golden/pin hoặc Runtime core/domain.
+
+[Nghiệm thu CP3](docs/releases/g0.3-native.md): Debug đủ coverage 386 qua CP1/focused/remainder; Release và ASan/UBSan full **386/386**, TSan **220/220**. UID65534 đạt 23 query +38 status, hai process integration và query cohort G0.3.3↔G0.3.5; foreign UID negative và Z01–Z08 spike đạt. Debug không được báo là một lượt full sạch mới; upstream GCC UBSan limitation và gate chưa kiểm giữ rõ trong báo cáo.
+
+Source 131 input SHA `ccaca1f3849b6dc3e441d79dda562d47d38b444faf7a53ed3507d130afd3b39e`, manifest/source ZIP/frozen Release lab được lưu riêng, [SESSION](SESSION.md) cập nhật. G0.3 native đã hoàn thành; chưa commit/push/hosted CI, QEMU/board/HIL, production isolation/provisioning hoặc OTA implementation mới. Bước tính năng kế tiếp là trình kế hoạch Config owner file JSON/revision/atomic commit/recovery, rồi Runtime/API; không tự thêm component mới trong đợt chốt này.

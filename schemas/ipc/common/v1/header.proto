@@ -1,0 +1,60 @@
+syntax = "proto3";
+package sbk.edge.ipc.common.v1;
+
+// Stable bootstrap/common header. Business payloads belong to their own family.
+enum MessageKind {
+  MESSAGE_KIND_UNSPECIFIED = 0;
+  REQUEST = 1;
+  REPLY = 2;
+  STATUS_EVENT = 3;
+}
+enum ClockMode {
+  CLOCK_MODE_UNSPECIFIED = 0;
+  TIME_NAMESPACE = 1;
+  HOST_BOOT_ONLY = 2;
+}
+enum ClockType {
+  CLOCK_TYPE_UNSPECIFIED = 0;
+  MONOTONIC = 1;
+}
+message ClockIdentity {
+  optional ClockMode mode = 1;
+  optional ClockType clock = 2;
+  optional uint64 namespace_device = 3;
+  optional uint64 namespace_inode = 4;
+}
+message Header {
+  optional uint32 protocol_major = 1;
+  optional uint32 protocol_minor = 2;
+  optional MessageKind message_kind = 3;
+  optional bytes request_id = 4;
+  optional bytes client_instance_id = 5;
+  optional bytes expected_server_instance = 6;
+  optional bytes server_instance_id = 7;
+  optional bytes host_boot_id = 8;
+  optional ClockIdentity clock_identity = 9;
+  optional uint64 sampled_mono_ns = 10;
+  optional uint64 deadline_mono_ns = 11;
+  optional uint64 stream_sequence = 12;
+}
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  BAD_REQUEST = 1;
+  UNSUPPORTED_OPERATION = 2;
+  UNSUPPORTED_VERSION = 3;
+  UNSUPPORTED_FEATURE = 4;
+  CLOCK_DOMAIN_MISMATCH = 5;
+  DEADLINE_EXPIRED = 6;
+  SERVER_CHANGED = 7;
+  VIEW_CHANGED = 8;
+  VIEW_UNAVAILABLE = 9;
+  BUSY = 10;
+  RESOURCE_LIMIT = 11;
+  FORBIDDEN = 12;
+  SHUTTING_DOWN = 13;
+  INTERNAL = 14;
+}
+message Error {
+  optional ErrorCode code = 1;
+  optional string reason = 2; // Constant redacted token, never exception text.
+}

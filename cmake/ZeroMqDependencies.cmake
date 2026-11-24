@@ -1,0 +1,57 @@
+include(ExternalProject)
+if(CMAKE_CROSSCOMPILING)
+  message(FATAL_ERROR "SBK_EDGE_QUERY_TRANSPORT_NATIVE_ONLY: target sodium/ZeroMQ toolchain and ABI integration require a separate reviewed target build")
+endif()
+# C/C++ are selected and checked before FetchContent in CompilerPolicy.cmake.
+foreach(dep IN ITEMS libzmq libsodium cppzmq)
+  string(JSON dep_version GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${dep} version)
+  string(JSON dep_url GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${dep} url)
+  string(JSON dep_hash GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies ${dep} sha256)
+  set(archive "${PROJECT_SOURCE_DIR}/.cache/dependencies/${dep}-${dep_version}.tar.gz")
+  if(NOT EXISTS "${archive}")
+    set(archive "${dep_url}")
+  endif()
+  FetchContent_Declare(transport_${dep} URL "${archive}" URL_HASH "SHA256=${dep_hash}" DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_Populate(transport_${dep})
+endforeach()
+find_program(SBK_EDGE_MAKE make REQUIRED)
+set(sodium_prefix "${CMAKE_BINARY_DIR}/transport-private/sodium")
+set(zmq_prefix "${CMAKE_BINARY_DIR}/transport-private/zmq")
+file(MAKE_DIRECTORY "${sodium_prefix}/include" "${zmq_prefix}/include")
+set(transport_flags "-O1 -g -fPIC")
+if(SBK_EDGE_ENABLE_SANITIZERS)
+  string(APPEND transport_flags " -fsanitize=address,undefined -fno-omit-frame-pointer")
+elseif(SBK_EDGE_ENABLE_THREAD_SANITIZER)
+  string(APPEND transport_flags " -fsanitize=thread -fno-omit-frame-pointer")
+endif()
+ExternalProject_Add(sbk_edge_sodium_build
+  SOURCE_DIR "${transport_libsodium_SOURCE_DIR}" BINARY_DIR "${CMAKE_BINARY_DIR}/transport-sodium-build"
+  DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+  CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E chdir <SOURCE_DIR> sh autogen.sh -sb
+    COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CFLAGS=${transport_flags}"
+      <SOURCE_DIR>/configure --prefix=${sodium_prefix} --disable-shared --enable-static --disable-opt --disable-dependency-tracking
+  BUILD_COMMAND "${SBK_EDGE_MAKE}" -j4 INSTALL_COMMAND "${SBK_EDGE_MAKE}" install
+  BUILD_BYPRODUCTS "${sodium_prefix}/lib/libsodium.a")
+ExternalProject_Add(sbk_edge_zmq_build DEPENDS sbk_edge_sodium_build
+  SOURCE_DIR "${transport_libzmq_SOURCE_DIR}" BINARY_DIR "${CMAKE_BINARY_DIR}/transport-zmq-build"
+  DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+  CMAKE_ARGS -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=${zmq_prefix} -DCMAKE_INSTALL_LIBDIR=lib
+    -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+    "-DCMAKE_C_FLAGS=${transport_flags}" "-DCMAKE_CXX_FLAGS=${transport_flags}"
+    -DENABLE_DRAFTS=OFF -DENABLE_CURVE=ON -DWITH_LIBSODIUM=ON -DWITH_LIBSODIUM_STATIC=ON
+    -DSODIUM_INCLUDE_DIRS=${sodium_prefix}/include -DSODIUM_LIBRARIES=${sodium_prefix}/lib/libsodium.a
+    -DBUILD_SHARED=OFF -DBUILD_STATIC=ON -DBUILD_TESTS=OFF -DWITH_PERF_TOOL=OFF
+  BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --parallel 4
+  INSTALL_COMMAND "${CMAKE_COMMAND}" --install <BINARY_DIR>
+  BUILD_BYPRODUCTS "${zmq_prefix}/lib/libzmq.a")
+add_library(sbk_edge_sodium STATIC IMPORTED GLOBAL)
+set_target_properties(sbk_edge_sodium PROPERTIES IMPORTED_LOCATION "${sodium_prefix}/lib/libsodium.a"
+  INTERFACE_INCLUDE_DIRECTORIES "${sodium_prefix}/include")
+add_dependencies(sbk_edge_sodium sbk_edge_sodium_build)
+add_library(sbk_edge_zmq STATIC IMPORTED GLOBAL)
+set_target_properties(sbk_edge_zmq PROPERTIES IMPORTED_LOCATION "${zmq_prefix}/lib/libzmq.a"
+  INTERFACE_INCLUDE_DIRECTORIES "${zmq_prefix}/include" INTERFACE_LINK_LIBRARIES "sbk_edge_sodium;Threads::Threads")
+add_dependencies(sbk_edge_zmq sbk_edge_zmq_build)
+add_library(sbk_edge_cppzmq INTERFACE)
+target_include_directories(sbk_edge_cppzmq SYSTEM INTERFACE "${transport_cppzmq_SOURCE_DIR}")
+target_link_libraries(sbk_edge_cppzmq INTERFACE sbk_edge_zmq)
