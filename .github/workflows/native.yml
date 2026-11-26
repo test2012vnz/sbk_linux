@@ -45,6 +45,7 @@ jobs:
       - name: Verify libsodium sanitizer build
         run: |
           grep -Fx 'ax_cv_check_cflags___mavx512f=no' build/linux-asan/transport-sodium-build/config.log
+          grep -E '^CFLAGS = .*[[:space:]]-UHAVE_AVX512FINTRIN_H([[:space:]]|$)' build/linux-asan/transport-sodium-build/src/libsodium/Makefile
           symbols="$RUNNER_TEMP/pl06-sodium-symbols.txt"
           nm -g --defined-only build/linux-asan/transport-private/sodium/lib/libsodium.a >"$symbols"
           grep -E '[[:space:]]crypto_stream_salsa20_xmm6int_avx2_implementation$' "$symbols"

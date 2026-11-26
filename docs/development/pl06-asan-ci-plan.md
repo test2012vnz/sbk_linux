@@ -35,10 +35,14 @@ Người dùng đã **duyệt** phần sửa và xác minh ngày 26/11/2026.
 
 **Mục tiêu.** Giữ đầy đủ ASan/UBSan và CURVE, đồng thời tránh nhánh AVX-512 gây crash trong bản libsodium được GCC instrument trên x86-64.
 
-**Phạm vi.** Sửa `cmake/ZeroMqDependencies.cmake` và cập nhật trang này, `docs/development/manager-config-ipc.md`, `docs/releases/pl06-github.md`, `SESSION.md`. Chỉ với build ASan/UBSan, GCC và x86-64, truyền `ax_cv_check_cflags___mavx512f=no` vào lệnh configure của libsodium đã pin. Cờ này chặn thêm `-mavx512f` trong probe của upstream. Trong phép kiểm chỉ đọc trên GCC 13.3, `#pragma GCC target` một mình không định nghĩa `__AVX512F__`, còn compile flag thì có. Cần xác minh trên build mới rằng libsodium không sinh nhánh Salsa20 AVX-512 và khả năng chọn AVX2 vẫn còn.
+**Phạm vi.** Sửa `cmake/ZeroMqDependencies.cmake` và cập nhật trang này, `docs/development/manager-config-ipc.md`, `docs/releases/pl06-github.md`, `SESSION.md`. Giới hạn ở build ASan/UBSan bằng GCC x86-64 và lệnh configure của libsodium đã pin. Cache `ax_cv_check_cflags___mavx512f=no` chặn thêm `-mavx512f` từ probe cờ. Thêm `-UHAVE_AVX512FINTRIN_H` vào CFLAGS riêng của libsodium để vô hiệu hóa định nghĩa mà probe có pragma vẫn sinh ra. Kiểm archive để xác nhận Salsa20 AVX-512 vắng mặt và AVX2 còn hiện diện.
 
 **Tương thích.** Wire, khóa, thuật toán, schema và dependency pin giữ nguyên. Phạm vi ảnh hưởng là tối ưu CPU của riêng libsodium trong preset GCC ASan/UBSan x86-64. Không thêm migration. Debug, Release, TSan và bản production tiếp tục dùng cấu hình hiện tại.
 
 **Kiểm thử.** CP0 kiểm cờ configure và symbol của libsodium trong build sạch, rồi chạy hai ca tái hiện. CP1 chạy 49 ca IPC trên nhánh chẩn đoán. Ghi CPU runner và kiểm có AVX-512F để phép thử phân biệt với lượt WSL đã đạt. Nếu đạt, đưa thay đổi build và tài liệu vào commit sửa trên `main` và chạy một checkpoint GitHub đầy đủ. PL06 chỉ chốt khi ma trận của commit đó đạt. Nếu nhóm 49 ca còn lỗi, lấy lại stack để điều chỉnh phạm vi sửa.
 
 Nhánh thử kiểm CPU có AVX-512F, xác minh `config.log` đã nhận cache override và đối chiếu symbol Salsa20 của archive đã build. Hai ca tái hiện nằm trong cùng lượt 49 ca CTest nên chỉ thực thi một lần khi lượt này đạt.
+
+[Lượt xác minh đầu 45752928320](https://github.com/test2012vnz/sbk_linux/actions/runs/45752928320) build thành công. Cache `no` được áp dụng nhưng probe có pragma vẫn nhận diện AVX-512F và archive còn chứa symbol cần loại. Bước kiểm archive dừng trước CTest. Phép kiểm preprocessor riêng trước đó đã không đại diện đầy đủ cho đường compile/link của Autoconf. Bản sửa bổ sung `-UHAVE_AVX512FINTRIN_H` ở vị trí CFLAGS đứng sau `DEFS` trong Makefile của libsodium.
+
+CP0 WSL dùng archive đúng SHA-256 trong lock và thư mục build sạch với GCC 13.3. Sau khi bổ sung `-U`, configure và build libsodium đạt. `nm` xác nhận symbol Salsa20 AVX2 còn, Salsa20 AVX-512 vắng mặt. CP0 này kiểm artifact dependency. Chạy IPC trên runner có AVX-512F ở CP1.

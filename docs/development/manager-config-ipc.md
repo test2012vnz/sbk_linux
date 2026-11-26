@@ -31,7 +31,7 @@ Runtime RPC, Runtime PUB và Manager RPC đăng ký các domain riêng vào mộ
 
 ## Giới hạn và chạy kiểm thử
 
-CMake áp dụng cache override `ax_cv_check_cflags___mavx512f=no` khi configure libsodium cho GCC ASan/UBSan trên Linux x86-64. Điều kiện này tránh đường Salsa20 AVX-512 bị SIGSEGV khi ZeroMQ tạo CURVE HELLO trong [run chẩn đoán](https://github.com/test2012vnz/sbk_linux/actions/runs/45749486081). Libsodium vẫn được instrument, AVX2 vẫn khả dụng theo CPU, và CURVE tiếp tục dùng cùng thuật toán và định dạng wire. [Kế hoạch và kiểm chứng](pl06-asan-ci-plan.md) ghi scope cùng kết quả CI.
+CMake áp dụng cache `ax_cv_check_cflags___mavx512f=no` và thêm `-UHAVE_AVX512FINTRIN_H` vào CFLAGS riêng của libsodium với GCC ASan/UBSan trên Linux x86-64. Flag `-U` đứng sau `DEFS` và vô hiệu nhánh Salsa20 AVX-512 bị SIGSEGV khi ZeroMQ tạo CURVE HELLO. Libsodium vẫn được instrument, AVX2 vẫn khả dụng theo CPU, và CURVE tiếp tục dùng cùng thuật toán và định dạng wire. [Kế hoạch và kiểm chứng](pl06-asan-ci-plan.md).
 
 Manager request/reply có hard cap 4/128 KiB, 8 principal, 4 transport session/principal và 4 pending/principal, tối đa 32 pending. Socket SND/RCVHWM là 4. Buffer ứng dụng mượn chung ledger encoded 2 MiB có reserve điều khiển 16 KiB. Encoded reply chưa gửi được sẽ bị bỏ sau attempt nonblocking, còn delivery typed được giữ trong slot để retry. `libzmq` giữ queue và bản sao của nó ngoài ledger. Hạn mức 1 MiB của retained projection ở consumer là charge bảo thủ cho bộ nhớ decoded. Giới hạn RSS và tải target cần đo trên cấu hình triển khai thực.
 
