@@ -8,15 +8,15 @@ using Steady = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 class ReadListeners::Listener final {
 public:
-    Listener(zmq::context_t& context, platform::linux::IpcEndpoint& path, const QueryServerOptions& options,
-             platform::linux::IpcChannel channel)
+    Listener(zmq::context_t& context, platform::linux::IpcEndpoint& path, const std::filesystem::path& key,
+             platform::linux::IpcChannel channel, std::string_view domain)
         : socket(context, channel == platform::linux::IpcChannel::query ? zmq::socket_type::router : zmq::socket_type::pub),
           monitor(context, zmq::socket_type::pair) {
         const bool rpc = channel == platform::linux::IpcChannel::query;
         configure(socket, limits::request_bytes); configure(monitor, 4096);
         if (rpc) { socket.set(zmq::sockopt::router_mandatory, 1); }
         else { socket.set(zmq::sockopt::sndhwm, 2); socket.set(zmq::sockopt::rcvhwm, 2); }
-        server_key(socket, options.secret_key_file, rpc ? rpc_domain : status_domain);
+        server_key(socket, key, domain);
         static std::atomic<std::uint64_t> serial{0};
         const auto address = "inproc://read.listener.monitor." + std::to_string(++serial);
         if (::zmq_socket_monitor(socket.handle(), address.c_str(), ZMQ_EVENT_CLOSED | ZMQ_EVENT_CLOSE_FAILED)) {
@@ -52,8 +52,12 @@ public:
     bool bound{false}, closing{false};
 };
 ReadListeners::ReadListeners(zmq::context_t& context, platform::linux::IpcEndpoint& path, const QueryServerOptions& options) {
-    query_ = std::make_unique<Listener>(context, path, options, platform::linux::IpcChannel::query);
-    if (options.status_enabled) { status_ = std::make_unique<Listener>(context, path, options, platform::linux::IpcChannel::status); }
+    query_ = std::make_unique<Listener>(context, path, options.secret_key_file, platform::linux::IpcChannel::query, rpc_domain);
+    if (options.status_enabled) { status_ = std::make_unique<Listener>(context, path, options.secret_key_file, platform::linux::IpcChannel::status, status_domain); }
+}
+ReadListeners::ReadListeners(zmq::context_t& context, platform::linux::IpcEndpoint& path,
+                             const std::filesystem::path& key, std::string_view domain) {
+    query_ = std::make_unique<Listener>(context, path, key, platform::linux::IpcChannel::query, domain);
 }
 ReadListeners::~ReadListeners() {
     const auto deadline = Steady::now() + 1000ms;

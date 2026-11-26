@@ -28,19 +28,18 @@ add_custom_command(OUTPUT ${ipc_generated_sources} ${ipc_generated_headers} "${i
   DEPENDS ${ipc_protoc_dependency} "${CMAKE_CURRENT_SOURCE_DIR}/check-protoc.cmake"
     "${ipc_schema_root}/common/v1/header.proto" "${ipc_schema_root}/runtime_read/v1/runtime_read.proto"
   WORKING_DIRECTORY "${ipc_schema_root}" VERBATIM)
-add_library(sbk_edge_ipc_wire STATIC ${ipc_generated_sources})
+add_library(sbk_edge_ipc_common_wire STATIC "${ipc_generated}/common/v1/header.pb.cc")
+add_library(sbk_edge_ipc_wire STATIC "${ipc_generated}/runtime_read/v1/runtime_read.pb.cc")
+target_include_directories(sbk_edge_ipc_common_wire SYSTEM PUBLIC "${ipc_generated}")
+target_link_libraries(sbk_edge_ipc_common_wire PUBLIC protobuf::libprotobuf)
 target_include_directories(sbk_edge_ipc_wire SYSTEM PUBLIC "${ipc_generated}")
-target_link_libraries(sbk_edge_ipc_wire PUBLIC protobuf::libprotobuf)
-target_compile_features(sbk_edge_ipc_wire PUBLIC cxx_std_20)
-if(SBK_EDGE_ENABLE_SANITIZERS)
-  target_compile_options(sbk_edge_ipc_wire PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-  target_link_options(sbk_edge_ipc_wire PRIVATE -fsanitize=address,undefined)
-elseif(SBK_EDGE_ENABLE_THREAD_SANITIZER)
-  target_compile_options(sbk_edge_ipc_wire PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
-  target_link_options(sbk_edge_ipc_wire PRIVATE -fsanitize=thread)
-endif()
+target_link_libraries(sbk_edge_ipc_wire PUBLIC sbk_edge_ipc_common_wire)
 
-add_library(sbk_edge_ipc STATIC src/codec.cpp src/validation.cpp src/time.cpp src/compatibility.cpp src/projection.cpp)
+add_library(sbk_edge_ipc_clock STATIC src/time.cpp)
+target_include_directories(sbk_edge_ipc_clock PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_ipc_clock PRIVATE sbk_edge_build_options PUBLIC sbk::edge::domain)
+add_library(sbk_edge_ipc STATIC src/codec.cpp src/validation.cpp src/compatibility.cpp src/projection.cpp)
+target_link_libraries(sbk_edge_ipc PUBLIC sbk_edge_ipc_clock)
 add_library(sbk::edge::ipc ALIAS sbk_edge_ipc)
 target_include_directories(sbk_edge_ipc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(sbk_edge_ipc SYSTEM PRIVATE "${protobuf_SOURCE_DIR}/src"
@@ -50,4 +49,33 @@ target_link_libraries(sbk_edge_ipc PUBLIC sbk::edge::domain
 target_compile_features(sbk_edge_ipc PUBLIC cxx_std_20)
 find_package(Threads REQUIRED)
 include("${PROJECT_SOURCE_DIR}/cmake/ZeroMqDependencies.cmake")
+set(manager_proto manager_config/v1/manager_config.proto)
+add_custom_command(OUTPUT "${ipc_generated}/manager_config/v1/manager_config.pb.cc"
+    "${ipc_generated}/manager_config/v1/manager_config.pb.h" "${ipc_generated}/manager-config-v1.descriptor.pb"
+  COMMAND "${CMAKE_COMMAND}" "-DPROTOC=${ipc_protoc}" "-DEXPECTED_VERSION=${protobuf_VERSION}"
+    "-DEXPECTED_SHA256=${SBK_EDGE_HOST_PROTOC_SHA256}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-protoc.cmake"
+  COMMAND "${ipc_protoc}" "--proto_path=${ipc_schema_root}" "--cpp_out=${ipc_generated}"
+    "--descriptor_set_out=${ipc_generated}/manager-config-v1.descriptor.pb" --include_imports ${manager_proto}
+  DEPENDS ${ipc_protoc_dependency} "${CMAKE_CURRENT_SOURCE_DIR}/check-protoc.cmake"
+    "${ipc_schema_root}/${manager_proto}" "${ipc_schema_root}/common/v1/header.proto"
+  WORKING_DIRECTORY "${ipc_schema_root}" VERBATIM)
+add_library(sbk_edge_manager_config_wire STATIC "${ipc_generated}/manager_config/v1/manager_config.pb.cc")
+target_include_directories(sbk_edge_manager_config_wire SYSTEM PUBLIC "${ipc_generated}")
+target_link_libraries(sbk_edge_manager_config_wire PUBLIC sbk_edge_ipc_common_wire)
+foreach(ipc_wire_target IN ITEMS sbk_edge_ipc_common_wire sbk_edge_ipc_wire sbk_edge_manager_config_wire)
+  target_compile_features(${ipc_wire_target} PUBLIC cxx_std_20)
+  # Instrument generated code without applying hand-written source warnings to protoc output.
+  if(SBK_EDGE_ENABLE_SANITIZERS)
+    target_compile_options(${ipc_wire_target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  elseif(SBK_EDGE_ENABLE_THREAD_SANITIZER)
+    target_compile_options(${ipc_wire_target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+  endif()
+endforeach()
+add_library(sbk_edge_manager_config STATIC manager_config/codec.cpp manager_config/projection.cpp)
+add_library(sbk::edge::manager_config ALIAS sbk_edge_manager_config)
+target_include_directories(sbk_edge_manager_config PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(sbk_edge_manager_config SYSTEM PRIVATE "${protobuf_SOURCE_DIR}/src"
+  "${protobuf_SOURCE_DIR}/third_party/utf8_range")
+target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain PRIVATE sbk_edge_build_options
+  sbk_edge_manager_config_wire nlohmann_json::nlohmann_json OpenSSL::Crypto)
 add_subdirectory(transport)

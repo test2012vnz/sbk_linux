@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdexcept>
 #include <mutex>
+#include <map>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -112,18 +113,15 @@ std::optional<std::int64_t> Clock::check() noexcept {
         std::all_of(boot_.begin(), boot_.end(), [](auto v) { return v == 0; })) { failed_ = true; return {}; }
     return sample->monotonic_after_ns;
 }
-Buffer::Buffer(ByteBudget& ledger, const Message& message, Channel channel, const FrameLimits& frame_limits, bool control) {
-    const auto count = encoded_size(message, channel, frame_limits);
-    if (!count.successful() || !ledger.reserve(*count.value, control)) { return; }
-    size = *count.value; budget = &ledger;
-    try {
-        data = std::make_unique<char[]>(size);
-        if (!encode_into(message, channel, {data.get(), size}, frame_limits).successful()) { reset(); }
-    } catch (...) { reset(); throw; }
-}
-Zap::Zap(zmq::context_t& context, const std::vector<Permission>& peers, bool status_enabled) {
-    std::promise<void> ready; auto future = ready.get_future();
-    thread_ = std::jthread([this, &context, &peers, status_enabled, signal = std::move(ready)](std::stop_token stop) mutable {
+struct Zap::Broker {
+    zmq::context_t* context;
+    std::mutex policy_mutex;
+    std::map<std::string, std::vector<Permission>, std::less<>> policies;
+    std::atomic<bool> failed_{false};
+    std::jthread thread_;
+    explicit Broker(zmq::context_t& context) : context(&context) {
+        std::promise<void> ready; auto future = ready.get_future();
+    thread_ = std::jthread([this, &context, signal = std::move(ready)](std::stop_token stop) mutable {
         try {
             zmq::socket_t rep(context, zmq::socket_type::rep); configure(rep, 4096); rep.bind(zap_endpoint); signal.set_value();
             while (!stop.stop_requested()) {
@@ -139,15 +137,23 @@ Zap::Zap(zmq::context_t& context, const std::vector<Permission>& peers, bool sta
                     }
                     if (!valid) { throw std::runtime_error("zap_framing"); }
                     const auto view = [&](std::size_t i) { return std::string_view(static_cast<const char*>(frames[i].data()), frames[i].size()); };
-                    const Permission* peer = nullptr;
-                    const bool status = view(2) == status_domain;
-                    if (view(0) == "1.0" && (view(2) == rpc_domain || (status && status_enabled)) && view(5) == "CURVE" && frames[6].size() == 32) {
-                        for (const auto& candidate : peers) {
-                            if (sodium_memcmp(candidate.key.data(), frames[6].data(), 32) == 0 && (!status || candidate.reader)) { peer = &candidate; break; }
+                    std::string principal;
+                    {
+                        std::lock_guard lock(policy_mutex);
+                        const auto domain = policies.find(view(2));
+                        if (view(0) == "1.0" && domain != policies.end() && view(5) == "CURVE" && frames[6].size() == 32) {
+                            for (const auto& candidate : domain->second) {
+                                if (sodium_memcmp(candidate.key.data(), frames[6].data(), 32) == 0 &&
+                                    (view(2) != status_domain || candidate.reader)) {
+                                    principal = candidate.principal;
+                                    break;
+                                }
+                            }
                         }
                     }
-                    const std::array<std::string_view, 6> reply{"1.0", view(1), peer ? "200" : "400", peer ? "OK" : "DENIED",
-                        peer ? std::string_view(peer->principal) : std::string_view{}, ""};
+                    const bool allowed = !principal.empty();
+                    const std::array<std::string_view, 6> reply{"1.0", view(1), allowed ? "200" : "400", allowed ? "OK" : "DENIED",
+                        principal, ""};
                     for (std::size_t i = 0; i < reply.size(); ++i) {
                         const auto flags = zmq::send_flags::dontwait | (i + 1 < reply.size() ? zmq::send_flags::sndmore : zmq::send_flags::none);
                         if (!rep.send(zmq::buffer(reply[i]), flags)) { throw std::runtime_error("zap_send"); }
@@ -163,9 +169,51 @@ Zap::Zap(zmq::context_t& context, const std::vector<Permission>& peers, bool sta
         }
     });
     future.get();
+    }
+
+};
+std::mutex Zap::registry_mutex_;
+std::shared_ptr<Zap::Broker> Zap::broker_;
+Zap::Zap(zmq::context_t& context, const std::vector<Permission>& peers, bool status_enabled) {
+    std::vector<std::string> domains{rpc_domain};
+    if (status_enabled) { domains.emplace_back(status_domain); }
+    register_domains(context, peers, std::move(domains));
+}
+Zap::Zap(zmq::context_t& context, const std::vector<Permission>& peers, std::string_view domain) {
+    if (domain != manager_domain) { throw std::runtime_error("ipc_zap_domain"); }
+    register_domains(context, peers, {std::string(domain)});
+}
+void Zap::register_domains(zmq::context_t& context, const std::vector<Permission>& peers, std::vector<std::string> domains) {
+    std::lock_guard registry_lock(registry_mutex_);
+    auto broker = broker_ ? broker_ : std::make_shared<Broker>(context);
+    std::lock_guard policy_lock(broker->policy_mutex);
+    if (broker->context != &context || broker->failed_ || peers.empty() || peers.size() > 8 ||
+        broker->policies.size() + domains.size() > 4) { throw std::runtime_error("ipc_zap_registration"); }
+    auto next = broker->policies;
+    for (const auto& domain : domains) {
+        if (!next.try_emplace(domain, peers).second) { throw std::runtime_error("ipc_zap_duplicate_domain"); }
+    }
+    broker->policies.swap(next);
+    domains_ = std::move(domains);
+    broker_ = std::move(broker);
 }
 Zap::~Zap() { stop(); }
-void Zap::stop() noexcept { thread_.request_stop(); if (thread_.joinable()) { thread_.join(); } }
+bool Zap::failed() const noexcept {
+    std::lock_guard lock(registry_mutex_);
+    return domains_.empty() || !broker_ || broker_->failed_;
+}
+void Zap::stop() noexcept {
+    std::lock_guard registry_lock(registry_mutex_);
+    if (domains_.empty()) { return; }
+    bool empty;
+    {
+        std::lock_guard policy_lock(broker_->policy_mutex);
+        for (const auto& domain : domains_) { broker_->policies.erase(domain); }
+        empty = broker_->policies.empty();
+    }
+    domains_.clear();
+    if (empty) { broker_.reset(); }
+}
 }  // namespace sbk::edge::ipc::transport
 
 namespace sbk::edge::ipc {

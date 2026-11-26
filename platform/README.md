@@ -1,5 +1,7 @@
 # Platform adapters
 
+PL06.2 bổ sung DurableFiles contract và Linux implementation cho file config persistence: pin root/lock, read/write/sync/publish và error outcomes, không quyết config nghiệp vụ hoặc tạo Manager thread. [Technical](../docs/development/file-config-store.md) phân biệt backend đã có với owner/reset/field IO chưa triển khai.
+
 Contract và implementation về OS, resource resolver/HardwareRegistry, serial/GPIO/CAN/RTC/watchdog, network, lifecycle, clock và UpdateBackend. Có backend `linux` và `mock`; core không rẽ nhánh theo model board.
 
 Chỉ mock ở profile test khai báo rõ; không fallback ngầm từ tài nguyên thật bị lỗi sang mock. Shared interface tại `platform/include/sbk_edge/platform/`: resolver/factory/owner, RuntimeEpochProvider và HardwareRegistryStore. Target `sbk::edge::platform` hiện là STATIC cho store envelope; `platform_mock` cung cấp backend lab, `platform_linux` cung cấp OS epoch. Xem [backend mock](../docs/development/mock-resource-backend.md) và [registry/store](../docs/development/hardware-registry.md).

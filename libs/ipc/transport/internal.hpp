@@ -12,6 +12,7 @@ namespace sbk::edge::ipc::transport {
 inline constexpr char zap_endpoint[] = "inproc://zeromq.zap.01";
 inline constexpr char rpc_domain[] = "sbk-edge.runtime.read.v1.rpc";
 inline constexpr char status_domain[] = "sbk-edge.runtime.read.v1.status";
+inline constexpr char manager_domain[] = "sbk-edge.manager.config.v1.rpc";
 struct Permission { std::array<unsigned char, 32> key{}; std::string principal; bool reader{}; };
 [[nodiscard]] std::vector<Permission> permissions(const std::vector<PeerPermission>&);
 void configure(zmq::socket_t&, std::int64_t max_message);
@@ -22,12 +23,16 @@ void client_keys(zmq::socket_t&, const QueryClientOptions&);
 class Zap final {
 public:
     Zap(zmq::context_t&, const std::vector<Permission>&, bool status_enabled = false);
+    Zap(zmq::context_t&, const std::vector<Permission>&, std::string_view domain);
     ~Zap();
     void stop() noexcept;
-    [[nodiscard]] bool failed() const noexcept { return failed_.load(); }
+    [[nodiscard]] bool failed() const noexcept;
 private:
-    std::atomic<bool> failed_{false};
-    std::jthread thread_;
+    struct Broker;
+    static std::mutex registry_mutex_;
+    static std::shared_ptr<Broker> broker_;
+    std::vector<std::string> domains_;
+    void register_domains(zmq::context_t&, const std::vector<Permission>&, std::vector<std::string>);
 };
 class Clock final {
 public:

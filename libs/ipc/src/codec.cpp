@@ -1,5 +1,6 @@
 #include <sbk_edge/ipc/codec.hpp>
 #include "internal.hpp"
+#include "../internal/header_codec.hpp"
 #include "wire_budget.hpp"
 #include "runtime_read/v1/runtime_read.pb.h"
 
@@ -13,22 +14,19 @@ namespace sbk::edge::ipc {
 namespace {
 namespace wc = common::v1;
 namespace wr = runtime_read::v1;
-struct Invalid { CodecError error{CodecError::invalid_message}; };
-void need(bool condition) { if (!condition) { throw Invalid{}; } }
+using detail::Invalid;
+using detail::need;
+using detail::time_value;
+using detail::bytes_value;
+using detail::bytes_string;
+using detail::write_header;
+using detail::read_header;
 template<class T> T domain_enum(int value) {
-    const auto decoded = detail::from_wire<T>(value); need(decoded.has_value()); return *decoded;
+    const auto decoded = detail::from_wire<T>(value);
+    need(decoded.has_value());
+    return *decoded;
 }
-std::int64_t time_value(std::uint64_t value) {
-    need(value <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
-    return static_cast<std::int64_t>(value);
-}
-template<std::size_t N> std::array<std::uint8_t, N> bytes_value(const std::string& bytes) {
-    need(bytes.size() == N); std::array<std::uint8_t, N> result{};
-    std::memcpy(result.data(), bytes.data(), N); return result;
-}
-template<std::size_t N> std::string bytes_string(const std::array<std::uint8_t, N>& bytes) {
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
+
 void write_key(const domain::ResourceKey& key, wr::ResourceKey& out) {
     out.set_kind(static_cast<wr::ResourceKind>(*detail::to_wire(key.kind))); out.set_id(key.id);
 }
@@ -41,41 +39,6 @@ void write_view(const ViewIdentity& view, wr::ViewIdentity& out) {
 ViewIdentity read_view(const wr::ViewIdentity& in) {
     need(in.has_runtime_epoch() && in.has_generation() && in.has_profile_hash());
     return {bytes_value<16>(in.runtime_epoch()), in.generation(), bytes_value<32>(in.profile_hash())};
-}
-void write_header(const Header& in, wc::Header& out) {
-    out.set_protocol_major(in.major); out.set_protocol_minor(in.minor); out.set_message_kind(static_cast<wc::MessageKind>(in.kind));
-    if (in.request_id) { out.set_request_id(bytes_string(*in.request_id)); }
-    if (in.client_instance) { out.set_client_instance_id(bytes_string(*in.client_instance)); }
-    if (in.expected_server) { out.set_expected_server_instance(bytes_string(*in.expected_server)); }
-    if (in.server_instance) { out.set_server_instance_id(bytes_string(*in.server_instance)); }
-    out.set_host_boot_id(bytes_string(in.host_boot));
-    auto& clock = *out.mutable_clock_identity(); clock.set_mode(static_cast<wc::ClockMode>(in.clock.mode)); clock.set_clock(wc::MONOTONIC);
-    if (in.clock.namespace_device) { clock.set_namespace_device(*in.clock.namespace_device); }
-    if (in.clock.namespace_inode) { clock.set_namespace_inode(*in.clock.namespace_inode); }
-    out.set_sampled_mono_ns(static_cast<std::uint64_t>(in.sampled_ns));
-    if (in.deadline_ns) { out.set_deadline_mono_ns(static_cast<std::uint64_t>(*in.deadline_ns)); }
-    if (in.sequence) { out.set_stream_sequence(*in.sequence); }
-}
-Header read_header(const wc::Header& in) {
-    need(in.has_protocol_major() && in.has_protocol_minor() && in.has_message_kind() && in.has_host_boot_id() &&
-         in.has_clock_identity() && in.has_sampled_mono_ns());
-    need(in.message_kind() == wc::REQUEST || in.message_kind() == wc::REPLY || in.message_kind() == wc::STATUS_EVENT);
-    Header out; out.major = in.protocol_major(); out.minor = in.protocol_minor(); out.kind = static_cast<MessageKind>(in.message_kind());
-    if (in.has_request_id()) { out.request_id = bytes_value<16>(in.request_id()); }
-    if (in.has_client_instance_id()) { out.client_instance = bytes_value<16>(in.client_instance_id()); }
-    if (in.has_expected_server_instance()) { out.expected_server = bytes_value<16>(in.expected_server_instance()); }
-    if (in.has_server_instance_id()) { out.server_instance = bytes_value<16>(in.server_instance_id()); }
-    out.host_boot = bytes_value<16>(in.host_boot_id());
-    const auto& clock = in.clock_identity();
-    need(clock.has_mode() && clock.has_clock() && clock.clock() == wc::MONOTONIC &&
-        (clock.mode() == wc::TIME_NAMESPACE || clock.mode() == wc::HOST_BOOT_ONLY));
-    out.clock.mode = static_cast<ClockMode>(clock.mode());
-    if (clock.has_namespace_device()) { out.clock.namespace_device = clock.namespace_device(); }
-    if (clock.has_namespace_inode()) { out.clock.namespace_inode = clock.namespace_inode(); }
-    out.sampled_ns = time_value(in.sampled_mono_ns());
-    if (in.has_deadline_mono_ns()) { out.deadline_ns = time_value(in.deadline_mono_ns()); }
-    if (in.has_stream_sequence()) { out.sequence = in.stream_sequence(); }
-    return out;
 }
 void write_record(const ResourceRecord& in, wr::ResourceRecord& out) {
     write_key(in.key, *out.mutable_key()); out.set_required(in.required);

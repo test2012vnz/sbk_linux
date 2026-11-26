@@ -1,0 +1,1068 @@
+#include <sbk_edge/manager/config_owner.hpp>
+#include "config_apply_state.hpp"
+#include "factory_reset_state.hpp"
+
+#include <openssl/rand.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <stop_token>
+#include <thread>
+#include <utility>
+
+namespace sbk::edge::manager {
+namespace {
+using Clock = std::chrono::steady_clock;
+using storage::StoreOutcome;
+constexpr std::size_t mutation_limit = 4;
+constexpr std::size_t control_limit = 8;
+constexpr std::size_t completion_limit = 16;
+constexpr std::size_t view_limit = 8;
+constexpr std::size_t candidate_limit = 512U * 1024U;
+constexpr auto admission_timeout = std::chrono::seconds(5);
+constexpr auto apply_timeout = std::chrono::seconds(30);
+constexpr std::size_t reset_candidate_bytes = 128U * 1024U;
+constexpr auto reset_poll_interval = std::chrono::milliseconds(20);
+bool take(std::atomic<std::size_t>& count, std::size_t maximum) noexcept {
+    auto old = count.load();
+    while (old < maximum) { if (count.compare_exchange_weak(old, old + 1)) { return true; } }
+    return false;
+}
+bool binding_name(std::string_view name) {
+    return !name.empty() && name.size() <= 64 && ((name.front() >= 'a' && name.front() <= 'z') || (name.front() >= '0' && name.front() <= '9')) &&
+        std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; });
+}
+bool version_valid(const storage::ConfigVersion& v) {
+    return parse_owner_id(v.store_id) && parse_owner_id(v.config_epoch) && parse_owner_id(v.generation_id) && binding_name(v.binding_id) && v.revision != 0;
+}
+bool mutation(OwnerAction a) {
+    return a == OwnerAction::save || a == OwnerAction::provision || a == OwnerAction::upgrade_metadata || a == OwnerAction::reconcile || a == OwnerAction::confirm || a == OwnerAction::factory_reset;
+}
+bool grant_valid(const Authorization& a) {
+    return a.lease && a.lease->valid() && storage::valid_change_context({a.actor_id, a.source, a.actor_id});
+}
+OwnerOutcome outcome(StoreOutcome value) {
+    switch (value) {
+    case StoreOutcome::loaded: return OwnerOutcome::loaded;
+    case StoreOutcome::saved: return OwnerOutcome::saved;
+    case StoreOutcome::no_change: return OwnerOutcome::no_change;
+    case StoreOutcome::not_initialized: return OwnerOutcome::unavailable;
+    case StoreOutcome::not_committed: return OwnerOutcome::not_committed;
+    case StoreOutcome::commit_indeterminate: return OwnerOutcome::indeterminate;
+    case StoreOutcome::conflict: return OwnerOutcome::conflict;
+    case StoreOutcome::invalid_input: return OwnerOutcome::invalid;
+    case StoreOutcome::unsupported: return OwnerOutcome::unsupported;
+    case StoreOutcome::capacity: return OwnerOutcome::capacity;
+    case StoreOutcome::cancelled: return OwnerOutcome::cancelled;
+    case StoreOutcome::revision_exhausted: return OwnerOutcome::revision_exhausted;
+    case StoreOutcome::io_failed: case StoreOutcome::recovery_required: case StoreOutcome::maintenance: return OwnerOutcome::unavailable;
+    }
+    return OwnerOutcome::internal_error;
+}
+class RandomIdentity final : public OwnerIdentitySource {
+public:
+    std::optional<OwnerId> next() override {
+        std::array<unsigned char, 16> bytes{};
+        if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) { return {}; }
+        OwnerId id{}; constexpr char digits[] = "0123456789abcdef";
+        for (std::size_t i = 0; i < bytes.size(); ++i) { id[2*i] = digits[bytes[i] >> 4]; id[2*i+1] = digits[bytes[i] & 15]; }
+        return valid_owner_id(id) ? std::optional{id} : std::nullopt;
+    }
+};
+}
+
+struct OwnerResources::State {
+    std::atomic<bool> attached{};
+    std::atomic<std::size_t> completions{};
+    std::atomic<std::size_t> views{};
+    std::atomic<std::size_t> apply_reads{};
+    std::array<std::atomic<bool>, 4> envelopes{};
+};
+OwnerResources::OwnerResources() : state_(std::make_shared<State>()) {}
+OwnerResources::~OwnerResources() = default;
+struct OperationHandle::State {
+    explicit State(std::shared_ptr<OwnerResources::State> p) : pool(std::move(p)) {}
+    ~State() { pool->completions.fetch_sub(1); }
+    std::shared_ptr<OwnerResources::State> pool;
+    mutable std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> done{};
+    OwnerResult value;
+};
+bool OperationHandle::wait_until(Clock::time_point deadline) const {
+    if (!state_) { return false; }
+    std::unique_lock lock(state_->mutex);
+    return state_->changed.wait_until(lock, deadline, [&] { return state_->done.load(); });
+}
+const OwnerResult* OperationHandle::result() const noexcept {
+    return state_ && state_->done.load() ? &state_->value : nullptr;
+}
+ViewLease::~ViewLease() { if (pool_) { view_.reset(); pool_->views.fetch_sub(1); } }
+ViewLease::ViewLease(ViewLease&& other) noexcept : pool_(std::move(other.pool_)), view_(std::move(other.view_)) {}
+ViewLease& ViewLease::operator=(ViewLease&& other) noexcept {
+    if (this != &other) {
+        view_.reset();
+        if (pool_) { pool_->views.fetch_sub(1); }
+        pool_ = std::move(other.pool_); view_ = std::move(other.view_);
+    }
+    return *this;
+}
+
+struct ConfigOwner::Impl {
+    struct Job {
+        OwnerAction action{}; AuthContext auth; OwnerId operation{}; OwnerId trace{}; OwnerId actor{}; OwnerId apply_id{};
+        storage::ChangeSource source{};
+        std::optional<storage::ConfigVersion> expected;
+        std::array<std::string, 2> documents;
+        std::optional<ParticipantSession> session;
+        std::shared_ptr<const detail::ParticipantLifetime> session_lifetime;
+        std::optional<ApplyReceipt> receipt;
+        Clock::time_point deadline{}; Clock::time_point apply_deadline{};
+        std::size_t bytes{}; bool is_mutation{};
+        std::shared_ptr<OperationHandle::State> completion;
+        bool deferred{};
+    };
+    template<std::size_t Size> struct Queue {
+        std::array<std::optional<Job>, Size> data;
+        std::size_t head{}; std::size_t count{};
+        void push(Job&& job) { data[(head + count) % Size].emplace(std::move(job)); ++count; }
+        Job pop() { auto job = std::move(*data[head]); data[head].reset(); head = (head + 1) % Size; --count; return job; }
+    };
+    std::unique_ptr<storage::FileConfigStore> store;
+    std::shared_ptr<const domain::HardwareProfile> hardware;
+    std::shared_ptr<const OwnerAuthority> authority;
+    std::shared_ptr<OwnerResources::State> pool;
+    OwnerOptions options;
+    std::unique_ptr<OwnerIdentitySource> identities;
+    config::SiteConfigLoader loader;
+    std::atomic<OwnerLifecycle> lifecycle{OwnerLifecycle::created};
+    std::atomic<OwnerOutcome> primary{OwnerOutcome::loaded};
+    std::atomic<bool> exited{true};
+    std::atomic<bool> stop{};
+    std::atomic<std::size_t> reset_requests{};
+    std::atomic<bool> reset_fence{};
+    std::stop_source cancellation;
+    mutable std::mutex mutex;
+    mutable std::condition_variable changed;
+    Queue<mutation_limit> mutations;
+    Queue<control_limit> controls;
+    std::size_t reservations{}; std::size_t control_credits{}; std::size_t bytes{};
+    bool accepting{};
+    std::atomic<std::shared_ptr<const OwnerView>> current;
+    std::shared_ptr<OwnerView> stopping_view{new OwnerView};
+    std::shared_ptr<OwnerView> terminal_view{new OwnerView};
+    std::shared_ptr<const storage::FileConfigSnapshot> snapshot;
+    std::shared_ptr<const config::ValidatedSiteBundle> bundle;
+    std::shared_ptr<const storage::StoreRetentionView> retained;
+    OwnerStatus status;
+    detail::ApplyState apply;
+    mutable std::mutex outbound_mutex;
+    std::array<std::shared_ptr<const ApplyEnvelope>, 2> outbound;
+    std::jthread worker;
+    struct ResetWork {
+        std::optional<Job> job;
+        ResetAdmission admission;
+        ResetCatalog catalog;
+        std::string catalog_digest;
+        std::optional<storage::ConfigResetPlan> plan;
+        std::array<detail::ResetLivePeer, storage::reset_inventory_limit> live;
+        Clock::time_point deadline{};
+        bool internal_credit{};
+        bool intent_established{};
+        OwnerId operation{};
+        OwnerId attempt{};
+    };
+    struct ResetDispositionPending {
+        OwnerId operation{};
+        std::optional<storage::ConfigVersion> before_intent;
+        std::array<std::shared_ptr<const ResetParticipant>, storage::reset_inventory_limit> peers;
+    };
+    std::unique_ptr<ResetWork> reset_work;
+    std::optional<ResetDispositionPending> reset_disposition;
+    Clock::time_point reset_next{};
+    std::chrono::seconds reset_backoff{1};
+
+    std::optional<Authorization> authorize(const Job& job) const {
+        AuthorizationScope scope{job.action, job.expected ? &*job.expected : nullptr, job.apply_id, apply.evidence};
+        if (job.session) { scope.participant = job.session->participant; scope.participant_epoch = job.session->epoch; }
+        if (job.receipt) {
+            scope.participant = job.receipt->participant; scope.participant_epoch = job.receipt->session_epoch;
+            scope.target = &job.receipt->version; scope.apply_id = job.receipt->apply_id;
+        }
+        auto grant = authority->authorize(job.auth, scope);
+        if (!grant || !grant_valid(*grant) || grant->actor_id != id_text(job.actor) || grant->source != job.source) { return {}; }
+        return grant;
+    }
+    void clear_outbound() {
+        std::lock_guard lock(outbound_mutex);
+        for (auto& envelope : outbound) { envelope.reset(); }
+    }
+    void change_session(std::size_t index, std::optional<OwnerId> epoch,
+                        std::shared_ptr<const detail::ParticipantLifetime> lifetime) {
+        std::lock_guard lock(outbound_mutex);
+        outbound[index].reset();
+        apply.sessions[index] = epoch;
+        apply.lifetimes[index] = std::move(lifetime);
+        if (apply.phase == ApplyPhase::applying || apply.phase == ApplyPhase::applied) {
+            apply.fail(ApplyReason::session_changed);
+            apply.phase = ApplyPhase::unavailable;
+            for (auto& envelope : outbound) { envelope.reset(); }
+        }
+        apply.evidence[index] = {static_cast<Participant>(index)};
+    }
+    bool expire_sessions(Clock::time_point now) {
+        bool changed_session = false;
+        for (std::size_t i = 0; i < apply.lifetimes.size(); ++i) {
+            if (apply.lifetimes[i] && !apply.lifetimes[i]->valid(now)) {
+                change_session(i, {}, {});
+                changed_session = true;
+            }
+        }
+        return changed_session;
+    }
+    bool reset_blocked() const noexcept { return reset_requests.load() != 0 || reset_fence.load(); }
+    void publish(std::shared_ptr<OwnerView> prepared, bool terminal = false) {
+        if (status.revision == std::numeric_limits<std::uint64_t>::max()) { current.store(nullptr); return; }
+        ++status.revision; status.lifecycle = lifecycle.load(); status.primary_error = primary.load(); status.worker_exited = terminal || exited.load();
+        status.apply_phase = apply.phase; status.apply_reason = apply.reason; status.apply_id = apply.id; status.participants = apply.evidence;
+        status.published_at = Clock::now();
+        prepared->status_ = status;
+        if (!reset_blocked()) { prepared->snapshot_ = snapshot; prepared->bundle_ = bundle; prepared->retention_ = retained; }
+        current.store(std::move(prepared));
+    }
+    bool publication_available() {
+        if (status.revision < std::numeric_limits<std::uint64_t>::max() - 2) { return true; }
+        primary.store(OwnerOutcome::revision_exhausted); lifecycle.store(OwnerLifecycle::failed); stop.store(true); return false;
+    }
+    void refresh(const storage::StoreResult& result, std::shared_ptr<const config::ValidatedSiteBundle> candidate = {}, bool bootstrap = false) {
+        const bool different = snapshot != result.snapshot;
+        const bool new_version = !snapshot || !result.snapshot || snapshot->version != result.snapshot->version;
+        snapshot = result.snapshot; retained = store->retention_view();
+        if (different) { bundle = result.outcome == StoreOutcome::saved && candidate ? std::move(candidate) : nullptr; }
+        if (new_version || bootstrap) { clear_outbound(); apply.reset(bootstrap ? ApplyPhase::unknown : ApplyPhase::pending); }
+        if (store->state() != storage::StoreState::ready) {
+            status.readiness = result.outcome == StoreOutcome::not_initialized ? ConfigReadiness::uninitialized :
+                result.outcome == StoreOutcome::maintenance ? ConfigReadiness::maintenance :
+                result.outcome == StoreOutcome::unsupported ? ConfigReadiness::unsupported :
+                store->state() == storage::StoreState::reconcile_required ? ConfigReadiness::reconcile_required : ConfigReadiness::recovery_required;
+        } else if (!snapshot || snapshot->hardware_profile_digest != hardware->sha256()) {
+            bundle.reset(); status.readiness = ConfigReadiness::profile_mismatch;
+        } else {
+            if (!bundle) {
+                if (snapshot->files.size() != 2) { status.readiness = ConfigReadiness::unsupported; return; }
+                std::array<config::SiteConfigInput, 2> inputs;
+                for (std::size_t i = 0; i < inputs.size(); ++i) {
+                    const auto& file = snapshot->files[i];
+                    const auto label = file.name == "site.json" ? "sbk.config.site" : file.name == "network.json" ? "sbk.config.network" : "";
+                    if (file.schema_id != label || file.schema_version != "1") { status.readiness = ConfigReadiness::unsupported; return; }
+                    inputs[i] = {file.name, file.bytes};
+                }
+                auto validated = loader.load(inputs, hardware);
+                if (!validated.valid()) {
+                    status.readiness = validated.outcome == config::SiteConfigOutcome::unsupported ? ConfigReadiness::unsupported : ConfigReadiness::recovery_required;
+                    return;
+                }
+                bundle = std::move(validated.bundle);
+            }
+            status.readiness = retained && retained->metadata_format >= 2 ? ConfigReadiness::ready : ConfigReadiness::metadata_upgrade_required;
+        }
+    }
+    static void complete(Job& job, OwnerResult value) {
+        { std::lock_guard lock(job.completion->mutex); job.completion->value = std::move(value); job.completion->done.store(true); }
+        job.completion->changed.notify_all();
+    }
+    void release_job(Job& job) {
+        for (auto& document : job.documents) { std::string{}.swap(document); }
+        std::lock_guard lock(mutex);
+        bytes -= job.bytes;
+        if (!job.is_mutation) { --control_credits; }
+    }
+    storage::ChangeContext change_context(const Job& job) const { return {std::string(id_text(job.actor)), job.source, std::string(id_text(job.trace))}; }
+    storage::FileConfigCandidate candidate(const config::ValidatedSiteBundle& b) const {
+        storage::FileConfigCandidate c{b.hardware_profile_digest(), {}};
+        for (const auto& document : b.documents()) { c.files.push_back({document.name, document.schema_id, document.schema_version, document.bytes}); }
+        return c;
+    }
+    void accept_store(storage::StoreResult result, OwnerResult& output,
+                      std::shared_ptr<const config::ValidatedSiteBundle> validated = {}, bool bootstrap = false) {
+        output.outcome = outcome(result.outcome); output.store_outcome = result.outcome;
+        output.file_error = result.file_error; output.version = std::move(result.version);
+        if (result.file_error != platform::FileError::none) {
+            auto expected = OwnerOutcome::loaded;
+            primary.compare_exchange_strong(expected, output.outcome == OwnerOutcome::saved || output.outcome == OwnerOutcome::indeterminate ? OwnerOutcome::unavailable : output.outcome);
+        } else if (output.action == OwnerAction::reconcile && output.outcome == OwnerOutcome::loaded) { primary.store(OwnerOutcome::loaded); }
+        refresh(result, std::move(validated), bootstrap);
+        if (output.outcome == OwnerOutcome::loaded && (!bundle || !retained)) {
+            output.outcome = status.readiness == ConfigReadiness::unsupported ? OwnerOutcome::unsupported : OwnerOutcome::unavailable;
+        }
+    }
+    std::shared_ptr<const ApplyEnvelope> envelope(std::size_t index, const detail::ApplyState& next) {
+        bool expected = false;
+        if (!pool->envelopes[index].compare_exchange_strong(expected, true)) { return {}; }
+        ApplyEnvelope* raw = nullptr;
+        try { raw = new ApplyEnvelope; } catch (...) { pool->envelopes[index].store(false); throw; }
+        auto owned = std::shared_ptr<ApplyEnvelope>(raw, [p = pool, index](ApplyEnvelope* value) { delete value; p->envelopes[index].store(false); });
+        owned->instance_ = status.instance; owned->apply_id_ = next.id; owned->participant_ = static_cast<Participant>(index);
+        owned->session_ = *next.sessions[index]; owned->deadline_ = next.deadline; owned->lifetimes_ = next.lifetimes;
+        owned->bundle_ = bundle; owned->snapshot_ = snapshot;
+        return owned;
+    }
+    bool reset_intent_possible() const { const auto s = store->reset_state(); return s && s->pending; }
+    void track_reset_fence() {
+        if (reset_intent_possible() || reset_disposition) { reset_fence.store(true); }
+        else if (store->state() == storage::StoreState::ready) { reset_fence.store(false); }
+    }
+    void finish_deferred_reset(ResetDisposition disposition, std::span<const ResetParticipantBinding> notified = {}) noexcept {
+        for (const auto& peer : reset_disposition->peers) {
+            if (peer && std::none_of(notified.begin(), notified.end(), [&](const auto& p) { return p.backend == peer; })) {
+                peer->finish_attempt(disposition);
+            }
+        }
+        reset_disposition.reset();
+    }
+    void settle_reset_disposition(const storage::StoreResult& reopened) {
+        if (!reset_disposition) { return; }
+        const auto state = store->verified_reset_state();
+        const auto operation = id_text(reset_disposition->operation);
+        if (state && state->pending && state->pending->operation_id == operation) {
+            reset_disposition->before_intent.reset();
+        } else if (reopened.outcome == StoreOutcome::loaded && reopened.snapshot) {
+            if (state && state->completed && state->completed->operation_id == operation) {
+                finish_deferred_reset(ResetDisposition::completed);
+            } else if (reset_disposition->before_intent && *reset_disposition->before_intent == reopened.snapshot->version) {
+                finish_deferred_reset(ResetDisposition::aborted_before_intent);
+            }
+        }
+    }
+    static FactoryResetStatus record_status(const storage::ConfigResetRecord& record) {
+        return {record.phase == storage::ResetPhase::completed ? ResetRunPhase::completed : ResetRunPhase::pending,
+            ResetReason::none, *parse_owner_id(record.operation_id), *parse_owner_id(record.expected.config_epoch),
+            *parse_owner_id(record.target.config_epoch), record.phase, record.participants.size(),
+            static_cast<std::size_t>(std::count_if(record.participants.begin(), record.participants.end(), [](const auto& p) { return p.purged; }))};
+    }
+    FactoryResetStatus status_for(const storage::ConfigResetRecord& record) const {
+        auto result = record_status(record);
+        if (result.operation == status.reset.operation && result.persisted == status.reset.persisted &&
+            (result.phase != ResetRunPhase::completed || status.reset.phase == ResetRunPhase::completed)) {
+            result.phase = status.reset.phase;
+            result.reason = status.reset.reason;
+        }
+        return result;
+    }
+    void reset_status(ResetRunPhase phase, ResetReason reason = ResetReason::none) {
+        const auto s = store->verified_reset_state();
+        const auto* r = s && s->pending ? &*s->pending : s && s->completed ? &*s->completed : nullptr;
+        if (r && phase != ResetRunPhase::quiescing) { status.reset = record_status(*r); }
+        status.reset.phase = phase; status.reset.reason = reason;
+    }
+    std::shared_ptr<const config::ValidatedSiteBundle> reset_defaults(const storage::FileConfigSnapshot& value) {
+        if (value.hardware_profile_digest != hardware->sha256() || value.files.size() != 2) { return {}; }
+        std::array<config::SiteConfigInput, 2> inputs;
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            const auto& f = value.files[i]; const auto label = f.name == "site.json" ? "sbk.config.site" : f.name == "network.json" ? "sbk.config.network" : "";
+            if (f.schema_id != label || f.schema_version != "1") { return {}; } inputs[i] = {f.name, f.bytes};
+        }
+        auto valid = loader.load(inputs, hardware);
+        return valid.valid() && !valid.bundle->site().site_id ? std::move(valid.bundle) : nullptr;
+    }
+    bool start_reset_work(Job* job, OwnerResult& output) {
+        output.action = OwnerAction::factory_reset;
+        if (!reset_work && reset_fence.load()) {
+            // Resolve a previous uncertain intent rename before deciding which operation exists.
+            auto reconciled = store->reconcile(); refresh(reconciled, {}, true);
+            settle_reset_disposition(reconciled);
+            track_reset_fence();
+            if (!reset_fence.load() && store->state() == storage::StoreState::ready) {
+                if (store->verified_reset_state()) { reset_status(ResetRunPhase::completed); }
+                else { status.reset = {}; }
+                reset_backoff = std::chrono::seconds(1);
+            }
+        }
+        const auto state = store->verified_reset_state();
+        const auto* pending = state && state->pending ? &*state->pending : nullptr;
+        if (!reset_work && ((reset_fence.load() && !pending) || (!state && store->reset_state()))) {
+            output.outcome = OwnerOutcome::recovery_required; return false;
+        }
+        if (job && state) {
+            const auto* known = pending && pending->operation_id == id_text(job->operation) ? pending :
+                state->completed && state->completed->operation_id == id_text(job->operation) ? &*state->completed : nullptr;
+            if (known) {
+                if (known->expected != job->expected || known->context != change_context(*job)) { output.outcome = OwnerOutcome::conflict; return false; }
+                if (pending && known->phase == storage::ResetPhase::completed) {
+                    output.outcome = OwnerOutcome::reset_completed; output.version = known->target;
+                    output.reset = status_for(*known); return false;
+                }
+                if (!pending || reset_work) {
+                    storage::ConfigResetPlan retry; retry.expected = *job->expected; retry.context = change_context(*job); retry.operation_id = id_text(job->operation);
+                    const auto result = store->prepare_reset(std::move(retry));
+                    output.outcome = result.outcome == storage::ResetOutcome::completed ? OwnerOutcome::reset_completed :
+                        result.outcome == storage::ResetOutcome::pending ? OwnerOutcome::reset_pending : OwnerOutcome::recovery_required;
+                    output.version = known->target; output.reset = status_for(*known); return false;
+                }
+            } else if (pending) { output.outcome = OwnerOutcome::conflict; return false; }
+        }
+        if (reset_work) { output.outcome = OwnerOutcome::busy; return false; }
+        if (!options.reset_environment) { output.outcome = OwnerOutcome::unsupported; return false; }
+        if (!pending && (!job || status.readiness != ConfigReadiness::ready || !snapshot || job->expected != std::optional{snapshot->version})) {
+            output.outcome = job && snapshot && job->expected != std::optional{snapshot->version} ? OwnerOutcome::conflict : OwnerOutcome::unavailable; return false;
+        }
+        const auto operation = pending ? *parse_owner_id(pending->operation_id) : job->operation;
+        const auto& expected = pending ? pending->expected : *job->expected;
+        const auto admission = options.reset_environment->admit({status.instance, operation, &expected, pending});
+        if (!admission || !admission->lease || !admission->lease->valid() || !admission->readers_support_reset_v1 || !admission->catalog) {
+            output.outcome = OwnerOutcome::unavailable; return false;
+        }
+        if (!detail::valid_reset_catalog(*admission->catalog)) { output.outcome = OwnerOutcome::invalid; return false; }
+        auto work = std::make_unique<ResetWork>(); work->admission = *admission; work->catalog = *admission->catalog;
+        work->operation = operation; work->intent_established = pending != nullptr;
+        std::sort(work->catalog.bindings.begin(), work->catalog.bindings.end());
+        std::sort(work->catalog.participants.begin(), work->catalog.participants.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+        work->catalog_digest = detail::reset_catalog_digest(work->catalog);
+        if (!std::binary_search(work->catalog.bindings.begin(), work->catalog.bindings.end(), options.binding_id)) { output.outcome = OwnerOutcome::invalid; return false; }
+        if (pending) {
+            if (pending->catalog_digest != work->catalog_digest || pending->bindings != work->catalog.bindings || pending->hardware_digest != hardware->sha256()) {
+                output.outcome = OwnerOutcome::recovery_required; return false;
+            }
+            const auto factory = store->load_reset_defaults();
+            if (factory.outcome != StoreOutcome::loaded || !factory.snapshot) { output.outcome = OwnerOutcome::recovery_required; return false; }
+            work->catalog.defaults = reset_defaults(*factory.snapshot);
+        } else {
+            const auto& supplied = *work->catalog.defaults;
+            storage::FileConfigSnapshot value; value.hardware_profile_digest = supplied.hardware_profile_digest(); value.files = candidate(supplied).files;
+            work->catalog.defaults = reset_defaults(value);
+        }
+        if (!work->catalog.defaults) { output.outcome = OwnerOutcome::invalid; return false; }
+        const auto attempt = identities->next();
+        if (!attempt || !valid_owner_id(*attempt)) { output.outcome = OwnerOutcome::internal_error; return false; }
+        work->attempt = *attempt;
+        if (!pending) {
+            const auto epoch = identities->next();
+            if (!epoch || !valid_owner_id(*epoch) || id_text(*epoch) == expected.config_epoch) { output.outcome = OwnerOutcome::internal_error; return false; }
+            storage::ConfigResetPlan plan; plan.expected = expected; plan.operation_id = id_text(operation); plan.context = change_context(*job);
+            plan.new_epoch = id_text(*epoch); plan.defaults = candidate(*work->catalog.defaults); plan.catalog_digest = work->catalog_digest; plan.bindings = work->catalog.bindings;
+            for (const auto& p : work->catalog.participants) { plan.participants.push_back(p.id); }
+            work->plan = std::move(plan);
+            status.reset = {}; status.reset.operation = operation; status.reset.old_epoch = *parse_owner_id(expected.config_epoch);
+            status.reset.new_epoch = *epoch; status.reset.participants = work->catalog.participants.size();
+        }
+        work->deadline = job ? job->apply_deadline : Clock::now() + apply_timeout;
+        if (job) { job->deferred = true; work->job.emplace(std::move(*job)); }
+        else {
+            std::lock_guard lock(mutex);
+            if (reset_candidate_bytes > candidate_limit - bytes) { output.outcome = OwnerOutcome::busy; return false; }
+            bytes += reset_candidate_bytes; work->internal_credit = true;
+        }
+        clear_outbound(); apply.reset(ApplyPhase::unknown); apply.sessions.fill(std::nullopt); apply.lifetimes.fill(nullptr);
+        status.readiness = ConfigReadiness::maintenance; reset_status(pending ? ResetRunPhase::pending : ResetRunPhase::quiescing);
+        reset_work = std::move(work); reset_next = Clock::now();
+        output.outcome = OwnerOutcome::accepted; return true;
+    }
+    void finish_reset_work(OwnerResult output, ResetReason reason, std::shared_ptr<OwnerView> view) {
+        const bool completed = output.outcome == OwnerOutcome::reset_completed;
+        const bool pending = !completed && (reset_work->intent_established || reset_intent_possible() ||
+                                           output.outcome == OwnerOutcome::indeterminate);
+        const auto disposition = completed ? ResetDisposition::completed : pending ? ResetDisposition::pending : ResetDisposition::aborted_before_intent;
+        if (pending && !reset_disposition) {
+            reset_disposition = ResetDispositionPending{reset_work->operation, {}, {}};
+            auto& deferred = *reset_disposition;
+            if (!reset_work->intent_established && reset_work->job) {
+                deferred.before_intent = std::move(reset_work->job->expected);
+            }
+            const auto& participants = reset_work->catalog.participants;
+            for (std::size_t i = 0; i < participants.size(); ++i) { deferred.peers[i] = participants[i].backend; }
+        }
+        for (const auto& p : reset_work->catalog.participants) { if (p.backend) { p.backend->finish_attempt(disposition); } }
+        if (completed && reset_disposition && reset_disposition->operation == reset_work->operation) {
+            finish_deferred_reset(disposition, reset_work->catalog.participants);
+        }
+        if (completed) {
+            snapshot = store->current(); retained = store->retention_view(); bundle = reset_work->catalog.defaults;
+            status.readiness = ConfigReadiness::ready; apply.reset(ApplyPhase::unknown); apply.sessions.fill(std::nullopt); apply.lifetimes.fill(nullptr);
+            reset_status(ResetRunPhase::completed); reset_backoff = std::chrono::seconds(1);
+        } else if (pending) {
+            snapshot.reset(); bundle.reset(); retained.reset(); status.readiness = ConfigReadiness::maintenance;
+            reset_status(ResetRunPhase::blocked, reason);
+            reset_next = Clock::now() + reset_backoff; reset_backoff = std::min(reset_backoff * 2, std::chrono::seconds(30));
+        } else if (store->state() != storage::StoreState::ready) {
+            snapshot.reset(); bundle.reset(); retained.reset();
+            status.readiness = store->state() == storage::StoreState::reconcile_required ?
+                ConfigReadiness::reconcile_required : ConfigReadiness::recovery_required;
+            reset_status(ResetRunPhase::blocked, reason);
+        } else {
+            status.readiness = retained && retained->metadata_format >= 2 ? ConfigReadiness::ready : ConfigReadiness::metadata_upgrade_required;
+            reset_status(ResetRunPhase::idle, reason);
+        }
+        track_reset_fence();
+        if (reset_work->job) { reset_requests.fetch_sub(1); }
+        output.action = OwnerAction::factory_reset; output.reset = status.reset;
+        output.store_state = store->state(); output.readiness = status.readiness;
+        // A completed handle promises that its corresponding immutable view is visible.
+        publish(std::move(view));
+        if (reset_work->job) { complete(*reset_work->job, std::move(output)); release_job(*reset_work->job); }
+        if (reset_work->internal_credit) { std::lock_guard lock(mutex); bytes -= reset_candidate_bytes; }
+        reset_work.reset();
+    }
+    void pump_reset() {
+        auto view = std::shared_ptr<OwnerView>(new OwnerView);
+        OwnerResult output; output.action = OwnerAction::factory_reset;
+        if (!reset_work) {
+            if (!reset_fence.load()) { return; }
+            if (!start_reset_work(nullptr, output)) {
+                if (!reset_fence.load() && store->state() == storage::StoreState::ready) {
+                    publish(std::move(view)); return;
+                }
+                reset_status(ResetRunPhase::blocked, ResetReason::admission); reset_next = Clock::now() + reset_backoff;
+                reset_backoff = std::min(reset_backoff * 2, std::chrono::seconds(30)); publish(std::move(view)); return;
+            }
+        }
+        auto& work = *reset_work;
+        const auto state = store->verified_reset_state(); const auto* record = state && state->pending ? &*state->pending : nullptr;
+        if (!record && !work.plan) {
+            output.outcome = OwnerOutcome::reset_pending;
+            finish_reset_work(std::move(output), ResetReason::storage, std::move(view)); return;
+        }
+        if (record) { output.version = record->target; }
+        const bool expired = Clock::now() >= work.deadline;
+        const auto grant = work.job && !expired && !stop.load() ? authorize(*work.job) : std::nullopt;
+        const bool admitted = work.admission.lease->valid() && (!work.job || grant);
+        if (expired || !admitted || stop.load()) {
+            output.outcome = record ? OwnerOutcome::reset_pending : expired || stop.load() ? OwnerOutcome::cancelled : OwnerOutcome::denied;
+            finish_reset_work(std::move(output), expired ? ResetReason::expired : stop.load() ? ResetReason::stopped : ResetReason::admission, std::move(view)); return;
+        }
+        const auto& expected = record ? record->expected : work.plan->expected;
+        const auto new_epoch = record ? record->target.config_epoch : work.plan->new_epoch;
+        struct ResetBoundary {
+            const ResetWork& work;
+            const std::atomic<bool>& stop;
+            const AdmissionLease* authority;
+            bool verify_required{};
+            bool live() const noexcept {
+                return !stop.load() && Clock::now() < work.deadline && work.admission.lease->valid() &&
+                    (!authority || authority->valid());
+            }
+            bool proofs_live() const noexcept {
+                for (std::size_t i = 0; i < work.catalog.participants.size(); ++i) {
+                    const auto& p = work.catalog.participants[i];
+                    const auto& proof = work.live[i];
+                    if (p.backend && (!proof.quiesced || (verify_required && !proof.verified) ||
+                                      p.backend->session_epoch() != proof.session)) { return false; }
+                }
+                return true;
+            }
+        } boundary{work, stop, grant ? grant->lease.get() : nullptr};
+        // A new participant session invalidates every live proof from its predecessor.
+        for (std::size_t i = 0; i < work.catalog.participants.size(); ++i) {
+            const auto& p = work.catalog.participants[i]; if (!p.backend) { continue; }
+            const auto epoch = p.backend->session_epoch();
+            if (!valid_owner_id(epoch)) { status.reset.reason = ResetReason::participant; return; }
+            if (work.live[i].session != epoch) { work.live[i] = {}; work.live[i].session = epoch; }
+        }
+        const auto step_peer = [&](std::size_t index, ResetStep step) -> std::optional<ResetStepReceipt> {
+            const auto& peer = work.catalog.participants[index]; auto& live = work.live[index];
+            ResetStepRequest request{work.operation, expected.store_id, expected.config_epoch, new_epoch, peer.id, live.session, step, status.instance, work.attempt};
+            if (peer.backend->session_epoch() != live.session || (step != ResetStep::quiesce && !boundary.proofs_live()) || !boundary.live()) { return {}; }
+            auto receipt = peer.backend->step(request);
+            if (!receipt || peer.backend->session_epoch() != live.session || !detail::valid_reset_receipt(request, *receipt, live.sequence)) {
+                status.reset.reason = ResetReason::receipt; return {};
+            }
+            live.sequence = receipt->sequence; return receipt;
+        };
+        for (std::size_t i = 0; i < work.catalog.participants.size(); ++i) {
+            if (work.catalog.participants[i].backend && !work.live[i].quiesced) {
+                const auto receipt = step_peer(i, ResetStep::quiesce);
+                if (receipt && receipt->outcome == ResetStepOutcome::failed) {
+                    output.outcome = record ? OwnerOutcome::reset_pending : OwnerOutcome::unavailable;
+                    finish_reset_work(std::move(output), ResetReason::participant, std::move(view)); return;
+                }
+                if (receipt) { work.live[i].quiesced = true; } return;
+            }
+        }
+        const storage::FileOperation file_op{work.deadline, cancellation.get_token(), [](const void* context) noexcept {
+            const auto& check = *static_cast<const ResetBoundary*>(context);
+            return check.proofs_live() && check.live();
+        }, &boundary};
+        storage::ConfigResetResult result;
+        bool performed = false;
+        if (!record) {
+            result = store->prepare_reset(std::move(*work.plan), file_op); work.plan.reset();
+            work.intent_established = result.outcome == storage::ResetOutcome::pending;
+        }
+        else {
+            if (record->phase >= storage::ResetPhase::purging) {
+                for (std::size_t i = 0; i < work.catalog.participants.size(); ++i) {
+                    const auto& peer = work.catalog.participants[i]; if (!peer.backend || work.live[i].verified) { continue; }
+                    const auto saved = std::find_if(record->participants.begin(), record->participants.end(), [&](const auto& p) { return p.id == peer.id; });
+                    if (saved == record->participants.end()) { output.outcome = OwnerOutcome::recovery_required; finish_reset_work(std::move(output), ResetReason::catalog, std::move(view)); return; }
+                    const auto receipt = step_peer(i, saved->purged ? ResetStep::verify : ResetStep::purge);
+                    if (!receipt) { return; }
+                    if (receipt->outcome == ResetStepOutcome::failed) { output.outcome = OwnerOutcome::reset_pending; finish_reset_work(std::move(output), ResetReason::participant, std::move(view)); return; }
+                    if (saved->purged) { work.live[i].verified = true; return; }
+                    const storage::ConfigResetReceipt proof{peer.id, std::string(id_text(receipt->session)), receipt->sequence};
+                    result = store->advance_reset(record->operation_id, &proof, file_op);
+                    performed = true; break;
+                }
+            }
+            if (!performed) {
+                boundary.verify_required = record->phase >= storage::ResetPhase::purging;
+                result = store->advance_reset(record->operation_id, nullptr, file_op);
+            }
+        }
+        output.file_error = result.file_error;
+        if (result.file_error != platform::FileError::none) { auto old = OwnerOutcome::loaded; primary.compare_exchange_strong(old, OwnerOutcome::unavailable); }
+        if (result.outcome == storage::ResetOutcome::completed) {
+            output.outcome = OwnerOutcome::reset_completed; finish_reset_work(std::move(output), ResetReason::none, std::move(view)); return;
+        }
+        if (result.outcome == storage::ResetOutcome::pending) {
+            if (!boundary.live()) {
+                output.outcome = OwnerOutcome::reset_pending;
+                const auto reason = stop.load() ? ResetReason::stopped : Clock::now() >= work.deadline ? ResetReason::expired : ResetReason::admission;
+                finish_reset_work(std::move(output), reason, std::move(view)); return;
+            }
+            track_reset_fence();
+            reset_status(ResetRunPhase::pending); publish(std::move(view)); return;
+        }
+        output.outcome = result.outcome == storage::ResetOutcome::conflict ? OwnerOutcome::conflict :
+            result.outcome == storage::ResetOutcome::capacity ? OwnerOutcome::capacity :
+            result.outcome == storage::ResetOutcome::cancelled ? OwnerOutcome::cancelled :
+            result.outcome == storage::ResetOutcome::indeterminate ? OwnerOutcome::indeterminate :
+            result.outcome == storage::ResetOutcome::invalid ? OwnerOutcome::invalid : OwnerOutcome::recovery_required;
+        const auto reason = result.outcome != storage::ResetOutcome::cancelled ? ResetReason::storage :
+            stop.load() ? ResetReason::stopped : Clock::now() >= work.deadline ? ResetReason::expired : ResetReason::admission;
+        finish_reset_work(std::move(output), reason, std::move(view));
+    }
+    void process(Job& job, OwnerResult& output, std::shared_ptr<OwnerView>& view) {
+        output.action = job.action;
+        if (Clock::now() >= job.deadline || stop.load()) { output.outcome = OwnerOutcome::cancelled; return; }
+        auto grant = authorize(job);
+        if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+        if (job.action == OwnerAction::query_reset) {
+            const auto state = store->verified_reset_state();
+            if (!state && (store->reset_state() || store->state() == storage::StoreState::recovery_required)) {
+                output.outcome = OwnerOutcome::recovery_required; return;
+            }
+            const auto* r = state && state->pending && state->pending->operation_id == id_text(job.operation) ? &*state->pending :
+                state && state->completed && state->completed->operation_id == id_text(job.operation) ? &*state->completed : nullptr;
+            if (!r) { output.outcome = OwnerOutcome::operation_unknown; return; }
+            if (!grant->audit_read_all && (r->context.actor_id != grant->actor_id || r->context.source != grant->source)) { output.outcome = OwnerOutcome::denied; return; }
+            output.outcome = r->phase == storage::ResetPhase::completed ? OwnerOutcome::reset_completed : OwnerOutcome::reset_pending;
+            output.version = r->target; output.change_context = r->context; output.reset = status_for(*r); return;
+        }
+        if (reset_blocked() && job.action != OwnerAction::factory_reset && job.action != OwnerAction::query_operation) {
+            output.outcome = job.is_mutation ? OwnerOutcome::cancelled : OwnerOutcome::busy; return;
+        }
+        if (job.is_mutation && apply.phase == ApplyPhase::applying) { output.outcome = OwnerOutcome::busy; return; }
+        if (job.action == OwnerAction::factory_reset) {
+            if (start_reset_work(&job, output)) { publish(std::move(view)); }
+            return;
+        }
+        const auto operation = storage::FileOperation{job.deadline, cancellation.get_token()};
+        if (job.action == OwnerAction::save || job.action == OwnerAction::provision) {
+            const bool initial = job.action == OwnerAction::provision;
+            const bool known = store->operation_info(id_text(job.operation)).has_value();
+            const bool initial_retry = initial && known && status.readiness == ConfigReadiness::ready;
+            if ((initial && !initial_retry && status.readiness != ConfigReadiness::uninitialized) || (!initial && status.readiness != ConfigReadiness::ready)) {
+                output.outcome = status.readiness == ConfigReadiness::metadata_upgrade_required ? OwnerOutcome::unsupported : OwnerOutcome::unavailable; return;
+            }
+            const std::array inputs{config::SiteConfigInput{"site.json", job.documents[0]}, config::SiteConfigInput{"network.json", job.documents[1]}};
+            auto validated = loader.load(inputs, hardware);
+            if (!validated.valid()) {
+                output.outcome = validated.outcome == config::SiteConfigOutcome::unsupported ? OwnerOutcome::unsupported :
+                    validated.outcome == config::SiteConfigOutcome::capacity ? OwnerOutcome::capacity :
+                    validated.outcome == config::SiteConfigOutcome::internal_error ? OwnerOutcome::internal_error : OwnerOutcome::invalid; return;
+            }
+            if (!initial && !known && (job.expected != std::optional{snapshot->version} ||
+                (bundle->site().site_id && bundle->site().site_id != validated.bundle->site().site_id))) { output.outcome = OwnerOutcome::conflict; return; }
+            if (initial && !initial_retry && (validated.bundle->site().site_id || job.source != storage::ChangeSource::provisioner)) { output.outcome = OwnerOutcome::invalid; return; }
+            auto c = candidate(*validated.bundle); auto context = change_context(job);
+            grant = authorize(job);
+            if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+            if (initial) {
+                if (!grant->metadata_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+                const auto store_id = initial_retry ? parse_owner_id(snapshot->version.store_id) : identities->next();
+                const auto epoch = initial_retry ? parse_owner_id(snapshot->version.config_epoch) : identities->next();
+                if (!store_id || !epoch || !valid_owner_id(*store_id) || !valid_owner_id(*epoch)) { output.outcome = OwnerOutcome::internal_error; return; }
+                accept_store(store->initialize_audited(options.binding_id, std::string(id_text(*store_id)), std::string(id_text(*epoch)),
+                    std::move(c), std::string(id_text(job.operation)), std::move(context), operation), output, std::move(validated.bundle));
+            } else {
+                auto saved = store->commit_audited(c, *job.expected, std::string(id_text(job.operation)), context, operation);
+                if (saved.outcome == StoreOutcome::capacity && store->state() == storage::StoreState::ready &&
+                    !store->operation_info(id_text(job.operation)) && Clock::now() < job.deadline && !stop.load()) {
+                    auto gc = store->collect_garbage();
+                    if (gc.outcome == StoreOutcome::saved && Clock::now() < job.deadline && !stop.load()) {
+                        grant = authorize(job);
+                        if (grant) { saved = store->commit_audited(std::move(c), *job.expected, std::string(id_text(job.operation)), std::move(context), operation); }
+                        else { output.outcome = OwnerOutcome::denied; return; }
+                    } else if (gc.outcome != StoreOutcome::saved) { saved = std::move(gc); }
+                }
+                accept_store(std::move(saved), output, std::move(validated.bundle));
+            }
+            publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::upgrade_metadata) {
+            if (!bundle || !retained) { output.outcome = OwnerOutcome::unavailable; return; }
+            grant = authorize(job);
+            if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+            if (!grant->metadata_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+            accept_store(store->upgrade_metadata_v2(*job.expected, change_context(job), operation), output);
+            publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::reconcile) {
+            accept_store(store->reconcile(), output, {}, true); publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::query_operation) {
+            if (reset_fence.load() || store->state() == storage::StoreState::recovery_required) {
+                output.outcome = OwnerOutcome::unavailable; return;
+            }
+            auto info = store->operation_info(id_text(job.operation));
+            if (!info) { output.outcome = OwnerOutcome::operation_unknown; return; }
+            if (!grant->audit_read_all && (!info->change_context || info->change_context->actor_id != grant->actor_id || info->change_context->source != grant->source)) {
+                output.outcome = OwnerOutcome::denied; return;
+            }
+            output.outcome = info->phase == storage::OperationPhase::saved ? OwnerOutcome::saved :
+                info->phase == storage::OperationPhase::not_committed ? OwnerOutcome::not_committed : OwnerOutcome::indeterminate;
+            output.version = std::move(info->target); output.change_context = std::move(info->change_context); return;
+        }
+        if (job.action == OwnerAction::register_session || job.action == OwnerAction::revoke_session) {
+            const auto index = *detail::participant_index(job.session->participant);
+            if (job.action == OwnerAction::revoke_session && apply.sessions[index] != std::optional{job.session->epoch}) { output.outcome = OwnerOutcome::no_change; return; }
+            const auto next = job.action == OwnerAction::register_session ? std::optional{job.session->epoch} : std::nullopt;
+            if (job.session_lifetime && !job.session_lifetime->valid(Clock::now())) { output.outcome = OwnerOutcome::cancelled; return; }
+            if (apply.sessions[index] == next) {
+                output.outcome = apply.lifetimes[index] == job.session_lifetime ? OwnerOutcome::no_change : OwnerOutcome::conflict;
+                return;
+            }
+            change_session(index, next, job.session_lifetime);
+            output.outcome = OwnerOutcome::accepted; publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::receive_receipt) {
+            if (!apply.receive(*job.receipt, Clock::now())) { output.outcome = OwnerOutcome::invalid; return; }
+            if (apply.phase == ApplyPhase::failed) { clear_outbound(); }
+            output.outcome = OwnerOutcome::accepted; publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::start_apply) {
+            if (status.readiness != ConfigReadiness::ready) { output.outcome = OwnerOutcome::unavailable; return; }
+            if (*job.expected != snapshot->version) { output.outcome = OwnerOutcome::conflict; return; }
+            const auto sessions_live = apply.sessions_live(Clock::now());
+            if (apply.phase == ApplyPhase::applying && sessions_live) { output.outcome = OwnerOutcome::busy; return; }
+            clear_outbound();
+            if (!sessions_live) {
+                (void)expire_sessions(Clock::now());
+                apply.reset(ApplyPhase::unavailable); apply.reason = ApplyReason::missing_session;
+                output.outcome = OwnerOutcome::unavailable; publish(std::move(view)); return;
+            }
+            const auto id = identities->next();
+            if (!id || !valid_owner_id(*id)) { output.outcome = OwnerOutcome::internal_error; return; }
+            auto next = apply; next.begin(status.instance, *id, snapshot->version, job.apply_deadline);
+            std::array<std::shared_ptr<const ApplyEnvelope>, 2> prepared;
+            for (std::size_t i = 0; i < prepared.size(); ++i) {
+                prepared[i] = envelope(i, next);
+                if (!prepared[i]) {
+                    apply.reset(ApplyPhase::unavailable); apply.reason = ApplyReason::dispatch_busy;
+                    output.outcome = OwnerOutcome::busy; publish(std::move(view)); return;
+                }
+            }
+            output.version = snapshot->version;
+            {
+                std::lock_guard lock(outbound_mutex);
+                const auto now = Clock::now();
+                if (stop.load() || reset_blocked() || lifecycle.load() != OwnerLifecycle::running ||
+                    now >= job.deadline || now >= next.deadline) {
+                    output.version.reset(); output.outcome = OwnerOutcome::cancelled; return;
+                }
+                if (!next.sessions_live(now)) { output.version.reset(); output.outcome = OwnerOutcome::unavailable; return; }
+                apply = std::move(next);
+                outbound = std::move(prepared);
+            }
+            output.apply_id = *id;
+            output.outcome = OwnerOutcome::accepted; publish(std::move(view)); return;
+        }
+        if (job.action == OwnerAction::confirm) {
+            if (!snapshot || status.readiness != ConfigReadiness::ready || *job.expected != snapshot->version ||
+                apply.phase != ApplyPhase::applied || job.apply_id != apply.id || Clock::now() >= apply.deadline || !apply.sessions_live(Clock::now())) {
+                output.outcome = OwnerOutcome::unavailable; return;
+            }
+            grant = authorize(job);
+            if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+            if (!grant->confirmation_allowed) { output.outcome = OwnerOutcome::unavailable; return; }
+            if (Clock::now() >= job.deadline || Clock::now() >= apply.deadline || stop.load()) { output.outcome = OwnerOutcome::cancelled; return; }
+            if (!apply.sessions_live(Clock::now()) || reset_blocked()) { output.outcome = OwnerOutcome::unavailable; return; }
+            struct Confirmation { const Impl& owner; const AdmissionLease& lease; } confirmation{*this, *grant->lease};
+            const storage::FileOperation confirm_op{std::min(job.deadline, apply.deadline), cancellation.get_token(),
+                [](const void* context) noexcept {
+                    const auto& check = *static_cast<const Confirmation*>(context);
+                    return !check.owner.stop.load() && !check.owner.reset_blocked() && check.lease.valid() &&
+                        check.owner.apply.sessions_live(Clock::now());
+                }, &confirmation};
+            accept_store(store->mark_confirmed(*job.expected, confirm_op), output); publish(std::move(view)); return;
+        }
+        output.outcome = OwnerOutcome::invalid;
+    }
+    void run() noexcept {
+        try {
+            const auto instance = identities->next();
+            if (!instance || !valid_owner_id(*instance)) { throw std::runtime_error("identity unavailable"); }
+            status.instance = *instance;
+            auto initial_view = std::shared_ptr<OwnerView>(new OwnerView);
+            auto opened = store->open(options.binding_id); refresh(opened, {}, true);
+            const auto opened_reset = store->verified_reset_state();
+            reset_fence.store(reset_intent_possible());
+            if (opened_reset && opened_reset->pending) { reset_status(ResetRunPhase::pending); reset_next = Clock::now(); }
+            else if (opened_reset && opened_reset->completed) { reset_status(ResetRunPhase::completed); }
+            else if (store->reset_state()) { reset_status(ResetRunPhase::blocked, ResetReason::storage); }
+            if (opened.file_error != platform::FileError::none) { primary.store(outcome(opened.outcome)); }
+            { std::lock_guard lock(mutex); if (!stop.load()) { lifecycle.store(OwnerLifecycle::running); accepting = true; } }
+            publish(std::move(initial_view));
+            unsigned control_streak = 0;
+            while (!stop.load()) {
+                if (!publication_available()) { break; }
+                if ((reset_work || reset_fence.load()) && Clock::now() >= reset_next) {
+                    reset_next = Clock::now() + reset_poll_interval; pump_reset();
+                }
+                if (expire_sessions(Clock::now())) { publish(std::shared_ptr<OwnerView>(new OwnerView)); }
+                if (apply.phase == ApplyPhase::applying && Clock::now() >= apply.deadline) {
+                    auto timer_view = std::shared_ptr<OwnerView>(new OwnerView);
+                    if (apply.expire(Clock::now())) { clear_outbound(); publish(std::move(timer_view)); }
+                }
+                std::optional<Job> job;
+                {
+                    std::unique_lock lock(mutex);
+                    const auto ready = [&] { return stop.load() || mutations.count != 0 || controls.count != 0; };
+                    auto wake = Clock::time_point::max();
+                    if (apply.phase == ApplyPhase::applying) { wake = apply.deadline; }
+                    for (const auto& lifetime : apply.lifetimes) {
+                        if (lifetime) { wake = std::min(wake, lifetime->deadline()); }
+                    }
+                    if (reset_work || reset_fence.load()) { wake = std::min(wake, reset_next); }
+                    if (wake != Clock::time_point::max()) { changed.wait_until(lock, wake, ready); }
+                    else { changed.wait(lock, ready); }
+                    if (stop.load()) { break; }
+                    if (controls.count != 0 && (control_streak < 4 || mutations.count == 0)) { job = controls.pop(); ++control_streak; }
+                    else if (mutations.count != 0) { job = mutations.pop(); control_streak = 0; }
+                }
+                if (!job) { continue; }
+                OwnerResult result; result.action = job->action;
+                std::shared_ptr<OwnerView> view;
+                try {
+                    // A timer publication may have consumed the last normal revision.
+                    if (!publication_available()) { result.outcome = OwnerOutcome::revision_exhausted; }
+                    else {
+                        view = std::shared_ptr<OwnerView>(new OwnerView);
+                        process(*job, result, view);
+                    }
+                } catch (...) {
+                    if (result.outcome != OwnerOutcome::saved && result.outcome != OwnerOutcome::indeterminate) { result.outcome = OwnerOutcome::internal_error; }
+                    primary.store(OwnerOutcome::internal_error); lifecycle.store(OwnerLifecycle::failed); stop.store(true);
+                }
+                if (!job->deferred) {
+                    if (job->action == OwnerAction::factory_reset) {
+                        track_reset_fence();
+                        const auto remaining = reset_requests.fetch_sub(1) - 1;
+                        if (remaining == 0 && !reset_fence.load() && view && !stop.load()) { publish(std::move(view)); }
+                    }
+                    result.store_state = store->state(); result.readiness = status.readiness;
+                    complete(*job, std::move(result)); release_job(*job);
+                }
+            }
+        } catch (...) { primary.store(OwnerOutcome::internal_error); lifecycle.store(OwnerLifecycle::failed); stop.store(true); }
+        if (reset_work) {
+            OwnerResult result;
+            result.outcome = reset_work->intent_established || reset_intent_possible() ? OwnerOutcome::reset_pending : OwnerOutcome::cancelled;
+            finish_reset_work(std::move(result), ResetReason::stopped, std::move(stopping_view));
+        }
+        {
+            std::lock_guard lock(mutex); accepting = false;
+            if (lifecycle.load() != OwnerLifecycle::failed) { lifecycle.store(OwnerLifecycle::stopping); }
+        }
+        if (apply.phase == ApplyPhase::applying) { apply.fail(ApplyReason::cancelled); }
+        if (valid_owner_id(status.instance) && stopping_view) { publish(std::move(stopping_view)); }
+        for (;;) {
+            std::optional<Job> job;
+            { std::lock_guard lock(mutex); if (controls.count) { job = controls.pop(); } else if (mutations.count) { job = mutations.pop(); } }
+            if (!job) { break; }
+            if (job->action == OwnerAction::factory_reset) { reset_requests.fetch_sub(1); }
+            OwnerResult cancelled; cancelled.action = job->action; cancelled.outcome = OwnerOutcome::cancelled;
+            cancelled.store_state = store->state(); cancelled.readiness = status.readiness;
+            complete(*job, std::move(cancelled)); release_job(*job);
+        }
+        { std::unique_lock lock(mutex); changed.wait(lock, [&] { return reservations == 0 && control_credits == 0; }); }
+        clear_outbound(); store.reset(); retained.reset();
+        if (lifecycle.load() != OwnerLifecycle::failed) { lifecycle.store(OwnerLifecycle::stopped); }
+        if (valid_owner_id(status.instance)) { publish(std::move(terminal_view), true); }
+        pool->attached.store(false);
+        { std::lock_guard lock(mutex); exited.store(true); }
+        changed.notify_all();
+    }
+};
+
+ConfigOwner::ConfigOwner(std::unique_ptr<storage::FileConfigStore> store,
+    std::shared_ptr<const domain::HardwareProfile> hardware, std::shared_ptr<const OwnerAuthority> authority,
+    std::shared_ptr<OwnerResources> resources, OwnerOptions options, std::unique_ptr<OwnerIdentitySource> identities) {
+    if (!store || !hardware || !authority || !resources || !binding_name(options.binding_id)) { throw std::invalid_argument("invalid owner dependencies"); }
+    impl_ = std::make_unique<Impl>(); impl_->store = std::move(store); impl_->hardware = std::move(hardware);
+    impl_->authority = std::move(authority); impl_->pool = resources->state_; impl_->options = std::move(options);
+    impl_->identities = identities ? std::move(identities) : std::make_unique<RandomIdentity>();
+}
+ConfigOwner::~ConfigOwner() { request_stop(); if (impl_->worker.joinable()) { impl_->worker.join(); } }
+OwnerOutcome ConfigOwner::start() {
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->lifecycle.load() != OwnerLifecycle::created) { return OwnerOutcome::invalid; }
+    bool expected = false;
+    if (!impl_->pool->attached.compare_exchange_strong(expected, true)) { return OwnerOutcome::busy; }
+    impl_->lifecycle.store(OwnerLifecycle::starting); impl_->exited.store(false);
+    try { impl_->worker = std::jthread([p = impl_.get()] { p->run(); }); }
+    catch (...) { impl_->pool->attached.store(false); impl_->exited.store(true); impl_->lifecycle.store(OwnerLifecycle::failed); impl_->primary.store(OwnerOutcome::internal_error); return OwnerOutcome::internal_error; }
+    return OwnerOutcome::accepted;
+}
+void ConfigOwner::request_stop() noexcept {
+    { std::lock_guard lock(impl_->mutex);
+      impl_->accepting = false; impl_->stop.store(true);
+      const auto life = impl_->lifecycle.load();
+      if (life == OwnerLifecycle::created) { impl_->lifecycle.store(OwnerLifecycle::stopping); impl_->lifecycle.store(OwnerLifecycle::stopped); impl_->exited.store(true); }
+      else if (life != OwnerLifecycle::failed && life != OwnerLifecycle::stopped) { impl_->lifecycle.store(OwnerLifecycle::stopping); }
+    }
+    impl_->cancellation.request_stop(); impl_->changed.notify_all();
+}
+bool ConfigOwner::wait_stopped(Clock::time_point deadline) const {
+    std::unique_lock lock(impl_->mutex);
+    return impl_->changed.wait_until(lock, deadline, [&] { return impl_->exited.load(); });
+}
+
+Submission ConfigOwner::submit(const OwnerRequest& request) { return submit_request(request, false); }
+Submission ConfigOwner::factory_reset(const FactoryResetContext& context) {
+    OwnerRequest request; request.action = OwnerAction::factory_reset; request.auth = context.auth;
+    request.operation_id = context.operation_id; request.trace_id = context.trace_id;
+    request.expected = context.expected; request.deadline = context.deadline;
+    return submit_request(request, true);
+}
+Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_entry) {
+    auto& p = *impl_;
+    const auto submitted_at = Clock::now();
+    std::size_t reserved_bytes = 0; bool reserved = false; bool completion_credit = false;
+    const bool is_mutation = mutation(request.action);
+    try {
+        if (request.action == OwnerAction::factory_reset && !reset_entry) { return {OwnerOutcome::invalid, {}}; }
+        if (reset_entry && !p.options.reset_environment) { return {OwnerOutcome::unsupported, {}}; }
+        if (!valid_owner_id(request.operation_id) || !valid_owner_id(request.trace_id) ||
+            (request.expected && !version_valid(*request.expected))) { return {OwnerOutcome::invalid, {}}; }
+        const bool needs_expected = request.action == OwnerAction::save || request.action == OwnerAction::upgrade_metadata ||
+            request.action == OwnerAction::start_apply || request.action == OwnerAction::confirm || request.action == OwnerAction::factory_reset;
+        if (needs_expected && !request.expected) { return {OwnerOutcome::invalid, {}}; }
+        if (request.action == OwnerAction::provision && request.expected) { return {OwnerOutcome::invalid, {}}; }
+        const bool docs = request.action == OwnerAction::save || request.action == OwnerAction::provision;
+        std::array<std::string_view, 2> input;
+        if (docs) {
+            if (request.documents.size() != 2) { return {OwnerOutcome::invalid, {}}; }
+            std::array<bool, 2> seen{};
+            for (const auto& document : request.documents) {
+                const std::size_t i = document.name == "site.json" ? 0 : document.name == "network.json" ? 1 : 2;
+                if (i == 2 || seen[i]) { return {OwnerOutcome::invalid, {}}; }
+                if (document.bytes.size() > (i == 0 ? config::site_document_max_bytes : config::network_document_max_bytes)) { return {OwnerOutcome::capacity, {}}; }
+                seen[i] = true; input[i] = document.bytes; reserved_bytes += document.bytes.size();
+            }
+        } else if (!request.documents.empty()) { return {OwnerOutcome::invalid, {}}; }
+        const bool session = request.action == OwnerAction::register_session || request.action == OwnerAction::revoke_session;
+        if (session && (!request.session || !detail::participant_index(request.session->participant) || !valid_owner_id(request.session->epoch))) { return {OwnerOutcome::invalid, {}}; }
+        if (request.session_lifetime && (request.action != OwnerAction::register_session || request.session->participant != Participant::network)) {
+            return {OwnerOutcome::invalid, {}};
+        }
+        if (request.action == OwnerAction::receive_receipt && (!request.receipt || !detail::participant_index(request.receipt->participant) ||
+            !valid_owner_id(request.receipt->manager_instance) || !valid_owner_id(request.receipt->apply_id) || !valid_owner_id(request.receipt->session_epoch) ||
+            !version_valid(request.receipt->version))) { return {OwnerOutcome::invalid, {}}; }
+        if (request.action == OwnerAction::read_view || request.action == OwnerAction::take_apply ||
+            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::query_reset)) { return {OwnerOutcome::invalid, {}}; }
+        if (reset_entry) { reserved_bytes = reset_candidate_bytes; }
+        AuthorizationScope scope{request.action, request.expected, request.apply_id, {}};
+        if (session) { scope.participant = request.session->participant; scope.participant_epoch = request.session->epoch; }
+        if (request.action == OwnerAction::receive_receipt) { scope.participant = request.receipt->participant; scope.participant_epoch = request.receipt->session_epoch; scope.target = &request.receipt->version; scope.apply_id = request.receipt->apply_id; }
+        if (!take(p.pool->completions, completion_limit)) { return {OwnerOutcome::busy, {}}; }
+        completion_credit = true;
+        {
+            std::lock_guard lock(p.mutex);
+            if (!p.accepting || p.stop.load()) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::unavailable, {}}; }
+            if (p.reset_blocked() && request.action != OwnerAction::factory_reset &&
+                (is_mutation || request.action == OwnerAction::start_apply)) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::busy, {}}; }
+            if ((is_mutation && p.mutations.count + p.reservations >= mutation_limit) || (!is_mutation && p.control_credits >= control_limit) ||
+                reserved_bytes > candidate_limit - p.bytes) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::busy, {}}; }
+            if (is_mutation) { ++p.reservations; } else { ++p.control_credits; }
+            p.bytes += reserved_bytes; reserved = true;
+        }
+        auto state = std::make_shared<OperationHandle::State>(p.pool); completion_credit = false;
+        auto grant = p.authority->authorize(request.auth, scope);
+        if (!grant || !grant_valid(*grant)) {
+            { std::lock_guard lock(p.mutex); p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; } }
+            reserved = false; p.changed.notify_all(); return {OwnerOutcome::denied, {}};
+        }
+        Impl::Job job; job.action = request.action; job.auth = request.auth; job.operation = request.operation_id; job.trace = request.trace_id;
+        job.actor = *parse_owner_id(grant->actor_id); job.source = grant->source; job.apply_id = request.apply_id;
+        if (request.expected) { job.expected = *request.expected; }
+        for (std::size_t i = 0; i < input.size(); ++i) { if (docs) { job.documents[i] = input[i]; } }
+        if (session) { job.session = *request.session; job.session_lifetime = request.session_lifetime; }
+        if (request.action == OwnerAction::receive_receipt) { job.receipt = *request.receipt; }
+        const auto requested = request.deadline == Clock::time_point{} ? Clock::time_point::max() : request.deadline;
+        job.deadline = std::min(requested, submitted_at + admission_timeout); job.apply_deadline = std::min(requested, submitted_at + apply_timeout);
+        job.bytes = reserved_bytes; job.is_mutation = is_mutation; job.completion = state;
+        {
+            std::lock_guard lock(p.mutex);
+            if (!p.accepting || p.stop.load() || (p.reset_blocked() && request.action != OwnerAction::factory_reset &&
+                (is_mutation || request.action == OwnerAction::start_apply))) {
+                p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; }
+                reserved = false; p.changed.notify_all(); return {p.stop.load() ? OwnerOutcome::unavailable : OwnerOutcome::busy, {}};
+            }
+            if (reset_entry) { p.reset_requests.fetch_add(1); }
+            if (is_mutation) { --p.reservations; p.mutations.push(std::move(job)); } else { p.controls.push(std::move(job)); }
+            reserved = false;
+        }
+        OperationHandle handle; handle.state_ = std::move(state); p.changed.notify_one(); return {OwnerOutcome::accepted, std::move(handle)};
+    } catch (...) {
+        if (completion_credit) { p.pool->completions.fetch_sub(1); }
+        if (reserved) { std::lock_guard lock(p.mutex); p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; } }
+        p.changed.notify_all();
+        return {OwnerOutcome::internal_error, {}};
+    }
+}
+ViewResult ConfigOwner::acquire_view(const AuthContext& auth) const {
+    auto& p = *impl_;
+    bool credit = false;
+    try {
+        if (!take(p.pool->views, view_limit)) { return {OwnerOutcome::busy, {}}; }
+        credit = true;
+        auto grant = p.authority->authorize(auth, {OwnerAction::read_view});
+        if (!grant || !grant_valid(*grant)) { p.pool->views.fetch_sub(1); return {OwnerOutcome::denied, {}}; }
+        auto view = p.current.load();
+        if (!view) { p.pool->views.fetch_sub(1); return {OwnerOutcome::unavailable, {}}; }
+        if (p.reset_blocked() && view->authoritative()) { p.pool->views.fetch_sub(1); return {OwnerOutcome::unavailable, {}}; }
+        ViewLease lease; lease.pool_ = p.pool; lease.view_ = std::move(view); return {OwnerOutcome::loaded, std::move(lease)};
+    } catch (...) { if (credit) { p.pool->views.fetch_sub(1); } return {OwnerOutcome::internal_error, {}}; }
+}
+ApplyLease ConfigOwner::take_apply(const AuthContext& auth, ParticipantSession session) {
+    ApplyLease lease;
+    const auto index = detail::participant_index(session.participant);
+    if (!index || !valid_owner_id(session.epoch) || impl_->stop.load() || impl_->reset_blocked()) { return lease; }
+    if (!take(impl_->pool->apply_reads, control_limit)) { return lease; }
+    try {
+        AuthorizationScope scope{OwnerAction::take_apply}; scope.participant = session.participant; scope.participant_epoch = session.epoch;
+        auto grant = impl_->authority->authorize(auth, scope);
+        if (grant && grant_valid(*grant)) {
+            std::lock_guard lock(impl_->outbound_mutex);
+            auto& queued = impl_->outbound[*index];
+            const auto now = Clock::now();
+            if (!impl_->stop.load() && impl_->lifecycle.load() == OwnerLifecycle::running && !impl_->reset_blocked() &&
+                queued && queued->session_epoch() == session.epoch && now < queued->deadline() &&
+                 detail::lifetimes_live(queued->lifetimes_, now)) {
+                lease.envelope_ = std::move(queued);
+            }
+        }
+    } catch (...) { }
+    impl_->pool->apply_reads.fetch_sub(1);
+    return lease;
+}
+OwnerDiagnostics ConfigOwner::diagnostics() const {
+    std::lock_guard lock(impl_->mutex);
+    return {impl_->lifecycle.load(), impl_->primary.load(), impl_->exited.load(), impl_->mutations.count + impl_->reservations,
+        impl_->controls.count, impl_->bytes, impl_->pool->completions.load(), impl_->pool->views.load()};
+}
+}  // namespace sbk::edge::manager

@@ -1,0 +1,457 @@
+#include <sbk_edge/ipc/manager_config/codec.hpp>
+#include "encode_frame.hpp"
+#include "../internal/header_codec.hpp"
+#include "../src/wire_budget.hpp"
+#include "manager_config/v1/manager_config.pb.h"
+#include <algorithm>
+#include <set>
+
+namespace sbk::edge::ipc::manager_config {
+namespace {
+namespace wire = v1;
+using detail::Invalid;
+using detail::need;
+using detail::bytes_string;
+using detail::bytes_value;
+using detail::time_value;
+template<class T> T enumeration(int n, int max) { need(n > 0 && n <= max); return static_cast<T>(n); }
+template<class T> bool nonzero(const T& x) { return std::any_of(x.begin(), x.end(), [](auto value) { return value != 0; }); }
+template<class T> bool present(const std::optional<T>& x) { return x && nonzero(*x); }
+void write(const Projection&, wire::Projection&);
+Projection read(const wire::Projection&);
+void write(const Version& in, wire::Version& out) {
+    out.set_store(bytes_string(in.store));
+    out.set_binding(in.binding);
+    out.set_epoch(bytes_string(in.epoch));
+    out.set_revision(in.revision);
+    out.set_generation(bytes_string(in.generation));
+}
+Version read(const wire::Version& in) {
+    Version out;
+    need(in.has_store()); out.store = bytes_value<16>(in.store());
+    need(in.has_binding()); out.binding = in.binding();
+    need(in.has_epoch()); out.epoch = bytes_value<16>(in.epoch());
+    need(in.has_revision()); out.revision = in.revision();
+    need(in.has_generation()); out.generation = bytes_value<16>(in.generation());
+    return out;
+}
+void write(const ParticipantSession& in, wire::ParticipantSession& out) {
+    out.set_owner(bytes_string(in.owner));
+    out.set_epoch(bytes_string(in.epoch));
+}
+ParticipantSession read(const wire::ParticipantSession& in) {
+    ParticipantSession out;
+    need(in.has_owner()); out.owner = bytes_value<16>(in.owner());
+    need(in.has_epoch()); out.epoch = bytes_value<16>(in.epoch());
+    return out;
+}
+void write(const OwnerStatus& in, wire::OwnerStatus& out) {
+    out.set_instance(bytes_string(in.instance));
+    out.set_status_revision(in.revision);
+    out.set_lifecycle(static_cast<wire::Lifecycle>(in.lifecycle));
+    out.set_readiness(static_cast<wire::Readiness>(in.readiness));
+    if (in.current) { write(*in.current, *out.mutable_current()); }
+    out.set_apply_phase(static_cast<wire::ApplyPhase>(in.apply));
+    out.set_reset_phase(static_cast<wire::ResetPhase>(in.reset));
+}
+OwnerStatus read(const wire::OwnerStatus& in) {
+    OwnerStatus out;
+    need(in.has_instance()); out.instance = bytes_value<16>(in.instance());
+    need(in.has_status_revision()); out.revision = in.status_revision();
+    need(in.has_lifecycle()); out.lifecycle = enumeration<Lifecycle>(in.lifecycle(), 6);
+    need(in.has_readiness()); out.readiness = enumeration<Readiness>(in.readiness(), 8);
+    if (in.has_current()) { out.current = read(in.current()); }
+    need(in.has_apply_phase()); out.apply = enumeration<ApplyPhase>(in.apply_phase(), 6);
+    need(in.has_reset_phase()); out.reset = enumeration<ResetPhase>(in.reset_phase(), 5);
+    return out;
+}
+void write(const Site& in, wire::Site& out) {
+    if (in.site_id) { out.set_site_id(*in.site_id); }
+    out.set_display_name(in.display_name);
+    if (in.description) { out.set_description(*in.description); }
+}
+Site read(const wire::Site& in) {
+    Site out;
+    if (in.has_site_id()) { out.site_id = in.site_id(); }
+    need(in.has_display_name()); out.display_name = in.display_name();
+    if (in.has_description()) { out.description = in.description(); }
+    return out;
+}
+void write(const StaticIpv4& in, wire::StaticIpv4& out) {
+    out.set_address(in.address);
+    out.set_prefix(in.prefix);
+    if (in.gateway) { out.set_gateway(*in.gateway); }
+    if (in.dns) {
+        auto& dns = *out.mutable_dns();
+        for (const auto& address : *in.dns) { dns.add_address(address); }
+    }
+}
+StaticIpv4 read(const wire::StaticIpv4& in) {
+    StaticIpv4 out;
+    need(in.has_address()); out.address = in.address();
+    need(in.has_prefix()); out.prefix = in.prefix();
+    if (in.has_gateway()) { out.gateway = in.gateway(); }
+    if (in.has_dns()) { out.dns.emplace(in.dns().address().begin(), in.dns().address().end()); }
+    return out;
+}
+void write(const DeliveryKey& in, wire::DeliveryKey& out) {
+    write(in.session, *out.mutable_session());
+    out.set_apply(bytes_string(in.apply));
+    write(in.version, *out.mutable_version());
+    out.set_projection_sha256(bytes_string(in.digest));
+    out.set_deadline_mono_ns(static_cast<std::uint64_t>(in.deadline_ns));
+}
+DeliveryKey read(const wire::DeliveryKey& in) {
+    DeliveryKey out;
+    need(in.has_session()); out.session = read(in.session());
+    need(in.has_apply()); out.apply = bytes_value<16>(in.apply());
+    need(in.has_version()); out.version = read(in.version());
+    need(in.has_projection_sha256()); out.digest = bytes_value<32>(in.projection_sha256());
+    need(in.has_deadline_mono_ns()); out.deadline_ns = time_value(in.deadline_mono_ns());
+    return out;
+}
+void write(const Delivery& in, wire::Delivery& out) {
+    write(in.key, *out.mutable_key());
+    write(in.projection, *out.mutable_projection());
+}
+Delivery read(const wire::Delivery& in) {
+    Delivery out;
+    need(in.has_key()); out.key = read(in.key());
+    need(in.has_projection()); out.projection = read(in.projection());
+    return out;
+}
+void write(const SubmitReceipt& in, wire::Receipt& out) {
+    write(in.key, *out.mutable_key());
+    out.set_sequence(in.sequence);
+    out.set_outcome(static_cast<wire::Outcome>(in.outcome));
+}
+SubmitReceipt read(const wire::Receipt& in) {
+    SubmitReceipt out;
+    need(in.has_key()); out.key = read(in.key());
+    need(in.has_sequence()); out.sequence = in.sequence();
+    need(in.has_outcome()); out.outcome = enumeration<Outcome>(in.outcome(), 3);
+    return out;
+}
+void write(const GetDesired& in, wire::GetDesired& out) {
+    out.set_kind(static_cast<wire::ProjectionKind>(in.kind));
+    if (in.expected) { write(*in.expected, *out.mutable_expected()); }
+}
+GetDesired read(const wire::GetDesired& in) {
+    GetDesired out;
+    need(in.has_kind()); out.kind = enumeration<ProjectionKind>(in.kind(), 2);
+    if (in.has_expected()) { out.expected = read(in.expected()); }
+    return out;
+}
+void write(const Desired& in, wire::Desired& out) {
+    write(in.owner, *out.mutable_owner());
+    write(in.projection, *out.mutable_projection());
+}
+Desired read(const wire::Desired& in) {
+    Desired out;
+    need(in.has_owner()); out.owner = read(in.owner());
+    need(in.has_projection()); out.projection = read(in.projection());
+    return out;
+}
+void write(const Unavailable& in, wire::Unavailable& out) {
+    out.set_reason(static_cast<wire::UnavailableReason>(in.reason));
+    if (in.owner) { write(*in.owner, *out.mutable_owner()); }
+}
+Unavailable read(const wire::Unavailable& in) {
+    Unavailable out;
+    need(in.has_reason()); out.reason = enumeration<UnavailableReason>(in.reason(), 2);
+    if (in.has_owner()) { out.owner = read(in.owner()); }
+    return out;
+}
+void write(const Projection& in, wire::Projection& out) {
+    out.set_schema_version(1); out.set_hardware_sha256(bytes_string(in.hardware));
+    out.set_projection_sha256(bytes_string(in.digest));
+    if (const auto* site = std::get_if<Site>(&in.payload)) {
+        out.set_profile("manager.site.v1"); write(*site, *out.mutable_site()); return;
+    }
+    out.set_profile("manager.network.v1");
+    auto& network = *out.mutable_network();
+    for (const auto& port : std::get<Network>(in.payload).ports) {
+        auto& to = *network.add_ports();
+        to.set_port_id(port.port_id); to.set_role(static_cast<wire::EthernetRole>(port.role));
+        if (std::holds_alternative<Dhcp>(port.ipv4)) { to.mutable_dhcp(); }
+        if (const auto* ip = std::get_if<StaticIpv4>(&port.ipv4)) { write(*ip, *to.mutable_static_address()); }
+    }
+}
+Projection read(const wire::Projection& in) {
+    need(in.has_profile() && in.has_schema_version() && in.schema_version() == 1 &&
+         in.has_hardware_sha256() && in.has_projection_sha256());
+    Projection p{bytes_value<32>(in.hardware_sha256()), bytes_value<32>(in.projection_sha256()), Site{}};
+    if (in.has_site()) {
+        need(in.profile() == "manager.site.v1"); p.payload = read(in.site());
+    } else {
+        need(in.has_network() && in.profile() == "manager.network.v1");
+        Network network;
+        for (const auto& port : in.network().ports()) {
+            need(port.has_port_id() && port.has_role());
+            Ethernet out{port.port_id(), enumeration<EthernetRole>(port.role(), 3), {}};
+            if (port.has_dhcp()) { out.ipv4 = Dhcp{}; }
+            if (port.has_static_address()) { out.ipv4 = read(port.static_address()); }
+            network.ports.push_back(std::move(out));
+        }
+        p.payload = std::move(network);
+    }
+    return p;
+}
+void write(Limits in, wire::Limits& out) { out.set_request_bytes(in.request); out.set_reply_bytes(in.reply); }
+Limits read(const wire::Limits& in) { need(in.has_request_bytes() && in.has_reply_bytes()); return {in.request_bytes(), in.reply_bytes()}; }
+void write(const HelloRequest& in, wire::HelloRequest& out) {
+    out.set_min_minor(in.min_minor); out.set_max_minor(in.max_minor);
+    for (const auto& f : in.supported) { out.add_supported(f); }
+    for (const auto& f : in.required) { out.add_required(f); }
+    write(in.limits, *out.mutable_limits());
+}
+HelloRequest read(const wire::HelloRequest& in) {
+    need(in.has_min_minor() && in.has_max_minor() && in.has_limits());
+    return {in.min_minor(), in.max_minor(), {in.supported().begin(), in.supported().end()},
+        {in.required().begin(), in.required().end()}, read(in.limits())};
+}
+void write(const HelloReply& in, wire::HelloReply& out) {
+    out.set_selected_minor(0); out.set_build_id(in.build_id);
+    for (const auto& f : in.features) { out.add_features(f); }
+    write(in.limits, *out.mutable_limits());
+    if (in.owner) { out.set_owner_instance(bytes_string(*in.owner)); }
+}
+HelloReply read(const wire::HelloReply& in) {
+    need(in.has_selected_minor() && in.selected_minor() == 0 && in.has_limits() && in.has_build_id());
+    HelloReply out{{in.features().begin(), in.features().end()}, read(in.limits()), in.build_id(), {}};
+    if (in.has_owner_instance()) { out.owner = bytes_value<16>(in.owner_instance()); }
+    return out;
+}
+void write(const ApplyDelivery& in, wire::ApplyDelivery& out) {
+    write(in.owner, *out.mutable_owner());
+    if (in.delivery) { write(*in.delivery, *out.mutable_delivery()); } else { out.mutable_no_pending(); }
+}
+ApplyDelivery read(const wire::ApplyDelivery& in) {
+    need(in.has_owner() && (in.has_delivery() || in.has_no_pending()));
+    return {read(in.owner()), in.has_delivery() ? std::optional{read(in.delivery())} : std::nullopt};
+}
+void write(const ReceiptAck& in, wire::ReceiptAck& out) { write(in.receipt, *out.mutable_receipt()); }
+ReceiptAck read(const wire::ReceiptAck& in) { need(in.has_receipt()); return {read(in.receipt())}; }
+void write(const CloseAck& in, wire::CloseAck& out) { write(in.session, *out.mutable_session()); }
+CloseAck read(const wire::CloseAck& in) { need(in.has_session()); return {read(in.session())}; }
+void write_error(const Error& in, common::v1::Error& out) {
+    out.set_code(static_cast<common::v1::ErrorCode>(in.code));
+    if (in.reason == Reason::receipt_stale) { out.set_reason("receipt_stale"); }
+    if (in.reason == Reason::receipt_conflict) { out.set_reason("receipt_conflict"); }
+}
+Error read_error(const common::v1::Error& in) {
+    need(in.has_code());
+    Error error{enumeration<ErrorCode>(in.code(), 14)};
+    if (in.has_reason()) {
+        need(error.code == ErrorCode::bad_request && (in.reason() == "receipt_stale" || in.reason() == "receipt_conflict"));
+        error.reason = in.reason() == "receipt_stale" ? Reason::receipt_stale : Reason::receipt_conflict;
+    }
+    return error;
+}
+wire::Envelope write(const Message& m) {
+    wire::Envelope out;
+    detail::write_header(m.header, *out.mutable_header());
+    out.set_family_marker(marker);
+    std::visit([&](const auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, HelloRequest>) { write(value, *out.mutable_hello_request()); }
+        else if constexpr (std::is_same_v<T, HelloReply>) { write(value, *out.mutable_hello_reply()); }
+        else if constexpr (std::is_same_v<T, GetOwnerStatus>) { out.mutable_get_owner_status(); }
+        else if constexpr (std::is_same_v<T, OwnerStatus>) { write(value, *out.mutable_owner_status()); }
+        else if constexpr (std::is_same_v<T, GetDesired>) { write(value, *out.mutable_get_desired()); }
+        else if constexpr (std::is_same_v<T, Desired>) { write(value, *out.mutable_desired()); }
+        else if constexpr (std::is_same_v<T, OpenParticipant>) { out.mutable_open_participant(); }
+        else if constexpr (std::is_same_v<T, ParticipantSession>) { write(value, *out.mutable_participant_session()); }
+        else if constexpr (std::is_same_v<T, GetApply>) { write(value.session, *out.mutable_get_apply()); }
+        else if constexpr (std::is_same_v<T, ApplyDelivery>) { write(value, *out.mutable_apply_delivery()); }
+        else if constexpr (std::is_same_v<T, SubmitReceipt>) { write(value, *out.mutable_submit_receipt()); }
+        else if constexpr (std::is_same_v<T, ReceiptAck>) { write(value, *out.mutable_receipt_ack()); }
+        else if constexpr (std::is_same_v<T, CloseParticipant>) { write(value.session, *out.mutable_close_participant()); }
+        else if constexpr (std::is_same_v<T, CloseAck>) { write(value, *out.mutable_close_ack()); }
+        else if constexpr (std::is_same_v<T, Unavailable>) { write(value, *out.mutable_unavailable()); }
+        else if constexpr (std::is_same_v<T, Error>) { write_error(value, *out.mutable_error()); }
+    }, m.payload);
+    return out;
+}
+Payload read_payload(const wire::Envelope& in) {
+    switch (static_cast<int>(in.payload_case())) {
+    case 32: return read(in.hello_request());
+    case 33: return read(in.hello_reply());
+    case 34: return GetOwnerStatus{};
+    case 35: return read(in.owner_status());
+    case 36: return read(in.get_desired());
+    case 37: return read(in.desired());
+    case 38: return OpenParticipant{};
+    case 39: return read(in.participant_session());
+    case 40: return GetApply{read(in.get_apply())};
+    case 41: return read(in.apply_delivery());
+    case 42: return read(in.submit_receipt());
+    case 43: return read(in.receipt_ack());
+    case 44: return CloseParticipant{read(in.close_participant())};
+    case 45: return read(in.close_ack());
+    case 46: return read(in.unavailable());
+    case 47: return read_error(in.error());
+    default: throw Invalid{};
+    }
+}
+bool ascii(std::string_view s, bool binding = false) {
+    if (s.empty() || s.size() > 64) { return false; }
+    const auto base = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+    if (binding && !base(s.front())) { return false; }
+    return std::all_of(s.begin(), s.end(), [&](char c) { return base(c) || c == '_' || c == '-' ||
+        (!binding && (c == '.' || (c >= 'A' && c <= 'Z'))); });
+}
+bool valid(Limits x) { return x.request >= 512 && x.request <= request_cap && x.reply >= 512 && x.reply <= reply_cap; }
+void validate(const Version& v) { need(nonzero(v.store) && nonzero(v.epoch) && nonzero(v.generation) && v.revision && ascii(v.binding, true)); }
+template<class E> bool known(E e, int max) { return static_cast<int>(e) >= 1 && static_cast<int>(e) <= max; }
+void validate(const OwnerStatus& s) {
+    need(nonzero(s.instance) && s.revision && known(s.lifecycle, 6) && known(s.readiness, 8) && known(s.apply, 6) && known(s.reset, 5));
+    if (s.current) { need(s.lifecycle == Lifecycle::running && s.readiness == Readiness::ready); validate(*s.current); }
+}
+void validate(const ParticipantSession& s) { need(nonzero(s.owner) && nonzero(s.epoch)); }
+void validate(const Projection& p) {
+    const auto d = projection_digest(p);
+    need(d.successful() && *d.value == p.digest);
+}
+void validate(const DeliveryKey& d) {
+    validate(d.session); validate(d.version);
+    need(nonzero(d.apply) && nonzero(d.digest) && d.deadline_ns > 0);
+}
+void validate(const SubmitReceipt& r) { validate(r.key); need(r.sequence && known(r.outcome, 3)); }
+bool feature_list(const std::vector<std::string>& list) {
+    if (list.size() > limits::features) { return false; }
+    std::set<std::string_view> unique;
+    return std::all_of(list.begin(), list.end(), [&](const auto& s) { return ascii(s) && unique.insert(s).second; });
+}
+void validate(const Message& m, MessageKind channel) {
+    const auto& h = m.header;
+    need(h.kind == channel && (channel == MessageKind::request || channel == MessageKind::reply));
+    if (h.major != 1 || h.minor != 0) { throw Invalid{CodecError::unsupported_version}; }
+    need(present(h.request_id) && present(h.client_instance) && nonzero(h.host_boot) && h.clock.mode == ClockMode::time_namespace &&
+         h.clock.namespace_device && h.clock.namespace_inode && *h.clock.namespace_inode && h.sampled_ns >= 0 && h.deadline_ns && !h.sequence);
+    need(*h.deadline_ns > h.sampled_ns && *h.deadline_ns - h.sampled_ns <= limits::max_ttl_ns);
+    const auto index = m.payload.index();
+    const bool request = channel == MessageKind::request;
+    if (request) {
+        need(index < 14 && index % 2 == 0 && !h.server_instance);
+        need(index == 0 ? !h.expected_server : present(h.expected_server));
+    } else { need((index % 2 == 1 || index == 14) && !h.expected_server && present(h.server_instance)); }
+    std::visit([](const auto& x) {
+        using T = std::decay_t<decltype(x)>;
+        if constexpr (std::is_same_v<T, HelloRequest>) {
+            need(x.min_minor <= x.max_minor && valid(x.limits) && feature_list(x.supported) && feature_list(x.required));
+            for (const auto& f : x.required) { need(std::find(x.supported.begin(), x.supported.end(), f) != x.supported.end()); }
+        } else if constexpr (std::is_same_v<T, HelloReply>) {
+            need(valid(x.limits) && ascii(x.build_id) && feature_list(x.features) && (!x.owner || present(x.owner)));
+        } else if constexpr (std::is_same_v<T, OwnerStatus> || std::is_same_v<T, ParticipantSession> || std::is_same_v<T, SubmitReceipt>) {
+            validate(x);
+        } else if constexpr (std::is_same_v<T, GetDesired>) {
+            need(known(x.kind, 2)); if (x.expected) { validate(*x.expected); }
+        } else if constexpr (std::is_same_v<T, Desired>) {
+            validate(x.owner); need(x.owner.current.has_value()); validate(x.projection);
+        } else if constexpr (std::is_same_v<T, ApplyDelivery>) {
+            validate(x.owner);
+            if (x.delivery) {
+                const auto& d = *x.delivery;
+                validate(d.key); validate(d.projection);
+                need(x.owner.apply == ApplyPhase::applying && x.owner.current == d.key.version && x.owner.instance == d.key.session.owner &&
+                     d.key.digest == d.projection.digest && kind(d.projection) == ProjectionKind::network);
+            }
+        } else if constexpr (std::is_same_v<T, GetApply> || std::is_same_v<T, CloseAck> || std::is_same_v<T, CloseParticipant>) {
+            validate(x.session);
+        } else if constexpr (std::is_same_v<T, ReceiptAck>) {
+            validate(x.receipt);
+        } else if constexpr (std::is_same_v<T, Unavailable>) {
+            need(known(x.reason, 2) && ((x.reason == UnavailableReason::owner_not_ready) == x.owner.has_value()));
+            if (x.owner) { validate(*x.owner); }
+        } else if constexpr (std::is_same_v<T, Error>) {
+            need(known(x.code, 14) && (x.reason == Reason::none ||
+                (x.code == ErrorCode::bad_request && (x.reason == Reason::receipt_stale || x.reason == Reason::receipt_conflict))));
+        }
+    }, m.payload);
+}
+std::size_t cap(MessageKind channel, Limits l) {
+    return channel == MessageKind::request ? std::min(l.request, request_cap) : std::min(l.reply, reply_cap);
+}
+template<class T, class F> Result<T> checked(F&& call) noexcept {
+    try { return {call(), {}}; }
+    catch (const Invalid& error) { return {{}, error.error}; }
+    catch (const std::bad_alloc&) { return {{}, CodecError::allocation_failed}; }
+    catch (...) { return {{}, CodecError::malformed_wire}; }
+}
+}
+Result<Message> decode(std::string_view bytes, MessageKind channel, Limits limits) noexcept {
+    return checked<Message>([&] {
+        if (bytes.empty() || bytes.size() > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
+        detail::WireBudget budget;
+        if (const auto error = detail::scan_wire(bytes, *wire::Envelope::descriptor(), 0, budget)) { throw Invalid{*error}; }
+        wire::Envelope in;
+        need(in.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) && in.has_header() && in.has_family_marker() && in.family_marker() == marker);
+        Message out{detail::read_header(in.header()), read_payload(in)};
+        validate(out, channel);
+        return out;
+    });
+}
+Result<std::size_t> encoded_size(const Message& m, MessageKind channel, Limits limits) noexcept {
+    return checked<std::size_t>([&] {
+        validate(m, channel);
+        const auto size = write(m).ByteSizeLong();
+        if (size > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
+        return size;
+    });
+}
+Result<std::size_t> encode_into(const Message& m, MessageKind channel, std::span<char> buffer, Limits limits) noexcept {
+    return encoding::encode_frame(m, channel, limits, &buffer, [](void* context, std::size_t) {
+        return *static_cast<std::span<char>*>(context);
+    });
+}
+Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel, Limits limits,
+                                       void* context, AllocateFrame allocate) noexcept {
+    return checked<std::size_t>([&] {
+        validate(m, channel);
+        const auto wire = write(m);
+        const auto size = wire.ByteSizeLong();
+        if (size > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
+        const auto buffer = allocate(context, size);
+        if (size > buffer.size()) { throw Invalid{CodecError::resource_limit}; }
+        need(wire.SerializeToArray(buffer.data(), static_cast<int>(size)));
+        return size;
+    });
+}
+std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner) {
+    if (in.min_minor != 0 || !valid(in.limits) || !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
+    HelloReply out{{}, in.limits, std::string(build), owner};
+    for (const auto f : features) {
+        if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
+    }
+    for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }
+    return out;
+}
+bool correlates(const Message& request, const Message& reply) noexcept {
+    const auto& a = request.header;
+    const auto& b = reply.header;
+    if (!(a.client_instance == b.client_instance && a.request_id == b.request_id && a.deadline_ns == b.deadline_ns &&
+          a.host_boot == b.host_boot && a.clock == b.clock && b.sampled_ns >= a.sampled_ns)) { return false; }
+    if (const auto* error = std::get_if<Error>(&reply.payload); error && error->code == ErrorCode::server_changed) { return true; }
+    if (a.expected_server && a.expected_server != b.server_instance) { return false; }
+    if (std::holds_alternative<Error>(reply.payload) || std::holds_alternative<Unavailable>(reply.payload)) { return true; }
+    if (reply.payload.index() != request.payload.index() + 1) { return false; }
+    if (const auto* desired = std::get_if<GetDesired>(&request.payload)) {
+        const auto& observed = std::get<Desired>(reply.payload);
+        return desired->kind == kind(observed.projection) && (!desired->expected || desired->expected == observed.owner.current);
+    }
+    if (const auto* apply = std::get_if<GetApply>(&request.payload)) {
+        const auto& observed = std::get<ApplyDelivery>(reply.payload);
+        return observed.owner.instance == apply->session.owner &&
+            (!observed.delivery || (observed.delivery->key.session == apply->session &&
+                observed.delivery->key.deadline_ns - b.sampled_ns > limits::age_guard_ns));
+    }
+    if (const auto* receipt = std::get_if<SubmitReceipt>(&request.payload)) {
+        return *receipt == std::get<ReceiptAck>(reply.payload).receipt;
+    }
+    if (const auto* close = std::get_if<CloseParticipant>(&request.payload)) {
+        return close->session == std::get<CloseAck>(reply.payload).session;
+    }
+    return true;
+}
+}

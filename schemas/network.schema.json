@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:sbk-edge:config:network:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ethernet"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "ethernet": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port_id", "role"],
+            "properties": {
+              "port_id": { "$ref": "#/definitions/port_id" },
+              "role": { "const": "disabled" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port_id", "role", "ipv4"],
+            "properties": {
+              "port_id": { "$ref": "#/definitions/port_id" },
+              "role": { "enum": ["wan", "lan"] },
+              "ipv4": { "$ref": "#/definitions/ipv4" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "port_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]*$" },
+    "address": { "type": "string", "minLength": 7, "maxLength": 15, "pattern": "^[0-9.]+$" },
+    "ipv4": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "dhcp" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "address", "prefix_length"],
+          "properties": {
+            "mode": { "const": "static" },
+            "address": { "$ref": "#/definitions/address" },
+            "prefix_length": { "type": "integer", "minimum": 1, "maximum": 30 },
+            "gateway": { "$ref": "#/definitions/address" },
+            "dns": {
+              "type": "array", "maxItems": 4, "uniqueItems": true,
+              "items": { "$ref": "#/definitions/address" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

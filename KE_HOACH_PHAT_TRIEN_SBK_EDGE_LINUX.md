@@ -1,8 +1,8 @@
 # Kế hoạch phát triển sbk-edge-linux
 
 Ngày lập: 22/11/2026  
-Phiên bản tài liệu: 0.33
-Ngày cập nhật: 24/11/2026
+Phiên bản tài liệu: 0.40
+Ngày cập nhật: 26/11/2026
 Thư mục dự án: `D:\Project\code_linux_v2`  
 Sản phẩm tham chiếu: Aster ESP32 tại `D:\Project\codex_aster_v2`  
 Board tham chiếu: TL536, có thể thay bằng board Linux khác  
@@ -577,6 +577,20 @@ Cấu hình có schema version, revision, validation, transaction và migration.
 Theo yêu cầu người dùng ngày 24/11/2026, cấu hình persistent lưu bằng **file JSON UTF-8 dễ đọc/quản lý**, không lưu cấu hình gốc trong SQLite. Hardware config, cấu hình công trình, device profile và update-platform config giữ các lớp/owner riêng ở mục 3.4. Manager là writer duy nhất của cấu hình công trình; file sinh cho NetworkManager/strongSwan là kết quả apply, không tạo nguồn desired thứ hai.
 
 Định hướng PL06: tách file theo nhóm chức năng và commit một generation đầy đủ qua manifest/active pointer dạng file. Một commit nhiều file không được chỉ rename từng file rồi coi là transaction. File tạm và file đích ở cùng filesystem; ghi đủ dữ liệu, sync file, publish bằng rename và sync directory trước khi xác nhận saved. Generation và secret dependency phải bền vững trước khi active pointer tham chiếu tới chúng. Chi tiết thứ tự sync/lỗi thuộc contract PL06, chưa triển khai.
+
+Ngày 24/11/2026, sau publication G0.3, người dùng duyệt bước thiết kế kế tiếp **PL06.1**. [Contract file config](docs/architecture/file-config-contract.md) và [kế hoạch PL06](docs/development/pl06-file-config-plan.md) chốt generation/binding/CAS, commit indeterminate/reconcile, saved/applied/confirmed, reset intent/epoch và các gate OTA. Chưa tạo source/schema/file runtime; scope source đề xuất kế tiếp là PL06.2 file store + Linux adapter, cần duyệt đúng phạm vi trước triển khai.
+
+Cập nhật bàn giao 25/11/2026: người dùng đã duyệt và **PL06.2 file store + Linux adapter hoàn thành CP2 native**. [Technical](docs/development/file-config-store.md)/[nghiệm thu](docs/releases/pl06.2-file-config-native.md) ghi Debug 441/441, Release/ASan component 55/55, nonroot/foreign UID và source manifest. Không đổi dependency/pin, hardware loader/IPC/Runtime source hoặc mở production; Config owner/business schema/apply/reset còn các scope PL06.3–5. Chưa commit/push PL06.2.
+
+Ngày 25/11/2026: [contract Config owner](docs/architecture/config-owner-contract.md)/[plan PL06.3](docs/development/pl06.3-config-owner-plan.md) tách A schema/typed validator site/network và B owner trong Manager; **A/B đã được duyệt/triển khai, hoàn thành CP2 native**. A có port binding theo inventory, bounded parser/normalization/diagnostics; B có audited file config, bounded writer/authority/views và apply receipt model. [Technical owner](docs/development/config-owner.md)/[report B](docs/releases/pl06.3b-config-owner-native.md) ghi API/kết quả thực tế; chưa field network apply/production/IPsec gate.
+
+Sau addendum, người dùng duyệt source trọn [B1–B3 mục 2–7](docs/development/pl06.3b-config-owner-plan.md). Metadata 2/explicit upgrade có reader-floor admission, retention/operation-info, worker/completion/view/envelope budget và receipt/confirmation model đã triển khai. CP2 full Debug **544/544**, Release/ASan **35 owner +57 storage**, TSan **35 owner**, process/nonroot đạt. Config vẫn bằng file; không auto-upgrade hoặc bật store 2 nếu rollback/recovery readers chưa hỗ trợ. PL06 chưa commit/push/CI mới. Tiếp theo cụ thể hóa factory reset PL06.4, giữ một hàm reset và nút giữ 10 giây tích hợp trên board sau.
+
+Cập nhật PL06.4 ngày25/11/2026: người dùng đã duyệt source trọn [C1–C3 mục2–6](docs/development/pl06.4-factory-reset-plan.md), hoàn thành native theo [technical](docs/development/factory-reset.md)/[report](docs/releases/pl06.4-factory-reset-native.md). Một API, trusted classification/catalog/defaults, reset intent/store3/epoch, all-binding purge và recovery có evidence file backend +lab participants. Debug599 trước publication fix +final owner56/process/reuse541, Release/ASan56 owner+90 storage, TSan56/nonroot/cohort B đạt. Chưa real owner purge/GPIO10s/boot A/B/production hoặc commit/push PL06. Tiếp theo contract Manager config IPC PL06.5 và plan source riêng.
+
+Ngày26/11/2026: người dùng duyệt bước thiết kế PL06.5. [Contract Manager config IPC](docs/architecture/manager-config-ipc-contract.md) v0.1 và [source plan D1–D4](docs/development/pl06.5-manager-config-ipc-plan.md) chốt family riêng/common+Runtime read-v1 không đổi, role/projection, một ZAP broker/context và process byte ledger, reliable delivery cache/receipt, reconnect/freshness và frequent-OTA compatibility. Runtime baseline là site observer; required slots manager.site/net_agent.network giữ đúng ownership, chưa devices/control applier. CP0 chỉ Markdown, không proto/source/test/build mới; source D1–D4 mục2–6 cần duyệt sau plan. Chưa commit/push/CI/board hoặc production.
+
+Sau CP0, người dùng duyệt toàn bộ source D1–D4. [Technical Manager config IPC](docs/development/manager-config-ipc.md) mô tả cách Runtime observer và network participant lab trao đổi với Manager qua IPC, dùng cấu hình file làm nguồn. Net-agent thật, điều khiển thiết bị, OTA và chạy trên board thuộc các mốc triển khai tiếp theo.
 
 Mỗi generation mang schema version, revision, nội dung cấu hình và metadata thay đổi đã loại secret; giữ bản tốt đã xác nhận với giới hạn số bản/dung lượng. Sau commit mới publish immutable snapshot; lỗi ở bước publish/sync phải được reconcile, không suy ra commit chắc chắn chưa xảy ra rồi ghi đè. Không ghi lại cấu hình mỗi heartbeat hoặc khi nội dung không đổi. Saved không đồng nghĩa applied.
 
@@ -1224,7 +1238,7 @@ Khung tính năng đã bao phủ nền tảng chính. Giai đoạn tiếp theo t
 | DEC01 | Phạm vi protocol và compatibility | Matrix southbound/northbound, profile/version, mẫu thiết bị/master và HIL scope; nêu rõ IEC 62056-21 có thuộc release đầu hay không | Mục 6.4, 8.5, DV04/DV05/NB03 |
 | DEC02 | Ai giữ quyền điều khiển | Bảng priority/owner/TTL/preemption/cleanup cho Web, Cloud, Modbus, IEC104, lịch và master; protection constraint không bị bypass | Mục 7, 8.5, CT02 |
 | DEC03 | Hành vi khi lỗi | Fault matrix cho mất PCC/BMS/bus/mạng/storage/time và process crash; mỗi ca có detection time, action, trạng thái output và recovery gate | CT03/CT04/RL03/RL04 |
-| DEC04 | Vòng đời cấu hình và reset | Phân biệt reset cấu hình site, phục hồi cấu hình mạng và factory reprovision; danh mục dữ liệu giữ/xóa, quyền và recovery sau mất nguồn | PL06/OP03/RL09 |
+| DEC04 | Vòng đời cấu hình và factory reset | Một factory_reset(context) đã triển khai PL06.4 native model; classification/owner, intent/epoch/floor3/recovery. Identity nhà máy giữ; real owner purge và GPIO giữ10s kiểm trên board sau | PL06/OP03/RL09 |
 | DEC05 | Factory provisioning và tự kiểm tra | Board identity, hardware/update profile, credential riêng; checklist serial/network/RTC/watchdog/IO, artifact/hash và báo cáo trước xuất xưởng | PL01/PL02/PL08/PL09/RL01 |
 | DEC06 | Recovery khi config/kernel hoặc cả hai slot lỗi | Đường local được provision, chế độ chẩn đoán, image/cổng nạp đã thử; không phụ thuộc VPN/Cloud và không tự đổi sang topology khác | Mục 3.4, 13, RL10 |
 | DEC07 | Giới hạn sản phẩm và latency | SLA theo board/topology: devices/points/bus/TCP clients, poll age, control latency, storage, power và thermal; đo khi VPN/SCADA/OTA cùng tải | DV02/DV06/RL04 |

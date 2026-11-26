@@ -41,3 +41,13 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 [Chốt G0.3 native CP3](g0.3-native.md): R1–R6/O1–O2 đã sửa, Debug coverage 386 qua các checkpoint, Release/ASan 386/386, TSan 220/220; nonroot query/status/process, foreign UID và query cohort đạt. Source 131 input/hash/archive cùng frozen Release lab; kết quả publication ghi riêng bên dưới, chưa target/production hoặc OTA.
 
 [Publication Git/CI G0.3](g0.3-github.md): a725eb3 đã push, run 45421533819 completed/success đúng source commit. Debug/Release/ASan mỗi job 385 pass +1 optional compiler-probe skip trong inventory 386; TSan 220/220, không skip. Giữ source snapshot CP3 và quyết định config file; không commit UI hoặc build/cache/credential.
+
+[PL06.2 file config store native](pl06.2-file-config-native.md): CP2 Debug full 441/441; Release/ASan file_storage 55/55, nonroot 54 C++ và 3 process scenario, foreign UID denial. Source 142 input, manifest/archive; chưa Config owner/reset/IPC write, hosted CI mới hoặc target/power-cut.
+
+[PL06.3A site/network validation native](pl06.3a-site-config-native.md): hai schema/typed bundle, inventory binding và bounded validation/normalization; CP2 full Debug 494/494, Release/ASan component 53/53, hardware/profile smoke. Source 154 input/manifest/archive; scope native validator, owner/apply/reset còn sau.
+
+[PL06.3B Config owner native](pl06.3b-config-owner-native.md): audited metadata 2/explicit upgrade, bounded Config owner và apply receipt model. CP2 full Debug 544/544, Release/ASan 35 owner +57 storage, TSan 35 owner; process/nonroot đạt, source 169 input/manifest/archive. Chưa commit/push/CI PL06 hoặc daemon/field apply/reset/production.
+
+[PL06.4 factory reset native](pl06.4-factory-reset-native.md): C1–C3 hoàn thành với file backend thật và lab participant model; store3/epoch/intent/recovery, one owner API. Full Debug599 trước publication fix, final owner56/process +541 case reused; Release/ASan56+90, TSan56 và nonroot/cohort B đạt. Source183 inputs/archive/manifest, chưa real purge/GPIO/boot A/B/production hoặc commit/push PL06.
+
+[PL06.5 Manager config IPC native](pl06.5-manager-config-native.md) ghi wire, auth dùng chung với Runtime, process lab, apply receipt, reconnect và checkpoint kiểm thử.

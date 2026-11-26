@@ -4,8 +4,16 @@ file(READ "${schema_file}" SBK_EDGE_HARDWARE_SCHEMA)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/hardware_schema.hpp.in"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hardware_schema.hpp" @ONLY)
 
+set(site_schema_file "${PROJECT_SOURCE_DIR}/schemas/site.schema.json")
+set(network_schema_file "${PROJECT_SOURCE_DIR}/schemas/network.schema.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${site_schema_file}" "${network_schema_file}")
+file(READ "${site_schema_file}" SBK_EDGE_SITE_SCHEMA)
+file(READ "${network_schema_file}" SBK_EDGE_NETWORK_SCHEMA)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/site_config_schemas.hpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/site_config_schemas.hpp" @ONLY)
+
 find_package(OpenSSL ${SBK_EDGE_OPENSSL_MIN_VERSION} REQUIRED COMPONENTS Crypto)
-add_library(sbk_edge_config STATIC src/hardware_loader.cpp src/profile_hash.cpp)
+add_library(sbk_edge_config STATIC src/hardware_loader.cpp src/profile_hash.cpp src/site_config_loader.cpp)
 add_library(sbk::edge::config ALIAS sbk_edge_config)
 target_include_directories(sbk_edge_config
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

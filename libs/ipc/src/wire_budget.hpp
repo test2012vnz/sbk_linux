@@ -60,7 +60,9 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
                 if (seen) { return CodecError::malformed_wire; } seen = true;
             }
             if (field->is_repeated()) {
-                const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources : limits::features;
+                const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources :
+                    field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ? 64U :
+                    field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ? 4U : limits::features;
                 if (count > cap) { return CodecError::resource_limit; }
             }
             const bool length_delimited = field->type() == Field::TYPE_MESSAGE || field->type() == Field::TYPE_STRING || field->type() == Field::TYPE_BYTES;
@@ -68,7 +70,8 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
         } else {
             // Future payload tags occupy 16..63. An unknown oneof member must
             // not leave an older, known body looking like the selected payload.
-            if (descriptor.full_name() == "sbk.edge.ipc.runtime_read.v1.Envelope" && (tag >> 3) >= 16 && (tag >> 3) <= 63) {
+            if ((descriptor.full_name() == "sbk.edge.ipc.runtime_read.v1.Envelope" ||
+                 descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.Envelope") && (tag >> 3) >= 16 && (tag >> 3) <= 63) {
                 return CodecError::invalid_message;
             }
             if (++budget.unknown > limits::unknown_fields) { return CodecError::resource_limit; }
@@ -85,7 +88,8 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             if (field && field->type() == Field::TYPE_MESSAGE) {
                 if (const auto error = scan_wire(block, *field->message_type(), depth + 1, budget)) { return error; }
             } else if (field) {
-                const auto cap = field->name() == "reason" ? std::size_t{128} : limits::text_id;
+                const auto cap = field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.description" ? 512U :
+                    field->name() == "reason" || field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.display_name" ? 128U : limits::text_id;
                 if (block.size() > cap) { return CodecError::resource_limit; }
             }
         } else {

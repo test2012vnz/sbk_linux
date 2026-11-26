@@ -6,6 +6,7 @@ namespace sbk::edge::ipc::transport {
 class ReadListeners final {
 public:
     ReadListeners(zmq::context_t&, platform::linux::IpcEndpoint&, const QueryServerOptions&);
+    ReadListeners(zmq::context_t&, platform::linux::IpcEndpoint&, const std::filesystem::path&, std::string_view domain);
     ~ReadListeners();
     ReadListeners(const ReadListeners&) = delete;
     ReadListeners& operator=(const ReadListeners&) = delete;

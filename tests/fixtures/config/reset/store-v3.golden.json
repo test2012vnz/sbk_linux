@@ -1,0 +1,13 @@
+{
+  "config_epoch": "00000000000000000000000000000028",
+  "format": "sbk.config.store",
+  "format_context": {
+    "actor_id": "0000000000000000000000000000000a",
+    "source": "local_cli",
+    "trace_id": "0000000000000000000000000000000b"
+  },
+  "format_version": 3,
+  "last_reset_id": "00000000000000000000000000000032",
+  "reset_protocol": 1,
+  "store_id": "00000000000000000000000000000001"
+}

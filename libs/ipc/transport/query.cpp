@@ -14,6 +14,18 @@
 #include <stdexcept>
 #include <unistd.h>
 
+namespace sbk::edge::ipc::transport {
+Buffer::Buffer(ByteBudget& ledger, const Message& message, Channel channel, const FrameLimits& frame_limits, bool control) {
+    const auto count = encoded_size(message, channel, frame_limits);
+    if (!count.successful() || !ledger.reserve(*count.value, control)) { return; }
+    size = *count.value; budget = &ledger;
+    try {
+        data = std::make_unique<char[]>(size);
+        if (!encode_into(message, channel, {data.get(), size}, frame_limits).successful()) { reset(); }
+    } catch (...) { reset(); throw; }
+}
+}
+
 namespace sbk::edge::ipc {
 namespace {
 using namespace transport;

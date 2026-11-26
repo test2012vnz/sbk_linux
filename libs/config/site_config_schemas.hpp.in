@@ -1,0 +1,12 @@
+#pragma once
+
+#include <string_view>
+
+namespace sbk::edge::config::detail {
+inline constexpr std::string_view site_schema = R"sbk_site_schema(
+@SBK_EDGE_SITE_SCHEMA@
+)sbk_site_schema";
+inline constexpr std::string_view network_schema = R"sbk_net_schema(
+@SBK_EDGE_NETWORK_SCHEMA@
+)sbk_net_schema";
+}

@@ -1,0 +1,193 @@
+syntax = "proto3";
+package sbk.edge.ipc.manager_config.v1;
+import "common/v1/header.proto";
+
+message Limits {
+  optional uint32 request_bytes = 1;
+  optional uint32 reply_bytes = 2;
+}
+message HelloRequest {
+  optional uint32 min_minor = 1;
+  optional uint32 max_minor = 2;
+  repeated string supported = 3;
+  repeated string required = 4;
+  optional Limits limits = 5;
+}
+message HelloReply {
+  optional uint32 selected_minor = 1;
+  repeated string features = 2;
+  optional Limits limits = 3;
+  optional string build_id = 4;
+  optional bytes owner_instance = 5;
+}
+message Version {
+  optional bytes store = 1;
+  optional string binding = 2;
+  optional bytes epoch = 3;
+  optional uint64 revision = 4;
+  optional bytes generation = 5;
+}
+enum Readiness {
+  READINESS_UNSPECIFIED = 0;
+  UNINITIALIZED = 1;
+  READY = 2;
+  UPGRADE_REQUIRED = 3;
+  UNSUPPORTED = 4;
+  PROFILE_MISMATCH = 5;
+  RECONCILE_REQUIRED = 6;
+  RECOVERY_REQUIRED = 7;
+  MAINTENANCE = 8;
+}
+enum Lifecycle {
+  LIFECYCLE_UNSPECIFIED = 0;
+  CREATED = 1;
+  STARTING = 2;
+  RUNNING = 3;
+  STOPPING = 4;
+  STOPPED = 5;
+  FAILED = 6;
+}
+enum ApplyPhase {
+  APPLY_UNSPECIFIED = 0;
+  UNKNOWN = 1;
+  PENDING = 2;
+  APPLYING = 3;
+  APPLIED = 4;
+  APPLY_FAILED = 5;
+  UNAVAILABLE = 6;
+}
+enum ResetPhase {
+  RESET_UNSPECIFIED = 0;
+  IDLE = 1;
+  QUIESCING = 2;
+  RESET_PENDING = 3;
+  COMPLETED = 4;
+  BLOCKED = 5;
+}
+message OwnerStatus {
+  optional bytes instance = 1;
+  optional uint64 status_revision = 2;
+  optional Lifecycle lifecycle = 3;
+  optional Readiness readiness = 4;
+  optional Version current = 5;
+  optional ApplyPhase apply_phase = 6;
+  optional ResetPhase reset_phase = 7;
+}
+enum ProjectionKind {
+  PROJECTION_UNSPECIFIED = 0;
+  SITE = 1;
+  NETWORK = 2;
+}
+message Site {
+  // Presence of Site and absence of site_id represent an uncommissioned site.
+  optional string site_id = 1;
+  optional string display_name = 2;
+  optional string description = 3;
+}
+message Dns { repeated string address = 1; }
+message StaticIpv4 {
+  optional string address = 1;
+  optional uint32 prefix = 2;
+  optional string gateway = 3;
+  optional Dns dns = 4;
+}
+enum EthernetRole {
+  ETHERNET_UNSPECIFIED = 0;
+  WAN = 1;
+  LAN = 2;
+  DISABLED = 3;
+}
+message Ethernet {
+  optional string port_id = 1;
+  optional EthernetRole role = 2;
+  oneof ipv4 {
+    Empty dhcp = 3;
+    StaticIpv4 static_address = 4;
+  }
+}
+message Network { repeated Ethernet ports = 1; }
+message Projection {
+  optional uint32 schema_version = 1;
+  optional string profile = 2;
+  optional bytes hardware_sha256 = 3;
+  optional bytes projection_sha256 = 4;
+  oneof payload {
+    Site site = 5;
+    Network network = 6;
+  }
+}
+message Empty {}
+message GetDesired {
+  optional ProjectionKind kind = 1;
+  optional Version expected = 2;
+}
+message Desired {
+  optional OwnerStatus owner = 1;
+  optional Projection projection = 2;
+}
+message ParticipantSession {
+  optional bytes owner = 1;
+  optional bytes epoch = 2;
+}
+message DeliveryKey {
+  optional ParticipantSession session = 1;
+  optional bytes apply = 2;
+  optional Version version = 3;
+  optional bytes projection_sha256 = 4;
+  optional uint64 deadline_mono_ns = 5;
+}
+message Delivery {
+  optional DeliveryKey key = 1;
+  optional Projection projection = 2;
+}
+message ApplyDelivery {
+  optional OwnerStatus owner = 1;
+  oneof result {
+    Empty no_pending = 2;
+    Delivery delivery = 3;
+  }
+}
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  ACCEPTED = 1;
+  EFFECT_APPLIED = 2;
+  EFFECT_FAILED = 3;
+}
+message Receipt {
+  optional DeliveryKey key = 1;
+  optional uint64 sequence = 2;
+  optional Outcome outcome = 3;
+}
+message ReceiptAck { optional Receipt receipt = 1; }
+message CloseAck { optional ParticipantSession session = 1; }
+enum UnavailableReason {
+  UNAVAILABLE_UNSPECIFIED = 0;
+  OWNER_BOOTSTRAPPING = 1;
+  OWNER_NOT_READY = 2;
+}
+message Unavailable {
+  optional UnavailableReason reason = 1;
+  optional OwnerStatus owner = 2;
+}
+message Envelope {
+  optional sbk.edge.ipc.common.v1.Header header = 1;
+  optional string family_marker = 2;
+  oneof payload {
+    HelloRequest hello_request = 32;
+    HelloReply hello_reply = 33;
+    Empty get_owner_status = 34;
+    OwnerStatus owner_status = 35;
+    GetDesired get_desired = 36;
+    Desired desired = 37;
+    Empty open_participant = 38;
+    ParticipantSession participant_session = 39;
+    ParticipantSession get_apply = 40;
+    ApplyDelivery apply_delivery = 41;
+    Receipt submit_receipt = 42;
+    ReceiptAck receipt_ack = 43;
+    ParticipantSession close_participant = 44;
+    CloseAck close_ack = 45;
+    Unavailable unavailable = 46;
+    sbk.edge.ipc.common.v1.Error error = 47;
+  }
+}

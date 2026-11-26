@@ -1,0 +1,2 @@
+# Golden serializer output is byte-exact LF, including Windows Git checkouts.
+*.normalized.json text eol=lf

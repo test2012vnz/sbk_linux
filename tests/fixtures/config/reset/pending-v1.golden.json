@@ -1,0 +1,60 @@
+{
+  "format": "sbk.config.reset",
+  "format_version": 1,
+  "state": {
+    "completed": null,
+    "pending": {
+      "bindings": [
+        "local"
+      ],
+      "bindings_sha256": "ee5b0a6ea84c38da34f6968b0f0e89d58e1b18502c6dbbf96ce2e8b90150f1c5",
+      "catalog_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "change_context": {
+        "actor_id": "0000000000000000000000000000000a",
+        "source": "local_cli",
+        "trace_id": "0000000000000000000000000000000b"
+      },
+      "defaults_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "expected": {
+        "binding_id": "local",
+        "config_epoch": "00000000000000000000000000000002",
+        "generation_id": "00000000000000000000000000000004",
+        "revision": "7",
+        "store_id": "00000000000000000000000000000001"
+      },
+      "hardware_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "operation_id": "00000000000000000000000000000032",
+      "participants": [
+        {
+          "id": "config_store",
+          "purged": false,
+          "sequence": "0",
+          "session": ""
+        },
+        {
+          "id": "runtime_safety",
+          "purged": false,
+          "sequence": "0",
+          "session": ""
+        },
+        {
+          "id": "site_state",
+          "purged": false,
+          "sequence": "0",
+          "session": ""
+        }
+      ],
+      "phase": "prepared",
+      "request_digest": "236dc33f281c79f4a49cd8d550298b93b994f2a4a388085e84f3b2d7801b0bef",
+      "target": {
+        "binding_id": "local",
+        "config_epoch": "00000000000000000000000000000028",
+        "generation_id": "00000000000000000000000000000005",
+        "revision": "1",
+        "store_id": "00000000000000000000000000000001"
+      }
+    }
+  },
+  "state_sha256": "7af92e6147ed6788b8ee1df0dde475f3268d52c74e605249448d99a7ca9ed417"
+}

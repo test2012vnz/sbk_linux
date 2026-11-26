@@ -1,0 +1,274 @@
+#include "owner_fixture.hpp"
+#include <gtest/gtest.h>
+#include <future>
+#include <vector>
+
+namespace {
+using namespace owner_test;
+class OwnerTest : public testing::Test, public Harness {};
+TEST_F(OwnerTest, ProvisionSaveTypedViewAndReopenPreserveVersion) {
+    ready(); const auto initial = version();
+    auto before = view(); ASSERT_TRUE(before.lease.view().authoritative());
+    EXPECT_EQ(before.lease.view().metadata_format(), 2U);
+    EXPECT_EQ(before.lease.view().status().apply_phase, ApplyPhase::pending);
+    const auto result = wait(save_async("beta", initial, 4)); ASSERT_EQ(result.outcome, OwnerOutcome::saved);
+    EXPECT_EQ(result.version->revision, 2U);
+    EXPECT_EQ(before.lease.view().site()->display_name, "Gateway lab");
+    stop(); start(); auto current = view(); ASSERT_TRUE(current.lease);
+    EXPECT_EQ(current.lease.view().version()->revision, 2U); EXPECT_EQ(current.lease.view().site()->display_name, "beta");
+    EXPECT_EQ(current.lease.view().status().apply_phase, ApplyPhase::unknown);
+}
+TEST_F(OwnerTest, SaveAndProvisionRetriesReturnHistoryWithoutRepublishingOldConfig) {
+    ready(); const auto a = version();
+    const auto b = wait(save_async("beta", a, 4)); ASSERT_EQ(b.outcome, OwnerOutcome::saved);
+    ASSERT_EQ(wait(save_async("gamma", *b.version, 5)).outcome, OwnerOutcome::saved);
+    const auto retry = wait(save_async("beta", a, 4));
+    EXPECT_EQ(retry.outcome, OwnerOutcome::saved); EXPECT_EQ(retry.version, b.version);
+    EXPECT_EQ(version().revision, 3U); EXPECT_EQ(view().lease.view().site()->display_name, "gamma");
+    const auto original = provision(); EXPECT_EQ(original.outcome, OwnerOutcome::saved); EXPECT_EQ(original.version, a);
+    EXPECT_EQ(version().revision, 3U);
+    EXPECT_EQ(wait(save_async("wrong body", a, 4)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(wait(save_async("beta", a, 4, operator_two())).outcome, OwnerOutcome::conflict);
+}
+TEST_F(OwnerTest, ConcurrentCasAllowsOnlyOneSave) {
+    ready(); const auto v = version();
+    auto first = std::async(std::launch::async, [&] { return save_async("one", v, 4); });
+    auto second = std::async(std::launch::async, [&] { return save_async("two", v, 5); });
+    const auto a = wait(first.get()); const auto b = wait(second.get());
+    EXPECT_TRUE((a.outcome == OwnerOutcome::saved && b.outcome == OwnerOutcome::conflict) || (b.outcome == OwnerOutcome::saved && a.outcome == OwnerOutcome::conflict));
+    EXPECT_EQ(version().revision, 2U);
+}
+TEST_F(OwnerTest, NoChangeDoesNotRewriteAndAssociationCannotBeRebound) {
+    ready(); const auto v = version();
+    EXPECT_EQ(wait(save_async("Gateway lab", v, 4)).outcome, OwnerOutcome::no_change);
+    auto bind = [&](std::optional<std::string> association, unsigned operation) {
+        auto desired = site; desired["site_id"] = association ? Json(*association) : Json(nullptr);
+        const auto a = desired.dump(); const auto b = network.dump(); const auto expected = version();
+        const std::array docs{config::SiteConfigInput{"site.json", a}, config::SiteConfigInput{"network.json", b}};
+        auto r = request(OwnerAction::save, operation); r.expected = &expected; r.documents = docs; return call(r);
+    };
+    ASSERT_EQ(bind("Site-A", 5).outcome, OwnerOutcome::saved);
+    EXPECT_EQ(bind("Site-B", 6).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(bind({}, 7).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(version().revision, 2U);
+}
+TEST_F(OwnerTest, DefaultDenyAndQueryAuditScopeDoNotLeakOtherActor) {
+    ready(); const auto v = version();
+    const auto denied = save_async("denied", v, 4, AuthContext{id(999)});
+    EXPECT_EQ(denied.outcome, OwnerOutcome::denied);
+    ASSERT_EQ(wait(save_async("beta", v, 5)).outcome, OwnerOutcome::saved);
+    auto own = request(OwnerAction::query_operation, 5); EXPECT_EQ(call(own).outcome, OwnerOutcome::saved);
+    own.auth = operator_two(); EXPECT_EQ(call(own).outcome, OwnerOutcome::denied);
+    own.operation_id = id(999); EXPECT_EQ(call(own).outcome, OwnerOutcome::operation_unknown);
+    for (unsigned i = 0; i < 20; ++i) { EXPECT_EQ(owner->acquire_view(AuthContext{id(999)}).outcome, OwnerOutcome::denied); }
+    settle_completions(0); EXPECT_EQ(owner->diagnostics().completion_objects, 0U); EXPECT_EQ(owner->diagnostics().view_leases, 0U);
+}
+TEST_F(OwnerTest, ExplicitCompatibilityGateBlocksProvisionAndUpgrade) {
+    start(); authority->compatible.store(false);
+    EXPECT_EQ(provision().outcome, OwnerOutcome::unavailable);
+    EXPECT_EQ(status().readiness, ConfigReadiness::uninitialized);
+    authority->compatible.store(true); ASSERT_EQ(provision().outcome, OwnerOutcome::saved);
+    EXPECT_EQ(provision(4).outcome, OwnerOutcome::unavailable);
+}
+TEST_F(OwnerTest, LegacyStoreRequiresExplicitAuthorizedMetadataUpgrade) {
+    config::SiteConfigLoader loader;
+    const auto a = site.dump(); const auto b = network.dump();
+    const std::array inputs{config::SiteConfigInput{"site.json", a}, config::SiteConfigInput{"network.json", b}};
+    const auto valid = loader.load(inputs, hardware); ASSERT_TRUE(valid.valid());
+    storage::FileConfigCandidate c{hardware->sha256(), {}};
+    for (const auto& d : valid.bundle->documents()) { c.files.push_back({d.name, d.schema_id, d.schema_version, d.bytes}); }
+    { storage::FileConfigStore old(file_test::files(root)); ASSERT_EQ(old.initialize("local", file_test::identifier(1), file_test::identifier(2), c, file_test::identifier(3)).outcome, storage::StoreOutcome::saved); }
+    start(); EXPECT_EQ(status().readiness, ConfigReadiness::metadata_upgrade_required);
+    const auto v = version(); EXPECT_EQ(wait(save_async("blocked", v, 4)).outcome, OwnerOutcome::unsupported);
+    auto upgrade = request(OwnerAction::upgrade_metadata, 8); upgrade.expected = &v;
+    authority->compatible.store(false); EXPECT_EQ(call(upgrade).outcome, OwnerOutcome::unavailable);
+    authority->compatible.store(true); EXPECT_EQ(call(upgrade).outcome, OwnerOutcome::saved);
+    EXPECT_EQ(version(), v); EXPECT_EQ(status().readiness, ConfigReadiness::ready);
+    EXPECT_EQ(wait(save_async("allowed", v, 4)).outcome, OwnerOutcome::saved);
+}
+TEST_F(OwnerTest, CorruptionAndUnsupportedSchemaNeverTriggerDefaults) {
+    file_test::put(root / "unknown", "keep"); start();
+    EXPECT_EQ(status().readiness, ConfigReadiness::recovery_required);
+    EXPECT_EQ(provision().outcome, OwnerOutcome::unavailable);
+    EXPECT_EQ(file_test::get(root / "unknown"), "keep");
+}
+TEST_F(OwnerTest, FutureStoreFormatReportsUnsupportedWithoutProvisioning) {
+    ready(); stop();
+    const auto path = root / "store.json";
+    auto control = Json::parse(file_test::get(path));
+    control["format_version"] = 4;
+    file_test::put(path, control.dump());
+    start();
+    EXPECT_EQ(status().readiness, ConfigReadiness::unsupported);
+    EXPECT_EQ(provision().outcome, OwnerOutcome::unavailable);
+    EXPECT_EQ(file_test::get(path), control.dump());
+}
+TEST_F(OwnerTest, RetainedCompletionObjectsBoundNewRequestsAcrossOwnerRestart) {
+    ready(); std::vector<OperationHandle> handles; handles.reserve(16);
+    for (unsigned i = 0; i < 16; ++i) {
+        auto r = request(OwnerAction::query_operation, 100 + i);
+        auto s = owner->submit(r); ASSERT_EQ(s.outcome, OwnerOutcome::accepted);
+        ASSERT_TRUE(s.handle.wait_until(Clock::now() + 3s)); handles.push_back(std::move(s.handle));
+    }
+    EXPECT_EQ(owner->diagnostics().completion_objects, 16U);
+    EXPECT_EQ(owner->submit(request(OwnerAction::query_operation, 200)).outcome, OwnerOutcome::busy);
+    stop(); start(); EXPECT_EQ(owner->submit(request(OwnerAction::query_operation, 200)).outcome, OwnerOutcome::busy);
+    handles.pop_back(); settle_completions(15); EXPECT_EQ(call(request(OwnerAction::query_operation, 200)).outcome, OwnerOutcome::operation_unknown);
+    EXPECT_EQ(handles.front().result()->outcome, OwnerOutcome::operation_unknown);
+}
+TEST_F(OwnerTest, ViewLeasesStayAliveAndConsumeSharedBudgetAcrossRestart) {
+    ready(); std::vector<ViewLease> views; views.reserve(8);
+    for (unsigned i = 0; i < 8; ++i) { auto acquired = view(); ASSERT_TRUE(acquired.lease); views.push_back(std::move(acquired.lease)); }
+    const auto old = views.front().view().status().instance;
+    EXPECT_EQ(view().outcome, OwnerOutcome::busy);
+    stop(); start(); EXPECT_EQ(view().outcome, OwnerOutcome::busy);
+    EXPECT_EQ(views.front().view().site()->display_name, "Gateway lab");
+    views.pop_back(); const auto current = view(); ASSERT_TRUE(current.lease);
+    EXPECT_NE(current.lease.view().status().instance, old);
+}
+TEST_F(OwnerTest, StopBeforeStartIsOneShotAndDoesNotCreateWorker) {
+    make_owner(); owner->request_stop(); EXPECT_TRUE(owner->wait_stopped(Clock::now() + 10ms));
+    EXPECT_EQ(owner->diagnostics().lifecycle, OwnerLifecycle::stopped); EXPECT_EQ(owner->start(), OwnerOutcome::invalid);
+}
+TEST_F(OwnerTest, QueueBoundsRevokedPermissionAndStopAreIndependentOfSlowIo) {
+    Gate gate; std::atomic<bool> armed{};
+    BoundaryStop cleanup{*this, gate};
+    faults->observe = [&](auto method, auto path, bool after) {
+        if (armed.load() && !after && method == "write" && path.starts_with("staging/") && path.ends_with("site.json")) { gate.block(); }
+    };
+    ready(); const auto v = version(); armed.store(true);
+    auto first = save_async("one", v, 4); ASSERT_EQ(first.outcome, OwnerOutcome::accepted); gate.wait();
+    std::vector<Submission> pending;
+    for (unsigned i = 0; i < 4; ++i) { pending.push_back(save_async("queued", v, 10+i)); EXPECT_EQ(pending.back().outcome, OwnerOutcome::accepted); }
+    EXPECT_EQ(save_async("excess", v, 20).outcome, OwnerOutcome::busy);
+    EXPECT_LE(owner->diagnostics().candidate_bytes, 512U*1024U);
+    authority->allow_save.store(false); armed.store(false); gate.release();
+    EXPECT_EQ(wait(std::move(first)).outcome, OwnerOutcome::saved);
+    for (auto& s : pending) { EXPECT_EQ(wait(std::move(s)).outcome, OwnerOutcome::denied); }
+}
+TEST_F(OwnerTest, StopWaitsForProducerReservationWithoutHoldingStateLock) {
+    Gate gate; std::atomic<bool> armed{};
+    BoundaryStop cleanup{*this, gate};
+    authority->observe = [&](const auto& scope) { if (armed.load() && scope.action == OwnerAction::save && scope.evidence.empty()) { gate.block(); } };
+    ready(); const auto v = version(); armed.store(true);
+    auto producer = std::async(std::launch::async, [&] { return save_async("late", v, 4); }); gate.wait();
+    owner->request_stop(); EXPECT_FALSE(owner->wait_stopped(Clock::now() + 20ms));
+    gate.release(); EXPECT_EQ(producer.get().outcome, OwnerOutcome::unavailable);
+    EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s)); EXPECT_EQ(owner->diagnostics().candidate_bytes, 0U);
+}
+TEST_F(OwnerTest, SavedJournalFailureRemainsSavedWhenStopArrivesAtSameBoundary) {
+    Gate gate; std::atomic<bool> armed{}; unsigned journals = 0;
+    BoundaryStop cleanup{*this, gate};
+    faults->fault = [&](auto method, auto path, bool after) -> std::optional<platform::FileError> {
+        if (armed.load() && !after && method == "replace" && path == "operations.json" && ++journals == 2) { gate.block(); return platform::FileError::io; } return {};
+    };
+    ready(); const auto v = version(); armed.store(true);
+    auto submitted = save_async("committed", v, 4); gate.wait();
+    owner->request_stop(); EXPECT_FALSE(owner->wait_stopped(Clock::now() + 20ms)); gate.release();
+    const auto saved = wait(std::move(submitted)); EXPECT_EQ(saved.outcome, OwnerOutcome::saved); EXPECT_EQ(saved.file_error, platform::FileError::io);
+    EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s)); EXPECT_EQ(owner->diagnostics().primary_error, OwnerOutcome::unavailable);
+    armed.store(false); stop(); start(); EXPECT_EQ(view().lease.view().site()->display_name, "committed");
+}
+TEST_F(OwnerTest, ExpiredAdmissionDoesNotWriteAndFailingIdentityDoesNotPublishDefaultId) {
+    ready(); const auto before = version(); auto r = request(OwnerAction::reconcile, 8); r.deadline = Clock::now() - 1ms;
+    EXPECT_EQ(call(r).outcome, OwnerOutcome::cancelled); EXPECT_EQ(version(), before);
+    stop();
+    class MissingIds final : public OwnerIdentitySource { public: std::optional<OwnerId> next() override { return {}; } };
+    auto store = std::make_unique<storage::FileConfigStore>(file_test::files(root));
+    owner = std::make_unique<ConfigOwner>(std::move(store), hardware, authority, resources, OwnerOptions{}, std::make_unique<MissingIds>());
+    EXPECT_EQ(owner->start(), OwnerOutcome::accepted); EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s));
+    EXPECT_EQ(owner->diagnostics().lifecycle, OwnerLifecycle::failed); EXPECT_FALSE(view().lease);
+}
+TEST_F(OwnerTest, ProductionAuthorityHasNoImplicitAllowAll) {
+    auto store = std::make_unique<storage::FileConfigStore>(file_test::files(root));
+    owner = std::make_unique<ConfigOwner>(std::move(store), hardware, std::make_shared<OwnerAuthority>(), resources);
+    start();
+    EXPECT_EQ(owner->acquire_view(admin()).outcome, OwnerOutcome::denied);
+    EXPECT_EQ(owner->submit(request(OwnerAction::query_operation, 3)).outcome, OwnerOutcome::denied);
+    EXPECT_FALSE(std::filesystem::exists(root / "store.json"));
+}
+TEST_F(OwnerTest, WorkerExceptionFailsClosedAndCompletesTheRequest) {
+    std::atomic<bool> armed{}; OwnerStop cleanup{*this};
+    authority->observe = [&](const auto& scope) { if (armed.load() && scope.action == OwnerAction::save && !scope.evidence.empty()) { throw std::runtime_error("private policy failure"); } };
+    ready(); const auto v = version(); armed.store(true);
+    EXPECT_EQ(wait(save_async("blocked", v, 4)).outcome, OwnerOutcome::internal_error);
+    EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s));
+    EXPECT_EQ(owner->diagnostics().lifecycle, OwnerLifecycle::failed);
+    EXPECT_EQ(owner->diagnostics().primary_error, OwnerOutcome::internal_error);
+}
+TEST_F(OwnerTest, StartupIoFailureIsNotMaskedBySimultaneousStop) {
+    ready(); stop(); Gate gate; std::atomic<bool> armed{true}; BoundaryStop cleanup{*this, gate};
+    faults->fault = [&](auto method, auto path, bool after) -> std::optional<platform::FileError> {
+        if (armed.load() && !after && method == "read" && path == "store.json") { gate.block(); return platform::FileError::io; } return {};
+    };
+    make_owner(); ASSERT_EQ(owner->start(), OwnerOutcome::accepted); gate.wait();
+    owner->request_stop(); EXPECT_FALSE(owner->wait_stopped(Clock::now() + 20ms)); gate.release();
+    EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s)); EXPECT_EQ(owner->diagnostics().primary_error, OwnerOutcome::unavailable);
+}
+TEST_F(OwnerTest, StopCancelsQueuedMutationsEvenWhenQueueIsFull) {
+    Gate gate; std::atomic<bool> armed{}; BoundaryStop cleanup{*this, gate};
+    faults->observe = [&](auto method, auto path, bool after) {
+        if (armed.load() && !after && method == "write" && path.starts_with("staging/") && path.ends_with("site.json")) { gate.block(); }
+    };
+    ready(); const auto v = version(); armed.store(true);
+    auto first = save_async("one", v, 4); gate.wait();
+    std::vector<Submission> queued;
+    for (unsigned i = 0; i < 4; ++i) { queued.push_back(save_async("pending", v, 10+i)); ASSERT_EQ(queued.back().outcome, OwnerOutcome::accepted); }
+    EXPECT_EQ(save_async("excess", v, 20).outcome, OwnerOutcome::busy);
+    owner->request_stop(); armed.store(false); gate.release();
+    EXPECT_EQ(wait(std::move(first)).outcome, OwnerOutcome::cancelled);
+    for (auto& submission : queued) { EXPECT_EQ(wait(std::move(submission)).outcome, OwnerOutcome::cancelled); }
+    EXPECT_TRUE(owner->wait_stopped(Clock::now() + 3s)); EXPECT_EQ(owner->diagnostics().candidate_bytes, 0U);
+}
+TEST_F(OwnerTest, ControlMailboxIsBoundedAndCannotStarvePendingMutation) {
+    Gate gate; std::atomic<bool> armed{}; std::mutex log_mutex; std::vector<OwnerAction> order; BoundaryStop cleanup{*this, gate};
+    authority->observe = [&](const auto& scope) {
+        if (armed.load() && !scope.evidence.empty() && (scope.action == OwnerAction::query_operation || scope.action == OwnerAction::reconcile)) {
+            std::lock_guard lock(log_mutex); order.push_back(scope.action);
+        }
+    };
+    faults->observe = [&](auto method, auto path, bool after) {
+        if (armed.load() && !after && method == "write" && path.starts_with("staging/") && path.ends_with("site.json")) { gate.block(); }
+    };
+    ready(); const auto v = version(); armed.store(true);
+    auto first = save_async("first", v, 4); gate.wait();
+    std::vector<Submission> controls;
+    for (unsigned i = 0; i < 8; ++i) { controls.push_back(owner->submit(request(OwnerAction::query_operation, 200+i))); ASSERT_EQ(controls.back().outcome, OwnerOutcome::accepted); }
+    EXPECT_EQ(owner->submit(request(OwnerAction::query_operation, 210)).outcome, OwnerOutcome::busy);
+    auto reconcile = owner->submit(request(OwnerAction::reconcile, 220)); ASSERT_EQ(reconcile.outcome, OwnerOutcome::accepted);
+    gate.release(); EXPECT_EQ(wait(std::move(first)).outcome, OwnerOutcome::saved);
+    EXPECT_EQ(wait(std::move(reconcile)).outcome, OwnerOutcome::loaded);
+    for (auto& submission : controls) { EXPECT_EQ(wait(std::move(submission)).outcome, OwnerOutcome::operation_unknown); }
+    std::lock_guard lock(log_mutex); ASSERT_EQ(order.size(), 9U); EXPECT_EQ(order[4], OwnerAction::reconcile);
+}
+TEST_F(OwnerTest, BootstrapRejectsHardwareProfileMismatch) {
+    config::SiteConfigLoader loader; const auto a = site.dump(); const auto b = network.dump();
+    const std::array inputs{config::SiteConfigInput{"site.json", a}, config::SiteConfigInput{"network.json", b}};
+    const auto valid = loader.load(inputs, hardware); ASSERT_TRUE(valid.valid());
+    storage::FileConfigCandidate c{std::string(64, 'a'), {}};
+    for (const auto& d : valid.bundle->documents()) { c.files.push_back({d.name, d.schema_id, d.schema_version, d.bytes}); }
+    { storage::FileConfigStore store(file_test::files(root)); ASSERT_EQ(store.initialize_audited("local", file_test::identifier(1), file_test::identifier(2), c, file_test::identifier(3), {file_test::identifier(10), storage::ChangeSource::local_cli, file_test::identifier(11)}).outcome, storage::StoreOutcome::saved); }
+    start(); EXPECT_EQ(status().readiness, ConfigReadiness::profile_mismatch); EXPECT_FALSE(view().lease.view().authoritative());
+    EXPECT_EQ(wait(save_async("wrong", version(), 4)).outcome, OwnerOutcome::unavailable);
+}
+TEST_F(OwnerTest, BusinessLabelsAndFuturePayloadStayBlockedWithoutLosingAuditQueries) {
+    for (const bool wrong_label : {true, false}) {
+        Harness lab; auto c = lab.validated_candidate();
+        if (wrong_label) { c.files[0].schema_id = "lab.network"; }
+        else { auto payload = Json::parse(c.files[0].bytes); payload["schema_version"] = 2; c.files[0].bytes = payload.dump(); }
+        { storage::FileConfigStore store(file_test::files(lab.root)); ASSERT_EQ(store.initialize_audited("local", file_test::identifier(1), file_test::identifier(2), c,
+            file_test::identifier(3), {file_test::identifier(10), storage::ChangeSource::local_cli, file_test::identifier(11)}).outcome, storage::StoreOutcome::saved); }
+        lab.start(); EXPECT_EQ(lab.status().readiness, ConfigReadiness::unsupported); EXPECT_FALSE(lab.view().lease.view().authoritative());
+        EXPECT_EQ(lab.call(lab.request(OwnerAction::reconcile, 4)).outcome, OwnerOutcome::unsupported);
+        const auto query = lab.call(lab.request(OwnerAction::query_operation, 3));
+        EXPECT_EQ(query.outcome, OwnerOutcome::saved); EXPECT_EQ(query.readiness, ConfigReadiness::unsupported);
+    }
+}
+TEST_F(OwnerTest, SharedResourcePoolAllowsOnlyOneAttachedOwner) {
+    ready(); file_test::TempRoot other_root;
+    ConfigOwner other(std::make_unique<storage::FileConfigStore>(file_test::files(other_root.path)), hardware, authority, resources);
+    EXPECT_EQ(other.start(), OwnerOutcome::busy);
+    owner->request_stop(); ASSERT_TRUE(owner->wait_stopped(Clock::now() + 3s));
+    EXPECT_EQ(other.start(), OwnerOutcome::accepted); other.request_stop(); EXPECT_TRUE(other.wait_stopped(Clock::now() + 3s));
+}
+}

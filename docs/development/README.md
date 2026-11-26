@@ -8,6 +8,9 @@ Hướng dẫn môi trường Linux, build/test, dependency, simulator/QEMU và 
 - [Checkpoint kiểm thử](testing-checkpoints.md): vòng nhỏ focused, full matrix tại milestone; [SESSION](../../SESSION.md) lưu trạng thái bàn giao.
 - [Kế hoạch G0.3 IPC chỉ đọc](g0.3-ipc-plan.md): [contract 1.3](../architecture/ipc-contract.md), [mở rộng service/OTA](../architecture/service-evolution-ota.md), [A ZAP spike](g0.3.2a-zap-spike-plan.md), [technical codec B](ipc-codec.md), [query G0.3.3](ipc-query-transport.md) và [status subscription G0.3.4](ipc-status-subscription.md) theo [scope đã duyệt](g0.3.4-status-subscription-plan.md). G0.3 đã chốt CP3 native/lab ở G0.3.5.
 - [Chốt G0.3.5 ở CP3](g0.3.5-native-closeout-plan.md): [R1–R6/O1–O2](g0.3.5-preclose-review.md) đã duyệt/sửa, [báo cáo cuối G0.3](../releases/g0.3-native.md) ghi Debug coverage 386, Release/ASan 386/386, TSan 220/220 và giới hạn native/lab.
+- [PL06 Config owner file JSON](pl06-file-config-plan.md) ghi các mốc storage/schema/owner/reset PL06.1–4. PL06.5 nối owner với consumer qua [Manager config IPC](manager-config-ipc.md), theo [contract](../architecture/manager-config-ipc-contract.md) và [source plan đã duyệt](pl06.5-manager-config-ipc-plan.md).
+- [PL06.3B Config owner](config-owner.md): [plan B1–B3 đã duyệt](pl06.3b-config-owner-plan.md)/[addendum](../architecture/config-owner-v2-contract.md), metadata 2/explicit upgrade, retention/operation-info, bounded worker/leases và apply test model. [Report CP2](../releases/pl06.3b-config-owner-native.md): Debug 544/544, Release/ASan 35 owner +57 storage, TSan 35 owner, process/nonroot đạt; chưa field applier.
+- [PL06.4 factory reset](factory-reset.md): [contract](../architecture/factory-reset-contract.md)/[source plan C1–C3](pl06.4-factory-reset-plan.md) đã duyệt/triển khai native. [Report](../releases/pl06.4-factory-reset-native.md): Debug599 trước fix +final owner56/process, Release/ASan owner56/storage90, TSan56, nonroot/cohort B đạt; chưa real service purge/GPIO/production.
 - [Hardware config v1](hardware-config-v1.md).
 - [Backend tài nguyên mô phỏng G0.2 bước 3](mock-resource-backend.md).
 - [HardwareRegistry và snapshot G0.2 bước 4](hardware-registry.md).
@@ -21,3 +24,5 @@ Hướng dẫn môi trường Linux, build/test, dependency, simulator/QEMU và 
 - [Kế hoạch tách lab/mock, flow và build production](production-build-plan.md): P1–P2 đã có core/variant/CLI; backend thật, pipeline cross-build và packaging thuộc các bước sau.
 - [Baseline Aster ESP32](aster-baseline.md).
 - [Nghiệm thu G0.1 native](../releases/g0.1-native.md).
+
+[PL06.5 Manager config IPC](manager-config-ipc.md) mô tả wire, auth broker, role, projection, delivery và receipt. [Source plan D1–D4](pl06.5-manager-config-ipc-plan.md) ghi phạm vi nghiệm thu native.

@@ -1,5 +1,7 @@
 # Linux backend
 
+PL06.2 thêm durable_files.hpp/.cpp: private root/descriptor/lock, bounded regular-file I/O, file/directory sync, atomic replace/NOREPLACE và cleanup an toàn. Interface OS-agnostic tại platform/durable_files.hpp; không thay file-input/IPC hoặc tự mở field I/O. Xem [technical file store](../../docs/development/file-config-store.md) và [native](../../docs/releases/pl06.2-file-config-native.md).
+
 Adapter termios/RS485 ioctl, GPIO, SocketCAN, RTC/watchdog và các backend Linux được duyệt. NetworkManager/ModemManager/BlueZ, strongSwan VICI và RAUC được bọc ở boundary có quyền phù hợp. Đường dẫn/tài nguyên do hardware/update profile resolve, không hard-code số cổng.
 
 Bước 4 mới triển khai `LinuxRuntimeEpochProvider` trong target `sbk::edge::platform_linux`, dùng getrandom không chờ entropy, kiểm deadline/cancellation và fail nếu không có identity hợp lệ. EntropySource cho test partial/error, không fallback timestamp/PID. Xem [technical registry/epoch](../../docs/development/hardware-registry.md).
