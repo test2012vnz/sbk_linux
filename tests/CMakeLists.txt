@@ -22,6 +22,35 @@ add_test(NAME manager-config-schema-contract COMMAND "${Python3_EXECUTABLE}" "${
   "${PROJECT_BINARY_DIR}/libs/ipc/generated/manager-config-v1.descriptor.pb"
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/ipc/manager_config/v1/descriptor.sha256")
 set_tests_properties(manager-config-schema-contract PROPERTIES TIMEOUT 10 LABELS manager_config)
+
+add_executable(sbk-edge-net-agent-tests unit/net_agent/network_agent_test.cpp unit/net_agent/netlink_message_test.cpp
+  unit/net_agent/dhcp_lab_client_test.cpp)
+target_include_directories(sbk-edge-net-agent-tests PRIVATE "${PROJECT_SOURCE_DIR}/platform/linux/src"
+  "${PROJECT_SOURCE_DIR}/apps/net-agent")
+target_link_libraries(sbk-edge-net-agent-tests PRIVATE sbk_edge_build_options sbk::edge::net_agent
+  sbk::edge::config sbk::edge::platform_linux sbk_edge_net_agent_linux_lab nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_definitions(sbk-edge-net-agent-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-net-agent-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS net_agent)
+
+add_executable(sbk-edge-net-agent-lab unit/net_agent/net_agent_lab.cpp)
+target_link_libraries(sbk-edge-net-agent-lab PRIVATE sbk_edge_build_options sbk::edge::net_agent
+  sbk_edge_net_agent_linux_lab sbk::edge::manager_config_transport sbk::edge::config nlohmann_json::nlohmann_json)
+add_test(NAME net-agent-process COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/net_agent_test.py"
+  "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")
+set_tests_properties(net-agent-process PROPERTIES TIMEOUT 50 LABELS net_agent)
+add_test(NAME net-agent-netns COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/net_agent_netns_test.py"
+  "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json"
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/net-agent")
+set_tests_properties(net-agent-netns PROPERTIES TIMEOUT 100 LABELS "net_agent;netns" SKIP_RETURN_CODE 77)
+add_test(NAME net-agent-dhcp-netns COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/integration/net_agent_dhcp_netns_test.py"
+  "${PROJECT_SOURCE_DIR}/build/nt02-n3-tools"
+  "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")
+set_tests_properties(net-agent-dhcp-netns PROPERTIES TIMEOUT 110 LABELS "net_agent;netns" SKIP_RETURN_CODE 77)
+
 add_executable(sbk-edge-config-owner-tests unit/manager/config_owner_test.cpp unit/manager/config_apply_test.cpp unit/manager/factory_reset_test.cpp)
 target_include_directories(sbk-edge-config-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/manager")
 target_link_libraries(sbk-edge-config-owner-tests PRIVATE sbk_edge_build_options sbk::edge::config_owner

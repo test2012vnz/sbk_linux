@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ethernet": [
+    {"port_id": "eth_wan", "role": "disabled"},
+    {"port_id": "eth_lan", "role": "disabled"}
+  ]
+}

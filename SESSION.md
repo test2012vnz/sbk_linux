@@ -4,6 +4,20 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**Chốt NT02 phạm vi lab trên WSL.** Người dùng duyệt xuất bản N1–N3 cùng R1–R9 và O1–O3 lên `main` và đối chiếu GitHub CI. Phạm vi nghiệm thu gồm WAN/LAN theo inventory, IPv4 tĩnh, DHCP/DNS, rollback và phục hồi trong namespace. Kết quả native và kết quả hosted CI được ghi riêng theo commit.
+
+**Rà soát lần hai NT02 đã hoàn tất R7–R9 và O3 trên WSL.** WAN tự mất IP sớm vẫn dọn được và apply lại. Rollback theo lease 240→120 giây giữ DHCP với lifetime kernel 119 giây tại lần kiểm. Lease mất trước receipt bị fence và rollback. Tối ưu timer cho một callback đúng hạn khi chờ cleanup. Debug **20/20**, ASan/UBSan **9/9 + 5/5 DHCP**, TSan **7/7 + 5/5 DHCP**, Release **3/3**, lease thật **1/1**. [Kết quả và giới hạn](docs/development/nt02-post-cp2-review-2.md#checkpoint-sau-sửa-trên-wsl). Evidence ở `build/evidence/nt02-post-cp2-review-2/`. Worktree chưa commit/push.
+
+**Rà soát NT02 sau CP2 đã hoàn tất R1–R6 và O1–O2.** Dừng agent rồi apply lại trong cùng namespace đạt. Agent nhận cùng IP với lease 240→120 giây và giảm lifetime trong kernel. Đã kiểm terminal ACK hợp lệ sau cửa sổ local, rollback/cleanup khi Manager offline và báo timeout khi child chưa reap. Bản cuối đạt **6/6** ca trọng tâm ở từng biến thể Debug, ASan/UBSan, TSan và Release, thêm **1/1** restart Manager trên Debug. Ca lease thật đạt **1/1**. O1 đo **12 snapshot** ở apply hai cổng và **2** ở reapply. O2 có **0 callback maintenance** trong 100 ms idle không có việc. [Technical, giới hạn và kết quả theo lượt](docs/development/nt02-post-cp2-review.md#kết-quả-triển-khai-và-kiểm-thử). Log và checksums tại `build/evidence/nt02-post-cp2-review/`. Worktree chưa commit/push.
+
+**NT02 N3.0–N3.3 đã được duyệt và đạt CP2 native WSL ngày 26/11/2026. NT02 hoàn thành phạm vi lab.** WAN nhận DHCPv4, default route và DNS lab, xác minh kernel/file trước receipt, renew theo revision và thu hồi WAN nếu lease mất hiệu lực. LAN giữ theo cấu hình. Debug **17/17** qua lượt chính và chạy lại nhóm DHCP, thêm **1/1** DNS riêng. ASan/UBSan **6/6**, TSan **5/5**, Release smoke **2/2**, expiry thật **1/1**. Công cụ xác minh bằng SHA-256, fixture xác nhận mạng và resolver bên ngoài giữ nguyên. [Technical và kết quả N3](docs/development/net-agent-lab.md#checkpoint-n3-trên-wsl). Evidence ở `build/evidence/nt02-n3/`. N1–N3 còn ở worktree, chưa commit/push hoặc chạy GitHub CI cho snapshot này.
+
+**NT02 N2.1–N2.3 đã được duyệt và đạt CP2 native WSL ngày 26/11/2026.** Net-agent resolve `match.name` từ hardware profile, quản lý IPv4 tĩnh và default route WAN trên veth của namespace lab, xác minh kernel trước receipt và hoàn tác khi lỗi hoặc khi mất phiên Manager. Debug **13/13**, ASan/UBSan **11/11**, TSan **5/5**, Release smoke **2/2**. Nhóm namespace chứa **9 kịch bản** và xác nhận snapshot mạng ngoài namespace giữ nguyên. Non-root trả mã skip 77. [Technical và kết quả N2](docs/development/net-agent-lab.md#checkpoint-n2-trên-wsl). Log và checksum tại `build/evidence/nt02-n2/`.
+
+**NT02 N1.1–N1.3 đã được duyệt và hoàn thành CP2 native WSL ngày 26/11/2026.** Planner ghép theo ID Ethernet, participant giữ một apply, worker kiểm lease/deadline và đọc lại trước receipt cuối. Manager ↔ net-agent dùng ZeroMQ + CURVE theo PL06. Debug **10/10**, ASan/UBSan **10/10**, TSan **4/4**, non-root **3/3** kịch bản process. [Technical và bằng chứng](docs/development/net-agent-lab.md). Code và tài liệu ở worktree. Chưa commit/push hoặc hosted CI cho N1. N2 là backend thật trong Linux namespace.
+
+**Thử nghiệm IPC một board ngày 26/11/2026 đã qua CP1 trên WSL.** Người dùng đã duyệt thử Manager ↔ net-agent bằng `AF_UNIX` + `SO_PEERCRED` trước NT02. Target opt-in `sbk-edge-manager-unix-spike` dùng adapter, file store và Protobuf v1 hiện có. Debug **3/3** và ASan/UBSan **3/3**, kiểm UID riêng, apply/receipt đúng revision, restart mỗi tiến trình và slow reader. Log cục bộ ở `build/evidence/manager-unix-ipc-spike/`. Kết quả thiết kế lưu cùng thử nghiệm cục bộ. Thay đổi ở worktree, chưa commit hoặc push. Các hành vi production và tương thích OTA chưa được kiểm.
+
 **PL06 đã chốt Linux native/lab ngày 26/11/2026.** [Run 45758444875](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875) đạt cả bốn job trên [commit sửa `cd7133c`](https://github.com/test2012vnz/sbk_linux/commit/cd7133c0576cfd5f615793a638441c9d95b6241d). Debug, Release và ASan/UBSan mỗi job có 645 pass, một skip tùy chọn, 0 lỗi. TSan 292/292. Debug đạt sau khi chạy lại riêng job trên cùng commit. [Báo cáo publication](docs/releases/pl06-github.md) ghi log và giới hạn.
 
 **Bản sửa build ASan/UBSan đã qua CP1.** [Run chẩn đoán 45749486081](https://github.com/test2012vnz/sbk_linux/actions/runs/45749486081) tái hiện đúng 43 lỗi và định vị Salsa20 AVX-512 của libsodium khi ZeroMQ tạo CURVE HELLO. [Run xác minh 45756348110](https://github.com/test2012vnz/sbk_linux/actions/runs/45756348110) trên `c2a5525` đạt 49/49 ca IPC và kiểm archive trên runner có AVX-512F. [Bản sửa và kết quả kiểm](docs/development/pl06-asan-ci-plan.md). NT02 giữ ở giai đoạn thiết kế.
@@ -112,7 +126,10 @@ Lượt thiết kế mở rộng/OTA trước B chỉ CP0 Markdown; evidence `bu
 | PL06.5 thiết kế | Đã duyệt bước thiết kế, hoàn thành contract v0.1 và plan D1–D4; source chưa mở | [Contract](docs/architecture/manager-config-ipc-contract.md)/[plan](docs/development/pl06.5-manager-config-ipc-plan.md); CP0 Markdown |
 | PL06.5 D1–D4 | Đã duyệt source; có Manager config IPC, broker dùng chung, bridge và process lab | [Technical](docs/development/manager-config-ipc.md)/[checkpoint native](docs/releases/pl06.5-manager-config-native.md) |
 | PL06.5 bổ sung D4 | Kiểm thay owner, restart IPC, reset qua ConfigOwner local, pending cap và tải hai family | [Báo cáo và evidence](docs/releases/pl06.5-manager-config-native.md) |
-| Kế hoạch tiếp theo | NT02 N1, tích hợp network participant với Manager IPC trong lab | Dùng ID cổng từ inventory và kiểm apply/receipt trong hai tiến trình |
+| IPC một board | Thử `AF_UNIX` + `SO_PEERCRED` đã đạt Debug và ASan/UBSan trên WSL | Evidence lab cục bộ |
+| NT02 N1 | Planner và participant qua ZeroMQ + CURVE hoàn thành CP2 | [Technical và kết quả](docs/development/net-agent-lab.md) |
+| NT02 N2 | Backend Linux lab áp dụng và hoàn tác IPv4 tĩnh, route WAN | [CP2 N2](docs/development/net-agent-lab.md#checkpoint-n2-trên-wsl) |
+| NT02 N3 | DHCP, DNS và phục hồi khi mất lease/phiên trong namespace lab | [CP2 N3 và chốt NT02 lab](docs/development/net-agent-lab.md#checkpoint-n3-trên-wsl) |
 
 ## Git và checkpoint đã chốt
 
@@ -154,7 +171,7 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 
 ## Việc tiếp theo và backlog
 
-NT02 N1 triển khai net-agent nhận network delivery qua Manager IPC, ghép cấu hình theo ID cổng của inventory và kiểm apply/receipt với backend test. Các bước sau nối backend Linux vào namespace cô lập để kiểm static IPv4, route, DHCP và DNS. IPsec thực tế, quiesce/purge của reset với service thật và quyền production thuộc các mốc tích hợp sau.
+[NT02 N3.0–N3.3](docs/development/nt02-n3-dhcp-dns-plan.md) đạt CP2 và đã duyệt xuất bản. QEMU, board/HIL, IPsec thực tế, quiesce/purge của reset với service thật và quyền production thuộc các mốc tích hợp sau.
 
 Pressure query tại G0.3.3 (lịch sử): 8 connection 1/2 principal, app peak 266240 byte, Release FD 17→41→17, peak RSS 35244/35840 KiB. PUB G0.3.4 hiện tại: app peak 524288, Release FD 20→44→20, peak RSS 23952/24544 KiB gồm hai phía cùng process. Process server Release nonroot FD 21→21, peak RSS 9040→12184 KiB. Không là hard process bound. Cache `/tmp` mất object làm phát sinh compile lại; đã dùng cache Linux persistent và build directory mới khi đổi dependency source path, không sửa preset. Không lặp full matrix cho vòng nhỏ hoặc Markdown.
 

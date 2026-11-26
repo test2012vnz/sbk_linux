@@ -1366,6 +1366,8 @@ Khuyến nghị giữ Drogon và giữ HTTP adapter độc lập với domain. N
 
 Chọn `libzmq` cùng binding C++ header-only `cppzmq`, payload Protobuf. Đây là thay đổi lựa chọn transport so với thiết kế tự viết framing Unix socket ở phiên bản 0.8; schema nghiệp vụ và ownership giữ nguyên. Chỉ dùng API ổn định cần cho ROUTER/DEALER/PUB/SUB, không phụ thuộc socket type draft. Backend P0 là `ipc://` trên Linux host, QEMU và board; không cần message broker trung tâm [T16][T17][T19].
 
+Quyết định ngày 26/11/2026 giữ ZeroMQ + CURVE và Protobuf cho IPC giữa các service trên cùng một board. NT02 N1 dùng transport Manager IPC của PL06. Runtime tiếp tục dùng RPC query và PUB/SUB trạng thái.
+
 | Luồng | Pattern và owner | Contract ứng dụng |
 | --- | --- | --- |
 | Query/config/control/job | Client DEALER đến ROUTER của service sở hữu | Request/reply bất đồng bộ, correlation ID, deadline, trạng thái rõ; mỗi client chỉ nối đúng owner, không load-balance lệnh thiết bị sang owner khác |

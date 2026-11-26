@@ -39,8 +39,10 @@ template<class T> T await(mc::Client& client, mc::Payload request) {
     } while (Clock::now() < end);
     throw std::runtime_error("manager_lab_rpc_deadline");
 }
-void serve(const std::filesystem::path& directory, const std::filesystem::path& keys, const std::filesystem::path& root) {
+void serve(const std::filesystem::path& directory, const std::filesystem::path& keys, const std::filesystem::path& root,
+           const std::filesystem::path& network_fixture = {}) {
     auto h = std::make_shared<Harness>(root);
+    if (!network_fixture.empty()) { h->network = Json::parse(file_test::get(network_fixture)); }
     h->real_identities = true; h->make_owner();
     auto adapter = make_config_ipc_adapter({[h] { return std::shared_ptr<ConfigOwner>(h, h->owner.get()); }, h->hardware,
         [](std::string_view principal, OwnerAction action) -> std::optional<AuthContext> {
@@ -75,10 +77,11 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
     if (h->call(register_site).outcome != OwnerOutcome::accepted) { throw std::runtime_error("manager_lab_site_session"); }
     emit({{"event", "listening"}});
     std::string command;
+    unsigned next_operation = 800;
     while (std::getline(std::cin, command)) {
         if (command == "quit") { break; }
         if (command == "apply") {
-            const auto started = h->apply_start();
+            const auto started = h->apply_start(next_operation++);
             if (started.outcome == OwnerOutcome::accepted) {
                 const auto lease = h->owner->take_apply(peer(Participant::site), local_site);
                 if (!lease || !lease.envelope().site() || h->receipt(lease.envelope()).outcome != OwnerOutcome::accepted) {
@@ -87,7 +90,27 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
             }
             emit({{"event", "apply"}, {"accepted", started.outcome == OwnerOutcome::accepted}});
         } else if (command == "status") {
-            emit({{"event", "status"}, {"applied", h->status().apply_phase == ApplyPhase::applied}});
+            const auto status = h->view();
+            if (!status.lease || !status.lease.view().version()) { throw std::runtime_error("manager_lab_status"); }
+            const auto& view = status.lease.view();
+            const auto* confirmed = view.confirmed_version();
+            emit({{"event", "status"}, {"applied", view.status().apply_phase == ApplyPhase::applied},
+                {"failed", view.status().apply_phase == ApplyPhase::failed}, {"revision", view.version()->revision},
+                {"confirmed", confirmed && *confirmed == *view.version()}});
+        } else if (command == "save-fixture" && !network_fixture.empty()) {
+            const auto previous = h->network;
+            h->network = Json::parse(file_test::get(network_fixture));
+            const auto result = h->wait(h->save_async(h->site["display_name"].get<std::string>(), h->version(), next_operation++));
+            if (result.outcome != OwnerOutcome::saved) { h->network = previous; }
+            emit({{"event", "save"}, {"saved", result.outcome == OwnerOutcome::saved}, {"revision", h->version().revision}});
+        } else if (command == "save-network") {
+            const auto previous = h->network;
+            for (auto& port : h->network["ethernet"]) {
+                if (port["port_id"] == "eth_lan") { port["ipv4"]["address"] = "192.168.10.2"; }
+            }
+            const auto result = h->wait(h->save_async(h->site["display_name"].get<std::string>(), h->version(), 704));
+            if (result.outcome != OwnerOutcome::saved) { h->network = previous; }
+            emit({{"event", "save"}, {"saved", result.outcome == OwnerOutcome::saved}, {"revision", h->version().revision}});
         } else if (command.starts_with("save ")) {
             const auto result = h->wait(h->save_async(command.substr(5), h->version(), 703));
             emit({{"event", "save"}, {"saved", result.outcome == OwnerOutcome::saved}});
@@ -158,6 +181,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 5 && mode == "serve") { serve(argv[2], argv[3], argv[4]); return 0; }
+        if (argc == 6 && mode == "serve") { serve(argv[2], argv[3], argv[4], argv[5]); return 0; }
         if (argc == 4 && mode == "observe") { observe(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "network") { network(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "unknown") {
