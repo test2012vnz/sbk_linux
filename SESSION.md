@@ -4,6 +4,8 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**NT03 đã đạt cả 4/4 job Native Linux CI ngày 26/11/2026 sau bản sửa RuntimeCore.** Debug, Release và ASan/UBSan mỗi job đạt 673 bài, 4 skip, 0 lỗi. TSan đạt 292/292 bài concurrency. Ca RuntimeCore từng thất bại đạt trên cả bốn job. `ipc-query-process` đạt trên Debug, Release và ASan/UBSan, phạm vi có chạy ca process. Lỗi IPC của run trước chưa tái hiện nên nguyên nhân còn chưa xác định. Bốn skip gồm ba bài network namespace và `ipc-toolchain-contract`. Phép kiểm namespace NT03 đủ quyền lưu tại checkpoint WSL. Log, kết quả và SHA-256 ở `build/evidence/nt03-ci-fix/ci-checkpoint.json`. [Commit sửa `31da959`](https://github.com/test2012vnz/sbk_linux/commit/31da9596f99fc5796664e84ec7b7cbc23dc08de4) · [Native Linux run 45842306401](https://github.com/test2012vnz/sbk_linux/actions/runs/45842306401).
+
 **Sau NT03, bản sửa CI đã đạt checkpoint WSL ngày 26/11/2026.** RuntimeCore công bố lifecycle terminal, lỗi và kết quả cleanup trong một lần cập nhật diagnostics sau khi xử lý terminal view. Test IPC query giữ điều kiện `view_unavailable` và ghi JSON phản hồi khi assertion trước startup thất bại. Debug **31/31**, lặp riêng ca RuntimeCore **80/80**, ASan/UBSan **6/6** cùng một lượt IPC query non-root, TSan **5/5**. Chưa tái hiện lỗi IPC cũ trên WSL. Evidence tại `build/evidence/nt03-ci-fix/`. [Technical RuntimeCore](docs/development/runtime-lab-engine.md) · [Technical IPC query](docs/development/ipc-query-transport.md).
 
 **NT03 đã push 21 tệp lên `main` ngày 26/11/2026.** Phạm vi gồm F0–F3, R1–R11 và O1–O3. Preflight đối chiếu 24/24 đầu vào build/test với checkpoint lần hai. Phần thử nghiệm AF_UNIX và các thay đổi ngoài phạm vi giữ ở worktree. [Commit NT03 `94709da`](https://github.com/test2012vnz/sbk_linux/commit/94709dae4f638a6e87f6077568a5ec437cbced11).
@@ -194,7 +196,7 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 
 ## Việc tiếp theo và backlog
 
-NT03 đã xuất bản. Bản sửa RuntimeCore và bổ sung chẩn đoán IPC đã đạt checkpoint WSL. Kiểm Native Linux CI trên SHA mới. Nếu IPC query tái hiện lỗi, dùng JSON phản hồi để xác định lỗi transport hay điều phối fixture trước khi thay hành vi.
+NT03 đã xuất bản và đạt Native Linux CI. Nếu IPC query tái hiện lỗi, dùng JSON phản hồi để xác định lỗi transport hay điều phối fixture trước khi thay hành vi. QEMU, board/HIL và IPsec thực thuộc các mốc tích hợp riêng.
 
 [NT02 N3.0–N3.3](docs/development/nt02-n3-dhcp-dns-plan.md) đạt CP2 và đã duyệt xuất bản. QEMU, board/HIL, IPsec thực tế, quiesce/purge của reset với service thật và quyền production thuộc các mốc tích hợp sau.
 
