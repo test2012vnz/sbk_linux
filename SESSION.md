@@ -4,6 +4,8 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**Nhánh chẩn đoán ASan/UBSan PL06 ngày 26/11/2026.** Source gốc `42382c2` đã push `main`. [Publication](docs/releases/pl06-github.md) ghi ba job CI đạt và 43 lỗi IPC ở ASan/UBSan. Người dùng đã duyệt [workflow chẩn đoán](docs/development/pl06-asan-ci-plan.md) trên nhánh riêng. Runner chạy nhóm IPC theo preset `linux-asan` và lấy stack trace khi CTest lỗi.
+
 **Rà soát lần ba PL06 ngày 26/11/2026 đã hoàn thành CP2 native.** Người dùng duyệt R17–R19/O6–O7. Cleanup reset sync lại các parent trước checkpoint, journal desired được chặn trong reset fence và retry trực tiếp công bố cùng phase với timer. O6 giảm đọc manifest đối với active được xác minh từ hai xuống một. O7 ghi trực tiếp byte canonical của reset codec. [Mục 11 kế hoạch PL06](docs/development/pl06-file-config-plan.md#11-rà-soát-lần-ba-trước-khi-chốt-pl06) ghi technical, hồi quy và số đếm.
 
 Debug CP0 **11/11**, Debug CP2 **206/206** trong 27,47 s, golden descriptor Runtime **1/1**, ASan/UBSan **17/17**, TSan **30/30**. Cả hai descriptor IPC khớp. Từ 207 input đã kiểm, 202 nguyên hash và 5 đổi trong phạm vi. Log, JUnit và SHA-256 ở `build/evidence/pl06-review3/`. HEAD `131ea02`, PL06 local trước publication. Mốc tiếp theo là publication PL06 rồi phạm vi tích hợp net-agent thật. Power-cut eMMC, QEMU và board/HIL cần kiểm ở mốc tích hợp.

@@ -1,20 +1,17 @@
-name: Native Linux
+name: Native Linux ASan diagnosis
 
 on:
   push:
-  pull_request:
-  workflow_dispatch:
+    branches:
+      - codex/pl06-asan-diagnosis
 
 permissions:
   contents: read
 
 jobs:
-  native:
+  diagnose-ipc-asan:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-debug, linux-release, linux-asan]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -23,36 +20,77 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends g++ cmake ninja-build python3 libssl-dev
-      - name: Record toolchain
+      - name: Record toolchain and runner
         run: |
           cmake --version
           g++ --version
           ninja --version
           openssl version
+          uname -srmo
+          lscpu | grep -E '^(Architecture|Model name|Flags):'
+          sysctl vm.mmap_rnd_bits
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
-      - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test
-        run: ctest --preset ${{ matrix.preset }}
-  thread-sanitizer:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Install TSan toolchain
+        run: cmake --preset linux-asan
+      - name: Build IPC targets
+        run: >-
+          cmake --build --preset linux-asan --target
+          sbk-edge-manager-config-tests sbk-edge-ipc-query-tests sbk-edge-ipc-status-tests
+          sbk-edge-manager-config-lab sbk-edge-ipc-lab
+      - name: Test IPC with default sanitizer settings
+        id: ipc_tests
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19 libclang-rt-19-dev cmake ninja-build python3 libssl-dev
-      - name: Record toolchain
+          ulimit -c 0
+          ctest --preset linux-asan --no-tests=error \
+            -R '^(ManagerConfig(Transport|Lifetime|Pressure)\.|IpcQuery\.|IpcStatusTransport\.|(manager-config|ipc-query|ipc-status)-process$)'
+      - name: Collect IPC fault backtraces
+        if: ${{ failure() && steps.ipc_tests.outcome == 'failure' }}
+        timeout-minutes: 7
+        shell: bash
         run: |
-          clang++-19 --version
-          cmake --version
-          uname -a
-      - name: Configure
-        run: cmake --preset linux-tsan
-      - name: Build
-        run: cmake --build --preset linux-tsan
-      - name: Test concurrency
-        run: ctest --preset linux-tsan
+          ulimit -c 0
+
+          run_case() {
+            local binary="$1" test_name="$2"
+            shift 2
+            local output
+            output="$(mktemp)"
+            local result=0
+            timeout --kill-after=5s 60s "$@" "$binary" "--gtest_filter=$test_name" >"$output" 2>&1 || result=$?
+            sed -n '1,180p' "$output"
+            printf 'Exit status: %s\n' "$result"
+            rm -f -- "$output"
+          }
+
+          manager_bin=build/linux-asan/tests/sbk-edge-manager-config-tests
+          manager_test=ManagerConfigTransport.GetterRetriesClockSampleOlderThanPublishedView
+          runtime_bin=build/linux-asan/tests/sbk-edge-ipc-query-tests
+          runtime_test=IpcQuery.RejectsUnsupportedServerOptionsBeforeBinding
+
+          file "$manager_bin" "$runtime_bin"
+          sha256sum "$manager_bin" "$runtime_bin"
+
+          printf '::group::ASan reports\n'
+          run_case "$manager_bin" "$manager_test" env ASAN_OPTIONS=symbolize=1:abort_on_error=1
+          run_case "$runtime_bin" "$runtime_test" env ASAN_OPTIONS=symbolize=1:abort_on_error=1
+          printf '::endgroup::\n'
+
+          if ! command -v gdb >/dev/null; then
+            sudo apt-get install -y --no-install-recommends gdb
+          fi
+
+          # LeakSanitizer cannot run under ptrace. Only the debugger invocations
+          # below disable leak detection. The CTest step above uses the preset.
+          debugger=(env DEBUGINFOD_URLS= ASAN_OPTIONS=detect_leaks=0:symbolize=1:abort_on_error=1
+            gdb -q -nx -batch
+            -ex 'set pagination off'
+            -ex 'set disable-randomization off'
+            -ex 'set print frame-arguments none'
+            -ex 'handle SIGSEGV SIGBUS SIGABRT stop print nopass'
+            -ex run
+            -ex 'thread apply all bt 16'
+            --args)
+
+          printf '::group::GDB backtraces\n'
+          run_case "$manager_bin" "$manager_test" "${debugger[@]}"
+          run_case "$runtime_bin" "$runtime_test" "${debugger[@]}"
+          printf '::endgroup::\n'
