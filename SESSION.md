@@ -4,9 +4,13 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**PL06 đã push lên `main` ngày 26/11/2026, còn mở ở gate CI.** [Source `42382c2`](https://github.com/test2012vnz/sbk_linux/commit/42382c262123bdd6f4cd6ec061582d1306e253a8) gồm PL06.1–PL06.5 và R1–R19/O1–O7 đã duyệt. Debug, Release và TSan đạt. ASan/UBSan lỗi 43 ca IPC trên GitHub. Năm ca đại diện đạt trên build ASan WSL hiện có. [Báo cáo publication](docs/releases/pl06-github.md) ghi số liệu.
+
+**Bản sửa build ASan/UBSan đã qua CP1.** [Run chẩn đoán 45749486081](https://github.com/test2012vnz/sbk_linux/actions/runs/45749486081) tái hiện đúng 43 lỗi và định vị Salsa20 AVX-512 của libsodium khi ZeroMQ tạo CURVE HELLO. [Run xác minh 45756348110](https://github.com/test2012vnz/sbk_linux/actions/runs/45756348110) trên `c2a5525` đạt 49/49 ca IPC và kiểm archive trên runner có AVX-512F. [Bản sửa và phương án kiểm](docs/development/pl06-asan-ci-plan.md). Checkpoint đầy đủ dùng workflow chuẩn trên `main`. NT02 giữ ở giai đoạn thiết kế.
+
 **Rà soát lần ba PL06 ngày 26/11/2026 đã hoàn thành CP2 native.** Người dùng duyệt R17–R19/O6–O7. Cleanup reset sync lại các parent trước checkpoint, journal desired được chặn trong reset fence và retry trực tiếp công bố cùng phase với timer. O6 giảm đọc manifest đối với active được xác minh từ hai xuống một. O7 ghi trực tiếp byte canonical của reset codec. [Mục 11 kế hoạch PL06](docs/development/pl06-file-config-plan.md#11-rà-soát-lần-ba-trước-khi-chốt-pl06) ghi technical, hồi quy và số đếm.
 
-Debug CP0 **11/11**, Debug CP2 **206/206** trong 27,47 s, golden descriptor Runtime **1/1**, ASan/UBSan **17/17**, TSan **30/30**. Cả hai descriptor IPC khớp. Từ 207 input đã kiểm, 202 nguyên hash và 5 đổi trong phạm vi. Log, JUnit và SHA-256 ở `build/evidence/pl06-review3/`. HEAD `131ea02`, PL06 local trước publication. Mốc tiếp theo là publication PL06 rồi phạm vi tích hợp net-agent thật. Power-cut eMMC, QEMU và board/HIL cần kiểm ở mốc tích hợp.
+Debug CP0 **11/11**, Debug CP2 **206/206** trong 27,47 s, golden descriptor Runtime **1/1**, ASan/UBSan **17/17**, TSan **30/30**. Cả hai descriptor IPC khớp. Từ 207 input đã kiểm, 202 nguyên hash và 5 đổi trong phạm vi. Log, JUnit và SHA-256 ở `build/evidence/pl06-review3/`. Mốc kiểm thử native diễn ra trước publication, trên worktree có baseline `131ea02`. Power-cut eMMC, QEMU và board/HIL cần kiểm ở mốc tích hợp.
 
 **Rà soát lần hai PL06 ngày 26/11/2026 đã hoàn thành CP2 native.** Người dùng duyệt R9–R16/O4–O5. Đã triển khai guard ngay trước ranh giới ghi reset/confirm, thông báo kết thúc quiesce sau reconcile, xử lý claim apply, xác minh reset/retention và hai lỗi IPC. Giữ O4–O5 sau phép đo SHA-256 và lượt đọc manifest. [Mục 10 kế hoạch PL06](docs/development/pl06-file-config-plan.md#10-rà-soát-lần-hai-sau-checkpoint-native) ghi kỹ thuật theo component, tương thích và kết quả đo.
 
@@ -108,9 +112,11 @@ Lượt thiết kế mở rộng/OTA trước B chỉ CP0 Markdown; evidence `bu
 | PL06.5 thiết kế | Đã duyệt bước thiết kế, hoàn thành contract v0.1 và plan D1–D4; source chưa mở | [Contract](docs/architecture/manager-config-ipc-contract.md)/[plan](docs/development/pl06.5-manager-config-ipc-plan.md); CP0 Markdown |
 | PL06.5 D1–D4 | Đã duyệt source; có Manager config IPC, broker dùng chung, bridge và process lab | [Technical](docs/development/manager-config-ipc.md)/[checkpoint native](docs/releases/pl06.5-manager-config-native.md) |
 | PL06.5 bổ sung D4 | Kiểm thay owner, restart IPC, reset qua ConfigOwner local, pending cap và tải hai family | [Báo cáo và evidence](docs/releases/pl06.5-manager-config-native.md) |
-| Kế hoạch tiếp theo | Trình kế hoạch cho net-agent áp dụng WAN/LAN trong môi trường Linux cô lập | Manager giữ file JSON và net-agent trả receipt theo phiên bản giao |
+| Kế hoạch tiếp theo | Xác minh bản sửa build ASan/UBSan rồi kiểm CI PL06 trên `main` | [Kết quả chẩn đoán và bản sửa](docs/development/pl06-asan-ci-plan.md) |
 
 ## Git và checkpoint đã chốt
+
+Ngày 26/11/2026 đã push thường source [42382c2](https://github.com/test2012vnz/sbk_linux/commit/42382c262123bdd6f4cd6ec061582d1306e253a8), 124 file. Đối chiếu 207 input, trong đó ba file C++ được Git chuẩn hóa CRLF thành LF. [Run 45744564133](https://github.com/test2012vnz/sbk_linux/actions/runs/45744564133) kết thúc `failure` trên đúng source SHA. Debug và Release mỗi job 645 pass +1 skip, TSan 292/292, ASan/UBSan 602 pass +1 skip +43 lỗi. Các bản ghi publication giữ trong worktree đến khi xử lý gate CI. Thay đổi ngoài phạm vi và 11 file đã ghi checksum giữ nguyên.
 
 Ngày 24/11/2026 người dùng yêu cầu **đóng G0.3 và commit/push**. Đã push thường 100 file bằng [a725eb3](https://github.com/test2012vnz/sbk_linux/commit/a725eb31387a27f64a5b2a5ffe9121a1185b1179), gồm 65 source/build/schema/test và 35 Markdown; 131 input trong Git blob khớp toàn bộ CP3, 41 artifact/44 record giữ đúng hash. [Native Linux run 45421533819](https://github.com/test2012vnz/sbk_linux/actions/runs/45421533819) completed/success trên đúng a725eb3: Debug/Release/ASan mỗi job **385 pass +1 compiler-probe skip**, 0 fail/inventory 386; TSan **220/220**, không skip. [Báo cáo Git/CI G0.3](docs/releases/g0.3-github.md) lưu thời gian và checksum log. Commit tài liệu kết quả dùng `[skip ci]`, không đổi source hoặc lặp local matrix. Giữ nguyên bốn file UI ngoài phạm vi, không đưa build/cache/credential; G0.3 chỉ native/lab, chưa target/production.
 
@@ -128,7 +134,7 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 
 ## Quyết định giữ cho phiên sau
 
-- Lần duyệt mới nhất áp dụng các bài kiểm chốt D4. Manager dùng family marker và payload 32–47, Runtime read-v1 giữ descriptor. Broker bounded theo domain và process encoded ledger được dùng chung. Runtime chỉ observer cho schema hiện có và net-agent participant là test model.
+- PL06.5 đã qua kiểm chốt D4. Manager dùng family marker và payload 32–47, Runtime read-v1 giữ descriptor. Broker bounded theo domain và process encoded ledger được dùng chung. Runtime chỉ observer cho schema hiện có và net-agent participant là test model.
 
 - PL06.4 source C1–C3 mục2–6 đã được duyệt/hoàn thành, không cần duyệt lại từng file/pha. Một factory_reset, trusted factory defaults theo inventory, root corrupt không blind wipe, pending intent chỉ forward recovery; store3 reader floor bắt buộc. Lab participants/sentinel purge không là real service purge, signed maintenance/OTA admission, boot A/B hoặc secure erase. Scope kế tiếp PL06.5 phải có contract/plan trước source.
 
@@ -136,7 +142,7 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 - Sau khi đóng/push G0.3, người dùng “duyệt bước tiếp theo”; theo bước 1 đã trình, PL06.1 hoàn thành thiết kế/plan file Config owner và contract factory reset. Source PL06.2–5 chưa được mở tự động; scope đề xuất làm trước là PL06.2, ghi rõ file/component, triển khai, migration và CP0/CP1 trong kế hoạch. Không sửa/commit UI, dependency/schema hoặc source ở checkpoint này.
 - Ngày 24/11/2026, CP0 tài liệu tiếp theo: người dùng chọn **config persistent bằng file để dễ quản lý**. Đã đồng bộ kế hoạch tổng mục 3.4/8.1/19, proposal storage/reset, layout, README storage và bước kế tiếp G0.3: Manager sở hữu file JSON có schema/revision, atomic generation/active pointer và recovery; không có config DB hoặc hai nguồn config. SQLite dành cho history/event/audit/outbox; PL06 không thêm SQLite chỉ để lưu cấu hình. Cơ chế file/generation còn là thiết kế, chưa duyệt source; factory reset vẫn một hàm, nút giữ 10 giây tích hợp sau. Chỉ kiểm Markdown/link/diff, không build/CTest hoặc sửa schema/runtime/build/dependency.
 - Ngày 24/11/2026, CP0 tài liệu: người dùng yêu cầu phương án storage tối ưu và thu gọn reset thành một hàm factory reset; board thật sẽ gắn nút cứng giữ liên tục 10 giây. [Đề xuất mục 5/10](docs/proposals/functional-gap-review-2026-11-24.md) đã ghi layout critical/hot, SQLite WAL/FULL + batch, archive chọn lọc/quota, benchmark và flow reset có intent/generation. Đây là đề xuất storage và yêu cầu chức năng reset, **chưa duyệt source** hoặc tích hợp baseline kế hoạch tổng. Chỉ kiểm Markdown/link/diff; không build/CTest, commit/push hoặc thao tác dữ liệu/board.
-- Mọi sửa source/test/schema/build/dependency phải có kế hoạch và người dùng “duyệt” đúng scope. Đã duyệt và hoàn thành G0.3.1–5 cùng R1–R6/O1–O2; chưa duyệt Config owner, production/OTA hoặc tự động phân mức CI mới.
+- Mọi sửa source/test/schema/build/dependency phải có kế hoạch và người dùng “duyệt” đúng scope. G0.3 đã chốt, PL06 còn gate ASan/UBSan hosted. NT02, production/OTA và tự động phân mức CI là các scope riêng.
 - G0.3 đã đóng phạm vi native/lab; commit/push và kiểm hosted CI đã được người dùng yêu cầu ngày 24/11/2026, kết quả theo report publication. Không tự kèm production/OTA/board hoặc mở tính năng mới.
 - Mỗi đợt code cập nhật technical docs tương ứng; SESSION tóm tắt không thay đặc tả component hoặc report nghiệm thu.
 - CP0 chỉ incremental build/focused test; CP1 kiểm component; CP2 tích hợp; CP3 chốt milestone. Không lặp full matrix sau chỉnh Markdown hoặc khi source/test input không đổi.
@@ -146,7 +152,7 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 
 ## Việc tiếp theo và backlog
 
-PL06.1/2/3A/B và PL06.4 C1–C3 đã hoàn thành native. PL06.5 D1–D4 có source và [kết quả native](docs/releases/pl06.5-manager-config-native.md), gồm lượt kiểm chốt về vòng đời và tải hai family. Bước phát triển sau là kế hoạch source riêng cho net-agent trên Linux cô lập. PL06 đang ở worktree local.
+Kiểm checkpoint đầy đủ trên `main` cho bản sửa build ASan/UBSan đã đạt CP1. Sau khi xử lý lỗi PL06, NT02 N1 triển khai net-agent nhận network delivery qua Manager IPC, ghép cấu hình theo ID cổng của inventory và kiểm apply/receipt với backend test. Các bước sau nối backend Linux vào namespace cô lập để kiểm static IPv4, route, DHCP và DNS. IPsec thực tế, quiesce/purge của reset với service thật và quyền production thuộc các mốc tích hợp sau.
 
 Pressure query tại G0.3.3 (lịch sử): 8 connection 1/2 principal, app peak 266240 byte, Release FD 17→41→17, peak RSS 35244/35840 KiB. PUB G0.3.4 hiện tại: app peak 524288, Release FD 20→44→20, peak RSS 23952/24544 KiB gồm hai phía cùng process. Process server Release nonroot FD 21→21, peak RSS 9040→12184 KiB. Không là hard process bound. Cache `/tmp` mất object làm phát sinh compile lại; đã dùng cache Linux persistent và build directory mới khi đổi dependency source path, không sửa preset. Không lặp full matrix cho vòng nhỏ hoặc Markdown.
 

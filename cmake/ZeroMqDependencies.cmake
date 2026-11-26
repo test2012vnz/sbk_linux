@@ -24,11 +24,21 @@ if(SBK_EDGE_ENABLE_SANITIZERS)
 elseif(SBK_EDGE_ENABLE_THREAD_SANITIZER)
   string(APPEND transport_flags " -fsanitize=thread -fno-omit-frame-pointer")
 endif()
+set(sodium_flags "${transport_flags}")
+set(sodium_configure_env "")
+if(SBK_EDGE_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID STREQUAL "GNU"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  # The pinned Salsa20 AVX-512 implementation crashes during CURVE HELLO in
+  # the GCC ASan/UBSan build. Its pragma probe can pass without -mavx512f,
+  # so also undefine the feature after Autoconf's DEFS, retaining AVX2.
+  set(sodium_configure_env "ax_cv_check_cflags___mavx512f=no")
+  string(APPEND sodium_flags " -UHAVE_AVX512FINTRIN_H")
+endif()
 ExternalProject_Add(sbk_edge_sodium_build
   SOURCE_DIR "${transport_libsodium_SOURCE_DIR}" BINARY_DIR "${CMAKE_BINARY_DIR}/transport-sodium-build"
   DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
   CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E chdir <SOURCE_DIR> sh autogen.sh -sb
-    COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CFLAGS=${transport_flags}"
+    COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CFLAGS=${sodium_flags}" ${sodium_configure_env}
       <SOURCE_DIR>/configure --prefix=${sodium_prefix} --disable-shared --enable-static --disable-opt --disable-dependency-tracking
   BUILD_COMMAND "${SBK_EDGE_MAKE}" -j4 INSTALL_COMMAND "${SBK_EDGE_MAKE}" install
   BUILD_BYPRODUCTS "${sodium_prefix}/lib/libsodium.a")

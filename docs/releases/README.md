@@ -51,3 +51,5 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 [PL06.4 factory reset native](pl06.4-factory-reset-native.md): C1–C3 hoàn thành với file backend thật và lab participant model; store3/epoch/intent/recovery, one owner API. Full Debug599 trước publication fix, final owner56/process +541 case reused; Release/ASan56+90, TSan56 và nonroot/cohort B đạt. Source183 inputs/archive/manifest, chưa real purge/GPIO/boot A/B/production hoặc commit/push PL06.
 
 [PL06.5 Manager config IPC native](pl06.5-manager-config-native.md) ghi wire, auth dùng chung với Runtime, process lab, apply receipt, reconnect và checkpoint kiểm thử.
+
+[Publication PL06 trên GitHub](pl06-github.md) ghi source commit, ba job CI đạt và lỗi đang mở ở job ASan/UBSan.

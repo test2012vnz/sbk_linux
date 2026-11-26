@@ -105,7 +105,7 @@ Config source root không được cấp thẳng qua IPC cho consumer, secret re
 
 PL06.1–5 có bằng chứng native. Các mốc tiếp theo gồm Manager daemon, Web/API, purge state của service thật, network/time appliers, GPIO giữ 10 giây, QEMU/board/HIL, boot A/B và OTA installer.
 
-Rà soát sau D4 ở mục 9 trước khi chốt chuỗi PL06 để publish hoặc dùng làm nền cho net-agent thật. [SESSION.md](../../SESSION.md) theo dõi thứ tự thực hiện.
+Ba lượt rà soát sau D4 nằm ở mục 9–11. [Báo cáo GitHub](../releases/pl06-github.md) ghi commit đã push và gate ASan/UBSan còn mở. [SESSION.md](../../SESSION.md) theo dõi bước chẩn đoán và kế hoạch tích hợp net-agent.
 
 ## 9 Rà soát sau D4 và kế hoạch sửa đề xuất
 
@@ -161,7 +161,7 @@ Log đo và script tái lập nằm tại `build/evidence/pl06-review/`. Số li
 
 Golden descriptor của Runtime và Manager khớp SHA-256 fixture. Schema/wire/file format tương thích với dữ liệu hợp lệ đã lưu, nên cập nhật này không cần migration. Các target C++ liên kết Owner cần rebuild cùng bộ header của checkpoint. Log, JUnit và source SHA-256 ở `build/evidence/pl06-review/`.
 
-PL06 hoàn thành phạm vi native và đang ở worktree local. QEMU, board/HIL, GPIO giữ 10 giây, real service purge và áp dụng NIC/route/firewall/IPsec cần nghiệm thu theo phần tích hợp thực tế.
+Kết quả của mục này là checkpoint native sau lượt rà soát thứ nhất. QEMU, board/HIL, GPIO giữ 10 giây, real service purge và áp dụng NIC/route/firewall/IPsec cần nghiệm thu theo phần tích hợp thực tế.
 
 ## 10 Rà soát lần hai sau checkpoint native
 
