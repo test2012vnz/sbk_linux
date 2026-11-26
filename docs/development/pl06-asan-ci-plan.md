@@ -18,3 +18,5 @@ Thu được backtrace lỗi trên Ubuntu 24.04 GitHub runner và định vị f
 ## Workflow chẩn đoán
 
 Workflow trên nhánh `codex/pl06-asan-diagnosis` chạy một job Ubuntu 24.04. `linux-asan` build các target test và lab của Manager IPC, Runtime query và Runtime status. CTest lọc ba nhóm transport và ba bài tích hợp. Khi CTest lỗi, workflow chạy lại hai ca đại diện với symbolization rồi dùng GDB lấy stack giới hạn. GDB tắt leak detection riêng cho tiến trình được debug do LeakSanitizer không hỗ trợ ptrace. Kết quả CTest dùng đầy đủ sanitizer của preset. Workflow tắt core dump và không lưu file key.
+
+Lượt đầu [45749246715](https://github.com/test2012vnz/sbk_linux/actions/runs/45749246715) dừng trước configure do runner từ chối đọc `vm.mmap_rnd_bits`. Đây là metadata tùy chọn. Workflow ghi nhận trường này không đọc được và tiếp tục configure, build và CTest.

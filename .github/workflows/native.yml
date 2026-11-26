@@ -28,7 +28,9 @@ jobs:
           openssl version
           uname -srmo
           lscpu | grep -E '^(Architecture|Model name|Flags):'
-          sysctl vm.mmap_rnd_bits
+          if ! sysctl vm.mmap_rnd_bits; then
+            printf '%s\n' 'vm.mmap_rnd_bits is unavailable to the runner user.'
+          fi
       - name: Configure
         run: cmake --preset linux-asan
       - name: Build IPC targets
