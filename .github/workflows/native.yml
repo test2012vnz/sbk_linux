@@ -28,6 +28,10 @@ jobs:
           openssl version
           uname -srmo
           lscpu | grep -E '^(Architecture|Model name|Flags):'
+          if ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]avx512f([[:space:]]|$)' /proc/cpuinfo; then
+            printf '%s\n' 'The reproduction check requires a runner with AVX-512F.' >&2
+            exit 1
+          fi
           if ! sysctl vm.mmap_rnd_bits; then
             printf '%s\n' 'vm.mmap_rnd_bits is unavailable to the runner user.'
           fi
@@ -38,6 +42,17 @@ jobs:
           cmake --build --preset linux-asan --target
           sbk-edge-manager-config-tests sbk-edge-ipc-query-tests sbk-edge-ipc-status-tests
           sbk-edge-manager-config-lab sbk-edge-ipc-lab
+      - name: Verify libsodium sanitizer build
+        run: |
+          grep -Fx 'ax_cv_check_cflags___mavx512f=no' build/linux-asan/transport-sodium-build/config.log
+          symbols="$RUNNER_TEMP/pl06-sodium-symbols.txt"
+          nm -g --defined-only build/linux-asan/transport-private/sodium/lib/libsodium.a >"$symbols"
+          grep -E '[[:space:]]crypto_stream_salsa20_xmm6int_avx2_implementation$' "$symbols"
+          if grep -E '[[:space:]]crypto_stream_salsa20_xmm6int_avx512_implementation$' "$symbols"; then
+            printf '%s\n' 'Salsa20 AVX-512 is still present in the GCC sanitizer archive.' >&2
+            exit 1
+          fi
+          printf '%s\n' 'Salsa20 AVX2 is present and AVX-512 is absent.'
       - name: Test IPC with default sanitizer settings
         id: ipc_tests
         run: |

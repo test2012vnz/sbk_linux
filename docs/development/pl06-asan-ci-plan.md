@@ -20,3 +20,25 @@ Thu được backtrace lỗi trên Ubuntu 24.04 GitHub runner và định vị f
 Workflow trên nhánh `codex/pl06-asan-diagnosis` chạy một job Ubuntu 24.04. `linux-asan` build các target test và lab của Manager IPC, Runtime query và Runtime status. CTest lọc ba nhóm transport và ba bài tích hợp. Khi CTest lỗi, workflow chạy lại hai ca đại diện với symbolization rồi dùng GDB lấy stack giới hạn. GDB tắt leak detection riêng cho tiến trình được debug do LeakSanitizer không hỗ trợ ptrace. Kết quả CTest dùng đầy đủ sanitizer của preset. Workflow tắt core dump và không lưu file key.
 
 Lượt đầu [45749246715](https://github.com/test2012vnz/sbk_linux/actions/runs/45749246715) dừng trước configure do runner từ chối đọc `vm.mmap_rnd_bits`. Đây là metadata tùy chọn. Workflow ghi nhận trường này không đọc được và tiếp tục configure, build và CTest.
+
+## Kết quả chẩn đoán
+
+[Run 45749486081](https://github.com/test2012vnz/sbk_linux/actions/runs/45749486081) chạy commit `b47e71a` trên Ubuntu 24.04 x86-64, GCC 13.3.0, Linux `7.0.0-1017-azure`, CPU AMD EPYC 9V74 có AVX-512F. Configure và build đạt. CTest chạy 49 ca theo preset gốc trong 40,63 giây, 6 đạt và 43 lỗi. Tập ca lỗi trùng run `42382c2`. Hai ca đại diện chạy trực tiếp kết thúc với status 139.
+
+Trong cả hai ca, GDB bắt SIGSEGV ở luồng `ZMQbg/IO/0` khi ZeroMQ tạo CURVE HELLO. Stack đi qua `crypto_box`, `stream_avx512_xor_ic` rồi `salsa20_encrypt_bytes` tại `xmm6int/u0.h:8` của libsodium đã pin. Backtrace xác định đường thực thi gây crash. Lệnh máy và điều kiện gây SIGSEGV ở frame cuối chưa được xác minh độc lập. Phiên GDB chỉ ghi stack và tắt leak detection cho hai tiến trình được debug. CTest vẫn chạy sanitizer theo preset gốc.
+
+Log job `139673557352` ở `build/evidence/pl06-asan-diagnosis/`, SHA-256 `e783332c575c28f197cf6e80f59235a6abdcb8d971d4304f684292c54159a886`.
+
+## Bản sửa đề xuất để duyệt
+
+Người dùng đã **duyệt** phần sửa và xác minh ngày 26/11/2026.
+
+**Mục tiêu.** Giữ đầy đủ ASan/UBSan và CURVE, đồng thời tránh nhánh AVX-512 gây crash trong bản libsodium được GCC instrument trên x86-64.
+
+**Phạm vi.** Sửa `cmake/ZeroMqDependencies.cmake` và cập nhật trang này, `docs/development/manager-config-ipc.md`, `docs/releases/pl06-github.md`, `SESSION.md`. Chỉ với build ASan/UBSan, GCC và x86-64, truyền `ax_cv_check_cflags___mavx512f=no` vào lệnh configure của libsodium đã pin. Cờ này chặn thêm `-mavx512f` trong probe của upstream. Trong phép kiểm chỉ đọc trên GCC 13.3, `#pragma GCC target` một mình không định nghĩa `__AVX512F__`, còn compile flag thì có. Cần xác minh trên build mới rằng libsodium không sinh nhánh Salsa20 AVX-512 và khả năng chọn AVX2 vẫn còn.
+
+**Tương thích.** Wire, khóa, thuật toán, schema và dependency pin giữ nguyên. Phạm vi ảnh hưởng là tối ưu CPU của riêng libsodium trong preset GCC ASan/UBSan x86-64. Không thêm migration. Debug, Release, TSan và bản production tiếp tục dùng cấu hình hiện tại.
+
+**Kiểm thử.** CP0 kiểm cờ configure và symbol của libsodium trong build sạch, rồi chạy hai ca tái hiện. CP1 chạy 49 ca IPC trên nhánh chẩn đoán. Ghi CPU runner và kiểm có AVX-512F để phép thử phân biệt với lượt WSL đã đạt. Nếu đạt, đưa thay đổi build và tài liệu vào commit sửa trên `main` và chạy một checkpoint GitHub đầy đủ. PL06 chỉ chốt khi ma trận của commit đó đạt. Nếu nhóm 49 ca còn lỗi, lấy lại stack để điều chỉnh phạm vi sửa.
+
+Nhánh thử kiểm CPU có AVX-512F, xác minh `config.log` đã nhận cache override và đối chiếu symbol Salsa20 của archive đã build. Hai ca tái hiện nằm trong cùng lượt 49 ca CTest nên chỉ thực thi một lần khi lượt này đạt.

@@ -39,6 +39,8 @@ JSON kết luận run, metadata job và log từng runner lưu tại `build/evid
 
 Chạy chọn lọc trên build ASan WSL hiện có với `ctest --test-dir build/g034-asan --output-on-failure -R 'GetterRetriesClockSampleOlderThanPublishedView|RejectsUnsupportedServerOptionsBeforeBinding|^manager-config-process$|^ipc-query-process$|^ipc-status-process$'` đạt **5/5** trong 19,36 s. Kết quả local chưa tái hiện lỗi và không thay cho kết quả GitHub.
 
+[Run chẩn đoán 45749486081](https://github.com/test2012vnz/sbk_linux/actions/runs/45749486081) trên nhánh riêng `codex/pl06-asan-diagnosis`, commit `b47e71a`, tái hiện đúng 43 lỗi trong nhóm 49 bài kiểm IPC. GDB bắt được hai stack trong `salsa20_encrypt_bytes` qua `stream_avx512_xor_ic` của libsodium lúc ZeroMQ tạo CURVE HELLO. Hai ca chạy trực tiếp đều trả status 139. Đường crash đã được xác định và bản sửa build đang chờ duyệt. Chi tiết ở [kế hoạch và kết quả chẩn đoán](../development/pl06-asan-ci-plan.md).
+
 ## Phạm vi nghiệm thu và bàn giao
 
-Phần native/lab của file config, factory reset và Manager IPC đã qua checkpoint. PL06 còn mở ở gate CI. Bước tiếp theo theo [kế hoạch chẩn đoán ASan/UBSan](../development/pl06-asan-ci-plan.md). NT02 đã có thiết kế và chờ gate này trước khi triển khai. QEMU, board/HIL, mất điện eMMC, nút factory reset giữ 10 giây và quiesce/purge của service thật có checkpoint riêng.
+Phần native/lab của file config, factory reset và Manager IPC đã qua checkpoint. PL06 còn mở ở gate CI. Bước tiếp theo xác minh bản sửa build trên runner AVX-512F rồi chạy checkpoint GitHub của commit sửa. NT02 đã có thiết kế và chờ gate này trước khi triển khai. QEMU, board/HIL, mất điện eMMC, nút factory reset giữ 10 giây và quiesce/purge của service thật có checkpoint riêng.

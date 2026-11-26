@@ -4,6 +4,8 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**Bản sửa build ASan/UBSan PL06 đã được duyệt ngày 26/11/2026.** Nhánh chẩn đoán kiểm trên runner AVX-512F, đối chiếu archive libsodium và chạy 49 ca IPC theo preset gốc. [Kết quả chẩn đoán và kế hoạch kiểm](docs/development/pl06-asan-ci-plan.md).
+
 **Nhánh chẩn đoán ASan/UBSan PL06 ngày 26/11/2026.** Source gốc `42382c2` đã push `main`. [Publication](docs/releases/pl06-github.md) ghi ba job CI đạt và 43 lỗi IPC ở ASan/UBSan. Người dùng đã duyệt [workflow chẩn đoán](docs/development/pl06-asan-ci-plan.md) trên nhánh riêng. Runner chạy nhóm IPC theo preset `linux-asan` và lấy stack trace khi CTest lỗi.
 
 **Rà soát lần ba PL06 ngày 26/11/2026 đã hoàn thành CP2 native.** Người dùng duyệt R17–R19/O6–O7. Cleanup reset sync lại các parent trước checkpoint, journal desired được chặn trong reset fence và retry trực tiếp công bố cùng phase với timer. O6 giảm đọc manifest đối với active được xác minh từ hai xuống một. O7 ghi trực tiếp byte canonical của reset codec. [Mục 11 kế hoạch PL06](docs/development/pl06-file-config-plan.md#11-rà-soát-lần-ba-trước-khi-chốt-pl06) ghi technical, hồi quy và số đếm.
