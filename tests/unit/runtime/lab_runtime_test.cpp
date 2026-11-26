@@ -338,11 +338,20 @@ TEST(LabRuntime, RequiredResourceFailureAfterCommitStopsRuntime) {
     ASSERT_TRUE(engine.start_profile(fixture.profile).successful());
     probe->fail({ResourceKind::rs485, "rs485_1"});
     EXPECT_EQ(engine.request_probe({ResourceKind::rs485, "rs485_1"}, std::chrono::steady_clock::now() + 1s), ProbeEnqueueResult::accepted);
-    ASSERT_TRUE(eventually([&] { return engine.diagnostics().lifecycle == RuntimeLifecycle::failed; }));
-    EXPECT_EQ(engine.diagnostics().failure->code, RuntimeError::worker_failed);
+    RuntimeDiagnostics diagnostics;
+    ASSERT_TRUE(eventually([&] {
+        diagnostics = engine.diagnostics();
+        return diagnostics.lifecycle == RuntimeLifecycle::failed;
+    }));
+    ASSERT_TRUE(diagnostics.failure);
+    EXPECT_EQ(diagnostics.failure->code, RuntimeError::worker_failed);
+    EXPECT_TRUE(diagnostics.cleanup_complete);
+    EXPECT_FALSE(diagnostics.cleanup_failure);
+    const auto view = engine.view();
+    ASSERT_NE(view, nullptr);
+    EXPECT_EQ(view->status().lifecycle(), RuntimeLifecycle::failed);
     EXPECT_TRUE(engine.stop());
     EXPECT_EQ(fixture.catalog->active_lease_count(), 0);
-    EXPECT_EQ(engine.view()->status().lifecycle(), RuntimeLifecycle::failed);
 }
 
 class HeartbeatFaultTest : public testing::TestWithParam<bool> {};
@@ -363,16 +372,22 @@ TEST_P(HeartbeatFaultTest, StalledWorkerIsCancelledWithoutInventingHeartbeat) {
     const auto before = engine.view();
     const auto progress = before->status().find(serial)->last_progress_at;
     const auto expected = GetParam() ? RuntimeLifecycle::failed : RuntimeLifecycle::degraded;
-    ASSERT_TRUE(eventually([&] { return engine.diagnostics().lifecycle == expected; }));
+    RuntimeDiagnostics diagnostics;
+    ASSERT_TRUE(eventually([&] {
+        diagnostics = engine.diagnostics();
+        return diagnostics.lifecycle == expected;
+    }));
     const auto after = engine.view();
     ASSERT_NE(after, nullptr);
     EXPECT_EQ(after->status().find(serial)->last_progress_at, progress);
     EXPECT_EQ(after->status().find(serial)->reason, ResourceErrorCode::resource_deadline_exceeded);
     EXPECT_FALSE(after->status().resource_fresh(serial, std::chrono::steady_clock::now(), 1s));
     EXPECT_EQ(engine.request_probe(serial, std::chrono::steady_clock::now() + 1s), ProbeEnqueueResult::stopped);
-    if (GetParam()) { EXPECT_EQ(engine.diagnostics().failure->code, RuntimeError::heartbeat_expired); }
-    else {
-        EXPECT_FALSE(engine.diagnostics().failure);
+    if (GetParam()) {
+        ASSERT_TRUE(diagnostics.failure);
+        EXPECT_EQ(diagnostics.failure->code, RuntimeError::heartbeat_expired);
+    } else {
+        EXPECT_FALSE(diagnostics.failure);
         EXPECT_TRUE(eventually([&] { return catalog->active_lease_count() == 1; }));
     }
     EXPECT_TRUE(engine.stop());

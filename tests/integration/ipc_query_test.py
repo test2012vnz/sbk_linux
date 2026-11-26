@@ -50,7 +50,8 @@ with tempfile.TemporaryDirectory(prefix="sbk-ipc-process-", dir="/tmp") as temp:
         assert read(server)["event"] == "listening"
         baseline = memory(server.pid)
         assert (endpoint / "query.sock").stat().st_mode & 0o777 == 0o600
-        assert query(operation="snapshot")["error"] == "view_unavailable"
+        before_start = query(operation="snapshot")
+        assert before_start.get("error") == "view_unavailable", json.dumps(before_start, sort_keys=True)
         assert command(server, "start")["started"]
         time.sleep(0.22)
         snapshot = query(operation="snapshot")

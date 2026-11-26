@@ -51,7 +51,7 @@ Một coordinator là owner của status publication. Worker chỉ báo observat
 
 Profile 1 RS485/1 Ethernet và 3 RS485/4 Ethernet có singleton absent, có thể Running khi các context đạt gate. Profile 2 RS485/2 Ethernet có năm peripheral present nhưng chưa có backend, nên Degraded; bốn context mock vẫn hoạt động. Ethernet link down được giữ riêng với interface availability và observer health; Running ở lab không là chứng cứ WAN/IPsec kết nối được.
 
-Diagnostics là tập quan sát theo từng worker, không là snapshot atomic của mọi thống kê. Consumer dùng view() cho registry/status nhất quán, xét lifecycle/epoch/generation và freshness. View pinned không giữ lease hoặc thread sống. Nếu producer trả status sai tới mức không publish được terminal snapshot, store đóng để không tiếp tục cấp current Running view.
+Diagnostics chụp lifecycle, lỗi và kết quả cleanup dưới cùng state lock. Khi dừng sau commit, coordinator hoàn tất publication terminal qua store hoặc đóng store nếu publication lỗi. Sau đó, nó cập nhật lifecycle terminal, `failure`, `cleanup_failure`, `cleanup_complete` và cờ hoàn tất trong cùng critical section trước khi đánh thức waiter. Vì vậy, snapshot diagnostics có lifecycle `failed` đã chứa lý do lỗi. Thống kê từng worker được thu ở bước riêng sau khi chụp state. Consumer dùng view() cho registry/status nhất quán, xét lifecycle/epoch/generation và freshness. View pinned không giữ lease hoặc thread sống.
 
 ## 4 Probe queue và heartbeat
 

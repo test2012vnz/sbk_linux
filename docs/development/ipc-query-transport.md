@@ -52,4 +52,6 @@ Native Linux/WSL: `cmake --preset linux-debug`, `cmake --build build/linux-debug
 
 Lab: tạo hai directory tạm bằng `mktemp -d`/`mkdir -m 700` bên ngoài repo, chạy `sbk-edge-ipc-lab keys KEY_DIR`, rồi `serve ENDPOINT_DIR KEY_DIR HARDWARE_FILE`. Gửi stdin `start`, `stats`, `stop-ipc`, `quit`; `clock-fault` chỉ có trong executable development. Consumer riêng: `query ENDPOINT_DIR KEY_DIR allowed snapshot 1200 server`; key name/path là tham chiếu lab, không secret byte. `denied`, `unknown`, `wrong-server` dùng cho negative scenario. Không dùng credential lab trong sản phẩm. Executable này không có install rule; CLI `sbk-edge-runtime` cũ không đổi.
 
+Fixture `ipc-query-process` yêu cầu Snapshot trước `start` trả `error=view_unavailable` trong deadline 1.200 ms. Nếu assertion sai, CTest lưu JSON phản hồi của executable lab để phân biệt lỗi protocol, lỗi transport ở trường `failure` và payload thành công ngoài dự kiến.
+
 Kết quả thực chạy, source/artifact hash, sanitizer coverage, giới hạn và phần chưa kiểm chứng được ghi trong [báo cáo CP2 G0.3.3](../releases/g0.3.3-query-native.md) và [SESSION](../../SESSION.md); không suy từ build thành công ra target/HIL hoặc production.

@@ -412,12 +412,15 @@ private:
         join_coordinator();
         return {false, failure};
     }
-    void publish(StatusUpdate update, RuntimeLifecycle lifecycle) {
-        update.lifecycle = lifecycle;
+    void publish_view(const StatusUpdate& update) {
         const auto old = store_.acquire();
         if (!old || store_.update_status(update, old->status().revision(), clock_.now())) {
             throw std::runtime_error("Status publication failed.");
         }
+    }
+    void publish_progress(StatusUpdate update, RuntimeLifecycle lifecycle) {
+        update.lifecycle = lifecycle;
+        publish_view(update);
         std::lock_guard lock(state_mutex_);
         state_.lifecycle = lifecycle;
     }
@@ -441,11 +444,11 @@ private:
                 if (failure) { break; }
                 if (shutting_down) { break; }
                 const auto lifecycle = aggregate(update);
-                publish(std::move(update), lifecycle);
+                publish_progress(std::move(update), lifecycle);
             }
             auto stopping = collect(false);
             if (!failure) { failure = required_failure(stopping, true); }
-            publish(std::move(stopping), RuntimeLifecycle::stopping);
+            publish_progress(std::move(stopping), RuntimeLifecycle::stopping);
         } catch (...) {
             if (!failure) { failure = RuntimeFailure{RuntimeError::publish_failed, {}, {}}; }
         }
@@ -454,7 +457,8 @@ private:
         try {
             auto terminal = collect(complete);
             if (!failure) { failure = required_failure(terminal, true); }
-            publish(std::move(terminal), failure ? RuntimeLifecycle::failed : RuntimeLifecycle::stopped);
+            terminal.lifecycle = failure ? RuntimeLifecycle::failed : RuntimeLifecycle::stopped;
+            publish_view(terminal);
         }
         catch (...) {
             if (!failure) { failure = RuntimeFailure{RuntimeError::publish_failed, {}, {}}; }
@@ -462,6 +466,7 @@ private:
         }
         {
             std::lock_guard lock(state_mutex_);
+            // Publish terminal diagnostics together, after the view has been committed or closed.
             state_.failure = failure;
             if (!complete) { state_.cleanup_failure = RuntimeFailure{RuntimeError::shutdown_timeout, {}, {}}; }
             state_.lifecycle = failure ? RuntimeLifecycle::failed : RuntimeLifecycle::stopped;
