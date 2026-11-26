@@ -5,6 +5,7 @@
 #include "network_backend_fixture.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -42,16 +43,82 @@ std::string_view name(na::RestoreStatus result) {
     std::terminate();
 }
 
+void run_dhcp_firewall_checkpoint(const domain::HardwareProfile& profile, na::LinuxNetworkBackend& backend,
+                                  const std::atomic<unsigned>& writes, bool lease_loss, bool& fail_followup) {
+    na::NetworkPlan plan;
+    for (const auto& port : profile.inventory().ethernet_ports) {
+        if (port.id == "eth_lan") {
+            plan.push_back({port, {mc::EthernetRole::lan, mc::StaticIpv4{"198.51.100.2", 24, {}, {}}}});
+        } else if (port.id == "eth_wan") {
+            plan.push_back({port, {mc::EthernetRole::wan, mc::Dhcp{}}});
+        }
+    }
+    if (plan.size() != 2) { throw std::runtime_error("checkpoint requires the two-port lab profile"); }
+    std::ranges::sort(plan, {}, [](const auto& port) { return port.binding.id; });
+    const auto window = [](auto budget) { return na::OperationWindow{{}, na::Clock::now() + budget, nullptr, {}}; };
+    const auto expect = [](std::string_view expected) {
+        std::string command;
+        if (!std::getline(std::cin, command) || command != expected) { throw std::runtime_error("checkpoint command"); }
+    };
+    emit({{"event", "registered"}});
+    expect("apply");
+    auto first = na::apply_network(plan, backend, window(8s));
+    if (first.status != na::ApplyStatus::applied) { throw std::runtime_error("initial checkpoint apply"); }
+    mc::Version version;
+    version.revision = 1;
+    backend.commit(version);
+    first.undo.clear();
+    emit({{"event", "checkpoint_applied"}});
+
+    if (lease_loss) {
+        expect("reapply");
+        const auto previous_writes = writes.load();
+        auto reuse = na::apply_network(plan, backend, window(3s));
+        if (reuse.status != na::ApplyStatus::applied || writes.load() != previous_writes ||
+            !backend.may_report_applied(window(1s))) {
+            throw std::runtime_error("checkpoint reapply admission");
+        }
+        emit({{"event", "reapply_admitted"}});
+        expect("lease-exited");
+        if (!backend.report_is_current()) { throw std::runtime_error("checkpoint admission expired before fault"); }
+        backend.maintain(window(1s));
+        if (backend.report_is_current()) { throw std::runtime_error("admission survived lease withdrawal"); }
+        // The coordinator preserves an ACK already recorded by Manager.
+        backend.commit(version);
+        reuse.undo.clear();
+        backend.maintain(window(1s));
+        fail_followup = true;
+        const auto followup = na::apply_network(plan, backend, window(8s));
+        if (followup.status != na::ApplyStatus::write_failed || followup.restore != na::RestoreStatus::restored) {
+            throw std::runtime_error("late ACK altered the rollback baseline");
+        }
+        emit({{"event", "late_ack_checked"}});
+    }
+    expect("quit");
+    if (!backend.shutdown(window(backend.shutdown_budget()))) { throw std::runtime_error("network_backend_shutdown_failed"); }
+}
+
 void run(const std::filesystem::path& directory, const std::filesystem::path& keys, const domain::HardwareProfile& profile,
          na::NetworkBackend& backend, const std::atomic<unsigned>& writes, const std::function<bool()>& baseline,
-         std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr) {
+         std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr, bool pause_reapply = false) {
     mc::Client client({directory, keys / "network.secret", keys / "network.public", keys / "server.public",
                        {}, {std::string(mc::features[3])}});
     std::exception_ptr failure;
     std::jthread worker([&](std::stop_token stop) {
         try {
+            unsigned applied_receipts{};
             na::run_network_participant(profile, backend,
-                [&](mc::Payload request, auto deadline, bool liveness) {
+                [&](mc::Payload request, auto deadline, bool liveness) -> ipc::Result<mc::Message> {
+                    const auto* receipt = std::get_if<mc::SubmitReceipt>(&request);
+                    if (pause_reapply && receipt && receipt->outcome == mc::Outcome::applied && ++applied_receipts == 2) {
+                        // Keep the worker available for the lease event while delaying the coordinator receipt.
+                        emit({{"event", "reapply_receipt_pending"}});
+                        const auto fixture_deadline = na::Clock::now() + 1500ms;
+                        while (!stop.stop_requested() && !release.load() && na::Clock::now() < fixture_deadline) {
+                            std::this_thread::sleep_for(5ms);
+                        }
+                        return {{}, ipc::CodecError::deadline_expired};
+                    }
                     return client.call(std::move(request), deadline, liveness);
                 }, stop, [&](const na::ParticipantEvent& event) {
                     Json message{{"event", name(event.kind)}, {"writes", writes.load()},
@@ -81,6 +148,12 @@ void run(const std::filesystem::path& directory, const std::filesystem::path& ke
 
 int main(int argc, char** argv) {
     ::umask(0077);
+    std::optional<na::FirewallLabConfig> firewall;
+    if (argc == 14 || argc == 19) {
+        if (std::string_view(argv[argc - 4]) != "--firewall") { return 2; }
+        firewall = na::FirewallLabConfig{argv[argc - 3], argv[argc - 2], argv[argc - 1]};
+        argc -= 4;
+    }
     if (argc != 5 && argc != 10 && argc != 15) { return 2; }
     const std::string_view mode = argv[4];
     try {
@@ -97,33 +170,54 @@ int main(int argc, char** argv) {
             backend.on_block = [&] { emit({{"event", "partial"}, {"writes", backend.writes.load()}}); };
             run(argv[1], argv[2], *loaded.profile, backend, backend.writes, [&] { return backend.ports == baseline; }, release);
         } else if (argc == 10 && (mode == "kernel" || mode == "kernel-interrupt" ||
-                                  mode == "kernel-drift" || mode == "kernel-late-fail")) {
+                                  mode == "kernel-drift" || mode == "kernel-late-fail" ||
+                                  (firewall && (mode == "kernel-firewall-stage-fail" || mode == "kernel-firewall-install-fail" ||
+                                                mode == "kernel-firewall-second-install-fail" ||
+                                                mode == "kernel-firewall-readback-drift")))) {
             std::atomic<unsigned> writes{}, snapshots{};
-            na::LinuxNetworkBackend backend({{std::stoull(argv[5]), std::stoull(argv[6])},
-                {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9]}, {
+            unsigned installations{};
+            na::LinuxLabHooks hooks{
                 [](auto reason) { emit({{"event", "preflight"}, {"reason", reason}}); },
                 [&](const na::OperationWindow& window) {
                     const auto count = ++writes;
                     if (mode == "kernel-late-fail" && count == 5) { return false; }
-                    if (count != 1 || mode == "kernel" || mode == "kernel-late-fail") { return true; }
+                    if (count != 1 || (mode != "kernel-interrupt" && mode != "kernel-drift")) { return true; }
                     emit({{"event", "partial"}, {"writes", count}});
                     while (window.live() && !release.load()) { std::this_thread::sleep_for(5ms); }
                     return false;
-                }, {}, {}, [&] { ++snapshots; }});
+                }, {}, {}, [&] { ++snapshots; }};
+            if (firewall) {
+                hooks.after_firewall = [&](std::string_view stage, std::string_view digest, const na::OperationWindow& window) {
+                    emit({{"event", "firewall_stage"}, {"stage", stage}, {"policy_sha256", digest}});
+                    if (stage == "installed") { ++installations; }
+                    if (stage == "installed" && mode == "kernel-firewall-readback-drift") {
+                        while (window.live() && !release.load()) { std::this_thread::sleep_for(5ms); }
+                    }
+                    return !(stage == "staged" && mode == "kernel-firewall-stage-fail") &&
+                           !(stage == "installed" && (mode == "kernel-firewall-install-fail" ||
+                             (mode == "kernel-firewall-second-install-fail" && installations == 2)));
+                };
+            }
+            na::LinuxNetworkBackend backend({{std::stoull(argv[5]), std::stoull(argv[6])},
+                {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9]}, std::move(hooks), {}, std::move(firewall));
             run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release, &snapshots);
         } else if (argc == 15 && (mode == "dhcp" || mode == "dhcp-dns-fail" || mode == "dhcp-dns-interrupt" ||
                                  mode == "dhcp-dns-pause-second" || mode == "dhcp-dns-fail-second" ||
                                  mode == "dhcp-wan-ack-fail" ||
                                  mode == "dhcp-no-reap" || mode == "dhcp-cleanup-retry" ||
-                                 mode == "dhcp-loss-before-receipt")) {
+                                 mode == "dhcp-loss-before-receipt" ||
+                                 (firewall && (mode == "dhcp-renew-during-reapply" || mode == "dhcp-admission-loss" ||
+                                               mode == "dhcp-shutdown-read-retry")))) {
             std::atomic<unsigned> writes{};
             unsigned dns_writes{};
             bool cleanup_blocked{};
+            bool fail_followup{};
             na::LinuxNetworkBackend backend({{std::stoull(argv[5]), std::stoull(argv[6])},
                 {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9]}, {
                 [](auto reason) { emit({{"event", "preflight"}, {"reason", reason}}); },
                 [&](const na::OperationWindow& window) {
                     const auto count = ++writes;
+                    if (fail_followup) { return false; }
                     if (mode != "dhcp-wan-ack-fail" || count != 6) { return true; }
                     emit({{"event", "wan_mutated"}});
                     while (window.live() && !release.load()) { std::this_thread::sleep_for(5ms); }
@@ -152,8 +246,12 @@ int main(int argc, char** argv) {
                     emit({{"event", "verified"}});
                     while (window.live() && !release.load()) { std::this_thread::sleep_for(5ms); }
                 }},
-                na::DhcpLabConfig{std::stoi(argv[10]), std::stoi(argv[11]), argv[12], argv[13], argv[14]});
-            run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release);
+                na::DhcpLabConfig{std::stoi(argv[10]), std::stoi(argv[11]), argv[12], argv[13], argv[14]}, std::move(firewall));
+            if (mode == "dhcp-admission-loss" || mode == "dhcp-shutdown-read-retry") {
+                run_dhcp_firewall_checkpoint(*loaded.profile, backend, writes, mode == "dhcp-admission-loss", fail_followup);
+            } else {
+                run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release, nullptr, mode == "dhcp-renew-during-reapply");
+            }
         } else { return 2; }
         return 0;
     } catch (const std::exception& error) {

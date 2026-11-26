@@ -48,6 +48,7 @@ public:
     virtual bool verify(const OperationWindow&) = 0;
     // Restore the captured baseline and verify it. A failed write may have changed state.
     virtual bool restore(const OperationWindow&) = 0;
+    [[nodiscard]] virtual std::chrono::milliseconds restore_budget() const noexcept { return std::chrono::seconds(1); }
 };
 
 using NetworkChanges = std::vector<std::unique_ptr<NetworkChange>>;
@@ -57,11 +58,14 @@ public:
     virtual ~NetworkBackend() = default;
     // Capture and preflight the entire plan before any write. Calls obey the supplied window.
     virtual std::optional<NetworkChanges> prepare(const NetworkPlan&, const OperationWindow&) = 0;
+    // A backend may compose the prepared ports into one topology-wide journal entry.
+    virtual std::optional<NetworkChanges> assemble(const NetworkPlan&, NetworkChanges&&, const OperationWindow&);
     virtual bool verify(const NetworkChanges&, const OperationWindow&);
     // Mutable callbacks run on the same executor as prepare/write/restore.
     virtual void maintain(const OperationWindow&) {}
     [[nodiscard]] virtual Clock::time_point maintenance_deadline() const noexcept { return Clock::time_point::max(); }
     virtual bool shutdown(const OperationWindow&) { return true; }
+    [[nodiscard]] virtual std::chrono::milliseconds shutdown_budget() const noexcept { return std::chrono::seconds(1); }
     virtual void commit(const ipc::manager_config::Version&) noexcept {}
     // Run on the backend executor before each attempt to send an applied receipt.
     [[nodiscard]] virtual bool may_report_applied(const OperationWindow&) { return true; }

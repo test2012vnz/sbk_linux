@@ -138,7 +138,7 @@ public:
 private:
     void finish_backend() {
         const bool clean = worker_.post([this] {
-            const OperationWindow window{{}, Clock::now() + 1s, nullptr, {}};
+            const OperationWindow window{{}, Clock::now() + backend_.shutdown_budget(), nullptr, {}};
             return backend_.shutdown(window);
         }).get();
         if (!clean) { throw std::runtime_error("network_backend_shutdown_failed"); }

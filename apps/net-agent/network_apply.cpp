@@ -30,7 +30,12 @@ ApplyStatus apply_ports(const NetworkPlan& plan, NetworkBackend& backend, const 
         std::any_of(prepared->begin(), prepared->end(), [](const auto& change) { return !change; })) {
         return ApplyStatus::preflight_failed;
     }
-    baseline = std::move(*prepared);
+    auto assembled = backend.assemble(plan, std::move(*prepared), window);
+    if (!window.live()) { return ApplyStatus::cancelled; }
+    if (!assembled || std::any_of(assembled->begin(), assembled->end(), [](const auto& change) { return !change; })) {
+        return ApplyStatus::preflight_failed;
+    }
+    baseline = std::move(*assembled);
     phase_error = ApplyStatus::write_failed;
     for (const auto& change : baseline) {
         if (!window.live()) { return ApplyStatus::cancelled; }
@@ -84,6 +89,11 @@ bool OperationWindow::live() const noexcept {
     return now < deadline && (!lease_until || now < lease_until->load());
 }
 
+std::optional<NetworkChanges> NetworkBackend::assemble(const NetworkPlan&, NetworkChanges&& prepared,
+                                                        const OperationWindow&) {
+    return std::move(prepared);
+}
+
 bool NetworkBackend::verify(const NetworkChanges& changes, const OperationWindow& window) {
     for (const auto& change : changes) {
         if (!window.live() || !change->verify(window)) { return false; }
@@ -93,7 +103,9 @@ bool NetworkBackend::verify(const NetworkChanges& changes, const OperationWindow
 
 RestoreStatus restore_network(const NetworkChanges& baseline) noexcept {
     if (baseline.empty()) { return RestoreStatus::not_needed; }
-    const OperationWindow cleanup{{}, Clock::now() + std::chrono::seconds(1), nullptr, {}};
+    auto budget = std::chrono::milliseconds(1000);
+    for (const auto& change : baseline) { budget = std::max(budget, change->restore_budget()); }
+    const OperationWindow cleanup{{}, Clock::now() + budget, nullptr, {}};
     auto result = RestoreStatus::restored;
     for (auto it = baseline.rbegin(); it != baseline.rend(); ++it) {
         if (!cleanup.live()) { return RestoreStatus::failed; }

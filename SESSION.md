@@ -4,11 +4,21 @@ Ngày cập nhật: 26/11/2026. File bàn giao giữa các phiên; đọc cùng 
 
 ## Trạng thái hiện tại
 
+**NT03 rà soát lần hai ngày 26/11/2026 đã triển khai R7–R11 và O3.** Mất lease thu hồi quyền gửi receipt trước cleanup, ACK đến muộn giữ nguyên baseline đã thu hồi. Đã kiểm audit policy deny và DHCP bootstrap, recovery, shutdown retry và SIGTERM của supervisor. Debug **18/18**, ASan/UBSan **7/7**, TSan **7/7**, mỗi cấu hình đủ **5/5** kịch bản fixture. F2 **2/2** ca kernel chọn lọc. O3 giảm khoảng **41%** lượt cấp phát mỗi decode trên hai mẫu. Checkpoint dùng baseline `f07ae63`, evidence tại `build/evidence/nt03-review2/`. [Kế hoạch đã duyệt](docs/development/nt03-firewall-lab-plan.md#13-rà-soát-lần-hai-trước-khi-xuất-bản) · [Checkpoint lần hai](docs/development/nt03-firewall-lab-plan.md#14-checkpoint-sau-rà-soát-lần-hai).
+
+**Rà soát NT03 trước xuất bản ngày 26/11/2026.** Đã duyệt và triển khai R1–R6, O1–O2. Lease rút ngắn trong reapply và lỗi đọc tạm thời đóng gate, sau đó NAT tự phục hồi khi xác minh đạt. Backend kiểm readback trước khi ghi, đóng gate trước khi hoàn tác và dùng ngân sách shutdown 2,5 giây khi bật firewall lab. Fixture kiểm bộ đếm drop và thu hồi process group sau timeout. Đo WSL giảm mở `ip_forward` từ 4 xuống 2 lần mỗi refresh và giảm một lần đọc ruleset cho apply, apply lại và rollback. Evidence lịch sử tại `build/evidence/nt03-review/`. [Checkpoint sau rà soát](docs/development/nt03-firewall-lab-plan.md#12-checkpoint-sau-rà-soát) · [Technical net-agent](docs/development/net-agent-lab.md#nt03-f2-nftables-lab-và-hoàn-tác).
+
+Checkpoint WSL sau rà soát đạt Debug CP1 **31/31**, lượt Debug cuối **3/3** packet và **4/4** kernel chọn lọc, ASan/UBSan **7/7**, TSan **7/7**. Hai nhóm sanitizer đều chạy đủ ba kịch bản packet. [Phạm vi kiểm và số đo](docs/development/nt03-firewall-lab-plan.md#12-checkpoint-sau-rà-soát).
+
 **NT02 đã chốt phạm vi Linux native/lab ngày 26/11/2026.** `main` nhận N1–N3 cùng R1–R9 và O1–O3. Phạm vi đã kiểm gồm WAN/LAN theo inventory, IPv4 tĩnh, DHCP/DNS, rollback và phục hồi trong namespace. Thử nghiệm AF_UNIX và các thay đổi UI giữ ở worktree. [Commit mã nguồn `552c6a3`](https://github.com/test2012vnz/sbk_linux/commit/552c6a337584cce1efa9c7d9e8da4630199b1760).
 
 **GitHub Actions đạt 4/4 job trên `552c6a3`.** Debug, Release và ASan/UBSan mỗi job có 662 bài đạt, 3 bài bỏ qua, 0 lỗi. TSan đạt 292/292 bài nhóm `concurrency`. Ba bài được runner GCC bỏ qua là `net-agent-netns`, `net-agent-dhcp-netns` và `ipc-toolchain-contract`. Hai bài mạng cần quyền tạo namespace đã đạt ở checkpoint WSL. Kết quả từng job, log và SHA-256 lưu ở `build/evidence/nt02-publication/ci-checkpoint.json` và thư mục cùng cấp. [Native Linux CI run `45786329462`](https://github.com/test2012vnz/sbk_linux/actions/runs/45786329462).
 
-Bước tiếp theo theo kế hoạch tổng là lập phạm vi NT03 cho firewall, forwarding và NAT theo zone. QEMU, board thật và IPsec có checkpoint riêng.
+**NT03 F3 đã duyệt và chốt CP2 Linux native/lab ngày 26/11/2026.** Ba kịch bản packet static/revoke, rollback/restart và DHCP renew/loss đều đạt trên bốn cấu hình. Debug đầy đủ **677/677**, Release **13/13**, ASan/UBSan **13/13**, TSan **8/8** ở các nhóm chọn lọc. Lượt nonroot trả 77. Evidence tại `build/evidence/nt03-f3/` gồm JUnit, logs, checksum và 20 PCAP của Debug. F0–F3 ở worktree, baseline source NT02 `552c6a3` và CI NT02 `45786329462`. Preflight trước rà soát xác nhận baseline Git `f07ae63` khớp remote và 24/24 đầu vào build/test khớp snapshot F3. QEMU, board/HIL, suspend và IPsec thật có checkpoint riêng. [Checkpoint F3](docs/development/nt03-firewall-lab-plan.md#9-checkpoint-f3-trên-wsl) · [Technical F3](docs/development/net-agent-lab.md#nt03-f3-ma-trận-packet-lanwan) · [Phạm vi xuất bản](docs/development/nt03-firewall-lab-plan.md#10-phạm-vi-xuất-bản-nt03).
+
+**NT03 F2 đã duyệt và đạt CP1 WSL ngày 26/11/2026.** Net-agent lab áp nftables theo topology, kiểm kernel trước receipt và đóng gate trước rollback. Debug **29/29**, nftables lab **11/11**, DHCP có firewall **3/3**. Kiểm được helper timeout, mất tiến trình, drift ruleset/sysctl và phục hồi policy cũ bằng mark mới. Evidence tại `build/evidence/nt03-f2/`. Đã thêm quy tắc ưu tiên `apply_patch` vào `AGENTS.md`. [Checkpoint F2](docs/development/nt03-firewall-lab-plan.md#8-checkpoint-f2-trên-wsl) · [Technical F2](docs/development/net-agent-lab.md#nt03-f2-nftables-lab-và-hoàn-tác).
+
+**NT03 F0–F1 đã duyệt và hoàn thành checkpoint WSL ngày 26/11/2026.** F0 xác minh batch nftables, JSON readback, NAT, chặn đích protected, thu hồi luồng và timeout trong kernel bằng namespace lab. F1 triển khai parser JSON và compiler theo ID cổng. Debug CP1 **28/28 trong 8,31 giây** gồm 11 ca mới và nhóm net-agent liên quan. Evidence tại `build/evidence/nt03-f0/` và `build/evidence/nt03-f1/`. [Kế hoạch và checkpoint](docs/development/nt03-firewall-lab-plan.md) · [Technical F1](docs/development/net-agent-lab.md#nt03-f1-policy-firewall-v1-cho-lab).
 
 **Rà soát lần hai NT02 đã hoàn tất R7–R9 và O3 trên WSL.** WAN tự mất IP sớm vẫn dọn được và apply lại. Rollback theo lease 240→120 giây giữ DHCP với lifetime kernel 119 giây tại lần kiểm. Lease mất trước receipt bị fence và rollback. Tối ưu timer cho một callback đúng hạn khi chờ cleanup. Debug **20/20**, ASan/UBSan **9/9 + 5/5 DHCP**, TSan **7/7 + 5/5 DHCP**, Release **3/3**, lease thật **1/1**. [Kết quả và giới hạn](docs/development/nt02-post-cp2-review-2.md#checkpoint-sau-sửa-trên-wsl). Evidence ở `build/evidence/nt02-post-cp2-review-2/`.
 
@@ -174,6 +184,8 @@ Snapshot G0.3.4 có **128 input**, SHA `2b432c41c511da5123d109b308739bb6e639037e
 - Chưa có field I/O, northbound protocol server, Web/API, SQLite owner, IPsec/OTA thực thi hoặc QEMU/board/HIL evidence. Không deploy/flash khi scope chỉ host.
 
 ## Việc tiếp theo và backlog
+
+NT03 đã duyệt xuất bản 21 tệp. Checkpoint tiếp theo là Native Linux CI của commit NT03 và kết quả theo từng job. [Phạm vi xuất bản NT03](docs/development/nt03-firewall-lab-plan.md#10-phạm-vi-xuất-bản-nt03).
 
 [NT02 N3.0–N3.3](docs/development/nt02-n3-dhcp-dns-plan.md) đạt CP2 và đã duyệt xuất bản. QEMU, board/HIL, IPsec thực tế, quiesce/purge của reset với service thật và quyền production thuộc các mốc tích hợp sau.
 

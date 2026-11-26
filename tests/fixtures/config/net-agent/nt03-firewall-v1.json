@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "local": [
+    {"port_id": "eth_lan", "direction": "input", "peer": "198.51.100.0/24", "protocol": "tcp", "destination_port": 8443},
+    {"port_id": "eth_wan", "direction": "output", "peer": "192.0.2.53/32", "protocol": "udp", "destination_port": 53}
+  ],
+  "forwarding": [
+    {"lan_port_id": "eth_lan", "wan_port_id": "eth_wan", "source": "198.51.100.0/24", "destination": "203.0.113.10/32", "protocol": "tcp", "destination_port": 443, "masquerade": true}
+  ],
+  "protected_destinations": ["203.0.113.128/25"]
+}

@@ -137,4 +137,73 @@ N3.0–N3.3 đạt CP2 native WSL ngày 26/11/2026. N1–N3 hoàn thành phạm 
 
 Các kịch bản kiểm DNS, renew khi Manager còn hoạt động và khi Manager vắng mặt, idempotence, chuyển static ↔ DHCP, disable, timeout, xung đột subnet, peer sai, client chết và restart Manager trước ACK cuối. Lượt đầu gặp BusyBox ghi đè descriptor dành cho signal và fixture WAN bị xóa đua với upstream teardown. Bản cuối tách descriptor và xóa veth trước khi nhả namespace upstream. Lượt lease 120 giây tách deadline của net-agent khỏi deconfig sớm của BusyBox. Snapshot mạng và resolver ngoài namespace khớp trước/sau.
 
+## NT03 F1 policy firewall v1 cho lab
+
+`FirewallPolicy::parse()` nhận byte JSON và ghi SHA-256 của đúng đầu vào. Root có đúng bốn trường `schema_version`, `local`, `forwarding` và `protected_destinations`. Version hiện có là số nguyên `1`. File tối đa 16 KiB, JSON có depth tối đa 5 và 2.048 sự kiện parse. Key trùng, trường lạ, kiểu không phù hợp và dữ liệu quá giới hạn trả mã lỗi hữu hạn. Hai fixture nằm ở [policy rỗng](../../tests/fixtures/config/net-agent/nt03-firewall-deny-v1.json) và [ví dụ WAN/LAN](../../tests/fixtures/config/net-agent/nt03-firewall-v1.json).
+
+| Trường | Dữ liệu |
+| --- | --- |
+| `local`, tối đa 32 mục | `port_id`, `direction` (`input`/`output`), `peer` là CIDR nguồn với `input` hoặc CIDR đích với `output`, `protocol` (`tcp`/`udp`) và `destination_port` từ 1 đến 65535. Kết nối mới vào gateway chỉ có thể khai báo cho LAN. |
+| `forwarding`, tối đa 32 mục | `lan_port_id`, `wan_port_id`, CIDR `source`, CIDR `destination`, `protocol`, `destination_port` và boolean `masquerade`. Hai mục cùng cặp cổng, giao thức, cổng đích và có miền IPv4 giao nhau phải nhất quán về NAT. |
+| `protected_destinations`, tối đa 16 mục | IPv4 CIDR chuẩn, địa chỉ network phải đúng theo prefix. Mọi allowlist forwarding hoặc local output có CIDR đích giao phạm vi protected đều bị từ chối. |
+
+`compile_firewall_policy()` ghép ID logic vào `FirewallPort` do bên gọi cung cấp. Thông tin này gồm role, tên Linux, ifindex, IPv4 hiệu lực và trạng thái route WAN. ID/tên/ifindex trùng, nhiều WAN và subnet địa chỉ overlap trả lỗi topology. Rule trên LAN cần CIDR thuộc subnet tĩnh của cổng. Rule forward cần WAN đã có địa chỉ và route đã xác minh. DHCP bootstrap chỉ định riêng ifindex WAN theo mode và có thể tồn tại trước lúc WAN có địa chỉ. Rule trùng hoàn toàn được gộp và kết quả sắp xếp xác định. Policy rỗng có thể compile khi topology không có WAN. SHA-256 của byte fixture và kết quả compile phục vụ hai mục đích khác nhau. Thay thứ tự khai báo có thể đổi SHA-256 của file, còn policy được compile vẫn như nhau nếu tập rule và binding giống nhau.
+
+Parser và compiler nằm trong target `sbk_edge_net_agent_linux_lab` khi `BUILD_TESTING=ON`. F1 thực hiện xử lý dữ liệu trong bộ nhớ. F2 sẽ đảm nhiệm đọc file có giới hạn, đối chiếu identity thực tế, render và ghi nftables, xác minh kernel trước receipt, cùng vòng đời guard và undo. `network.json` v1 và Manager IPC v1 vẫn là đầu vào topology của NT02 tại checkpoint này. [Thiết kế và kết quả probe F0](nt03-firewall-lab-plan.md#7-checkpoint-f0f1-trên-wsl).
+
+```sh
+cmake --build --preset linux-debug --target sbk-edge-net-agent-tests sbk-edge-net-agent-lab sbk-edge-manager-config-lab
+ctest --preset linux-debug -L net_agent -E '^net-agent-(dhcp-)?netns$' --no-tests=error
+```
+
+Debug CP1 ngày 26/11/2026 đạt **28/28**, gồm 11 ca firewall mới, 16 ca C++ net-agent hiện có và một process smoke. Evidence tại `build/evidence/nt03-f1/`.
+
+## NT03 F2 nftables lab và hoàn tác
+
+Target `sbk-edge-net-agent-lab` nhận thêm `--firewall <policy> <nft> <libdir>` ở cuối nhóm đối số `kernel` hoặc `dhcp`. Đường dẫn policy, binary và thư mục thư viện của fixture là tuyệt đối. Mỗi phiên đọc một bản JSON có giới hạn. Namespace DUT cần khác namespace init và supervisor, có `CAP_NET_ADMIN`, cùng binding `veth` đã xác minh theo tag của NT02. Phiên bản `nft` đã kiểm là 1.0.9 và readback JSON schema 1. [Kế hoạch NT03](nt03-firewall-lab-plan.md).
+
+Net-agent lab sở hữu `inet sbk_nt03_filter` và `ip sbk_nt03_nat`. Tag của fixture nằm trong comment của bảng. Backend đối chiếu cả hai bảng, chain/hook, tập biểu thức theo đúng thứ tự trong từng chain và membership của gate. Kernel handle và thời gian còn lại của element được bỏ qua khi so ruleset. Bảng ngoài scope có hook hoặc flowtable, tên bảng trùng và ruleset không khớp mẫu đã biết đều chặn apply và refresh. Helper nhận batch từ descriptor chỉ đọc, dùng argv cố định và env tối thiểu. Trần batch là 64 KiB, stderr 4 KiB và readback thông thường 256 KiB với tối đa 1.024 object.
+
+Backend tính chi phí JSON của bảng không hook, handle và mark có timeout khi xét ngân sách ghi ruleset. Cấu hình static được kiểm từ preflight trước khi ghi port. Với WAN DHCP, backend kiểm model cuối theo topology đã nhận lease trước khi cài policy đích. Đường recovery cho phép đọc tối đa 512 KiB và 2.048 object. Nó có thể bỏ qua bảng ngoài scope, kể cả bảng có hook, để xác minh và đóng đúng gate hoặc xóa đúng bảng thuộc quyền sở hữu. Đường này không cấp phép apply hoặc refresh khi trạng thái bên ngoài vi phạm preflight. Mỗi lượt helper có ngân sách 250 ms trong cửa sổ thao tác, với kill và reap có giới hạn khi hủy. Lab dùng `posix_spawn` và nftables transaction của kernel. Event `firewall_stage` của fixture static mang SHA-256 của policy để đối chiếu với revision trong log apply.
+
+Executor của NT02 thực thi một journal cho toàn topology. Preflight kiểm policy, binding và baseline nftables/sysctl. Khi đổi cấu hình, executor nạp guard chặn luồng thông thường, xác minh forwarding tắt, rồi ghi link, address, route và resolver. Sau khi đọc lại network, nó cài cấu hình firewall đích với gate rỗng. Chỉ bật `ip_forward` nếu có allowlist chuyển tiếp, sau đó kích hoạt gate có timeout. Kết nối mới khớp rule nhận conntrack mark. Gói IPv4 theo đúng cặp binding, CIDR và cổng được cho qua khi mark còn hiệu lực. NAT chỉ chọn mark của rule `masquerade`. Loopback và cặp cổng DHCP trên WAN là bootstrap. Guard protected ở OUTPUT/FORWARD chạy trước các allow. Chain filter mặc định drop. Sau write và trước từng lần gửi `applied`, executor đối chiếu cấu hình và deadline. Apply lại cùng policy và topology vẫn đọc lại nhưng giữ bảng, mark và state đang có nếu còn hợp lệ.
+
+Gate mở tối đa hai giây mỗi lần. Khi còn chờ ACK, thời gian hiệu lực được giới hạn theo deadline apply, phiên Manager và lease DHCP nếu có. Sau ACK, executor làm mới gate cho state đã commit sau khi kiểm identity, network và lease hiệu lực. Policy không có mark cũng được audit theo chu kỳ 650 ms bằng readback ruleset, topology và sysctl, không ghi lại gate khi audit đạt.
+
+Mất hoặc rút ngắn lease làm mất hiệu lực kết quả xác minh receipt trước khi dọn WAN hoặc thay lifetime. Nếu lease rút ngắn trong lúc chờ receipt của một lượt apply lại cùng cấu hình, executor giữ lịch refresh và thực hiện khi lượt apply kết thúc. ACK đã được Manager ghi nhận vẫn có giá trị theo contract IPC. ACK đến muộn của lượt apply lại giữ nguyên cấu hình đã có và không đưa policy đã thu hồi trở lại backend. Gặp lỗi đọc hoặc lỗi thực thi helper tạm thời, executor đóng gate và lên lịch tối đa hai lượt thử lại, mỗi lượt cách 250 ms sau lỗi. Việc mở gate đòi hỏi xác minh lại topology, lease, ruleset và sysctl. Drift hoặc hết số lần thử sẽ bỏ policy đã commit trong backend và giữ đường forwarding đóng.
+
+Khi hủy apply, journal đóng gate và forwarding trước rồi đảo các thay đổi cổng theo thứ tự ngược. Baseline cũ chỉ được mở lại sau khi đã xác minh network, với tập conntrack mark mới. Nếu không xác minh được quyền sở hữu hoặc rollback, executor báo lỗi, thử hạ forwarding trong DUT và để gate hết hạn. Shutdown có ngân sách 2,5 giây khi bật firewall lab. Executor có thể thử đóng lại một lần sau lỗi tạm thời trong ngân sách này. Chỉ dọn network sau khi xác minh gate đóng. Trước khi xóa bảng, executor kiểm lại gate rỗng, forwarding tắt và quyền sở hữu, rồi đọc lại để xác nhận đã xóa. Restart sau crash trong DUT còn bảng cũ cần supervisor phục hồi fixture.
+
+Trong một lượt refresh, preflight và verify sau cập nhật gate vẫn đọc cả ruleset và sysctl. Backend bỏ bước xác minh sysctl trung gian khi chế độ forwarding đã đúng và nó không ghi sysctl. Kiểm ngay sau write có thể dùng lại lần đọc kernel của chính thao tác đó khi không có callback can thiệp. Trước mỗi receipt `applied`, executor luôn đọc lại độc lập và kiểm cutoff hiện hành.
+
+F2 đạt Debug **29/29**, nftables lab **11/11** và DHCP có bật firewall **3/3** trên WSL. Bài process crash xác nhận gate tự hết hạn dù `ip_forward` còn bằng 1. Bài sysctl drift xác nhận net-agent đóng gate và giữ forwarding tắt. Một policy đầy đủ số mục trên fixture cho readback 251.982 byte. Chứng cứ tích hợp packet hai phía với ruleset của net-agent, kiểm QEMU, board và XFRM/IPsec thuộc các checkpoint tiếp theo. [Log và phạm vi](nt03-firewall-lab-plan.md#8-checkpoint-f2-trên-wsl).
+
+## NT03 F3 ma trận packet LAN/WAN
+
+CTest `net-agent-firewall-netns` chạy Manager và net-agent thật với [policy packet](../../tests/fixtures/config/net-agent/nt03-firewall-packet-v1.json). Mỗi kịch bản tạo ba namespace ẩn danh gồm gateway, LAN và WAN. `tc mirred` trong gateway nối đầu peer LAN hiện có sang veth của LAN host để giữ các ràng buộc identity của NT02. WAN dùng peer namespace của fixture DHCP hiện hành. Địa chỉ thử đều thuộc các dải dành cho tài liệu, các interface do fixture sở hữu. Máy giám sát đối chiếu link, address, route, firewall, IPv4 forwarding và resolver trước/sau.
+
+| Kịch bản | Đối chứng trên socket và capture |
+| --- | --- |
+| Static và TCP đang mở | LAN đến dịch vụ gateway, LAN→WAN có NAT và LAN→WAN không NAT trả về đúng IP nguồn. Cùng port gateway trên WAN bị chặn. WAN→LAN mới, cổng WAN ngoài allowlist, đích protected từ LAN và gateway, cùng gói IPv6 thử đều bị chặn. Đổi revision giữ được đường đi cho TCP mới, còn TCP đã mở trước revision gửi lại trên LAN mà không xuất hiện trên WAN. Một lỗi đọc nftables tạm thời hạ forwarding và NAT phục hồi tự động sau khi kiểm lại. |
+| Rollback và khởi động lại | Trong lúc staging một revision bị lỗi DNS, SYN có ở LAN và vắng ở WAN. Manager ghi revision 2 thất bại và net-agent phục hồi IPv4 nguồn NAT của revision 1. Sau stop sạch, agent mới apply revision 2 và WAN capture nhận nguồn NAT mới. Policy gần trần được kiểm với một bảng ngoài scope không có hook. Tổng vượt ngân sách làm apply bị từ chối trước khi ghi port hoặc table do net-agent quản lý. |
+| DHCP renew và loss | Truy vấn DNS đạt và NAT dùng IPv4 DHCP. Server thay lease từ 240 xuống 120 giây đúng lúc receipt apply lại còn chờ. Kernel đọc lại lifetime rút ngắn và forwarding tắt trong lúc chờ. Khi lượt apply kết thúc, luồng mới tự phục hồi qua NAT. Khi DHCP child chết, route và resolver bị thu hồi. SYN vẫn tới gateway từ LAN và WAN capture vắng luồng đó. |
+| Receipt DHCP và shutdown retry | Fixture điều khiển executor ở ranh giới admission, làm DHCP child dừng và kiểm veto trước khi quyết định gửi. Sau ACK mô phỏng đến muộn, rollback vẫn về baseline đã thu hồi lease. Một ca shutdown riêng xác nhận retry sau lỗi đọc và kiểm route, DNS, cổng và bảng nftables sau stop. |
+| Audit deny và recovery | Policy chỉ chặn phát hiện forwarding drift qua audit. Recovery đóng gate đã xác minh khi ruleset có hơn 1.024 object và một hook ngoài scope, sau đó xóa bảng thuộc quyền sở hữu và giữ nguyên bảng ngoài scope. |
+
+`tcpdump` mở capture ở hai peer trước khi gửi. Fixture đối chiếu gói với IP, port và chiều đi. Các kiểm tra đích protected dùng địa chỉ IP kể cả khi gói không có cổng. Capture hợp lệ khi số gói đọc khớp số đã capture, nhỏ hơn 512 và số drop kernel bằng 0. `SBK_NT03_EVIDENCE` lưu PCAP và bộ đếm JSON cùng tên. Supervisor dùng process group riêng cho mỗi kịch bản. Nó dừng DUT và reap các tiến trình con do nó nhận nuôi khi timeout hoặc nhận SIGTERM. Ngân sách tổng dành chỗ cho cleanup và lượt snapshot cuối. Hai link do net-agent quản lý tắt IPv6 nên kết quả IPv6 phản ánh tổ hợp cấu hình link và ruleset của lab.
+
+Cần `ip`, `tc` có `matchall`/`mirred`, `unshare`, `nsenter`, `nft` 1.0.9, `tcpdump` và bộ BusyBox/dnsmasq của NT02. Fixture ưu tiên binary đã xác minh của F0 trong `build/evidence/nt03-f0/tools/root` rồi tìm trên `PATH`. Thiếu quyền, thiếu tool hoặc phiên bản nft ngoài phạm vi kiểm trả mã skip 77. Lỗi setup và assertion sau khi đủ điều kiện là lỗi test. [Chuẩn bị gói và kết quả F0](nt03-firewall-lab-plan.md#7-checkpoint-f0f1-trên-wsl).
+
+```sh
+cmake --build --preset linux-debug --target sbk-edge-net-agent-tests sbk-edge-net-agent-lab sbk-edge-manager-config-lab
+SBK_NT03_EVIDENCE="$PWD/build/evidence/nt03-f3/captures" \
+  ctest --preset linux-debug -R '^net-agent-firewall-netns$' --no-tests=error -V
+```
+
+Ma trận này kiểm guard trong tình huống chưa có tunnel hoạt động. Mốc IPsec kiểm riêng IKE, XFRM, lưu lượng mã hóa và khả năng tương tác peer.
+
+F3 đạt CP2 ngày 26/11/2026. Debug đầy đủ 677/677, Release 13/13, ASan/UBSan 13/13 và TSan 8/8 theo phạm vi chọn lọc. Cả bốn lượt xác nhận ba kịch bản packet. Lượt quyền thấp trả skip 77. [Kết quả CP2 và evidence](nt03-firewall-lab-plan.md#9-checkpoint-f3-trên-wsl).
+
+Rà soát sau CP2 thêm các hồi quy về lease, đọc tạm thời, giới hạn model, shutdown và độ tin cậy của fixture. Lượt hai xác minh cả receipt sau mất lease, audit policy không có mark, recovery và SIGTERM. Khi chỉ verify, decoder giữ phép đối chiếu gate và ruleset, chuyển các object đã parse trực tiếp vào snapshot và bỏ bước tính byte của các object ngoài scope. [Checkpoint lần đầu](nt03-firewall-lab-plan.md#12-checkpoint-sau-rà-soát) · [Checkpoint và số đo lần hai](nt03-firewall-lab-plan.md#14-checkpoint-sau-rà-soát-lần-hai).
+
 Log, JUnit, checksum công cụ và source tại `build/evidence/nt02-n3/`. Truy vấn kiểm health DNS nằm trong fixture. QEMU, board thật, production IPsec và phục hồi sau khi net-agent bị kill hoặc mất nguồn chưa được kiểm. Thay đổi hiện ở worktree. [Kết quả R1–R6 và O1–O2 sau CP2](nt02-post-cp2-review.md#kết-quả-triển-khai-và-kiểm-thử) ghi hồi quy và số đo bổ sung.

@@ -24,7 +24,7 @@ add_test(NAME manager-config-schema-contract COMMAND "${Python3_EXECUTABLE}" "${
 set_tests_properties(manager-config-schema-contract PROPERTIES TIMEOUT 10 LABELS manager_config)
 
 add_executable(sbk-edge-net-agent-tests unit/net_agent/network_agent_test.cpp unit/net_agent/netlink_message_test.cpp
-  unit/net_agent/dhcp_lab_client_test.cpp)
+  unit/net_agent/dhcp_lab_client_test.cpp unit/net_agent/firewall_policy_test.cpp)
 target_include_directories(sbk-edge-net-agent-tests PRIVATE "${PROJECT_SOURCE_DIR}/platform/linux/src"
   "${PROJECT_SOURCE_DIR}/apps/net-agent")
 target_link_libraries(sbk-edge-net-agent-tests PRIVATE sbk_edge_build_options sbk::edge::net_agent
@@ -50,6 +50,12 @@ add_test(NAME net-agent-dhcp-netns COMMAND "${Python3_EXECUTABLE}" -B
   "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")
 set_tests_properties(net-agent-dhcp-netns PROPERTIES TIMEOUT 110 LABELS "net_agent;netns" SKIP_RETURN_CODE 77)
+add_test(NAME net-agent-firewall-netns COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/integration/net_agent_firewall_netns_test.py"
+  "${PROJECT_SOURCE_DIR}/build/nt02-n3-tools" "${PROJECT_SOURCE_DIR}/build/evidence/nt03-f0/tools/root"
+  "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
+  "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")
+set_tests_properties(net-agent-firewall-netns PROPERTIES TIMEOUT 100 LABELS "net_agent;netns;firewall" SKIP_RETURN_CODE 77)
 
 add_executable(sbk-edge-config-owner-tests unit/manager/config_owner_test.cpp unit/manager/config_apply_test.cpp unit/manager/factory_reset_test.cpp)
 target_include_directories(sbk-edge-config-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/manager")

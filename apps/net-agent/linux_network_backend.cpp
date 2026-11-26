@@ -2,6 +2,7 @@
 #include <sbk_edge/platform/linux/durable_files.hpp>
 
 #include "dhcp_lab_client.hpp"
+#include "nftables_lab.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -218,9 +219,11 @@ struct ResolverState {
 }  // namespace
 
 struct LinuxNetworkBackend::Impl {
-    Impl(LabNamespace value, LinuxLabHooks callbacks, std::optional<DhcpLabConfig> config)
+    Impl(LabNamespace value, LinuxLabHooks callbacks, std::optional<DhcpLabConfig> config,
+         const std::optional<FirewallLabConfig>& firewall_config)
         : scope(std::move(value)), hooks(std::move(callbacks)), netlink(scope.target), dhcp(std::move(config)) {
         if (!valid_namespace(scope)) { throw std::runtime_error("netns_scope"); }
+        if (firewall_config) { firewall = std::make_unique<NftablesLab>(scope, *firewall_config); }
         if (dhcp) {
             const auto id = ln::namespace_of_fd(dhcp->upstream_namespace_fd);
             if (!id || id == scope.target || id == scope.supervisor || id == ln::init_namespace() ||
@@ -300,6 +303,7 @@ struct LinuxNetworkBackend::Impl {
             if (goal.expires) {
                 if (backend.lease_lost || !backend.lease || !dh::remaining(backend.lease->deadline)) { return false; }
                 if (backend.lease->deadline != *goal.expires) {
+                    if (backend.firewall && backend.lease->deadline < *goal.expires) { return false; }
                     goal.expires = backend.lease->deadline;
                     if (!step(goal, [&] { return window.live(); }, window)) { return false; }
                 }
@@ -314,6 +318,21 @@ struct LinuxNetworkBackend::Impl {
         }
 
         const std::optional<int>& peer_namespace() const { return owned.binding.link.peer_namespace; }
+
+        FirewallPort firewall_port(std::string_view id, FirewallZone zone, bool observed) const {
+            const auto& state = observed ? owned.state : goal;
+            return {id, owned.binding.link.name, owned.binding.link.index, zone, state.address, acquire,
+                zone == FirewallZone::wan && state.gateway.has_value()};
+        }
+
+        std::optional<dh::BootTime> expiry() const { return goal.expires; }
+
+        bool unchanged() const {
+            if (!acquire) { return baseline == goal && (!manage_dns || backend.owned_resolver == wanted_dns); }
+            return baseline.expires && backend.lease && !backend.lease_lost &&
+                *baseline.expires == backend.lease->deadline && baseline.address == backend.lease->parameters.address &&
+                baseline.gateway == backend.lease->parameters.gateway;
+        }
 
         bool can_report(const OperationWindow& window) {
             if (!goal.expires) { return window.live(); }
@@ -338,7 +357,7 @@ struct LinuxNetworkBackend::Impl {
             if (manage_dns) {
                 if (created_client) { backend.reset_client(); }
                 else if (baseline.expires) { backend.poll_lease(); }
-                if (!baseline_live()) { return restore_without_lease(live); }
+                if (!baseline_live()) { return restore_without_lease(window); }
                 if (dns_attempted) {
                     const auto current_dns = backend.get_resolver();
                     restored = current_dns && (*current_dns == old_dns ||
@@ -348,7 +367,7 @@ struct LinuxNetworkBackend::Impl {
             }
             while (count > 0 && live()) {
                 if (baseline.expires) { backend.poll_lease(); }
-                if (!baseline_live()) { return restore_without_lease(live); }
+                if (!baseline_live()) { return restore_without_lease(window); }
                 if (lease_changed()) { return restore_renewed(window) && restored; }
                 const auto& entry = journal[count - 1];
                 auto current = backend.read(owned.binding, live);
@@ -368,7 +387,7 @@ struct LinuxNetworkBackend::Impl {
             }
             if (baseline.expires) {
                 backend.poll_lease();
-                if (!baseline_live()) { return restore_without_lease(live); }
+                if (!baseline_live()) { return restore_without_lease(window); }
                 if (lease_changed()) { return restore_renewed(window) && restored; }
             }
             const auto state = backend.read(owned.binding, live);
@@ -404,14 +423,14 @@ struct LinuxNetworkBackend::Impl {
                 const auto state = backend.read(owned.binding, live);
                 if (!state || !matches(*state, owned.binding, target)) { return false; }
                 backend.poll_lease();
-                if (!baseline_live()) { return restore_without_lease(live); }
+                if (!baseline_live()) { return restore_without_lease(window); }
                 if (backend.lease->deadline == *target.expires) { return true; }
             }
             return false;
         }
 
-        bool restore_without_lease(const ln::Continue& live) {
-            backend.lose_wan(owned, wanted_dns, old_dns, live);
+        bool restore_without_lease(const OperationWindow& window) {
+            backend.lose_wan(owned, wanted_dns, old_dns, window);
             return false;
         }
 
@@ -479,6 +498,206 @@ struct LinuxNetworkBackend::Impl {
         // Delete route, delete address, change flags, add address, add route.
         std::array<JournalEntry, 6> journal{};
         std::size_t count{};
+    };
+
+    bool verify_ports(const NetworkChanges& changes, const OperationWindow& window) {
+        if (changes.empty()) { return window.live(); }
+        const auto live = [&] { return window.live(); };
+        std::optional<int> peer;
+        for (const auto& change : changes) {
+            auto& entry = static_cast<Change&>(*change);
+            if (!live() || !entry.refresh_candidate(window)) { return false; }
+            if (entry.peer_namespace()) { peer = entry.peer_namespace(); }
+        }
+        if (peer && netlink.peer_namespace(upstream, live) != peer) { return false; }
+        const auto snapshot = capture(live);
+        return snapshot && defaults_owned(*snapshot) && std::all_of(changes.begin(), changes.end(), [&](const auto& change) {
+            return live() && static_cast<Change&>(*change).verify_snapshot(*snapshot);
+        });
+    }
+
+    FirewallCheck check_committed(const CompiledFirewallPolicy& policy, const OperationWindow& window) {
+        const auto live = [&] { return window.live(); };
+        const auto snapshot = capture(live);
+        if (!snapshot) { return FirewallCheck::unavailable; }
+        if (!defaults_owned(*snapshot)) { return FirewallCheck::mismatch; }
+        for (const auto& entry : policy.zones) {
+            const auto port = ownership.find(entry.port_id);
+            if (port == ownership.end() || !matches(*snapshot, port->second.binding, port->second.state) ||
+                port->second.binding.link.index != entry.ifindex || port->second.binding.link.name != entry.ifname) {
+                return FirewallCheck::mismatch;
+            }
+            const auto remote = port->second.binding.link.peer_namespace;
+            if (remote) {
+                const auto observed = netlink.peer_namespace(upstream, live);
+                if (!observed) { return FirewallCheck::unavailable; }
+                if (observed != remote) { return FirewallCheck::mismatch; }
+            }
+        }
+        if (policy.dhcp_wan_ifindex && (!lease || lease_lost || !dh::remaining(lease->deadline))) {
+            return FirewallCheck::mismatch;
+        }
+        if (resolver) {
+            const auto observed = get_resolver();
+            if (!observed) { return FirewallCheck::unavailable; }
+            if (*observed != owned_resolver) { return FirewallCheck::mismatch; }
+        }
+        return live() ? FirewallCheck::ok : FirewallCheck::unavailable;
+    }
+
+    // Own the whole topology change so rollback cannot restore ports while a candidate gate is open.
+    struct FirewallChange final : NetworkChange {
+        FirewallChange(Impl& backend, const NetworkPlan& plan, NetworkChanges&& changes)
+            : backend(backend), ports(std::move(changes)) {
+            bindings.reserve(plan.size());
+            for (const auto& port : plan) { bindings.emplace_back(port.binding.id, port.desired.role); }
+        }
+
+        ~FirewallChange() override {
+            if (backend.active_firewall == this) { backend.active_firewall = nullptr; }
+        }
+
+        bool preflight(const OperationWindow& window) {
+            if (!backend.firewall->preflight(window)) { return false; }
+            const auto planned = topology(false);
+            const auto& policy = backend.firewall->policy();
+            auto checked = compile_firewall_policy(policy, planned);
+            for (const auto& port : planned) {
+                if (port.zone == FirewallZone::disabled) { continue; }
+                closed.zones.push_back({std::string(port.port_id), std::string(port.ifname), port.ifindex, port.zone});
+                if (port.dhcp && port.zone == FirewallZone::wan) { closed.dhcp_wan_ifindex = port.ifindex; }
+            }
+            closed.protected_destinations = policy.protected_destinations();
+            const auto* error = std::get_if<FirewallPolicyError>(&checked);
+            if (!error) { return backend.firewall->fits(std::get<CompiledFirewallPolicy>(checked)); }
+            return *error == FirewallPolicyError::uplink_unready && closed.dhcp_wan_ifindex.has_value();
+        }
+
+        bool write(const OperationWindow& window) override {
+            backend.active_firewall = this;
+            if (backend.committed_firewall && std::ranges::all_of(ports, [](const auto& value) {
+                return static_cast<const Change&>(*value).unchanged();
+            }) && backend.check_committed(*backend.committed_firewall, window) == FirewallCheck::ok) {
+                auto exact = compile_firewall_policy(backend.firewall->policy(), topology(true));
+                if (auto* compiled = std::get_if<CompiledFirewallPolicy>(&exact);
+                    compiled && *compiled == *backend.committed_firewall && backend.firewall->verify(window)) {
+                    candidate = std::move(*compiled);
+                    reused = true;
+                    verified_in_write = true;
+                    return true;
+                }
+            }
+
+            started = true;
+            if (!backend.firewall->stage(closed, window) || !stage_ok("staged", window)) { return false; }
+            for (auto& change : ports) {
+                if (!window.live()) { return false; }
+                ++attempted;
+                if (!change->write(window)) { return false; }
+            }
+            if (!backend.verify_ports(ports, window)) { return false; }
+            auto result = compile_firewall_policy(backend.firewall->policy(), topology(true));
+            auto* compiled = std::get_if<CompiledFirewallPolicy>(&result);
+            if (!compiled) { return false; }
+            candidate = std::move(*compiled);
+            if (!backend.firewall->install(*candidate, candidate_expiry(), window) || !stage_ok("installed", window)) {
+                return false;
+            }
+            verified_in_write = !backend.hooks.after_firewall;
+            return true;
+        }
+
+        bool verify(const OperationWindow& window) override {
+            // This check follows write synchronously on the same executor. The receipt always takes a fresh snapshot.
+            if (std::exchange(verified_in_write, false)) { return window.live(); }
+            return verify_now(window);
+        }
+
+        bool verify_now(const OperationWindow& window) {
+            return candidate && (reused ? backend.check_committed(*candidate, window) == FirewallCheck::ok
+                                        : backend.verify_ports(ports, window)) &&
+                backend.firewall->verify(window);
+        }
+
+        bool may_report(const OperationWindow& window) {
+            if ((backend.active && !backend.active->can_report(window)) || !verify_now(window)) { return false; }
+            auto cutoff = backend.firewall->report_cutoff();
+            if (closed.dhcp_wan_ifindex) {
+                backend.poll_lease();
+                if (!backend.lease || backend.lease_lost) { return false; }
+                cutoff = std::min(cutoff, backend.lease->deadline - 500ms);
+                const auto installed = reused && backend.client_port ? backend.client_port->state.expires : candidate_expiry();
+                if (!installed || backend.lease->deadline < *installed) { return false; }
+            }
+            backend.report_until.store(cutoff);
+            const auto now = dh::now();
+            return now && *now < cutoff && window.live();
+        }
+
+        bool restore(const OperationWindow& window) override {
+            if (!started) { return window.live(); }
+            bool ok = backend.firewall->close(window) == FirewallCheck::ok;
+            if (ok) {
+                // Check every inverse write that was attempted before restoring the old policy.
+                while (attempted > 0 && window.live()) { ok = ports[--attempted]->restore(window) && ok; }
+                ok = ok && attempted == 0 && window.live();
+            }
+            if (ok && backend.committed_firewall) {
+                const auto& prior = *backend.committed_firewall;
+                ok = backend.check_committed(prior, window) == FirewallCheck::ok && backend.firewall->install(prior,
+                    prior.dhcp_wan_ifindex ? std::optional{backend.lease->deadline} : std::nullopt, window, false);
+            } else if (ok) {
+                ok = backend.firewall->remove_closed(window);
+            }
+            backend.clear_firewall_retry();
+            if (!ok) { backend.committed_firewall.reset(); (void)backend.firewall->close(window); }
+            return ok;
+        }
+
+        std::chrono::milliseconds restore_budget() const noexcept override { return 2500ms; }
+
+        void confirm() noexcept {
+            // Reuse did not change the installed policy. Its lease may have been
+            // withdrawn while the coordinator was waiting for the Manager ACK.
+            if (reused) { return; }
+            backend.committed_firewall = std::move(candidate);
+            backend.clear_firewall_retry();
+        }
+
+        bool lease_changed() const {
+            if (!closed.dhcp_wan_ifindex) { return false; }
+            const auto expires = candidate_expiry();
+            return !backend.lease || backend.lease_lost || (expires && backend.lease->deadline < *expires);
+        }
+
+    private:
+        std::vector<FirewallPort> topology(bool observed) const {
+            std::vector<FirewallPort> result;
+            result.reserve(bindings.size());
+            for (std::size_t i = 0; i < bindings.size(); ++i) {
+                result.push_back(static_cast<const Change&>(*ports[i]).firewall_port(bindings[i].first, bindings[i].second, observed));
+            }
+            return result;
+        }
+
+        std::optional<dh::BootTime> candidate_expiry() const {
+            for (const auto& change : ports) {
+                if (const auto expires = static_cast<const Change&>(*change).expiry()) { return expires; }
+            }
+            return {};
+        }
+
+        bool stage_ok(std::string_view stage, const OperationWindow& w) {
+            return !backend.hooks.after_firewall || backend.hooks.after_firewall(stage, backend.firewall->policy().digest(), w);
+        }
+
+        Impl& backend;
+        NetworkChanges ports;
+        std::vector<std::pair<std::string, FirewallZone>> bindings;
+        CompiledFirewallPolicy closed;
+        std::optional<CompiledFirewallPolicy> candidate;
+        std::size_t attempted{};
+        bool started{}, reused{}, verified_in_write{};
     };
 
     bool defaults_owned(const ln::NetworkState& snapshot) const {
@@ -566,15 +785,19 @@ struct LinuxNetworkBackend::Impl {
 
     void poll_lease() {
         if (!client || lease_lost) { return; }
+        std::string_view loss_reason;
         for (unsigned i = 0; i < 4; ++i) {
             auto incoming = client->event();
             if (incoming.kind == dh::EventKind::idle) { return; }
-            if (incoming.kind == dh::EventKind::lost) { emit(incoming.reason); break; }
+            if (incoming.kind == dh::EventKind::lost) { loss_reason = incoming.reason; break; }
             if (incoming.kind != dh::EventKind::renewed || !lease ||
-                incoming.lease->parameters != lease->parameters) { emit("lease_changed"); break; }
+                incoming.lease->parameters != lease->parameters) { loss_reason = "lease_changed"; break; }
+            if (firewall && incoming.lease->deadline < lease->deadline) { report_until.store(dh::BootTime{}); }
             lease->deadline = incoming.lease->deadline;
         }
+        if (firewall) { report_until.store(dh::BootTime{}); }
         lease_lost = true;
+        if (!loss_reason.empty()) { emit(loss_reason); }
     }
 
     void reset_client() noexcept {
@@ -603,14 +826,24 @@ struct LinuxNetworkBackend::Impl {
     };
 
     void lose_wan(Owned& port, const ResolverState& staged_dns, const ResolverState& prior_dns,
-                  const ln::Continue& live) {
+                  const OperationWindow& window) {
+        if (firewall) { report_until.store(dh::BootTime{}); }
+        committed_firewall.reset();
+        clear_firewall_retry();
         pending_cleanup.emplace(WanCleanup{&port, staged_dns, prior_dns});
-        retry_cleanup(live);
+        retry_cleanup(window);
         reset_client();
     }
 
-    void retry_cleanup(const ln::Continue& live) {
+    void retry_cleanup(const OperationWindow& window, bool firewall_closed = false) {
+        const auto live = [&] { return window.live(); };
         auto& cleanup = *pending_cleanup;
+        if (firewall && !firewall_closed && firewall->close(window) != FirewallCheck::ok) {
+            if (!cleanup.failed) { emit("lease_cleanup_failed"); }
+            cleanup.failed = true;
+            cleanup.retry = Clock::now() + 250ms;
+            return;
+        }
         const bool dns_ok = clear_resolver(cleanup.staged, cleanup.prior, live);
         if (dns_ok) {
             owned_resolver = {};
@@ -675,27 +908,43 @@ struct LinuxNetworkBackend::Impl {
     void maintain(const OperationWindow& window) {
         const auto live = [&] { return window.live(); };
         reap_client();
-        if (pending_cleanup && !active && Clock::now() >= pending_cleanup->retry) { retry_cleanup(live); }
-        if (!client || !client_port || !lease) { return; }
+        if (pending_cleanup && !active && Clock::now() >= pending_cleanup->retry) { retry_cleanup(window); }
+        if (!client || !client_port || !lease) { maintain_firewall(window); return; }
         poll_lease();
         auto& port = *client_port;
         const auto expires = port.state.expires;
         if (active) {
-            report_until.store(active->receipt_deadline());
+            auto until = active->receipt_deadline();
+            if (active_firewall) {
+                if (active_firewall->lease_changed()) {
+                    report_until.store(dh::BootTime{});
+                    (void)firewall->close(window);
+                }
+                until = std::min(until, firewall->report_cutoff());
+            }
+            report_until.store(until);
             return;
         }
         if (lease_lost || !expires || dh::remaining(*expires) <= 1U || dh::remaining(lease->deadline) <= 1U) {
-            lose_wan(port, owned_resolver, owned_resolver, live);
+            lose_wan(port, owned_resolver, owned_resolver, window);
             return;
         }
-        if (lease->deadline == *expires) { return; }
+        if (lease->deadline == *expires) { maintain_firewall(window); return; }
+        const bool shortened = firewall && committed_firewall && lease->deadline < *expires;
+        if (shortened) {
+            report_until.store(dh::BootTime{});
+            if (firewall->close(window) != FirewallCheck::ok) {
+                lose_wan(port, owned_resolver, owned_resolver, window);
+                return;
+            }
+        }
         auto next = port.state;
         next.expires = lease->deadline;
         const auto observed = read(port.binding, live);
         if (!observed || !matches(*observed, port.binding, port.state) ||
             !defaults_owned(*observed) || get_resolver() != owned_resolver) {
             lease_lost = true;
-            lose_wan(port, owned_resolver, owned_resolver, live);
+            lose_wan(port, owned_resolver, owned_resolver, window);
             return;
         }
         port.unverified = next;
@@ -704,12 +953,50 @@ struct LinuxNetworkBackend::Impl {
         if (!renewed && live()) { renewed = read(port.binding, live); }
         if (!renewed || !matches(*renewed, port.binding, next)) {
             lease_lost = true;
-            lose_wan(port, owned_resolver, owned_resolver, live);
+            lose_wan(port, owned_resolver, owned_resolver, window);
             return;
         }
         port.state = next;
         port.unverified.reset();
+        maintain_firewall(window, shortened);
         emit("lease_renewed");
+    }
+
+    void clear_firewall_retry() noexcept {
+        firewall_retry.reset();
+        firewall_retry_count = 0;
+        firewall_close_pending = false;
+    }
+
+    [[nodiscard]] Clock::time_point firewall_deadline() const noexcept {
+        return firewall_retry.value_or(firewall->refresh_due());
+    }
+
+    void maintain_firewall(const OperationWindow& window, bool force = false) {
+        if (!committed_firewall) { return; }
+        if (force && !firewall_retry) { firewall_retry = Clock::now(); }
+        if (active_firewall || Clock::now() < firewall_deadline()) { return; }
+        auto& applied = *committed_firewall;
+        auto result = check_committed(applied, window);
+        if (result == FirewallCheck::ok && firewall_close_pending) {
+            result = firewall->close(window);
+        }
+        if (result == FirewallCheck::ok) {
+            result = firewall->refresh(applied.dhcp_wan_ifindex ? std::optional{lease->deadline} : std::nullopt, window);
+        }
+        if (result == FirewallCheck::ok) { clear_firewall_retry(); return; }
+
+        report_until.store(dh::BootTime{});
+        firewall_close_pending = firewall->close(window) != FirewallCheck::ok;
+        constexpr unsigned max_refresh_retries = 2;
+        if (result == FirewallCheck::unavailable && firewall_retry_count < max_refresh_retries) {
+            ++firewall_retry_count;
+            firewall_retry = Clock::now() + 250ms;
+            return;
+        }
+        committed_firewall.reset();
+        clear_firewall_retry();
+        if (hooks.preflight_rejected) { hooks.preflight_rejected("firewall_refresh_failed"); }
     }
 
     void reap_client() noexcept {
@@ -724,13 +1011,22 @@ struct LinuxNetworkBackend::Impl {
     [[nodiscard]] Clock::time_point maintenance_deadline() const noexcept {
         auto due = client || retired_client ? Clock::now() + 20ms : Clock::time_point::max();
         if (pending_cleanup && !active) { due = std::min(due, pending_cleanup->retry); }
+        if (committed_firewall && !active_firewall) { due = std::min(due, firewall_deadline()); }
         return due;
     }
 
     bool shutdown(const OperationWindow& window) {
         const auto live = [&] { return window.live(); };
+        if (firewall) {
+            report_until.store(dh::BootTime{});
+            auto closed = firewall->close(window);
+            if (closed == FirewallCheck::unavailable && live()) { closed = firewall->close(window); }
+            if (closed != FirewallCheck::ok) { reset_client(); return false; }
+        }
+        committed_firewall.reset();
+        clear_firewall_retry();
         reset_client();
-        if (pending_cleanup) { retry_cleanup(live); }
+        if (pending_cleanup) { retry_cleanup(window, true); }
         bool clean = !pending_cleanup;
         if (resolver && (owned_resolver.bytes || unverified_resolver)) {
             const auto& staged = unverified_resolver ? *unverified_resolver : owned_resolver;
@@ -751,7 +1047,7 @@ struct LinuxNetworkBackend::Impl {
             reap_client();
             if (retired_client) { std::this_thread::sleep_for(5ms); }
         }
-        return clean && !retired_client;
+        return clean && !retired_client && (!firewall || firewall->remove_closed(window));
     }
 
     std::optional<NetworkChanges> reject(std::string_view reason) const {
@@ -764,6 +1060,11 @@ struct LinuxNetworkBackend::Impl {
     ln::NetlinkIpv4 netlink;
     std::map<std::string, Owned> ownership;
     std::optional<DhcpLabConfig> dhcp;
+    std::unique_ptr<NftablesLab> firewall;
+    std::optional<CompiledFirewallPolicy> committed_firewall;
+    std::optional<Clock::time_point> firewall_retry;
+    unsigned firewall_retry_count{};
+    bool firewall_close_pending{};
     int upstream{-1};
     std::unique_ptr<platform::DurableFiles> resolver;
     ResolverState owned_resolver;
@@ -776,22 +1077,30 @@ struct LinuxNetworkBackend::Impl {
     Owned* client_port{};
     Owned* committed_wan{};
     Change* active{};
+    FirewallChange* active_firewall{};
     std::atomic<dh::BootTime> report_until{dh::BootTime::max()};
     std::uint64_t revision{};
     bool lease_lost{};
 };
 
-LinuxNetworkBackend::LinuxNetworkBackend(LabNamespace ns, LinuxLabHooks hooks, std::optional<DhcpLabConfig> config)
-    : impl_(std::make_unique<Impl>(std::move(ns), std::move(hooks), std::move(config))) {}
+LinuxNetworkBackend::LinuxNetworkBackend(LabNamespace ns, LinuxLabHooks hooks, std::optional<DhcpLabConfig> config,
+                                         std::optional<FirewallLabConfig> firewall)
+    : impl_(std::make_unique<Impl>(std::move(ns), std::move(hooks), std::move(config), firewall)) {}
 LinuxNetworkBackend::~LinuxNetworkBackend() = default;
 
 void LinuxNetworkBackend::maintain(const OperationWindow& window) { impl_->maintain(window); }
 Clock::time_point LinuxNetworkBackend::maintenance_deadline() const noexcept { return impl_->maintenance_deadline(); }
 bool LinuxNetworkBackend::shutdown(const OperationWindow& window) { return impl_->shutdown(window); }
+std::chrono::milliseconds LinuxNetworkBackend::shutdown_budget() const noexcept { return impl_->firewall ? 2500ms : 1s; }
 void LinuxNetworkBackend::commit(const mc::Version& version) noexcept {
     if (impl_->active) { impl_->active->confirm(version.revision); }
+    if (impl_->active_firewall) {
+        impl_->active_firewall->confirm();
+        impl_->revision = version.revision;
+    }
 }
 bool LinuxNetworkBackend::may_report_applied(const OperationWindow& window) {
+    if (impl_->active_firewall) { return impl_->active_firewall->may_report(window); }
     return impl_->active ? impl_->active->can_report(window) : window.live();
 }
 
@@ -803,23 +1112,22 @@ bool LinuxNetworkBackend::report_is_current() const noexcept {
 }
 
 bool LinuxNetworkBackend::verify(const NetworkChanges& changes, const OperationWindow& window) {
-    if (changes.empty()) { return window.live(); }
     auto& backend = *impl_;
-    const auto live = [&] { return window.live(); };
-    std::optional<int> peer;
-    for (const auto& change : changes) {
-        auto& entry = static_cast<Impl::Change&>(*change);
-        if (!live() || !entry.refresh_candidate(window)) { return false; }
-        if (entry.peer_namespace()) { peer = entry.peer_namespace(); }
-    }
-    if (peer && backend.netlink.peer_namespace(backend.upstream, live) != peer) { return false; }
-    const auto snapshot = backend.capture(live);
-    const bool verified = snapshot && backend.defaults_owned(*snapshot) &&
-        std::all_of(changes.begin(), changes.end(), [&](const auto& change) {
-            return live() && static_cast<Impl::Change&>(*change).verify_snapshot(*snapshot);
-        });
+    if (changes.empty()) { return window.live(); }
+    const bool verified = backend.active_firewall ? backend.active_firewall->verify(window) : backend.verify_ports(changes, window);
     if (verified && backend.hooks.after_verify) { backend.hooks.after_verify(window); }
-    return verified && live();
+    return verified && window.live();
+}
+
+std::optional<NetworkChanges> LinuxNetworkBackend::assemble(const NetworkPlan& plan, NetworkChanges&& ports,
+                                                          const OperationWindow& window) {
+    auto& backend = *impl_;
+    if (!backend.firewall) { return std::move(ports); }
+    auto change = std::make_unique<Impl::FirewallChange>(backend, plan, std::move(ports));
+    if (!change->preflight(window)) { return backend.reject("firewall_preflight"); }
+    NetworkChanges transaction;
+    transaction.push_back(std::move(change));
+    return transaction;
 }
 
 std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& plan, const OperationWindow& window) {
