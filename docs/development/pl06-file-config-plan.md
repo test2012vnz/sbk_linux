@@ -105,7 +105,7 @@ Config source root không được cấp thẳng qua IPC cho consumer, secret re
 
 PL06.1–5 có bằng chứng native. Các mốc tiếp theo gồm Manager daemon, Web/API, purge state của service thật, network/time appliers, GPIO giữ 10 giây, QEMU/board/HIL, boot A/B và OTA installer.
 
-Ba lượt rà soát sau D4 nằm ở mục 9–11. [Báo cáo GitHub](../releases/pl06-github.md) ghi commit đã push và gate ASan/UBSan còn mở. [SESSION.md](../../SESSION.md) theo dõi bước chẩn đoán và kế hoạch tích hợp net-agent.
+Ba lượt rà soát sau D4 nằm ở mục 9–11. PL06 đã chốt phạm vi native/lab. [Báo cáo GitHub](../releases/pl06-github.md) ghi bản sửa ASan/UBSan và kết quả bốn job CI. [SESSION.md](../../SESSION.md) theo dõi bước tích hợp net-agent.
 
 ## 9 Rà soát sau D4 và kế hoạch sửa đề xuất
 

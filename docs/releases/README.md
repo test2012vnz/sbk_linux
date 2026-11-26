@@ -52,4 +52,4 @@ Manifest, checklist và tham chiếu kết quả build/test/QEMU/HIL của relea
 
 [PL06.5 Manager config IPC native](pl06.5-manager-config-native.md) ghi wire, auth dùng chung với Runtime, process lab, apply receipt, reconnect và checkpoint kiểm thử.
 
-[Publication PL06 trên GitHub](pl06-github.md) ghi source commit, ba job CI đạt và lỗi đang mở ở job ASan/UBSan.
+[Publication PL06 trên GitHub](pl06-github.md) ghi commit gốc, bản sửa AVX-512 trong GCC sanitizer và checkpoint bốn job đã đạt trên `main`.

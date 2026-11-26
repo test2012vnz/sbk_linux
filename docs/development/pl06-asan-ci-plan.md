@@ -29,7 +29,7 @@ Trong cả hai ca, GDB bắt SIGSEGV ở luồng `ZMQbg/IO/0` khi ZeroMQ tạo C
 
 Log job `139673557352` ở `build/evidence/pl06-asan-diagnosis/`, SHA-256 `e783332c575c28f197cf6e80f59235a6abdcb8d971d4304f684292c54159a886`.
 
-## Bản sửa đề xuất để duyệt
+## Bản sửa đã duyệt
 
 Người dùng đã **duyệt** phần sửa và xác minh ngày 26/11/2026.
 
@@ -52,3 +52,7 @@ CP0 WSL dùng archive đúng SHA-256 trong lock và thư mục build sạch vớ
 [Run 45756348110](https://github.com/test2012vnz/sbk_linux/actions/runs/45756348110) trên commit `c2a5525`. Lượt 1 được cấp runner chỉ công bố AVX2 nên dừng trước configure. Lượt 2 chạy trên Intel Xeon 6975P-C có AVX-512F, kiểm đúng CFLAGS và cache, xác nhận AVX2 còn và AVX-512 vắng trong archive. **49/49 ca IPC đạt trong 45,26 giây**, gồm hai ca từng bị SIGSEGV và cả ba bài tích hợp. SHA-256 log job `139696149059` là `4aa656e78a20fa3ebe9eca68b182effe059be8afbcece31e169c26006a570b8b`.
 
 Bản sửa trên `main` dùng đúng nội dung `cmake/ZeroMqDependencies.cmake` đã kiểm ở `c2a5525`. Workflow chỉ chạy nhóm IPC được giữ trên nhánh thử. Checkpoint PL06 chạy bốn job chuẩn trên `main`.
+
+## Chốt checkpoint PL06
+
+[Run 45758444875](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875) trên `cd7133c` đạt toàn bộ. ASan/UBSan, Debug và Release mỗi preset đạt 645 bài và skip một probe tùy chọn. TSan đạt 292/292. Debug có một lỗi timing ở lượt đầu và đạt khi chạy lại riêng job, dùng cùng CMake, source và fixture. [Báo cáo publication](../releases/pl06-github.md) ghi log từng job và phạm vi native/lab.

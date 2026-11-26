@@ -45,4 +45,19 @@ Chạy chọn lọc trên build ASan WSL hiện có với `ctest --test-dir buil
 
 ## Phạm vi nghiệm thu và bàn giao
 
-Phần native/lab của file config, factory reset và Manager IPC đã qua checkpoint. Bản sửa ASan/UBSan đã qua CP1 trên runner có AVX-512F. PL06 chốt sau checkpoint đầy đủ trên commit sửa của `main`. NT02 đã có thiết kế. QEMU, board/HIL, mất điện eMMC, nút factory reset giữ 10 giây và quiesce/purge của service thật có checkpoint riêng.
+PL06 đã chốt ở phạm vi Linux native/lab sau checkpoint của commit sửa trên `main`. NT02 đã có thiết kế. QEMU, board/HIL, mất điện eMMC, nút factory reset giữ 10 giây và quiesce/purge của service thật có checkpoint riêng.
+
+## Checkpoint sau bản sửa trên `main`
+
+[Commit `cd7133c`](https://github.com/test2012vnz/sbk_linux/commit/cd7133c0576cfd5f615793a638441c9d95b6241d) dùng đúng CMake blob đã kiểm ở CP1. [Run 45758444875](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875) dùng workflow chuẩn trên `main`, kết thúc `success` lúc 12:50:22 ngày 26/11/2026 (UTC+7).
+
+Debug lượt đầu có một lỗi áp lực hàng đợi ở `IpcQuery.ThirtyTwoPendingContextsAndPrincipalAdmission`. Log ghi `pending_peak` bằng 25 sau khi fixture chờ 30 ms, trong khi assertion yêu cầu 32. Ca này đạt 12/12 lượt chạy lại trên build Debug WSL đã có, tổng 4,47 giây, rồi đạt trong job Debug chạy lại trên GitHub. Hai lượt GitHub dùng cùng source và fixture. Release, ASan/UBSan và TSan giữ kết quả đã đạt của lượt đầu. Cả ba preset GCC bỏ qua probe tùy chọn `ipc-toolchain-contract`. Hai golden descriptor đạt trên cả ba preset GCC.
+
+| Job thực thi | Đạt | Bỏ qua | Lỗi | CTest | SHA-256 log |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Debug lượt 2](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875/job/139712581955) | 645 | 1 | 0 | 78,24 s | `7b30f6852ed484ceef4188164c245fd932c03254fbe1b478ba8884f110d17ce5` |
+| [Release](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875/job/139702513545) | 645 | 1 | 0 | 66,09 s | `74746fa1730f861c2b0f023054e230f91c2a002cebef4f1a40128eeace2535ba` |
+| [ASan/UBSan](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875/job/139702513694) | 645 | 1 | 0 | 163,59 s | `ead2ed09a09af6b624ec1b3f33432b38f40f440d90952c5f4fd56f7b2d8e984e` |
+| [TSan](https://github.com/test2012vnz/sbk_linux/actions/runs/45758444875/job/139702513395) | 292 | 0 | 0 | 65,49 s | `da90bfd6376e437b23881bed5b975d6843cf20d3fc5e11681142d1318486ba03` |
+
+Evidence dưới `build/evidence/pl06-asan-fix-main/` giữ JSON, log các lượt và log Debug thất bại đầu tiên. Commit ghi kết quả chỉ sửa Markdown và dùng `[skip ci]`. Checkpoint xác nhận source `cd7133c`.
