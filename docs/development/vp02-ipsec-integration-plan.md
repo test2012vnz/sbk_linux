@@ -341,3 +341,17 @@ QEMU recovery x86_64 kết thúc exit 0 ở `build/evidence/vp02-4/20261127T1638
 R13 quan sát được Manager ghi `saved=true` cho `confirm` revision 5 khi agent vẫn giữ undo. Sau khi mất mọi ACK terminal, agent ghi `contained revision 5`. Manager mở lại file store báo `confirmed_revision=5`, `confirmed=true` và `applied=false`. Khi có apply mới, revision 5 đạt và bảo vệ cả hai CIDR. Báo cáo tách trạng thái bền của Manager khỏi trạng thái gate đang chạy. [Technical Manager IPC](manager-config-ipc.md#vp02-receipt-ack-và-confirmed-revision).
 
 **CP2 VP02 lab đạt cục bộ.** Bốn lượt QEMU dùng cùng binary IPsec, có 20 PCAP và 71 checksum packet/log đã đối chiếu. Manifest closeout khớp 15 đầu vào. Build Debug opt-in và nhóm dự kiến của CI đạt 11/11, Release 11/11, TSan 4/4. Evidence bám worktree trên base `aa0244f`. Chốt xuất bản cần commit đúng phạm vi và CI hosted trên commit đó. R5/R7, confirm production, board/HIL và mất nguồn khi ghi storage theo các mốc riêng.
+
+## 19 Xuất bản VP02 lab
+
+Ngày 28/11/2026, `main` nhận commit VP02 gồm 89 tệp, bao gồm fixture VP01 dùng chung, lifecycle lab, schema network v2, Manager IPC và job `ipsec-lab`. Preflight đối chiếu đủ 15 checksum đầu vào CP2 và 71 checksum packet/log. Kết quả QEMU mục 18 được dùng lại. [Commit `76178a9`](https://github.com/test2012vnz/sbk_linux/commit/76178a9cf7bbc03b3994185ac04b05716f60c0e5).
+
+| Job GitHub Actions | Test đạt | Skip | Test lỗi |
+| --- | ---: | ---: | ---: |
+| Native Debug | 703 | 4 | 0 |
+| Native Release | 703 | 4 | 0 |
+| Native ASan/UBSan | 703 | 4 | 0 |
+| ThreadSanitizer | 298 | 0 | 0 |
+| IPsec lab Debug opt-in | 11 | 0 | 0 |
+
+Cả năm job đạt ngay ở lượt đầu trên đúng commit triển khai. Bản ghi run, kết quả từng job và tóm tắt log nằm tại `build/evidence/vp02-closeout/`. Phép kiểm QEMU dùng x86_64. R5/R7, confirm production, board/HIL và mất nguồn khi ghi storage có mốc riêng. [Run Native Linux 46108968728](https://github.com/test2012vnz/sbk_linux/actions/runs/46108968728) · [Job `ipsec-lab`](https://github.com/test2012vnz/sbk_linux/actions/runs/46108968728/job/140868001936).
