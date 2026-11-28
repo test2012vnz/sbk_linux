@@ -125,8 +125,14 @@ struct OwnerRequest {
     std::chrono::steady_clock::time_point deadline{};
     // Trusted in-process bridge. A registration carrying this lease expires with its transport.
     std::shared_ptr<const detail::ParticipantLifetime> session_lifetime{};
+    // Explicit confirmed version for an in-process recover_network operation.
+    const storage::ConfigVersion* recovery_source{};
 };
-struct OwnerOptions { std::string binding_id{"local"}; std::shared_ptr<const ResetEnvironment> reset_environment; };
+struct OwnerOptions {
+    std::string binding_id{"local"};
+    std::shared_ptr<const ResetEnvironment> reset_environment;
+    bool allow_network_v2_lab{};
+};
 class ConfigOwner final {
 public:
     ConfigOwner(std::unique_ptr<storage::FileConfigStore> store,

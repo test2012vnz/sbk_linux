@@ -78,6 +78,20 @@ Upgrade explicit/CAS giữ identity/payload/generation và đổi reader floor. 
 
 PL06.4 thêm factory reset trên cùng worker, gồm API `factory_reset` và `query_reset`, ResetEnvironment, admission và recovery. Owner mở store format 3 khi reset linkage hợp lệ. PL06.5 nối network participant model qua IPC. Signed OTA admission, HTTP/login và real appliers thuộc bước tích hợp production. [Factory reset](factory-reset.md) · [Manager config IPC](manager-config-ipc.md).
 
+### Payload network v2 của VP02.2
+
+Định dạng manifest storage, hai file trong bundle và schema `site.json` giữ version hiện hành. `OwnerOptions::allow_network_v2_lab` cấp đường mở/save/provision network schema 2 cho composition lab. Mọi lần ghi v2 cần `Authorization::network_v2_compatible` cùng lease admission còn hiệu lực đến ranh giới ghi. V1 mở v2 báo unsupported, v2 đọc lại kiểm label của manifest khớp payload và công bố projection từ snapshot validated, áp runtime trở về unknown sau restart.
+
+Sau khi v2 active, save thường từ chối hạ v1 và thu hẹp các prefix protected. Mỗi prefix cũ phải được bao phủ bởi một prefix mới. Chuyển tiếp sang nhiều prefix con và reset cấu hình v2 cần đường maintenance/recovery riêng. `start_apply` giữ hai slot hiện có, kiểm capability trong lifetime network trước khi tạo dispatch. V2 chỉ có evidence thử cùng fake participant ở VP02.2. [Kế hoạch VP02](vp02-ipsec-integration-plan.md).
+
 ## Kiểm thử
 
 Targets sbk-edge-config-owner-tests/probe, label config_owner; C++ cases có concurrency label qua include script sau GoogleTest discovery. Storage giữ targets/scenario legacy. CP0 incremental/focused, CP1 component/process; CP2 full Debug **544/544**, Release/ASan **35 owner +57 storage**, TSan **35 owner** và nonroot/process đạt. Chi tiết command/reuse/hash/giới hạn ở [report native](../releases/pl06.3b-config-owner-native.md). Không full matrix sau mỗi sửa nhỏ.
+
+## Phục hồi cấu hình mạng v2 ở VP02.4
+
+`OwnerAction::recover_network` là thao tác nội bộ dành cho lab. Caller truyền đúng `expected` (phiên bản active) và `recovery_source` (phiên bản confirmed). Owner chỉ nhận khi cấp quyền `network_recovery_allowed` riêng cùng điều kiện tương thích network v2. Thao tác đi qua hàng đợi ghi hiện có và bị chặn khi đang apply hoặc factory reset. Quyền, deadline và reset fence được kiểm lại trước ranh giới ghi.
+
+File store chỉ đọc generation trùng con trỏ confirmed của binding hiện tại, với giới hạn đọc và xác minh control, manifest và hash tệp như lúc mở store. Owner ghép `network.json` v2 từ generation đó với `site.json` active, kiểm cùng hardware profile, validate lại bundle và kiểm phạm vi protected của bản phục hồi bao phủ bản active. Thao tác bị chặn nếu hai phiên bản đã đổi, thiếu confirmed, khác profile/schema hoặc làm yếu vùng protected. Khi generation confirmed hỏng, Owner rút trạng thái authoritative và yêu cầu recovery storage.
+
+Một lần lưu thành công đi qua commit audited có CAS và tạo revision `pending`. Con trỏ confirmed giữ ở generation cũ cho tới khi revision mới có apply receipt và confirm. Nếu nội dung đã giống active, store trả `no_change`. Khi kết quả ghi chưa rõ hoặc caller gửi stale CAS, caller có thể dùng `query_operation` với operation ID ban đầu để đối chiếu. Mốc này dùng API in-process, giữ wire và định dạng file hiện có.

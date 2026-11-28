@@ -1,4 +1,5 @@
 #include <sbk_edge/ipc/manager_config/consumer.hpp>
+#include <sbk_edge/ipc/manager_config/codec.hpp>
 #include <sbk_edge/ipc/query.hpp>
 #include <sbk_edge/manager/config_ipc_adapter.hpp>
 #include "manager/reset_fixture.hpp"
@@ -121,6 +122,78 @@ protected:
         EXPECT_EQ(owner.status().apply_phase, ApplyPhase::applied);
     }
 };
+
+TEST_F(ManagerConfigLifetime, NetworkV2RequiresNegotiatedCapabilityAcrossLiveUpgradeAndReceipt) {
+    original_->allow_network_v2_lab = true;
+    original_->authority->network_v2_compatible.store(true);
+    start();
+    mc::Client old_client(options("network"));
+    const auto old_slot = body<mc::ParticipantSession>(old_client, mc::OpenParticipant{});
+    ASSERT_TRUE(old_slot);
+    const auto v1 = body<mc::Desired>(old_client, mc::GetDesired{mc::ProjectionKind::network, {}});
+    ASSERT_TRUE(v1 && std::holds_alternative<mc::Network>(v1->projection.payload));
+    const auto stale_receipt = begin_apply(*original_, old_client, *old_slot, 820);
+    ASSERT_TRUE(stale_receipt);
+    ASSERT_TRUE(body<mc::ReceiptAck>(old_client, *stale_receipt));
+
+    const auto fixtures = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site";
+    original_->network = Json::parse(file_test::get(fixtures / "network-v2-2eth.json"));
+    ASSERT_EQ(original_->wait(original_->save_async("VP02 lab", original_->version(), 823)).outcome, OwnerOutcome::saved);
+    EXPECT_EQ(original_->apply_start(824).outcome, OwnerOutcome::unavailable);
+    for (const auto& payload : {mc::Payload{mc::GetDesired{mc::ProjectionKind::network, {}}},
+                               mc::Payload{mc::GetApply{*old_slot}}, mc::Payload{mc::OpenParticipant{}}}) {
+        const auto denied = body<mc::Error>(old_client, payload);
+        ASSERT_TRUE(denied);
+        EXPECT_EQ(denied->code, ipc::ErrorCode::unsupported_feature);
+    }
+    mc::Client observer(options("observer"));
+    const auto site = body<mc::Desired>(observer, mc::GetDesired{mc::ProjectionKind::site, {}});
+    ASSERT_TRUE(site && std::holds_alternative<mc::Site>(site->projection.payload));
+
+    auto connection = options("network");
+    connection.offer_network_v2 = true;
+    connection.required_features = {std::string(mc::desired_network_v2), std::string(mc::apply_network_v2)};
+    mc::Client v2_client(std::move(connection));
+    const auto desired = body<mc::Desired>(v2_client, mc::GetDesired{mc::ProjectionKind::network, {}});
+    ASSERT_TRUE(desired);
+    const auto* payload = std::get_if<mc::NetworkV2>(&desired->projection.payload);
+    ASSERT_NE(payload, nullptr);
+    const auto pinned = original_->view();
+    ASSERT_TRUE(pinned.lease);
+    EXPECT_EQ(payload->policy, *pinned.lease.view().network()->policy_v2);
+    EXPECT_TRUE(mc::matches_inventory(desired->projection, observer_options().hardware,
+        std::array<std::string, 2>{"eth_wan", "eth_lan"}));
+    std::string digest;
+    constexpr char hex[] = "0123456789abcdef";
+    for (auto byte : desired->projection.digest) {
+        digest += hex[byte >> 4U];
+        digest += hex[byte & 15U];
+    }
+    const auto wire_fixtures = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/ipc/manager_config/v1";
+    EXPECT_EQ(digest + '\n', file_test::get(wire_fixtures / "network-v2.digest.sha256"));
+    auto changed = desired->projection;
+    auto& rules = std::get<mc::NetworkV2>(changed.payload).policy;
+    std::reverse(rules.vpn_acl.begin(), rules.vpn_acl.end());
+    EXPECT_EQ(mc::projection_digest(changed).value, desired->projection.digest);
+    rules.forwarding.front().destination = {0xcb007180U, 25};
+    EXPECT_FALSE(mc::projection_digest(changed).successful());
+    auto fresh = body<mc::ParticipantSession>(v2_client, mc::OpenParticipant{});
+    ASSERT_TRUE(fresh);
+    EXPECT_NE(fresh->epoch, old_slot->epoch);
+    const auto submitted = begin_apply(*original_, v2_client, *fresh, 826);
+    ASSERT_TRUE(submitted);
+    EXPECT_EQ(submitted->key.digest, desired->projection.digest);
+    expect_forbidden(v2_client, *stale_receipt);
+    auto wrong_digest = *submitted;
+    wrong_digest.key.digest[0] ^= 1U;
+    const auto stale = body<mc::Error>(v2_client, wrong_digest);
+    ASSERT_TRUE(stale);
+    EXPECT_EQ(stale->reason, mc::Reason::receipt_stale);
+    const auto ack = body<mc::ReceiptAck>(v2_client, *submitted);
+    ASSERT_TRUE(ack);
+    EXPECT_EQ(ack->receipt, *submitted);
+    EXPECT_EQ(original_->status().apply_phase, ApplyPhase::applied);
+}
 
 TEST_F(ManagerConfigLifetime, ListenerCloseInvalidatesAppliedProofWithOwnerCreditsExhausted) {
     start();

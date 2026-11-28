@@ -108,6 +108,7 @@ private:
             std::optional<zmq::socket_t> socket;
             Uuid client{};
             std::optional<Uuid> server;
+            std::vector<std::string> negotiated_features;
             Limits effective;
             QueryClientOptions keys;
             keys.secret_key_file = options.secret_key; keys.public_key_file = options.public_key; keys.server_key_file = options.server_key;
@@ -116,7 +117,7 @@ private:
             unsigned timeouts = 0;
             const auto reset = [&] {
                 const auto jitter = std::chrono::milliseconds(client.back() % 101U);
-                socket.reset(); server.reset(); timeouts = 0;
+                socket.reset(); server.reset(); negotiated_features.clear(); timeouts = 0;
                 reconnect = Steady::now() + std::min(delay + jitter, 2000ms);
                 delay = std::min(delay * 2, 2000ms);
             };
@@ -143,21 +144,31 @@ private:
                         if (!negotiated) {
                             HelloRequest offer;
                             for (const auto f : features) { offer.supported.emplace_back(f); }
+                            if (options.offer_network_v2) {
+                                offer.supported.emplace_back(desired_network_v2);
+                                offer.supported.emplace_back(apply_network_v2);
+                            }
                             offer.required = options.required_features;
                             result = exchange(*socket, offer, job->deadline, client, {}, effective, stop);
                             if (result.successful()) {
-                                if (const auto* hello = std::get_if<HelloReply>(&result.value->payload)) {
+                                if (auto* hello = std::get_if<HelloReply>(&result.value->payload)) {
                                     const bool consistent = std::all_of(hello->features.begin(), hello->features.end(), [&](const auto& f) {
                                         return std::find(offer.supported.begin(), offer.supported.end(), f) != offer.supported.end();
                                     }) && std::all_of(offer.required.begin(), offer.required.end(), [&](const auto& f) { return selected(*hello, f); });
                                     if (consistent && hello->limits.request <= offer.limits.request && hello->limits.reply <= offer.limits.reply) {
                                         server = result.value->header.server_instance;
+                                        negotiated_features = std::move(hello->features);
                                         effective = hello->limits; negotiated = true; delay = 250ms;
                                     } else { result = fail(CodecError::unsupported_feature); }
                                 }
                             }
                         }
                         if (negotiated) { result = exchange(*socket, std::move(job->payload), job->deadline, client, server, effective, stop); }
+                        if (result.successful()) {
+                            const auto required = required_reply_feature(result.value->payload);
+                            if (!required.empty() && std::find(negotiated_features.begin(), negotiated_features.end(), required) ==
+                                negotiated_features.end()) { result = fail(CodecError::unsupported_feature); }
+                        }
                         const auto* error = result.value ? std::get_if<Error>(&result.value->payload) : nullptr;
                         if (result.error == CodecError::deadline_expired) { ++timeouts; }
                         else if (result.successful()) { timeouts = 0; }

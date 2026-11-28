@@ -261,6 +261,28 @@ std::variant<FirewallPolicy, FirewallPolicyError> FirewallPolicy::parse(std::str
     }
 }
 
+std::optional<std::vector<FirewallCidr>> protected_prefix_union(
+    std::span<const FirewallCidr> previous, std::span<const config::Ipv4Cidr> candidate) {
+    if (previous.size() > 2 * max_protected || candidate.size() > max_protected) { return {}; }
+    std::vector<FirewallCidr> ranges(previous.begin(), previous.end());
+    ranges.reserve(previous.size() + candidate.size());
+    for (const auto range : candidate) {
+        if (range.prefix_length == 0 || range.prefix_length > ipv4_bits ||
+            (range.network & mask(range.prefix_length)) != range.network) { return {}; }
+        ranges.push_back({range.network, range.prefix_length});
+    }
+    std::ranges::sort(ranges);
+    std::vector<FirewallCidr> result;
+    result.reserve(ranges.size());
+    for (const auto range : ranges) {
+        // A containing CIDR sorts before every CIDR inside it.
+        if (std::ranges::any_of(result, [&](const auto& outer) { return contains(outer, range); })) { continue; }
+        if (result.size() == 2 * max_protected) { return {}; }
+        result.push_back(range);
+    }
+    return result;
+}
+
 std::variant<CompiledFirewallPolicy, FirewallPolicyError> compile_firewall_policy(
     const FirewallPolicy& policy, std::span<const FirewallPort> ports) {
     try {
@@ -301,6 +323,27 @@ std::variant<CompiledFirewallPolicy, FirewallPolicyError> compile_firewall_polic
     } catch (const std::bad_alloc&) {
         return Error::internal_error;
     }
+}
+
+FirewallPolicy FirewallPolicy::from_network_v2(const config::NetworkPolicyV2& policy) {
+    const auto prefix = [](config::Ipv4Cidr value) { return FirewallCidr{value.network, value.prefix_length}; };
+    const auto protocol = [](config::NetworkProtocol value) {
+        if (value == config::NetworkProtocol::tcp) { return FirewallProtocol::tcp; }
+        if (value == config::NetworkProtocol::udp) { return FirewallProtocol::udp; }
+        return FirewallProtocol::icmp_echo;
+    };
+    FirewallPolicy result;
+    for (const auto value : policy.protected_destinations) { result.protected_.push_back(prefix(value)); }
+    for (const auto& rule : policy.local) {
+        result.local_.push_back({rule.port_id,
+            rule.direction == config::LocalFirewallDirection::input ? FirewallDirection::input : FirewallDirection::output,
+            {prefix(rule.peer), protocol(rule.protocol), rule.destination_port}});
+    }
+    for (const auto& rule : policy.forwarding) {
+        result.forwarding_.push_back({rule.lan_port_id, rule.wan_port_id, prefix(rule.source),
+            {prefix(rule.destination), protocol(rule.protocol), rule.destination_port}, rule.masquerade});
+    }
+    return result;
 }
 
 }  // namespace sbk::edge::net_agent

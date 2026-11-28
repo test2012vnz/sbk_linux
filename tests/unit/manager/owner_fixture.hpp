@@ -28,6 +28,8 @@ class LabAuthority final : public OwnerAuthority {
 public:
     std::atomic<bool> allow_save{true};
     std::atomic<bool> compatible{true};
+    std::atomic<bool> network_v2_compatible{};
+    std::atomic<bool> network_recovery_allowed{};
     std::atomic<bool> confirm_allowed{};
     std::atomic<bool> audit_admin{true};
     std::atomic<bool> allow_reset{true};
@@ -40,10 +42,12 @@ public:
             return Authorization{file_test::identifier(auth.session == admin().session ? 10 : 20), storage::ChangeSource::local_cli,
                 permit_, auth.session == admin().session && audit_admin.load(), compatible.load(),
                 confirm_allowed.load() && scope.evidence.size() == 2 &&
-                std::all_of(scope.evidence.begin(), scope.evidence.end(), [](const auto& e) { return e.phase == ApplyPhase::applied; })};
+                std::all_of(scope.evidence.begin(), scope.evidence.end(), [](const auto& e) { return e.phase == ApplyPhase::applied; }),
+                network_v2_compatible.load(), network_recovery_allowed.load()};
         }
         if (auth.session == factory().session && (scope.action == OwnerAction::provision || scope.action == OwnerAction::read_view || scope.action == OwnerAction::query_operation)) {
-            return Authorization{file_test::identifier(11), storage::ChangeSource::provisioner, permit_, false, compatible.load(), false};
+            return Authorization{file_test::identifier(11), storage::ChangeSource::provisioner, permit_, false, compatible.load(),
+                false, network_v2_compatible.load()};
         }
         if (scope.action == OwnerAction::take_apply || scope.action == OwnerAction::receive_receipt) {
             for (const auto part : {Participant::site, Participant::network}) {
@@ -81,20 +85,22 @@ private:
 };
 class Harness {
 public:
-    explicit Harness(std::filesystem::path external = {}) : root(external.empty() ? scratch.path : std::move(external)) {
-        auto loaded = config::HardwareConfigLoader{}.load_profile_text(file_test::get(
-            std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site/lab-2eth.hardware.json"));
+    explicit Harness(std::filesystem::path external = {}, std::filesystem::path fixtures =
+        std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site")
+        : root(external.empty() ? scratch.path : std::move(external)) {
+        auto loaded = config::HardwareConfigLoader{}.load_profile_text(file_test::get(fixtures / "lab-2eth.hardware.json"));
         if (!loaded.valid()) { throw std::runtime_error("hardware fixture failed"); }
         hardware = std::move(loaded.profile);
-        site = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site/site.json"));
-        network = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site/network-2eth.json"));
+        site = Json::parse(file_test::get(fixtures / "site.json"));
+        network = Json::parse(file_test::get(fixtures / "network-2eth.json"));
     }
     ~Harness() { stop(); }
     void make_owner() {
         auto store = std::make_unique<storage::FileConfigStore>(std::make_unique<file_test::FaultFiles>(file_test::files(root), faults));
         std::unique_ptr<OwnerIdentitySource> source;
         if (!real_identities) { source = std::make_unique<CounterIds>(ids); }
-        owner = std::make_unique<ConfigOwner>(std::move(store), hardware, authority, resources, OwnerOptions{"local", reset_environment}, std::move(source));
+        owner = std::make_unique<ConfigOwner>(std::move(store), hardware, authority, resources,
+            OwnerOptions{"local", reset_environment, allow_network_v2_lab}, std::move(source));
     }
     void start() {
         if (!owner) { make_owner(); }
@@ -170,6 +176,7 @@ public:
     std::unique_ptr<ConfigOwner> owner;
     Json site; Json network;
     bool real_identities{};
+    bool allow_network_v2_lab{};
     std::shared_ptr<const ResetEnvironment> reset_environment;
 };
 struct BoundaryStop {

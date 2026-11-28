@@ -1,4 +1,5 @@
 #include <sbk_edge/ipc/manager_config/codec.hpp>
+#include <sbk_edge/config/site_config_loader.hpp>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <algorithm>
@@ -94,9 +95,83 @@ Json network_json(const Network& network) {
     }
     return {{"schema_version", 1}, {"ethernet", std::move(ports)}};
 }
+std::string cidr(config::Ipv4Cidr prefix) {
+    return std::to_string(prefix.network >> 24U) + '.' + std::to_string((prefix.network >> 16U) & 255U) +
+        '.' + std::to_string((prefix.network >> 8U) & 255U) + '.' + std::to_string(prefix.network & 255U) +
+        '/' + std::to_string(prefix.prefix_length);
+}
+std::string_view protocol(config::NetworkProtocol value) {
+    constexpr std::array names{"tcp", "udp", "icmp_echo"};
+    return names.at(static_cast<std::size_t>(value));
+}
+template<class Rule, class Encode>
+Json canonical_rules(const std::vector<Rule>& rules, std::size_t cap, Encode encode) {
+    check(rules.size() <= cap);
+    std::vector<const Rule*> sorted;
+    sorted.reserve(rules.size());
+    for (const auto& rule : rules) { sorted.push_back(&rule); }
+    std::ranges::sort(sorted, [](const auto* a, const auto* b) { return *a < *b; });
+    auto out = Json::array();
+    for (const auto* rule : sorted) { out.push_back(encode(*rule)); }
+    return out;
+}
+Json ipsec_json(const config::IpsecConfig& tunnel) {
+    check(tunnel.proposal_profile == config::IpsecProposalProfile::ikev2_aes256gcm_sha256_ecp256);
+    for (const auto* id : {&tunnel.tunnel_id, &tunnel.wan_port_id, &tunnel.lan_port_id}) { check(token(*id, false)); }
+    if (tunnel.credential_ref) { check(token(*tunnel.credential_ref, false)); }
+    if (tunnel.trust_ref) { check(token(*tunnel.trust_ref, false)); }
+    check(tunnel.peer_ipv4.size() <= 15 && tunnel.local_identity.size() <= 253 && tunnel.remote_identity.size() <= 253);
+    Json out{{"enabled", tunnel.enabled}, {"tunnel_id", tunnel.tunnel_id}, {"wan_port_id", tunnel.wan_port_id},
+        {"lan_port_id", tunnel.lan_port_id}, {"peer_ipv4", tunnel.peer_ipv4}, {"local_identity", tunnel.local_identity},
+        {"remote_identity", tunnel.remote_identity}, {"proposal_profile", "ikev2-aes256gcm-sha256-ecp256"}};
+    if (tunnel.credential_ref) { out["credential_ref"] = *tunnel.credential_ref; }
+    if (tunnel.trust_ref) { out["trust_ref"] = *tunnel.trust_ref; }
+    return out;
+}
+Json network_json(const NetworkV2& value) {
+    auto out = network_json(value.ethernet);
+    out["schema_version"] = 2;
+    const auto& policy = value.policy;
+    out["firewall"] = {
+        {"protected_destinations", canonical_rules(policy.protected_destinations, 16, cidr)},
+        {"local", canonical_rules(policy.local, 32, [](const auto& rule) {
+            constexpr std::array names{"input", "output"};
+            check(token(rule.port_id, false));
+            return Json{{"port_id", rule.port_id}, {"direction", names.at(static_cast<std::size_t>(rule.direction))},
+                {"peer", cidr(rule.peer)}, {"protocol", protocol(rule.protocol)}, {"destination_port", rule.destination_port}};
+        })},
+        {"forwarding", canonical_rules(policy.forwarding, 32, [](const auto& rule) {
+            check(token(rule.lan_port_id, false) && token(rule.wan_port_id, false));
+            return Json{{"lan_port_id", rule.lan_port_id}, {"wan_port_id", rule.wan_port_id}, {"source", cidr(rule.source)},
+                {"destination", cidr(rule.destination)}, {"protocol", protocol(rule.protocol)},
+                {"destination_port", rule.destination_port}, {"masquerade", rule.masquerade}};
+        })},
+        {"vpn_acl", canonical_rules(policy.vpn_acl, 32, [](const auto& rule) {
+            constexpr std::array names{"gateway_input", "gateway_output", "lan_to_peer", "peer_to_lan"};
+            Json out{{"direction", names.at(static_cast<std::size_t>(rule.direction))}, {"source", cidr(rule.source)},
+                {"destination", cidr(rule.destination)}, {"protocol", protocol(rule.protocol)}};
+            if (rule.destination_port) { out["destination_port"] = *rule.destination_port; }
+            return out;
+        })}
+    };
+    out["ipsec"] = policy.ipsec ? ipsec_json(*policy.ipsec) : Json(nullptr);
+    check(config::valid_network_v2_projection(out.dump(2) + '\n'));
+    return out;
+}
 }
 ProjectionKind kind(const Projection& p) noexcept {
     return std::holds_alternative<Site>(p.payload) ? ProjectionKind::site : ProjectionKind::network;
+}
+const Network* ethernet(const Projection& p) noexcept {
+    if (const auto* v2 = std::get_if<NetworkV2>(&p.payload)) { return &v2->ethernet; }
+    return std::get_if<Network>(&p.payload);
+}
+std::string_view required_reply_feature(const Payload& payload) noexcept {
+    if (const auto* read = std::get_if<Desired>(&payload);
+        read && std::holds_alternative<NetworkV2>(read->projection.payload)) { return desired_network_v2; }
+    if (const auto* apply = std::get_if<ApplyDelivery>(&payload);
+        apply && apply->delivery && std::holds_alternative<NetworkV2>(apply->delivery->projection.payload)) { return apply_network_v2; }
+    return {};
 }
 Result<ProfileHash> projection_digest(const Projection& p) noexcept {
     try {
@@ -105,6 +180,8 @@ Result<ProfileHash> projection_digest(const Projection& p) noexcept {
         constexpr char digits[] = "0123456789abcdef";
         for (auto byte : p.hardware) { hardware.push_back(digits[byte >> 4U]); hardware.push_back(digits[byte & 15U]); }
         Json payload;
+        std::string_view profile = "manager.site.v1";
+        unsigned version = 1;
         if (const auto* site = std::get_if<Site>(&p.payload)) {
             check(site->display_name.find_first_not_of(' ') != std::string::npos && safe_text(site->display_name, 128));
             if (site->site_id) { check(token(*site->site_id, true)); }
@@ -113,9 +190,16 @@ Result<ProfileHash> projection_digest(const Projection& p) noexcept {
                 check(safe_text(*site->description, 512));
                 payload["description"] = *site->description;
             }
-        } else { payload = network_json(std::get<Network>(p.payload)); }
+        } else if (const auto* network = std::get_if<Network>(&p.payload)) {
+            profile = "manager.network.v1";
+            payload = network_json(*network);
+        } else {
+            profile = "manager.network.v2";
+            version = 2;
+            payload = network_json(std::get<NetworkV2>(p.payload));
+        }
         Json root{{"hardware_profile_sha256", hardware}, {"payload", std::move(payload)},
-            {"projection_profile", kind(p) == ProjectionKind::site ? "manager.site.v1" : "manager.network.v1"}, {"schema_version", 1}};
+            {"projection_profile", profile}, {"schema_version", version}};
         const auto bytes = root.dump(2) + '\n';
         ProfileHash hash{};
         unsigned size{};
@@ -127,7 +211,7 @@ Result<ProfileHash> projection_digest(const Projection& p) noexcept {
 bool matches_inventory(const Projection& p, const ProfileHash& hash, std::span<const std::string> ports) noexcept {
     const auto digest = projection_digest(p);
     if (p.hardware != hash || !digest.successful() || *digest.value != p.digest) { return false; }
-    const auto* network = std::get_if<Network>(&p.payload);
+    const auto* network = ethernet(p);
     if (!network) { return true; }
     return network->ports.size() == ports.size() && std::all_of(network->ports.begin(), network->ports.end(), [&](const auto& port) {
         return std::count(ports.begin(), ports.end(), port.port_id) == 1;

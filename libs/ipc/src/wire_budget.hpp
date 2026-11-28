@@ -37,8 +37,9 @@ private:
 };
 struct WireBudget { std::size_t fields{}, unknown{}; };
 inline std::optional<CodecError> scan_wire(std::string_view bytes, const google::protobuf::Descriptor& descriptor,
-                                         int depth, WireBudget& budget) {
+                                         int depth, WireBudget& budget, bool strict = false) {
     using Field = google::protobuf::FieldDescriptor;
+    strict = strict || descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2";
     if (depth > limits::recursion || descriptor.field_count() > 64 || descriptor.oneof_decl_count() > 64) {
         return CodecError::resource_limit;
     }
@@ -62,6 +63,7 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             if (field->is_repeated()) {
                 const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ? 64U :
+                    field->full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2.protected_destinations" ? 16U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ? 4U : limits::features;
                 if (count > cap) { return CodecError::resource_limit; }
             }
@@ -70,8 +72,10 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
         } else {
             // Future payload tags occupy 16..63. An unknown oneof member must
             // not leave an older, known body looking like the selected payload.
-            if ((descriptor.full_name() == "sbk.edge.ipc.runtime_read.v1.Envelope" ||
-                 descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.Envelope") && (tag >> 3) >= 16 && (tag >> 3) <= 63) {
+            if (strict || (descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.Projection" &&
+                           (tag >> 3) >= 5 && (tag >> 3) <= 15) ||
+                ((descriptor.full_name() == "sbk.edge.ipc.runtime_read.v1.Envelope" ||
+                  descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.Envelope") && (tag >> 3) >= 16 && (tag >> 3) <= 63)) {
                 return CodecError::invalid_message;
             }
             if (++budget.unknown > limits::unknown_fields) { return CodecError::resource_limit; }
@@ -86,9 +90,11 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             std::string_view block;
             if (!reader.sized_block(block)) { return CodecError::malformed_wire; }
             if (field && field->type() == Field::TYPE_MESSAGE) {
-                if (const auto error = scan_wire(block, *field->message_type(), depth + 1, budget)) { return error; }
+                if (const auto error = scan_wire(block, *field->message_type(), depth + 1, budget, strict)) { return error; }
             } else if (field) {
                 const auto cap = field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.description" ? 512U :
+                    (field->full_name() == "sbk.edge.ipc.manager_config.v1.IpsecConfig.local_identity" ||
+                     field->full_name() == "sbk.edge.ipc.manager_config.v1.IpsecConfig.remote_identity") ? 253U :
                     field->name() == "reason" || field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.display_name" ? 128U : limits::text_id;
                 if (block.size() > cap) { return CodecError::resource_limit; }
             }

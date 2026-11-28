@@ -207,3 +207,112 @@ F3 đạt CP2 ngày 26/11/2026. Debug đầy đủ 677/677, Release 13/13, ASan/
 Rà soát sau CP2 thêm các hồi quy về lease, đọc tạm thời, giới hạn model, shutdown và độ tin cậy của fixture. Lượt hai xác minh cả receipt sau mất lease, audit policy không có mark, recovery và SIGTERM. Khi chỉ verify, decoder giữ phép đối chiếu gate và ruleset, chuyển các object đã parse trực tiếp vào snapshot và bỏ bước tính byte của các object ngoài scope. [Checkpoint lần đầu](nt03-firewall-lab-plan.md#12-checkpoint-sau-rà-soát) · [Checkpoint và số đo lần hai](nt03-firewall-lab-plan.md#14-checkpoint-sau-rà-soát-lần-hai).
 
 Log, JUnit, checksum công cụ và source tại `build/evidence/nt02-n3/`. Truy vấn kiểm health DNS nằm trong fixture. QEMU, board thật, production IPsec và phục hồi sau khi net-agent bị kill hoặc mất nguồn chưa được kiểm. Thay đổi hiện ở worktree. [Kết quả R1–R6 và O1–O2 sau CP2](nt02-post-cp2-review.md#kết-quả-triển-khai-và-kiểm-thử) ghi hồi quy và số đo bổ sung.
+
+## VP02.3B.1 lifecycle IPsec với backend giả
+
+Participant chỉ nhận network v2 khi backend cung cấp `IpsecLifecycle`. Nó đối chiếu digest của delivery, hardware profile và toàn bộ danh sách port ID rồi chuyển `DeliveryKey` cùng policy v2 đầy đủ cho executor. `DeliveryKey` mang phiên Manager, apply ID, version đủ các trường, digest và deadline monotonic. Deadline và lease vẫn được kiểm qua `OperationWindow`. Backend Linux lab hiện chạy với capability v1. Sau khi backend có lifecycle bắt đầu áp v2, cùng instance từ chối apply v1 để tránh đi vòng qua policy bảo vệ. Wire và schema giữ từ VP02.2. [Contract IPC](manager-config-ipc.md#network-v2-của-vp022).
+
+Executor preflight Ethernet rồi xác minh VPN guard đóng trước các lần ghi. Guard giữ hợp của prefix protected hiện tại và candidate. `observe` phải trả về ảnh chụp nhất quán trong socket epoch hiện hành và chứng minh quyền sở hữu. `reconcile` dùng đúng ảnh chụp đó, chờ xác nhận các attempt cũ đã dừng rồi đọc lại trạng thái sạch cả connection, CHILD SA và XFRM. Bước này chạy kể cả khi lần đọc đầu rỗng vì thao tác phía daemon có thể kết thúc muộn. Sau đó mới ghi Ethernet, áp policy và route, load connection và gọi initiate tối đa một lần nếu bật tunnel. Callback chỉ nhận metadata và tham chiếu credential trong plan.
+
+Receipt `applied` yêu cầu Ethernet, guard, policy và route khớp. Khi IPsec bật, connection phải có bằng chứng ACK load cho đúng `DeliveryKey` trong cùng socket epoch. Nếu đã có CHILD, hợp đồng backend yêu cầu xác minh IKE/CHILD và peer/selector. Lifecycle đối chiếu interface ID cùng SPI inbound và outbound giữa daemon và XFRM. Nếu cả hai nguồn đều chưa thấy CHILD, receipt vẫn có thể xác nhận cấu hình cục bộ. Khi IPsec tắt hoặc thiếu cấu hình tunnel, cả connection, attempt và đường SA phải rỗng. Trước mỗi lần gửi `applied`, executor lặp readback và coordinator kiểm lại epoch/generation quan sát, deadline và lease. Journal chỉ được bỏ sau ACK đúng receipt.
+
+Khi lệnh lỗi, kết quả không rõ, mất receipt admission hoặc bị hủy, executor thử xác minh guard đóng bằng ngân sách dọn riêng, rồi hủy chờ phía client và vô hiệu epoch. Daemon có thể vẫn chạy. Nếu guard đã được xác minh, executor hoàn tác Ethernet và báo `contained` để biểu thị đã giữ bảo vệ trong khi trạng thái IPsec còn cần reconcile. Nếu chưa xác minh được guard, executor giữ Ethernet hiện tại và báo rollback thất bại. Lần apply v2 mới phải đi qua readback/reconcile trong phiên socket đang sở hữu, kể cả khi IKE ID trùng số với phiên cũ.
+
+Mốc này kiểm transaction và receipt bằng fake. Phần mở quyền truyền VPN, client VICI, kernel XFRM/nftables, retry tự động sau commit và kiểm lưu lượng nằm ở các bước tích hợp sau. [Kế hoạch adapter Linux](vp02-vici-spike.md#vp023b--kế-hoạch-adapter-linux).
+
+## VP02.3B.2 backend IPsec Linux lab
+
+Backend v2 được bật bằng `SBK_EDGE_ENABLE_IPSEC_LAB=ON` cùng `BUILD_TESTING=ON` và chỉ được nối khi caller cung cấp `IpsecLabConfig`. Cấu hình lab cung cấp socket `charon`, đường dẫn nft, `if_id` và ánh xạ tham chiếu credential/trust sang chứng thư công khai. Fixture nạp private key vào daemon riêng. Agent gửi chứng thư công khai DER trong `load-conn` để daemon giữ AppArmor hiện hành. Việc áp cấu hình diễn ra trong namespace DUT đã pin và một instance chọn một owner nftables. Cấu hình được chọn từ projection có `DeliveryKey` đã xác minh. WAN IPv4 tĩnh và DHCP dùng chung lifecycle IPsec. LAN dùng IPv4 tĩnh. Hai chế độ WAN dùng chung schema và wire v2 hiện có.
+
+Client VICI phía Linux dùng archive `davici` 1.7 tại commit `c8f55cc8df7d2333422dc9233b30bd0eb9917883` và SHA-256 đã khóa. CMake tạo bản build lab giới hạn frame nhận 512 KiB và dùng `MSG_NOSIGNAL` khi gửi. Socket nằm trong thư mục root mode `0700`. Client kiểm `SO_PEERCRED` cùng namespace của PID peer, chỉ chờ một command trên mỗi socket, giới hạn số event và dữ liệu decode rồi ngắt kết nối khi trao đổi hết hạn hoặc mất xác minh.
+
+Guard nftables chặn protected CIDR trong cả OUTPUT và FORWARD trước khi net-agent sửa Ethernet, XFRM, route hoặc connection. Một lần chạy nft của IPsec lab có trần 750 ms và vẫn bị giới hạn bởi deadline của thao tác đang gọi. Lifecycle lấy inventory từ `get-conns`, `list-conns` và `list-sas`, so tên riêng do net-agent sở hữu và dọn đúng IKE ID vừa đọc trong cùng socket epoch. Thu hồi connection và SA là hai thao tác riêng. `terminate` có thể trả `success=no` sau khi quá hạn chờ peer, kể cả khi đã dọn cưỡng bức tại chỗ. Backend dùng readback của cùng socket epoch và kernel để xác nhận trạng thái rỗng. Nếu một attempt tồn tại chưa xác định và cùng daemon chưa có IKE ID để xác minh, backend giữ chặn. Supervisor lab có thể khởi động lại daemon trong namespace riêng để thiết lập lại bằng chứng.
+
+`load-conn` được gắn với đủ `DeliveryKey` và socket epoch. Route tới peer phải nằm trên WAN. Route protected phải đi interface XFRM đã xác minh theo `if_id`, parent, alias và địa chỉ nguồn LAN. Metadata dùng cho quyết định gồm selector, tunnel endpoints, reqid, direction và SPI. Kernel có thể đặt material của SA trong datagram netlink, parser chỉ trích metadata và xóa buffer sau đọc. Private key và khóa SA vắng trong API/lỗi/evidence của backend.
+
+VPN ACL được xét sau ACK của receipt và một vòng đọc lại SA/policy/route. Ruleset kiểm đúng interface XFRM, source/destination và protocol. Các flow VPN dùng gate conntrack có thời hạn dành cho ruleset đã xác minh. Luồng chính sách Internet của v2 giữ NAT theo rule khai báo. Đổi hoặc mất proof làm ngừng gia hạn và đóng gate, giữ bảo vệ protected. Shutdown dọn SA và route khi còn xác minh được owner, giữ guard tới khi supervisor hủy namespace fixture. Đưa daemon và phần cứng qua reboot, vận hành provisioning credential và recovery của Manager thuộc các checkpoint sau.
+
+```sh
+cmake --preset linux-debug -DSBK_EDGE_ENABLE_IPSEC_LAB=ON
+cmake --build --preset linux-debug --target sbk-edge-vici-version sbk-edge-ipsec-vp02-lab
+bash tools/qemu/run-vp01-smoke.sh davici
+bash tools/qemu/run-vp01-smoke.sh backend
+```
+
+VP02.4 cho phép net-agent mới nhận lại guard của lần dừng sạch nếu snapshot nftables trùng chính xác model guard, marker trong namespace đúng, không có mark cấp quyền và forwarding đã tắt. Guard có phạm vi khác hoặc ruleset còn chứa quyền từ tiến trình cũ làm preflight từ chối. Net-agent mới phải mở phiên IPC mới và nhận delivery mới. [Recovery của Manager](config-owner.md#phục-hồi-cấu-hình-mạng-v2-ở-vp024).
+
+## VP02 WAN DHCP cho IPsec trong lab
+
+- Profile dùng `ipv4.mode=dhcp` trên port có role `wan`. IPsec backend dựng guard OUTPUT/FORWARD và cho UDP DHCP trên đúng veth WAN đã pin trước khi client bắt đầu discover. Linux network backend tiếp tục sở hữu client, lease, route, địa chỉ và file resolver trong lab.
+- Trước IKE, backend đối chiếu địa chỉ cùng prefix, gateway và lifetime của lease với netlink, kiểm default route thuộc owner, kiểm route tới peer ra đúng WAN và xác minh route XFRM. Subnet WAN nhận qua DHCP phải tách khỏi LAN và các CIDR protected của guard. Sau `initiate`, backend đọc lại trong tối đa một giây và trong deadline của apply để chờ CHILD trong charon khớp XFRM của kernel. Receipt `applied` còn đòi hỏi lease hợp lệ và đủ thời gian đến hạn gate nftables. Quyền VPN mở sau ACK Manager và readback mới. TTL cấp quyền WAN/VPN bị giới hạn bởi hạn lease đã xác minh trên `CLOCK_BOOTTIME`.
+- Gia hạn cùng địa chỉ, prefix và gateway cập nhật lifetime của địa chỉ, đồng thời cập nhật file resolver nếu DNS thay đổi. Lease ngắn hơn buộc hạ quyền WAN trước khi cập nhật lifetime, rồi kiểm lại để cấp quyền cho SA đang có. Đổi địa chỉ, prefix, gateway hoặc mất lease thu hồi VPN và các quyền WAN thông thường trước khi dọn địa chỉ, route và DNS. Guard giữ quyền quản trị LAN cục bộ theo ACL đã áp cùng DHCP bootstrap. IKE/CHILD cũ được đối soát và dọn ở lần apply kế tiếp hoặc khi shutdown.
+- Sau khi dọn WAN, Manager cần gửi một apply mới. Có thể áp lại cùng revision để nhận lease mới và thương lượng SA theo địa chỉ mới. Quy trình apply đi qua guard đóng trước khi ghi như apply tĩnh, nên phiên quản trị có thể gián đoạn trong lúc thực hiện apply. Trạng thái `applied` của Manager lưu receipt theo lần apply và không phản ánh sức khỏe tunnel tức thời.
+
+```sh
+cmake --build --preset linux-debug --target sbk-edge-vici-version sbk-edge-ipsec-vp02-lab sbk-edge-manager-config-lab
+bash tools/qemu/run-vp01-smoke.sh dhcp
+```
+
+Chế độ `dhcp` dùng preset Debug đã bật IPsec lab và BusyBox đã chuẩn bị cho NT02. Dnsmasq và charon chạy trong namespace của guest QEMU. PCAP bắt trên WAN của DUT, thử cả probe từ gateway và probe chuyển tiếp từ LAN. [Quy trình và evidence QEMU](vp02-ipsec-integration-plan.md#12-checkpoint-wan-dhcp-cho-ipsec).
+
+## VP02 guard sau reboot trong lab
+
+Fixture reboot dùng WAN/LAN tĩnh và giữ file cấu hình của Manager trên overlay QEMU. Net-agent lab chặn receipt `applied` của candidate tại ranh giới gọi IPC sau khi backend xác minh cấu hình đã ghi. Lần boot mới dựng lại namespace, daemon và IPC. Trước khi fixture cấp địa chỉ hay default route trên WAN, net-agent dùng `IpsecTransaction::close` để cài và đọc lại guard OUTPUT/FORWARD cho protected CIDR đã khai báo trong fixture.
+
+Fixture chỉ dùng route tạm để kiểm guard đầu boot. Giai đoạn này là deny-only với IP forwarding tắt, cả probe từ gateway và LAN đều bị chặn. Sau khi gỡ route và địa chỉ kiểm thử, Manager phục hồi file mạng từ generation confirmed và phát delivery mới. Net-agent xác minh route, connection và CHILD/XFRM trước receipt `applied`. Kết quả CP2 trên QEMU x86_64 ghi nhận 0 protected plaintext và 0 gói rơi tại bộ bắt trong cả ba PCAP. Cấu hình production cần cơ chế boot guard lấy phạm vi bảo vệ từ dữ liệu tin cậy và dựng guard trước uplink. [Quy trình và kết quả reboot](vp02-ipsec-integration-plan.md#13-checkpoint-reboot-khi-apply-chưa-ack).
+
+## VP02 từ chối chứng thư IKE trong lab
+
+Charon xác thực chứng thư hub theo CA và danh tính đã nạp cho connection. Backend IPsec Linux lab dùng cùng quy tắc readback cho WAN tĩnh và DHCP khi bật IPsec. Sau `initiate`, nó chờ tối đa một giây trong giới hạn của apply, kiểm connection, peer, selector, CHILD SA, tuyến và metadata XFRM. Readback ngay trước receipt cũng yêu cầu đầy đủ bằng chứng đó. Quyền VPN chỉ mở sau khi Manager ACK receipt và backend kiểm lại trạng thái.
+
+Khi hết ngân sách chờ CHILD mà vẫn chưa có bằng chứng, backend giữ guard chặn đích protected và trả lỗi apply. Net-agent gửi receipt thất bại nếu phiên IPC và deadline apply vẫn hợp lệ. Điều này bao gồm cả hub offline. Lý do chi tiết về chứng thư nằm trong log charon. Fixture `auth` kiểm sai CA, hết hạn và hub offline trên các guest riêng, rồi thử apply mới trên cùng revision sau khi lab supervisor khởi động lại charon và đưa hub về chứng thư hợp lệ. [Checkpoint xác thực IKE](vp02-ipsec-integration-plan.md#14-checkpoint-xác-thực-chứng-thư-ike).
+
+Fixture `auth` bật trace trong executable lab. Trace ghi thứ tự receipt, thời gian monotonic tính từ lúc net-agent khởi động, thời lượng RPC, mã lỗi codec hoặc Manager, và trạng thái delivery tại thời điểm fence. Runner dùng bốn vCPU cho ca `auth`, chép base image vào thư mục tạm trên filesystem Linux và đối chiếu SHA-256 của bản chép với manifest đã xác minh chữ ký trước khi tạo overlay. Các ngưỡng timeout và điều kiện receipt giữ theo hợp đồng hiện hành.
+
+QEMU x86_64 đã xác nhận receipt thất bại và guard trong cả ba ca. Sau khi nạp chứng thư hợp lệ, cả ba ca có ESP hai chiều và confirm revision 1. Lượt ca hết hạn có một lần fence trước delivery, sau đó net-agent đăng ký lại và hoàn thành luồng. [Evidence và kết quả xác thực](vp02-ipsec-integration-plan.md#receipt-sau-xác-thực-trong-backend-ipsec-linux-lab).
+
+## VP02 bảo trì firewall và xử lý lỗi trước receipt
+
+Executor ghi nhận riêng năm trạng thái firewall gồm chưa xác minh, guard thuần, policy LAN/WAN với VPN đóng, VPN mở và policy chỉ còn LAN cùng DHCP bootstrap. Gia hạn VPN cần trạng thái VPN mở đã xác minh và proof mới cho cùng CHILD/XFRM. Nếu thay ruleset hoặc kích hoạt chưa được xác minh, executor thu hồi mark rồi dựng lại policy phù hợp. Thao tác đóng có thể để lại ruleset cũ trong kernel. Lần bảo trì sau chỉ gia hạn khi đã xác minh đúng model hiện hành.
+
+Guard tính hợp CIDR từ phạm vi bảo vệ đã xác minh và candidate, bỏ mục trùng hoặc đã được CIDR rộng hơn bao phủ trước khi kiểm trần 32. Bản mới được ghi nhận sau khi đọc lại guard. Nếu restart nhận lại đúng guard đã đóng, phạm vi đã nhận được giữ trong bookkeeping ngay cả khi lần stage tiếp theo thất bại. Guard cũ khác hình dạng vẫn yêu cầu supervisor lab xử lý trước khi tiếp quản. File `network.json`, version schema và IPC giữ nguyên.
+
+Trong maintenance của WAN DHCP, executor kiểm lại binding và lease qua netlink trước khi đợi VICI/XFRM. Thiếu proof VPN sẽ đóng VPN. WAN và LAN vẫn có thể hoạt động theo ACL khi binding còn khớp và lease còn hạn. Lease hết hoặc mất binding WAN vẫn đi qua thu hồi WAN trước cleanup. Mark WAN/VPN chỉ được cấp với TTL nằm trong hạn lease đã xác minh.
+
+Readback local trước receipt v2 dùng tối đa 750 ms, cắt theo deadline apply và lease của phiên. RPC tiếp tục dùng 300 ms. Khi readback thất bại trước lần gửi `applied` đầu, executor contain và hoàn tác trong khi coordinator tiếp tục poll. Coordinator gửi receipt `failed` với cùng delivery và sequence dự kiến nếu phiên và deadline vẫn hợp lệ. Với lần gửi `applied` có kết quả chưa rõ, retry vẫn dùng đúng body khi proof còn hợp lệ. Mất proof, mất phiên hoặc hết deadline ở trường hợp đó dẫn tới fence. [Kế hoạch và phạm vi hồi quy](vp02-ipsec-integration-plan.md#15-rà-soát-trước-xuất-bản-ngày-27112026).
+
+Ca QEMU `dhcp` bật trace IPC trong executable lab và dùng cùng cấu hình bốn vCPU, base image trên filesystem Linux như `auth`. Sau khi kiểm reapply cùng revision và nhận ACK Manager, fixture mô phỏng thiếu snapshot VICI, lỗi sau khi thay ruleset VPN và lỗi sau khi gate VPN đã kích hoạt. Khi thiếu proof, phép kiểm yêu cầu bỏ rules VPN, giữ địa chỉ, default route, DNS và traffic WAN/LAN được phép, chặn probe protected từ gateway lẫn LAN và giữ nguyên SPI kernel. Fixture mở lại proof để kiểm tunnel phục hồi, rồi dừng client để kiểm mất lease. Các điểm mô phỏng chỉ hoạt động trong lab có callback tương ứng.
+
+Đợt A đạt 38/38 bài Debug tập trung, 9/9 bài TSan participant và 8/8 ca QEMU DHCP. Evidence, lệnh build và giới hạn của từng lượt nằm ở checkpoint. [Kết quả đợt A](vp02-ipsec-integration-plan.md#triển-khai-đợt-a-đã-duyệt).
+
+## VP02 hạn cấp quyền và tiếp quản guard sau restart
+
+Khi cấp mark nft, executor lấy phần còn lại của quyền provisional và lease DHCP, rồi chọn TTL tối đa 2 giây. Deadline ghi được rút ngắn theo thời gian còn lại sau khi trừ TTL và 200 ms dự phòng. Ví dụ với 1,45 giây còn lại, TTL 1 giây chỉ đi cùng cửa sổ ghi 250 ms. Nếu ACK quá muộn, hết hạn hoặc thiếu xác minh, executor thử flush mark. Guard protected của ruleset vẫn giữ. Readback nft 1.0.9 kiểm timeout chính xác và dùng cận trên từ `expires` làm tròn lên một giây để đối chiếu mốc cấp quyền. Cận này có thể từ chối khi cửa sổ còn quá sát. Hạn receipt cục bộ lấy theo thời điểm sớm nhất mark có thể hết hạn.
+
+Net-agent mới đọc tập CIDR từ guard thuần đã đóng, dựng lại model đối chiếu cả hai bảng, marker, gate rỗng và forwarding tắt. Sau khi xác minh, nó tính hợp với CIDR của revision mới và giữ chặn trong lúc chuyển giao. Snapshot còn policy cấp quyền hoặc khác model bị từ chối. File cấu hình và IPC wire giữ nguyên.
+
+Proof receipt v2 mang cửa sổ hiệu lực riêng của firewall cho cả WAN tĩnh và DHCP. Coordinator kiểm stamp và hạn theo `CLOCK_BOOTTIME` ngay trước gửi. Ruleset không có mark dùng cửa sổ của apply và phiên hiện hành. Những trường hợp proof hết hạn hoặc thay đổi vẫn dùng đường contain, retry hoặc fence hiện có.
+
+Fixture recovery có ca tách thời điểm Manager nhận receipt và net-agent nhận ACK. Manager lab có thể lưu `confirm` trong khoảng đó nếu có grant, còn gate VPN mở sau ACK. Ca này ghi nhận hành vi hiện tại để thiết kế riêng điều kiện confirm production. [Kế hoạch và giới hạn](vp02-ipsec-integration-plan.md#16-rà-soát-lần-hai-ngày-27112026).
+
+Kết quả lab xác minh agent mới nhận guard cũ và apply revision mở rộng, hai ca thời hạn mark đạt trên WSL và QEMU, và cửa sổ confirm trước ACK tồn tại. QEMU ghi 0 protected plaintext trong cả năm PCAP. [Checkpoint R9–R13](vp02-ipsec-integration-plan.md#triển-khai-r9r12-và-phép-kiểm-r13).
+
+## VP02 xác minh route, binding và rollback LAN
+
+Backend Linux lab xác minh route protected trên snapshot kernel mới sau readback VICI/XFRM. Model lab dùng ba rule IPv4 mặc định của kernel. Với model đó, OUTPUT và FORWARD cùng tra bảng local/main. Backend kiểm mỗi route protected đúng một lần trên interface XFRM thuộc owner, chặn bằng chứng khi có route local chồng lấn hoặc route main cùng prefix hay cụ thể hơn tranh quyền chọn. Lookup tới IKE peer kiểm underlay WAN. Backend đọc lại route và RPDB sau lookup để từ chối drift còn tồn tại trong cửa sổ xác minh. Bằng chứng này kiểm chọn đường ở tầng routing, độc lập với việc CHILD SA đã sẵn sàng truyền gói. Policy routing tùy chỉnh bị từ chối trong lab. Vòng bảo trì kiểm lại route sau khi apply.
+
+Trong fixture VP02, `charon.install_routes = no` giao quyền ghi route cho net-agent và `charon.routing_table = 0` ngăn daemon tạo rule cho bảng route riêng khi khởi động. Cấu hình lab tự dựng cần dùng cả hai thiết lập. [Khởi tạo rule trong strongSwan 5.9.13](https://github.com/strongswan/strongswan/blob/5.9.13/src/libcharon/plugins/kernel_netlink/kernel_netlink_net.c#L3021) · [Rule IPv4 mặc định Linux 6.8](https://github.com/torvalds/linux/blob/v6.8/net/ipv4/fib_rules.c#L371).
+
+Policy đã cài được gắn với identity cổng và địa chỉ đã đọc từ kernel. Với WAN tĩnh cần đồng thời khớp địa chỉ và default gateway nếu khai báo. WAN DHCP tiếp tục dùng bằng chứng lease. Nếu mất xác minh binding, agent thu hồi gate phụ thuộc WAN và đánh giá lại ACL riêng từng LAN dựa trên identity và địa chỉ hiện hành. Giữ DHCP bootstrap trên WAN đã nhận diện khi cần phục vụ lease. Khi binding còn hợp lệ nhưng route VPN hoặc VICI/XFRM mất proof, LAN/WAN thông thường vẫn giữ ACL và gate VPN đóng. Guard protected giữ hợp CIDR kể cả khi rút quyền WAN hoặc LAN.
+
+Rollback v2 đi theo thứ tự xác minh guard đóng, hoàn tác và xác minh journal cổng, rồi xét khôi phục các rule **INPUT quản trị LAN** từ bản policy mà agent này đã nhận ACK `applied` trước đó. Baseline nằm trong RAM và dùng đúng identity, địa chỉ, ACL đã ghi nhận. Việc xác minh `confirmed` trên file vẫn thuộc Manager. Agent giữ guard và ghi `rollback_lan_unverified` khi thiếu baseline hoặc binding LAN hợp lệ. Khi LAN phục hồi được, executor xác minh lại và gia hạn riêng gate quản trị LAN. WAN, VPN, forwarding và DHCP bootstrap của candidate vẫn đóng trong trạng thái rollback. Phục hồi cả cấu hình mạng dùng apply/recovery hiện có. Schema config, định dạng file và wire IPC v1/v2 giữ nguyên.
+
+## VP02 phục hồi VICI, crash và hạn receipt
+
+VICI lab phân biệt epoch socket và epoch daemon. Adapter giữ `pidfd` của peer đã xác minh root, PID và namespace khi socket mất. Thay tiến trình chỉ được chấp nhận khi `pidfd` cũ báo đã thoát. Lab cần kernel hỗ trợ `pidfd_open`. Sau khi socket mở lại vào đúng daemon còn sống, chỉ revision đã commit được tiếp tục sau khi đọc lại và xác minh connection, CHILD, metadata XFRM, route, binding và firewall. Daemon mới cần một lần apply có delivery mới để nạp lại cấu hình.
+
+Lệnh `initiate` dùng thời gian chờ phía `charon` 250 ms. Backend nhận diện kết quả `FAILED` đầy đủ của strongSwan 5.9.13 cho đúng CHILD. Lần apply sau vẫn phải xác minh VICI và XFRM đã sạch. Phản hồi theo nhánh hết thời gian chờ hoặc mất reply giữ dấu attempt bất định. Nếu thiếu IKE ID để dọn trên cùng daemon, agent giữ guard và ghi `uncertain_initiate_needs_supervisor`. Supervisor có thể kết thúc daemon cũ rồi mở daemon mới trong cùng namespace trước apply. [Kết quả điều khiển IKE của strongSwan 5.9.13](https://github.com/strongswan/strongswan/blob/5.9.13/src/libcharon/plugins/vici/vici_control.c#L198).
+
+Phục hồi crash lab do supervisor sở hữu namespace thực hiện. Fixture đặt net-agent và helper nft vào process group riêng. Supervisor kiểm group đã dừng trước khi gọi chế độ `contain-crashed-owner`. Tool xác minh marker của hai bảng nft và cùng tập CIDR guard trong OUTPUT/FORWARD. Nó thay cả hai bảng trong một transaction bằng guard đóng, kiểm gate rỗng và tắt forwarding. Sau khi `charon` cũ dừng và inventory SA/policy sạch, supervisor chỉ xóa interface, địa chỉ và route đã đối chiếu với topology lab. Guard giữ nguyên trong suốt quá trình. Agent mới nhận guard đóng và áp bằng delivery mới. Khi retry hoặc bàn giao với cùng mẫu guard, agent xác minh lại ruleset và gate đóng rồi dùng tiếp mẫu đó. Quy trình này áp dụng cho namespace lab với supervisor duy nhất và topology đã biết. Quyền sở hữu trên board và bàn giao tự động sau reboot là phạm vi riêng.
+
+Với receipt `applied` v2, coordinator dùng cutoff tuyệt đối từ proof firewall để chặn cả deadline của RPC, cùng hạn apply, phiên và ngân sách RPC. Quy đổi lấy mẫu steady trước `CLOCK_BOOTTIME` để khoảng trễ lấy mẫu chỉ rút ngắn hạn. Nếu proof đã hết hạn, lần chưa gửi đi theo nhánh contain rồi `failed`. Khi kết quả lần gửi trước còn bất định, agent fence và hoàn tác theo journal. Receipt body và wire giữ nguyên.

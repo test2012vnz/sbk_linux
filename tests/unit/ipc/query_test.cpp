@@ -83,10 +83,50 @@ TEST(IpcByteBudget, EncodeIntoAgreesAndDoesNotWriteShortOutput) {
     EXPECT_EQ(short_buffer, std::string(*count.value - 1, 'x'));
 }
 TEST(IpcClockAdapter, TrustedClockAndLatchedFaults) {
+    using Failure = transport::ClockFailure;
+    const std::array reasons{Failure::discontinuity, Failure::identity, Failure::identity, Failure::sample_unavailable};
     for (int fault = 1; fault <= 4; ++fault) {
         auto source = std::make_shared<MutableClock>(); transport::Clock clock(source); ASSERT_TRUE(clock.check());
         source->fault = fault; EXPECT_FALSE(clock.check()); source->fault = 0; EXPECT_FALSE(clock.check()); EXPECT_TRUE(clock.failed());
+        EXPECT_EQ(clock.failure(), reasons.at(static_cast<std::size_t>(fault - 1)));
     }
+}
+TEST(IpcClockAdapter, RetriesOnlyMissingOrOverwideSamplesWithinThreeAttempts) {
+    using Failure = transport::ClockFailure;
+    struct ScriptedClock final : platform::linux::HostClockSource {
+        std::optional<platform::linux::HostClockSample> sample() const noexcept override {
+            ++calls;
+            if (calls <= missing) { return {}; }
+            auto value = good;
+            if (calls <= overwide) { value.monotonic_after_ns += limits::bracket_ns + 1; }
+            return value;
+        }
+        platform::linux::HostClockSample good{{1}, 5, 6, 1'000'000, 1'000'001, 1'000'002};
+        mutable unsigned calls{};
+        unsigned missing{}, overwide{};
+    };
+    const auto source = std::make_shared<ScriptedClock>();
+    transport::Clock clock(source);
+    ASSERT_EQ(clock.check(), source->good.monotonic_after_ns);
+    source->missing = 2;
+    source->overwide = 3;
+    EXPECT_EQ(clock.check(), source->good.monotonic_after_ns);
+    EXPECT_EQ(source->calls, 4U);
+    EXPECT_EQ(clock.failure(), Failure::none);
+    source->overwide = 7;
+    EXPECT_FALSE(clock.check());
+    EXPECT_EQ(clock.failure(), Failure::bracket_too_wide);
+    EXPECT_FALSE(clock.check());
+    EXPECT_EQ(source->calls, 7U);
+
+    const auto changed = std::make_shared<ScriptedClock>();
+    transport::Clock fenced(changed);
+    ASSERT_TRUE(fenced.check());
+    ++changed->good.namespace_inode;
+    changed->overwide = 2;
+    EXPECT_FALSE(fenced.check());
+    EXPECT_EQ(fenced.failure(), Failure::identity);
+    EXPECT_EQ(changed->calls, 2U);
 }
 TEST_F(IpcQuery, NoViewThenImmutableSnapshotAndIndependentStop) {
     QueryServer server(server_options()); server.start(); QueryClient client(client_options());

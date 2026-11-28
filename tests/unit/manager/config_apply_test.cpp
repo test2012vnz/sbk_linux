@@ -27,6 +27,104 @@ TEST_F(ApplyTest, ProjectionReceiptsAndExplicitConfirmationRemainDistinct) {
     EXPECT_EQ(*view().lease.view().confirmed_version(), v);
     stop(); start(); EXPECT_EQ(status().apply_phase, ApplyPhase::unknown); EXPECT_EQ(*view().lease.view().confirmed_version(), v);
 }
+
+class RecoveryTest : public ApplyTest {
+protected:
+    void SetUp() override {
+        allow_network_v2_lab = true;
+        authority->network_v2_compatible.store(true);
+        authority->network_recovery_allowed.store(true);
+        authority->confirm_allowed.store(true);
+        network = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) /
+            "tests/fixtures/config/site/network-v2-2eth.json"));
+        ready();
+    }
+
+    void confirm_current() {
+        const ParticipantSession site_peer{Participant::site, id(50)};
+        auto register_site = request(OwnerAction::register_session, 112);
+        register_site.session = &site_peer;
+        ASSERT_EQ(call(register_site).outcome, OwnerOutcome::accepted);
+        auto register_network = request(OwnerAction::register_session, 113);
+        register_network.session_lifetime = std::make_shared<detail::ParticipantLifetime>(Clock::now() + 15s, true);
+        const ParticipantSession v2_peer{Participant::network, id(55)};
+        register_network.session = &v2_peer;
+        ASSERT_EQ(call(register_network).outcome, OwnerOutcome::accepted);
+        const auto began = apply_start();
+        ASSERT_EQ(began.outcome, OwnerOutcome::accepted);
+        const auto a = owner->take_apply(peer(Participant::site), {Participant::site, id(50)});
+        const auto b = owner->take_apply(peer(Participant::network), v2_peer);
+        ASSERT_TRUE(a);
+        ASSERT_TRUE(b);
+        ASSERT_EQ(receipt(a.envelope()).outcome, OwnerOutcome::accepted);
+        ASSERT_EQ(receipt(b.envelope()).outcome, OwnerOutcome::accepted);
+        const auto current = version();
+        auto confirm = request(OwnerAction::confirm, 114);
+        confirm.expected = &current;
+        confirm.apply_id = began.apply_id;
+        ASSERT_EQ(call(confirm).outcome, OwnerOutcome::saved);
+    }
+
+    OwnerRequest recovery(const storage::ConfigVersion& active, const storage::ConfigVersion& confirmed, unsigned operation) {
+        auto result = request(OwnerAction::recover_network, operation);
+        result.expected = &active;
+        result.recovery_source = &confirmed;
+        return result;
+    }
+};
+
+TEST_F(RecoveryTest, RequiresConfirmedSourceAndExplicitGrant) {
+    const auto initial = version();
+    EXPECT_EQ(call(recovery(initial, initial, 630)).outcome, OwnerOutcome::unavailable);
+    ASSERT_NO_FATAL_FAILURE(confirm_current());
+    authority->network_recovery_allowed.store(false);
+    EXPECT_EQ(owner->submit(recovery(initial, initial, 631)).outcome, OwnerOutcome::denied);
+    EXPECT_EQ(version(), initial);
+}
+
+TEST_F(RecoveryTest, RecoversNetworkAsNewPendingRevisionAndKeepsCurrentSite) {
+    ASSERT_NO_FATAL_FAILURE(confirm_current());
+    const auto confirmed = version();
+    network["ipsec"]["trust_ref"] = "other_ca";
+    ASSERT_EQ(wait(save_async("Site updated", confirmed, 632)).outcome, OwnerOutcome::saved);
+    const auto active = version();
+    stop(); start();
+    EXPECT_EQ(call(recovery(confirmed, confirmed, 633)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(call(recovery(active, active, 634)).outcome, OwnerOutcome::conflict);
+    const auto result = call(recovery(active, confirmed, 635));
+    ASSERT_EQ(result.outcome, OwnerOutcome::saved);
+    ASSERT_TRUE(result.version);
+    EXPECT_EQ(result.version->revision, active.revision + 1);
+    const auto current = view();
+    ASSERT_TRUE(current.lease);
+    EXPECT_EQ(current.lease.view().site()->display_name, "Site updated");
+    EXPECT_EQ(current.lease.view().network()->policy_v2->ipsec->trust_ref, "lab_ca");
+    EXPECT_EQ(current.lease.view().status().apply_phase, ApplyPhase::pending);
+    EXPECT_EQ(*current.lease.view().confirmed_version(), confirmed);
+    EXPECT_EQ(call(recovery(active, confirmed, 635)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(call(request(OwnerAction::query_operation, 635)).version, result.version);
+}
+
+TEST_F(RecoveryTest, RefusesDroppingNewProtectedRanges) {
+    ASSERT_NO_FATAL_FAILURE(confirm_current());
+    const auto confirmed = version();
+    network["firewall"]["protected_destinations"].push_back("198.19.0.0/24");
+    ASSERT_EQ(wait(save_async("Expansion", confirmed, 636)).outcome, OwnerOutcome::saved);
+    const auto active = version();
+    EXPECT_EQ(call(recovery(active, confirmed, 637)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(version(), active);
+}
+
+TEST_F(RecoveryTest, CorruptConfirmedGenerationWithdrawsAuthority) {
+    ASSERT_NO_FATAL_FAILURE(confirm_current());
+    const auto confirmed = version();
+    ASSERT_EQ(wait(save_async("Different site", confirmed, 638)).outcome, OwnerOutcome::saved);
+    const auto active = version();
+    file_test::put(root / "generations" / confirmed.generation_id / "network.json", "{}\n");
+    EXPECT_EQ(call(recovery(active, confirmed, 639)).outcome, OwnerOutcome::unavailable);
+    EXPECT_EQ(status().readiness, ConfigReadiness::recovery_required);
+    EXPECT_FALSE(view().lease.view().authoritative());
+}
 TEST_F(ApplyTest, WrongIdentityTokenSessionAndDuplicateResultsCannotAdvanceState) {
     ready(); sessions(); ASSERT_EQ(apply_start().outcome, OwnerOutcome::accepted);
     auto a = owner->take_apply(peer(Participant::site), {Participant::site, id(50)}); ASSERT_TRUE(a);

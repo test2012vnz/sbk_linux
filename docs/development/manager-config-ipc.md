@@ -11,7 +11,7 @@ Manager lưu cấu hình bằng file JSON thông qua `ConfigOwner`. Dịch vụ 
 | `sbk::edge::config_ipc_adapter` | Nối RPC với `ConfigOwner` qua provider `shared_ptr` và mapper quyền của composition. `config_owner` tiếp tục dùng được riêng. |
 | `sbk-edge-manager-config-lab` | Chương trình test nhiều tiến trình dùng file store Linux, site participant local, Runtime observer và network model. Target không install. |
 
-Wire là `manager_config/v1`, bootstrap minor 0, marker `sbk.manager.config.v1`, payload tag 32–47. Codec kiểm marker, presence, loại request/reply, trường singular/oneof lặp, enum, semantic và giới hạn trước khi dispatch. Cùng một `OwnerView` cung cấp status, full version token và projection. Version lưu trên đĩa và schema site/network giữ format hiện tại. Canonical digest kiểm nội dung và hardware profile binding. Network consumer phải kiểm đủ inventory Ethernet trước khi dùng. Desired projection không chứa raw manifest, credential, actor hoặc context của ConfigOwner.
+Wire là `manager_config/v1`, bootstrap minor 0, marker `sbk.manager.config.v1`, payload tag 32–47. Codec kiểm marker, presence, loại request/reply, trường singular/oneof lặp, enum, semantic và giới hạn trước khi dispatch. Cùng một `OwnerView` cung cấp status, full version token và projection. Canonical digest kiểm nội dung và hardware profile binding. Network consumer phải kiểm đủ inventory Ethernet trước khi dùng. Desired projection không chứa raw manifest, vật liệu credential, actor hoặc context của ConfigOwner.
 
 ## Kênh và quyền
 
@@ -30,6 +30,12 @@ Runtime RPC, Runtime PUB và Manager RPC đăng ký các domain riêng vào mộ
 `saved` là đã lưu cấu hình. `applied` là các participant bắt buộc đã báo kết quả cho đúng lần áp dụng. `confirmed` vẫn là bước local, phụ thuộc điều kiện sức khỏe của hệ thống. Lab gửi receipt từ site model và network model. Runtime observer chỉ đọc site. Chuyển owner sang maintenance/recovery làm mất current usable. IPC hiện truyền reset fence qua status, còn quiesce/purge của factory reset dùng contract riêng.
 
 ## Giới hạn và chạy kiểm thử
+
+### Network v2 của VP02.2
+
+`ClientOptions::offer_network_v2` mặc định tắt. Caller có hỗ trợ có thể offer hai capability v2 và đặt required khi cần. RequestContext lấy capability từ Hello của đúng transport session đã xác thực. Khi v2 active, adapter từ chối network RPC của peer thiếu capability và vô hiệu lifetime của slot cũ ở lần dispatch tiếp theo. Owner tự kiểm lifetime có capability trước khi cấp lượt apply, kể cả khoảng giữa lúc save hoàn tất và adapter nhìn thấy revision mới. Server kiểm lại capability trước encode, client kiểm khi nhận.
+
+`NetworkV2` mang toàn bộ Ethernet, firewall, VPN ACL và cấu hình tunnel có kiểu. Tham chiếu credential/trust chỉ là ID. Xác minh digest tái dùng semantics của validator v2. Cả v1 và v2 giữ full ConfigVersion, session, apply ID, hash và deadline monotonic gốc trong receipt. Trần giữ cache projection v2 tính thêm charge bảo thủ cho policy cùng các trần frame 4/128 KiB hiện có. Net-agent applier hiện hành vẫn dùng v1. Fake participant của checkpoint dùng v2 để kiểm delivery và receipt, phần tác động kernel thuộc VP02.3. [Kế hoạch VP02](vp02-ipsec-integration-plan.md).
 
 CMake áp dụng cache `ax_cv_check_cflags___mavx512f=no` và thêm `-UHAVE_AVX512FINTRIN_H` vào CFLAGS riêng của libsodium với GCC ASan/UBSan trên Linux x86-64. Flag `-U` đứng sau `DEFS` và vô hiệu nhánh Salsa20 AVX-512 bị SIGSEGV khi ZeroMQ tạo CURVE HELLO. Libsodium vẫn được instrument, AVX2 vẫn khả dụng theo CPU, và CURVE tiếp tục dùng cùng thuật toán và định dạng wire. [Kế hoạch và kiểm chứng](pl06-asan-ci-plan.md).
 
@@ -55,3 +61,7 @@ ctest --test-dir build/linux-debug -R 'ManagerConfig(Lifetime|Pressure)\.' --no-
 ```
 
 Số liệu FD và RSS là số đo của fixture trên host. Bộ đệm ứng dụng được hạch toán riêng với hàng đợi do libzmq và kernel quản lý. [Báo cáo D4](../releases/pl06.5-manager-config-native.md) ghi kết quả và phạm vi tái sử dụng evidence.
+
+### VP02 receipt, ACK và confirmed revision
+
+Ca mất ACK dùng Manager thật và cho phép Manager xử lý receipt `applied`, sau đó giữ mọi ACK của receipt đó ở phía lab agent cho tới khi agent fence và hoàn tác. Fixture đọc revision confirmed sau khi dừng và mở lại Manager từ file store. Điều kiện `confirm` hiện hành và định dạng file giữ nguyên. `confirmed` trong phạm vi lab ghi quyết định lưu của Manager. Bằng chứng VPN đang chạy cần đối chiếu với trạng thái của net-agent. Điều kiện confirm production sau ACK cần quyết định API và tương thích riêng. [Kịch bản VP02](vp02-ipsec-integration-plan.md).

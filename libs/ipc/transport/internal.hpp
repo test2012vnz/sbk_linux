@@ -34,19 +34,22 @@ private:
     std::vector<std::string> domains_;
     void register_domains(zmq::context_t&, const std::vector<Permission>&, std::vector<std::string>);
 };
+enum class ClockFailure { none, sample_unavailable, bracket_too_wide, invalid_sample, discontinuity, identity };
+
 class Clock final {
 public:
     explicit Clock(std::shared_ptr<const platform::linux::HostClockSource> source);
     [[nodiscard]] std::optional<std::int64_t> check() noexcept;
     [[nodiscard]] const Uuid& boot() const noexcept { return boot_; }
     [[nodiscard]] const ClockIdentity& identity() const noexcept { return identity_; }
-    [[nodiscard]] bool failed() const noexcept { return failed_; }
+    [[nodiscard]] ClockFailure failure() const noexcept { return failure_.load(); }
+    [[nodiscard]] bool failed() const noexcept { return failure() != ClockFailure::none; }
 private:
     std::shared_ptr<const platform::linux::HostClockSource> source_;
     ClockGuard guard_; Uuid boot_{}; ClockIdentity identity_;
     std::mutex guard_mutex_;
     bool initialized_{false};
-    std::atomic<bool> failed_{false};
+    std::atomic<ClockFailure> failure_{ClockFailure::none};
 };
 struct Buffer {
     ByteBudget* budget{}; std::size_t size{}; std::unique_ptr<char[]> data;

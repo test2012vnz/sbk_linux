@@ -141,6 +141,8 @@ Workflow [native.yml](../../.github/workflows/native.yml) được T7–T8 mở 
 
 [Xem baseline ESP32](aster-baseline.md) và báo cáo nghiệm thu trong `docs/releases/` cho trạng thái thực tế. Native pass không thay thế QEMU/HIL, physical IO, network/IPsec hoặc boot/OTA security gate.
 
+Job `ipsec-lab` của [native.yml](../../.github/workflows/native.yml) bật `SBK_EDGE_ENABLE_IPSEC_LAB` trên Debug, build net-agent VP02, Manager lab, VICI version và executable unit. Job chạy nhóm `NetAgentIpsec` và `NetAgentIpsecParticipant`. Fixture kernel thật tiếp tục chạy ở checkpoint QEMU riêng. Kết quả hosted cần đối chiếu với commit chứa job này.
+
 [Báo cáo đổi tên sang sbk-edge-linux](../releases/g0.1-rename.md) ghi kết quả và checksum sau đổi tên; [báo cáo G0.1 gốc](../releases/g0.1-native.md) giữ nguyên tên/artifact tại thời điểm nghiệm thu trước đó.
 
 Điều chỉnh mới nhất dùng public include `sbk_edge/` và namespace `sbk::edge`: [evidence include layout](../releases/include-layout.md). Snapshot artifact trước điều chỉnh ở `build/evidence/pre-include-layout/`.

@@ -78,6 +78,11 @@ struct StoreResult {
     // Always the current snapshot, never relabelled as a historical result.
     std::shared_ptr<const FileConfigSnapshot> snapshot;
 };
+struct ConfirmedConfigRead {
+    StoreOutcome outcome{StoreOutcome::recovery_required};
+    platform::FileError file_error{platform::FileError::none};
+    std::shared_ptr<const FileConfigSnapshot> confirmed;
+};
 struct StoreLimits {
     std::size_t document_bytes{1024U * 1024U};
     std::size_t generation_bytes{8U * 1024U * 1024U};
@@ -137,6 +142,9 @@ public:
     // mark_confirmed; this storage operation is not evidence of physical apply.
     [[nodiscard]] StoreResult mark_confirmed(const ConfigVersion& expected);
     [[nodiscard]] StoreResult mark_confirmed(const ConfigVersion& expected, FileOperation operation);
+    // Trusted serial owner read. Both references must still match this binding.
+    [[nodiscard]] ConfirmedConfigRead load_confirmed(const ConfigVersion& active, const ConfigVersion& confirmed,
+                                                    FileOperation operation = {});
     [[nodiscard]] StoreResult pin(const ConfigVersion& version);
     [[nodiscard]] StoreResult unpin(const ConfigVersion& version);
     [[nodiscard]] StoreResult collect_garbage();

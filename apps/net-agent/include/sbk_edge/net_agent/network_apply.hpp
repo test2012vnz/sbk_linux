@@ -31,6 +31,15 @@ using NetworkPlan = std::vector<PortIntent>;
 [[nodiscard]] std::optional<NetworkPlan> build_network_plan(
     const domain::HardwareProfile&, const ipc::manager_config::Projection&);
 
+struct NetworkV2Plan {
+    NetworkPlan ethernet;
+    ipc::manager_config::DeliveryKey key;
+    config::NetworkPolicyV2 policy;
+};
+
+[[nodiscard]] std::optional<NetworkV2Plan> build_network_v2_plan(
+    const domain::HardwareProfile&, const ipc::manager_config::Delivery&);
+
 struct OperationWindow {
     std::stop_token stop;
     Clock::time_point deadline;
@@ -53,6 +62,9 @@ public:
 
 using NetworkChanges = std::vector<std::unique_ptr<NetworkChange>>;
 
+class IpsecLifecycle;
+class IpsecTransaction;
+
 class NetworkBackend {
 public:
     virtual ~NetworkBackend() = default;
@@ -61,6 +73,8 @@ public:
     // A backend may compose the prepared ports into one topology-wide journal entry.
     virtual std::optional<NetworkChanges> assemble(const NetworkPlan&, NetworkChanges&&, const OperationWindow&);
     virtual bool verify(const NetworkChanges&, const OperationWindow&);
+    // Immutable opt-in for a backend that can enforce the complete v2 policy.
+    [[nodiscard]] virtual IpsecLifecycle* ipsec_lifecycle() noexcept { return nullptr; }
     // Mutable callbacks run on the same executor as prepare/write/restore.
     virtual void maintain(const OperationWindow&) {}
     [[nodiscard]] virtual Clock::time_point maintenance_deadline() const noexcept { return Clock::time_point::max(); }
@@ -74,16 +88,24 @@ public:
 };
 
 enum class ApplyStatus { applied, preflight_failed, write_failed, readback_failed, cancelled };
-enum class RestoreStatus { not_needed, restored, failed };
+enum class RestoreStatus { not_needed, restored, failed, contained };
 
 struct ApplyResult {
+    ApplyResult();
+    ~ApplyResult();
+    ApplyResult(ApplyResult&&) noexcept;
+    ApplyResult& operator=(ApplyResult&&) noexcept;
+
     ApplyStatus status{ApplyStatus::cancelled};
     RestoreStatus restore{RestoreStatus::not_needed};
     // Retained only until Manager acknowledges a successful terminal receipt.
     NetworkChanges undo;
+    std::unique_ptr<IpsecTransaction> ipsec_undo;
 };
 
 [[nodiscard]] ApplyResult apply_network(const NetworkPlan&, NetworkBackend&, const OperationWindow&);
+[[nodiscard]] ApplyResult apply_network(const NetworkV2Plan&, NetworkBackend&, const OperationWindow&);
+[[nodiscard]] RestoreStatus restore_apply(ApplyResult&) noexcept;
 [[nodiscard]] RestoreStatus restore_network(const NetworkChanges&) noexcept;
 
 }  // namespace sbk::edge::net_agent

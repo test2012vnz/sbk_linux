@@ -177,8 +177,13 @@ private:
                     if (session == sessions.end()) { it = pending.erase(it); continue; }
                     const auto& h = it->request.header;
                     auto reply = options.handler->handle({options.peers[session->principal].principal, session->key,
-                        *h.request_id, *t, *h.deadline_ns}, it->request.payload);
+                        *h.request_id, *t, *h.deadline_ns, selected(session->hello, desired_network_v2),
+                        selected(session->hello, apply_network_v2)}, it->request.payload);
                     if (!reply) { ++it; continue; }
+                    const auto feature = required_reply_feature(*reply);
+                    if (!feature.empty() && !selected(session->hello, feature)) {
+                        *reply = Error{ErrorCode::unsupported_feature};
+                    }
                     send(socket, session->route, it->request, std::move(*reply), session->hello.limits);
                     it = pending.erase(it);
                 }

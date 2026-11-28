@@ -6,9 +6,12 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/hardware_schema.hpp.in"
 
 set(site_schema_file "${PROJECT_SOURCE_DIR}/schemas/site.schema.json")
 set(network_schema_file "${PROJECT_SOURCE_DIR}/schemas/network.schema.json")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${site_schema_file}" "${network_schema_file}")
+set(network_v2_schema_file "${PROJECT_SOURCE_DIR}/schemas/network-v2.schema.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${site_schema_file}" "${network_schema_file}" "${network_v2_schema_file}")
 file(READ "${site_schema_file}" SBK_EDGE_SITE_SCHEMA)
 file(READ "${network_schema_file}" SBK_EDGE_NETWORK_SCHEMA)
+file(READ "${network_v2_schema_file}" SBK_EDGE_NETWORK_V2_SCHEMA)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/site_config_schemas.hpp.in"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/site_config_schemas.hpp" @ONLY)
 

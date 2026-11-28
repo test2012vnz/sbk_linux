@@ -162,38 +162,152 @@ Unavailable read(const wire::Unavailable& in) {
     if (in.has_owner()) { out.owner = read(in.owner()); }
     return out;
 }
-void write(const Projection& in, wire::Projection& out) {
-    out.set_schema_version(1); out.set_hardware_sha256(bytes_string(in.hardware));
-    out.set_projection_sha256(bytes_string(in.digest));
-    if (const auto* site = std::get_if<Site>(&in.payload)) {
-        out.set_profile("manager.site.v1"); write(*site, *out.mutable_site()); return;
-    }
-    out.set_profile("manager.network.v1");
-    auto& network = *out.mutable_network();
-    for (const auto& port : std::get<Network>(in.payload).ports) {
-        auto& to = *network.add_ports();
+void write(const Network& in, wire::Network& out) {
+    for (const auto& port : in.ports) {
+        auto& to = *out.add_ports();
         to.set_port_id(port.port_id); to.set_role(static_cast<wire::EthernetRole>(port.role));
         if (std::holds_alternative<Dhcp>(port.ipv4)) { to.mutable_dhcp(); }
         if (const auto* ip = std::get_if<StaticIpv4>(&port.ipv4)) { write(*ip, *to.mutable_static_address()); }
     }
 }
+Network read(const wire::Network& in) {
+    Network out;
+    out.ports.reserve(static_cast<std::size_t>(in.ports_size()));
+    for (const auto& port : in.ports()) {
+        need(port.has_port_id() && port.has_role());
+        Ethernet value{port.port_id(), enumeration<EthernetRole>(port.role(), 3), {}};
+        if (port.has_dhcp()) { value.ipv4 = Dhcp{}; }
+        if (port.has_static_address()) { value.ipv4 = read(port.static_address()); }
+        out.ports.push_back(std::move(value));
+    }
+    return out;
+}
+void write(config::Ipv4Cidr in, wire::Cidr& out) {
+    out.set_network(in.network);
+    out.set_prefix(in.prefix_length);
+}
+config::Ipv4Cidr read(const wire::Cidr& in) {
+    need(in.has_network() && in.has_prefix() && in.prefix() <= 32);
+    return {in.network(), static_cast<std::uint8_t>(in.prefix())};
+}
+template<class WireEnum, class ModelEnum>
+WireEnum write_enum(ModelEnum value) { return static_cast<WireEnum>(static_cast<int>(value) + 1); }
+template<class ModelEnum>
+ModelEnum read_enum(int value, int maximum) {
+    need(value > 0 && value <= maximum);
+    return static_cast<ModelEnum>(value - 1);
+}
+std::uint16_t read_port(std::uint32_t value) {
+    need(value >= 1 && value <= UINT16_MAX);
+    return static_cast<std::uint16_t>(value);
+}
+void write(const config::IpsecConfig& in, wire::IpsecConfig& out) {
+    out.set_enabled(in.enabled);
+    out.set_tunnel_id(in.tunnel_id);
+    out.set_wan_port_id(in.wan_port_id);
+    out.set_lan_port_id(in.lan_port_id);
+    out.set_peer_ipv4(in.peer_ipv4);
+    out.set_local_identity(in.local_identity);
+    out.set_remote_identity(in.remote_identity);
+    if (in.credential_ref) { out.set_credential_ref(*in.credential_ref); }
+    if (in.trust_ref) { out.set_trust_ref(*in.trust_ref); }
+    out.set_proposal_profile(write_enum<wire::IpsecProposalProfile>(in.proposal_profile));
+}
+config::IpsecConfig read(const wire::IpsecConfig& in) {
+    need(in.has_enabled() && in.has_tunnel_id() && in.has_wan_port_id() && in.has_lan_port_id() &&
+        in.has_peer_ipv4() && in.has_local_identity() && in.has_remote_identity() && in.has_proposal_profile());
+    config::IpsecConfig out{in.enabled(), in.tunnel_id(), in.wan_port_id(), in.lan_port_id(), in.peer_ipv4(),
+        in.local_identity(), in.remote_identity(), {}, {}, read_enum<config::IpsecProposalProfile>(in.proposal_profile(), 1)};
+    if (in.has_credential_ref()) { out.credential_ref = in.credential_ref(); }
+    if (in.has_trust_ref()) { out.trust_ref = in.trust_ref(); }
+    return out;
+}
+void write(const NetworkV2& in, wire::NetworkV2& out) {
+    write(in.ethernet, *out.mutable_ethernet());
+    for (const auto prefix : in.policy.protected_destinations) { write(prefix, *out.add_protected_destinations()); }
+    for (const auto& rule : in.policy.local) {
+        auto& target = *out.add_local();
+        target.set_port_id(rule.port_id);
+        target.set_direction(write_enum<wire::LocalDirection>(rule.direction));
+        write(rule.peer, *target.mutable_peer());
+        target.set_protocol(write_enum<wire::NetworkProtocol>(rule.protocol));
+        target.set_destination_port(rule.destination_port);
+    }
+    for (const auto& rule : in.policy.forwarding) {
+        auto& target = *out.add_forwarding();
+        target.set_lan_port_id(rule.lan_port_id);
+        target.set_wan_port_id(rule.wan_port_id);
+        write(rule.source, *target.mutable_source());
+        write(rule.destination, *target.mutable_destination());
+        target.set_protocol(write_enum<wire::NetworkProtocol>(rule.protocol));
+        target.set_destination_port(rule.destination_port);
+        target.set_masquerade(rule.masquerade);
+    }
+    for (const auto& rule : in.policy.vpn_acl) {
+        auto& target = *out.add_vpn_acl();
+        target.set_direction(write_enum<wire::VpnDirection>(rule.direction));
+        write(rule.source, *target.mutable_source());
+        write(rule.destination, *target.mutable_destination());
+        target.set_protocol(write_enum<wire::NetworkProtocol>(rule.protocol));
+        if (rule.destination_port) { target.set_destination_port(*rule.destination_port); }
+    }
+    if (in.policy.ipsec) { write(*in.policy.ipsec, *out.mutable_ipsec()); }
+}
+NetworkV2 read(const wire::NetworkV2& in) {
+    need(in.has_ethernet());
+    NetworkV2 out{read(in.ethernet()), {}};
+    for (const auto& prefix : in.protected_destinations()) { out.policy.protected_destinations.push_back(read(prefix)); }
+    for (const auto& rule : in.local()) {
+        need(rule.has_port_id() && rule.has_direction() && rule.has_peer() && rule.has_protocol() && rule.has_destination_port());
+        out.policy.local.push_back({rule.port_id(), read_enum<config::LocalFirewallDirection>(rule.direction(), 2),
+            read(rule.peer()), read_enum<config::NetworkProtocol>(rule.protocol(), 3), read_port(rule.destination_port())});
+    }
+    for (const auto& rule : in.forwarding()) {
+        need(rule.has_lan_port_id() && rule.has_wan_port_id() && rule.has_source() && rule.has_destination() &&
+            rule.has_protocol() && rule.has_destination_port() && rule.has_masquerade());
+        out.policy.forwarding.push_back({rule.lan_port_id(), rule.wan_port_id(), read(rule.source()), read(rule.destination()),
+            read_enum<config::NetworkProtocol>(rule.protocol(), 3), read_port(rule.destination_port()), rule.masquerade()});
+    }
+    for (const auto& rule : in.vpn_acl()) {
+        need(rule.has_direction() && rule.has_source() && rule.has_destination() && rule.has_protocol());
+        config::VpnAclRule value{read_enum<config::VpnDirection>(rule.direction(), 4), read(rule.source()),
+            read(rule.destination()), read_enum<config::NetworkProtocol>(rule.protocol(), 3), {}};
+        if (rule.has_destination_port()) { value.destination_port = read_port(rule.destination_port()); }
+        out.policy.vpn_acl.push_back(value);
+    }
+    if (in.has_ipsec()) { out.policy.ipsec = read(in.ipsec()); }
+    return out;
+}
+void write(const Projection& in, wire::Projection& out) {
+    out.set_hardware_sha256(bytes_string(in.hardware));
+    out.set_projection_sha256(bytes_string(in.digest));
+    if (const auto* network = std::get_if<NetworkV2>(&in.payload)) {
+        out.set_schema_version(2);
+        out.set_profile("manager.network.v2");
+        write(*network, *out.mutable_network_v2());
+        return;
+    }
+    out.set_schema_version(1);
+    if (const auto* site = std::get_if<Site>(&in.payload)) {
+        out.set_profile("manager.site.v1"); write(*site, *out.mutable_site()); return;
+    }
+    out.set_profile("manager.network.v1");
+    write(std::get<Network>(in.payload), *out.mutable_network());
+}
 Projection read(const wire::Projection& in) {
-    need(in.has_profile() && in.has_schema_version() && in.schema_version() == 1 &&
-         in.has_hardware_sha256() && in.has_projection_sha256());
+    need(in.has_profile() && in.has_schema_version() && in.has_hardware_sha256() && in.has_projection_sha256());
     Projection p{bytes_value<32>(in.hardware_sha256()), bytes_value<32>(in.projection_sha256()), Site{}};
+    if (in.schema_version() == 2) {
+        need(in.has_network_v2() && in.profile() == "manager.network.v2");
+        p.payload = read(in.network_v2());
+        return p;
+    }
+    need(in.schema_version() == 1);
     if (in.has_site()) {
         need(in.profile() == "manager.site.v1"); p.payload = read(in.site());
     } else {
         need(in.has_network() && in.profile() == "manager.network.v1");
-        Network network;
-        for (const auto& port : in.network().ports()) {
-            need(port.has_port_id() && port.has_role());
-            Ethernet out{port.port_id(), enumeration<EthernetRole>(port.role(), 3), {}};
-            if (port.has_dhcp()) { out.ipv4 = Dhcp{}; }
-            if (port.has_static_address()) { out.ipv4 = read(port.static_address()); }
-            network.ports.push_back(std::move(out));
-        }
-        p.payload = std::move(network);
+        p.payload = read(in.network());
     }
     return p;
 }
@@ -422,6 +536,9 @@ std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view bui
     if (in.min_minor != 0 || !valid(in.limits) || !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
     HelloReply out{{}, in.limits, std::string(build), owner};
     for (const auto f : features) {
+        if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
+    }
+    for (const auto f : {desired_network_v2, apply_network_v2}) {
         if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
     }
     for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }

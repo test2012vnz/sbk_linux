@@ -1,4 +1,5 @@
 #include "firewall_policy.hpp"
+#include "nftables_lab.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -30,6 +31,53 @@ na::FirewallPolicy parsed(const Json& document) { return std::get<na::FirewallPo
 std::array<na::FirewallPort, 2> topology() {
     return {{{"eth_wan", "labeth0", 13, Zone::wan, Ipv4Prefix{{192, 0, 2, 2}, 24}, false, true},
              {"eth_lan", "labeth1", 17, Zone::lan, Ipv4Prefix{{198, 51, 100, 2}, 24}, false, false}}};
+}
+
+TEST(NetAgentFirewallPolicy, ProtectedGuardBoundsCanonicalUnionAcrossRevisions) {
+    using sbk::edge::config::Ipv4Cidr;
+    std::vector<Ipv4Cidr> narrow;
+    std::vector<Ipv4Cidr> wider;
+    for (std::uint32_t index = 0; index < 16; ++index) {
+        const auto start = 0x0a000000U + index * 8;
+        narrow.push_back({start, 32});
+        wider.push_back({start, 31});
+    }
+    auto guard = na::protected_prefix_union({}, narrow);
+    ASSERT_TRUE(guard);
+    for (const auto length : {std::uint8_t{31}, std::uint8_t{30}, std::uint8_t{29}}) {
+        for (auto& range : wider) { range.prefix_length = length; }
+        const auto next = na::protected_prefix_union(*guard, wider);
+        ASSERT_TRUE(next);
+        ASSERT_EQ(next->size(), 16U);
+        EXPECT_EQ(next->front(), (na::FirewallCidr{0x0a000000U, length}));
+        EXPECT_EQ(next->back(), (na::FirewallCidr{0x0a000078U, length}));
+        guard = next;
+    }
+
+    for (auto& range : narrow) { range.network += 0x100U; }
+    const auto full = na::protected_prefix_union(*guard, narrow);
+    ASSERT_TRUE(full);
+    ASSERT_EQ(full->size(), 32U);
+    const std::array extra{Ipv4Cidr{0x0a001000U, 32}};
+    EXPECT_FALSE(na::protected_prefix_union(*full, extra));
+    EXPECT_EQ(na::protected_prefix_union(*full, wider), full);
+}
+
+TEST(NetAgentFirewallPolicy, GateWriteBudgetFitsTheSampledAuthorization) {
+    using namespace std::chrono_literals;
+    EXPECT_FALSE(na::firewall_gate_timing(1449ms));
+    const auto near = na::firewall_gate_timing(1450ms);
+    ASSERT_TRUE(near);
+    EXPECT_EQ(near->ttl, 1s);
+    EXPECT_EQ(near->write_budget, 250ms);
+    const auto two_seconds = na::firewall_gate_timing(2450ms);
+    ASSERT_TRUE(two_seconds);
+    EXPECT_EQ(two_seconds->ttl, 2s);
+    EXPECT_EQ(two_seconds->write_budget, 250ms);
+    const auto normal = na::firewall_gate_timing(2950ms);
+    ASSERT_TRUE(normal);
+    EXPECT_EQ(normal->ttl, 2s);
+    EXPECT_EQ(normal->write_budget, 750ms);
 }
 
 TEST(NetAgentFirewallPolicy, EmptyAllowListsRequireNoWanAndExposeNoOrdinaryFlows) {

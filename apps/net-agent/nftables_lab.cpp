@@ -38,7 +38,9 @@ constexpr std::size_t output_bytes = 256U * 1024U;
 constexpr std::size_t recovery_bytes = 512U * 1024U;
 constexpr std::size_t stderr_bytes = 4U * 1024U;
 constexpr auto child_budget = 250ms;
+constexpr auto ipsec_child_budget = 750ms;
 constexpr auto gate_slack = 450ms;
+constexpr auto gate_write_slack = 200ms;
 constexpr auto max_gate = 2s;
 constexpr auto refresh_interval = 650ms;
 constexpr auto report_slack = 300ms;
@@ -74,15 +76,15 @@ bool scope_valid(const LabNamespace& scope) {
 
 class NftProcess {
 public:
-    NftProcess(std::filesystem::path binary, const std::filesystem::path& library_directory)
-        : binary_(std::move(binary)), library_environment_("LD_LIBRARY_PATH=" + library_directory.string()) {}
+    NftProcess(std::filesystem::path binary, const std::filesystem::path& library_directory, std::chrono::milliseconds budget)
+        : binary_(std::move(binary)), library_environment_("LD_LIBRARY_PATH=" + library_directory.string()), budget_(budget) {}
 
     ~NftProcess() { (void)reap(); }
 
     std::optional<std::string> run(bool write, std::string_view input, const OperationWindow& window,
                                    std::size_t output_limit = output_bytes) {
         if (input.size() > batch_bytes || !window.live() || !reap()) { return {}; }
-        const auto deadline = std::min(window.deadline, Clock::now() + child_budget);
+        const auto deadline = std::min(window.deadline, Clock::now() + budget_);
         const auto alive = [&] { return window.live() && Clock::now() < deadline; };
         const Fd data(::memfd_create("sbk-nft", MFD_CLOEXEC | MFD_ALLOW_SEALING));
         if (data.get() < 0 || !write_bytes(data.get(), input) || ::lseek(data.get(), 0, SEEK_SET) < 0 ||
@@ -177,6 +179,7 @@ private:
 
     std::filesystem::path binary_;
     std::string library_environment_;
+    std::chrono::milliseconds budget_;
     pid_t pid_{-1};
     int status_{};
 };
@@ -214,6 +217,13 @@ Expression prefix(const char* field, FirewallCidr cidr) {
 Expression transport(FirewallProtocol protocol, const char* field, std::uint16_t number) {
     const auto* name = protocol == FirewallProtocol::tcp ? "tcp" : "udp";
     return match(std::string(name) + " " + field + " " + std::to_string(number), payload(name, field), number);
+}
+
+Expression service(FirewallProtocol protocol, std::uint16_t number, bool reply) {
+    if (protocol == FirewallProtocol::icmp_echo) {
+        return match(reply ? "icmp type echo-reply" : "icmp type echo-request", payload("icmp", "type"), reply ? 0 : 8);
+    }
+    return transport(protocol, reply ? "sport" : "dport", number);
 }
 
 void device(Rule& rule, const FirewallZoneBinding& binding, bool input) {
@@ -310,13 +320,71 @@ void chain(Rules& rules, const char* family, std::string_view name, const char* 
 
 Rules render(const CompiledFirewallPolicy& policy, const std::string& comment, std::uint32_t& next_mark) {
     Rules rules;
-    rules.forwarding = !policy.forwarding.empty();
+    rules.forwarding = !policy.forwarding.empty() || (policy.vpn && std::ranges::any_of(policy.vpn->acl, [](const auto& rule) {
+        return rule.direction == config::VpnDirection::lan_to_peer || rule.direction == config::VpnDirection::peer_to_lan;
+    }));
     std::vector<Rule> in, out, forward, nat;
     in.push_back({match("iifname \"lo\"", meta("iifname"), "lo"), verdict("accept")});
     out.push_back({match("oifname \"lo\"", meta("oifname"), "lo"), verdict("accept")});
+    const auto new_mark = [&] {
+        if (next_mark == std::numeric_limits<std::uint32_t>::max()) { throw std::overflow_error("nft_mark_exhausted"); }
+        const auto mark = ++next_mark;
+        rules.marks.push_back(mark);
+        return mark;
+    };
+    if (policy.vpn) {
+        const auto& vpn = *policy.vpn;
+        const auto& lan = zone(policy, vpn.lan_ifindex);
+        for (const auto& acl : vpn.acl) {
+            using Direction = config::VpnDirection;
+            Rule allowed, returned;
+            const bool inbound = acl.direction == Direction::gateway_input || acl.direction == Direction::peer_to_lan;
+            const bool forwarded = acl.direction == Direction::lan_to_peer || acl.direction == Direction::peer_to_lan;
+            device(allowed, vpn.xfrm, inbound);
+            device(returned, vpn.xfrm, !inbound);
+            if (forwarded) {
+                device(allowed, lan, !inbound);
+                device(returned, lan, inbound);
+            }
+            const FirewallCidr source{acl.source.network, acl.source.prefix_length};
+            const FirewallCidr destination{acl.destination.network, acl.destination.prefix_length};
+            allowed.push_back(prefix("saddr", source));
+            allowed.push_back(prefix("daddr", destination));
+            returned.push_back(prefix("daddr", source));
+            returned.push_back(prefix("saddr", destination));
+            const auto protocol = acl.protocol == config::NetworkProtocol::tcp ? FirewallProtocol::tcp :
+                acl.protocol == config::NetworkProtocol::udp ? FirewallProtocol::udp : FirewallProtocol::icmp_echo;
+            allowed.push_back(service(protocol, acl.destination_port.value_or(0), false));
+            returned.push_back(service(protocol, acl.destination_port.value_or(0), true));
+            auto& first = forwarded ? forward : (inbound ? in : out);
+            auto& reverse = forwarded ? forward : (inbound ? out : in);
+            auto related = returned;
+            related.pop_back();
+            flow(first, reverse, std::move(allowed), std::move(returned), std::move(related), new_mark());
+        }
+    }
     for (const auto& destination : policy.protected_destinations) {
         out.push_back({prefix("daddr", destination), verdict("drop")});
         forward.push_back({prefix("daddr", destination), verdict("drop")});
+    }
+    if (policy.ike) {
+        const auto& ike = *policy.ike;
+        const auto& wan = zone(policy, ike.wan_ifindex);
+        for (const bool inbound : {true, false}) {
+            Rule endpoints{prefix("saddr", inbound ? ike.peer : ike.local), prefix("daddr", inbound ? ike.local : ike.peer)};
+            device(endpoints, wan, inbound);
+            auto& target = inbound ? in : out;
+            for (const auto port : {std::uint16_t{500}, std::uint16_t{4500}}) {
+                auto control = endpoints;
+                control.push_back(transport(FirewallProtocol::udp, "sport", port));
+                control.push_back(transport(FirewallProtocol::udp, "dport", port));
+                control.push_back(verdict("accept"));
+                target.push_back(std::move(control));
+            }
+            endpoints.push_back(match("ip protocol esp", payload("ip", "protocol"), 50));
+            endpoints.push_back(verdict("accept"));
+            target.push_back(std::move(endpoints));
+        }
     }
     if (policy.dhcp_wan_ifindex) {
         const auto& wan = zone(policy, *policy.dhcp_wan_ifindex);
@@ -333,12 +401,6 @@ Rules render(const CompiledFirewallPolicy& policy, const std::string& comment, s
         out.push_back(std::move(request));
     }
     for (auto* entries : {&in, &out, &forward}) { entries->push_back({state("invalid", 1), verdict("drop")}); }
-    const auto new_mark = [&] {
-        if (next_mark == std::numeric_limits<std::uint32_t>::max()) { throw std::overflow_error("nft_mark_exhausted"); }
-        const auto mark = ++next_mark;
-        rules.marks.push_back(mark);
-        return mark;
-    };
     for (const auto& entry : policy.local) {
         const auto& link = zone(policy, entry.ifindex);
         const bool input = entry.direction == FirewallDirection::input;
@@ -352,8 +414,8 @@ Rules render(const CompiledFirewallPolicy& policy, const std::string& comment, s
             allowed.push_back(prefix(input ? "saddr" : "daddr", entry.endpoint.peer));
             returned.push_back(prefix(input ? "daddr" : "saddr", entry.endpoint.peer));
         }
-        allowed.push_back(transport(entry.endpoint.protocol, "dport", entry.endpoint.destination_port));
-        returned.push_back(transport(entry.endpoint.protocol, "sport", entry.endpoint.destination_port));
+        allowed.push_back(service(entry.endpoint.protocol, entry.endpoint.destination_port, false));
+        returned.push_back(service(entry.endpoint.protocol, entry.endpoint.destination_port, true));
         flow(input ? in : out, input ? out : in, std::move(allowed), std::move(returned), std::move(related), new_mark());
     }
     for (const auto& entry : policy.forwarding) {
@@ -371,8 +433,8 @@ Rules render(const CompiledFirewallPolicy& policy, const std::string& comment, s
             allowed.push_back(prefix("daddr", entry.destination.peer));
             returned.push_back(prefix("saddr", entry.destination.peer));
         }
-        allowed.push_back(transport(entry.destination.protocol, "dport", entry.destination.destination_port));
-        returned.push_back(transport(entry.destination.protocol, "sport", entry.destination.destination_port));
+        allowed.push_back(service(entry.destination.protocol, entry.destination.destination_port, false));
+        returned.push_back(service(entry.destination.protocol, entry.destination.destination_port, true));
         const auto mark = new_mark();
         flow(forward, forward, std::move(allowed), std::move(returned), std::move(related), mark);
         if (entry.masquerade) {
@@ -400,7 +462,11 @@ Rules render(const CompiledFirewallPolicy& policy, const std::string& comment, s
 
 struct Snapshot {
     Tables tables;
-    std::map<std::uint32_t, unsigned> gate;
+    struct GateElement {
+        std::chrono::seconds timeout;
+        std::optional<std::chrono::seconds> remaining;
+    };
+    std::map<std::uint32_t, GateElement> gate;
     struct ForeignExtent {
         std::size_t bytes{};
         std::size_t objects{};
@@ -469,7 +535,13 @@ std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode) {
                     const auto& timeout = element.at("timeout");
                     if (!val.is_number_unsigned() || !timeout.is_number_unsigned() ||
                         val > std::numeric_limits<std::uint32_t>::max() || timeout > max_gate.count() ||
-                        timeout == 0 || !snapshot.gate.emplace(val.get<std::uint32_t>(), timeout.get<unsigned>()).second) { return {}; }
+                        timeout == 0) { return {}; }
+                    Snapshot::GateElement timing{std::chrono::seconds(timeout.get<unsigned>()), {}};
+                    if (const auto expires = element.find("expires"); expires != element.end()) {
+                        if (!expires->is_number_unsigned() || *expires > timeout) { return {}; }
+                        timing.remaining = std::chrono::seconds(expires->get<unsigned>());
+                    }
+                    if (!snapshot.gate.emplace(val.get<std::uint32_t>(), timing).second) { return {}; }
                 }
                 value.erase("elem");
             }
@@ -521,9 +593,38 @@ std::optional<Sysctl> read_sysctl() {
     return values;
 }
 
-bool gate_matches(const Snapshot& observed, const Rules& rules) {
-    return observed.gate.size() == rules.marks.size() &&
-        std::ranges::all_of(rules.marks, [&](auto mark) { return observed.gate.contains(mark); });
+bool gate_matches(const Snapshot& observed, const Rules& rules, std::chrono::seconds ttl, dh::BootTime remaining) {
+    return observed.gate.size() == rules.marks.size() && std::ranges::all_of(rules.marks, [&](auto mark) {
+        const auto found = observed.gate.find(mark);
+        if (found == observed.gate.end() || found->second.timeout != ttl || !found->second.remaining) { return false; }
+        // nft 1.0.9 lists remaining whole seconds rounded down.
+        return std::min(ttl, *found->second.remaining + 1s) <= remaining;
+    });
+}
+
+std::optional<std::vector<FirewallCidr>> guard_ranges(const Snapshot& snapshot, std::string_view direction = "output") {
+    const auto table = snapshot.tables.find(filter_name);
+    if (table == snapshot.tables.end()) { return {}; }
+    std::vector<FirewallCidr> ranges;
+    for (const auto& object : table->second) {
+        const auto rule = object.find("rule");
+        if (rule == object.end() || rule->at("chain") != direction) { continue; }
+        const auto& expressions = rule->at("expr");
+        if (!expressions.is_array() || expressions.size() != 2 || expressions[1] != Json{{"drop", nullptr}}) { continue; }
+        const auto match = expressions[0].find("match");
+        if (match == expressions[0].end() || match->at("op") != "==" ||
+            match->at("left") != payload("ip", "daddr")) { continue; }
+        const auto& operand = match->at("right");
+        const auto& address = operand.is_string() ? operand : operand.at("prefix").at("addr");
+        const auto length = operand.is_string() ? 32U : operand.at("prefix").at("len").get<unsigned>();
+        const auto bytes = dh::ip(address.get_ref<const std::string&>());
+        if (!bytes || length == 0 || length > 32) { return {}; }
+        std::uint32_t network{};
+        for (const auto byte : *bytes) { network = (network << 8U) | byte; }
+        if ((network & (UINT32_MAX << (32U - length))) != network) { return {}; }
+        ranges.push_back({network, static_cast<std::uint8_t>(length)});
+    }
+    return ranges;
 }
 
 std::string flush_gate() { return "flush set inet sbk_nt03_filter live_marks\n"; }
@@ -550,15 +651,28 @@ std::uint32_t seed_mark() {
 
 }  // namespace
 
+std::optional<FirewallGateTiming> firewall_gate_timing(dh::BootTime remaining) noexcept {
+    if (remaining < 1s + gate_slack) { return {}; }
+    const auto ttl = std::min(max_gate, std::chrono::duration_cast<std::chrono::seconds>(remaining - gate_slack));
+    return FirewallGateTiming{ttl, remaining - ttl - gate_write_slack};
+}
+
 struct NftablesLab::Impl {
     Impl(const LabNamespace& value, const FirewallLabConfig& config)
-        : scope(value), process(config.binary, config.library_directory), comment("sbk-nt03:" + value.tag),
-          input(load(config)), mark(seed_mark()) {}
+        : Impl(value, config.binary, config.library_directory) { input = load(config); }
+
+    Impl(const LabNamespace& value, const std::filesystem::path& binary, const std::filesystem::path& library_directory,
+         std::string_view xfrm_link = {})
+        : scope(value), process(binary, library_directory, xfrm_link.empty() ? child_budget : ipsec_child_budget),
+          comment("sbk-nt03:" + value.tag),
+          dynamic_forwarding(xfrm_link.empty() ? std::filesystem::path{} : proc_ipv4 / "conf" / xfrm_link / "forwarding"),
+          mark(seed_mark()) {
+        if (!binary.is_absolute() || (!library_directory.empty() && (!library_directory.is_absolute() ||
+            library_directory.string().find(':') != std::string::npos))) { throw std::runtime_error("firewall_fixture_scope"); }
+    }
 
     static FirewallPolicy load(const FirewallLabConfig& config) {
-        if (!config.policy.is_absolute() || !config.binary.is_absolute() ||
-            (!config.library_directory.empty() && (!config.library_directory.is_absolute() ||
-             config.library_directory.string().find(':') != std::string::npos))) { throw std::runtime_error("firewall_fixture_scope"); }
+        if (!config.policy.is_absolute()) { throw std::runtime_error("firewall_fixture_scope"); }
         const auto bytes = platform::read_regular_file(config.policy, firewall_policy_max_bytes);
         if (!bytes.successful()) { throw std::runtime_error("firewall_fixture_read"); }
         auto result = FirewallPolicy::parse(bytes.bytes);
@@ -617,8 +731,10 @@ struct NftablesLab::Impl {
     }
 
     bool system_matches(const Sysctl& actual, bool forward) const {
-        if (!baseline || actual.size() != baseline->size()) { return false; }
+        if (!baseline || actual.size() - actual.contains(dynamic_forwarding) !=
+            baseline->size() - baseline->contains(dynamic_forwarding)) { return false; }
         return std::ranges::all_of(actual, [&](const auto& value) {
+            if (value.first == dynamic_forwarding) { return value.second == forward; }
             auto prior = baseline->find(value.first);
             return prior != baseline->end() && value.second ==
                 (value.first == redirects ? !forward && prior->second : forward);
@@ -645,6 +761,8 @@ struct NftablesLab::Impl {
 
     void clear_gate_clock() noexcept {
         expiry = dh::BootTime{};
+        authority_expiry = dh::BootTime{};
+        gate_ttl = {};
         due = Clock::time_point::max();
     }
 
@@ -669,23 +787,38 @@ struct NftablesLab::Impl {
             if (checked == FirewallCheck::ok) { due = Clock::now() + refresh_interval; }
             return checked;
         }
+        const auto write_start = Clock::now();
         const auto boot = dh::now();
-        if (!boot || !window.live()) { return FirewallCheck::unavailable; }
         const auto now = Clock::now();
+        if (!boot || !window.live()) { return FirewallCheck::unavailable; }
         auto cap = window.deadline;
         if (window.lease_until) { cap = std::min(cap, window.lease_until->load()); }
         // Leases carried by apply windows constrain the candidate. A maintenance window
         // is just an I/O bound and does not grant or revoke the committed authorization.
-        auto remaining = std::chrono::duration_cast<dh::BootTime>(max_gate + gate_slack);
+        auto remaining = std::chrono::duration_cast<dh::BootTime>(max_gate + ipsec_child_budget + gate_write_slack);
         if (provisional) { remaining = std::min(remaining, cap - now); }
         if (lease) { remaining = std::min(remaining, *lease - *boot); }
-        if (remaining <= gate_slack) { return FirewallCheck::unavailable; }
-        const auto ttl = std::chrono::duration_cast<std::chrono::seconds>(remaining - gate_slack);
-        if (ttl < 1s) { return FirewallCheck::unavailable; }
-        if (!command(activate_gate(current->marks, ttl), window)) { return FirewallCheck::unavailable; }
-        expiry = *boot + ttl;
+        const auto timing = firewall_gate_timing(remaining);
+        if (!timing) { return FirewallCheck::unavailable; }
+        auto write_window = window;
+        write_window.deadline = std::min(window.deadline, write_start + timing->write_budget);
+        clear_gate_clock();
+        const auto written = command(activate_gate(current->marks, timing->ttl), write_window);
+        const auto ack_at = written ? dh::now() : std::nullopt;
+        if (!ack_at || *ack_at < *boot || *ack_at - *boot > remaining - timing->ttl) {
+            (void)command(flush_gate(), window);
+            return FirewallCheck::unavailable;
+        }
+        expiry = *boot + timing->ttl;
+        authority_expiry = *boot + remaining;
+        gate_ttl = timing->ttl;
         due = Clock::now() + refresh_interval;
-        return verify(window, true);
+        const auto verified = verify(window, true);
+        if (verified != FirewallCheck::ok) {
+            clear_gate_clock();
+            (void)command(flush_gate(), window);
+        }
+        return verified;
     }
 
     FirewallCheck verify(const OperationWindow& window, bool active_gate, ReadbackMode mode = ReadbackMode::verify) {
@@ -701,26 +834,31 @@ struct NftablesLab::Impl {
         }
         const auto boot = dh::now();
         if (!boot || *boot >= expiry) { return FirewallCheck::unavailable; }
-        return gate_matches(*observed, *current) ? FirewallCheck::ok : FirewallCheck::mismatch;
+        return gate_matches(*observed, *current, gate_ttl, authority_expiry - *boot) ? FirewallCheck::ok : FirewallCheck::mismatch;
     }
 
     LabNamespace scope;
     NftProcess process;
     std::string comment;
-    FirewallPolicy input;
+    std::filesystem::path dynamic_forwarding;
+    std::optional<FirewallPolicy> input;
     std::optional<Rules> current, pending;
     std::optional<Sysctl> baseline;
     Snapshot::ForeignExtent foreign;
     std::uint32_t mark{};
     bool forwarding{}, remove_pending{};
     Clock::time_point due{Clock::time_point::max()};
-    dh::BootTime expiry{};
+    dh::BootTime expiry{}, authority_expiry{};
+    std::chrono::seconds gate_ttl{};
 };
 
 NftablesLab::NftablesLab(const LabNamespace& scope, const FirewallLabConfig& config)
     : impl_(std::make_unique<Impl>(scope, config)) {}
+NftablesLab::NftablesLab(const LabNamespace& scope, const std::filesystem::path& executable,
+                         const std::filesystem::path& library_directory, std::string_view xfrm_link)
+    : impl_(std::make_unique<Impl>(scope, executable, library_directory, xfrm_link)) {}
 NftablesLab::~NftablesLab() = default;
-const FirewallPolicy& NftablesLab::policy() const noexcept { return impl_->input; }
+const FirewallPolicy& NftablesLab::policy() const noexcept { return *impl_->input; }
 bool NftablesLab::preflight(const OperationWindow& w) {
     return impl_->preflight(w, ReadbackMode::admission) == FirewallCheck::ok;
 }
@@ -730,13 +868,80 @@ bool NftablesLab::fits(const CompiledFirewallPolicy& policy) const {
 }
 bool NftablesLab::stage(const CompiledFirewallPolicy& policy, const OperationWindow& w) {
     auto& state = *impl_;
-    return state.replace(render(policy, state.comment, state.mark), w) && state.set_forward(false, w) == FirewallCheck::ok;
+    auto model = render(policy, state.comment, state.mark);
+    // Retrying or handing over the identical closed IPsec guard needs only
+    // readback. Do not replace it or generate a new gate on this path.
+    if (!state.dynamic_forwarding.empty() && state.current && !state.pending && !state.forwarding &&
+        state.current->tables == model.tables && state.verify(w, false, ReadbackMode::admission) == FirewallCheck::ok) {
+        return true;
+    }
+    return state.replace(std::move(model), w) && state.set_forward(false, w) == FirewallCheck::ok;
+}
+std::optional<std::vector<FirewallCidr>> NftablesLab::adopt_closed_guard(const OperationWindow& w) {
+    auto& state = *impl_;
+    if (has_rules() || state.dynamic_forwarding.empty()) { return {}; }
+    const auto observed = state.observe(w, ReadbackMode::admission);
+    if (!observed || !observed->gate.empty()) { return {}; }
+    CompiledFirewallPolicy policy;
+    try {
+        auto ranges = guard_ranges(*observed);
+        if (!ranges || !protected_prefix_union(*ranges, {})) { return {}; }
+        policy.protected_destinations = std::move(*ranges);
+    } catch (const Json::exception&) { return {}; }
+    auto expected = render(policy, state.comment, state.mark);
+    if (observed->tables != expected.tables) { return {}; }
+    const auto system = read_sysctl();
+    if (!system || !w.live() || std::ranges::any_of(*system, [](const auto& entry) {
+            return entry.first != redirects && entry.second;
+        })) { return {}; }
+    state.baseline = *system;
+    state.foreign = observed->foreign;
+    state.current = std::move(expected);
+    return std::move(policy.protected_destinations);
+}
+bool NftablesLab::contain_crashed_owner(const OperationWindow& w) {
+    auto& state = *impl_;
+    if (has_rules() || state.dynamic_forwarding.empty()) { return false; }
+    const auto prior = state.observe(w, ReadbackMode::admission);
+    if (!prior || prior->tables.size() != 2) { return false; }
+    Rules replacement;
+    const auto owns_table = [&](std::string_view family, std::string_view name) {
+        const auto found = prior->tables.find(std::string(name));
+        const Json marker{{"table", {{"family", family}, {"name", name}, {"comment", state.comment}}}};
+        return found != prior->tables.end() && std::ranges::count(found->second, marker) == 1;
+    };
+    try {
+        if (!owns_table("inet", filter_name) || !owns_table("ip", nat_name)) { return false; }
+        auto output = guard_ranges(*prior);
+        auto forward = guard_ranges(*prior, "forward");
+        if (!output || !forward || output->empty()) { return false; }
+        std::ranges::sort(*output);
+        std::ranges::sort(*forward);
+        if (*output != *forward || protected_prefix_union(*output, {}) != output) { return false; }
+        CompiledFirewallPolicy guard;
+        guard.protected_destinations = std::move(*output);
+        replacement = render(guard, state.comment, state.mark);
+    } catch (const Json::exception&) { return false; }
+    if (!fits_readback(replacement, prior->foreign)) { return false; }
+    auto system = read_sysctl();
+    if (!system) { return false; }
+    state.baseline = std::move(system);
+    // Only install a drop-only replacement. The old model is never eligible for refresh.
+    const auto batch = std::string(delete_tables) + replacement.text;
+    (void)state.command(batch, w);
+    state.pending = std::move(replacement);
+    const auto after = state.observe(w, ReadbackMode::admission);
+    if (!after || !after->gate.empty() || after->tables != state.pending->tables || !state.synchronize(*after)) {
+        return false;
+    }
+    return state.set_forward(false, w) == FirewallCheck::ok && verify(w, false);
 }
 bool NftablesLab::install(const CompiledFirewallPolicy& policy, std::optional<dh::BootTime> lease, const OperationWindow& w,
-                          bool provisional) {
+                          bool provisional, const std::function<bool()>& after_replace) {
     auto& state = *impl_;
     return state.replace(render(policy, state.comment, state.mark), w) &&
-        state.set_forward(!policy.forwarding.empty(), w) == FirewallCheck::ok &&
+        (!after_replace || after_replace()) &&
+        state.set_forward(state.current->forwarding, w) == FirewallCheck::ok &&
         state.activate(lease, w, provisional) == FirewallCheck::ok;
 }
 FirewallCheck NftablesLab::close(const OperationWindow& w) {

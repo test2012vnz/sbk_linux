@@ -1,4 +1,5 @@
 #include <sbk_edge/net_agent/network_participant.hpp>
+#include <sbk_edge/net_agent/ipsec_lifecycle.hpp>
 
 #include <algorithm>
 #include <condition_variable>
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <variant>
 
 namespace sbk::edge::net_agent {
 namespace {
@@ -16,13 +18,15 @@ using namespace std::chrono_literals;
 constexpr auto lease_period = 3s;
 constexpr auto poll_period = 250ms;
 constexpr auto rpc_budget = 300ms;
+constexpr auto ipsec_readback_budget = 750ms;
 constexpr auto receipt_retry = 50ms;
 constexpr auto clock_guard = std::chrono::nanoseconds(ipc::limits::age_guard_ns);
 
 enum class Stage { accept, running, report };
+using DeliveryPlan = std::variant<NetworkPlan, NetworkV2Plan>;
 
 struct Work {
-    Work(mc::DeliveryKey value, std::optional<NetworkPlan> operation)
+    Work(mc::DeliveryKey value, std::optional<DeliveryPlan> operation)
         : key(std::move(value)), plan(std::move(operation)), stage(plan ? Stage::accept : Stage::report) {}
 
     [[nodiscard]] Clock::time_point deadline() const {
@@ -36,7 +40,7 @@ struct Work {
     }
 
     mc::DeliveryKey key;
-    std::optional<NetworkPlan> plan;
+    std::optional<DeliveryPlan> plan;
     Stage stage;
     bool terminal_sent{};
     ApplyResult result;
@@ -201,8 +205,16 @@ private:
             incoming.owner.apply != mc::ApplyPhase::applying) { fence(); return; }
         if (last_ == delivery.key) { return; }
 
-        auto plan = delivery.key.digest == delivery.projection.digest
-            ? build_network_plan(profile_, delivery.projection) : std::nullopt;
+        std::optional<DeliveryPlan> plan;
+        if (delivery.key.digest == delivery.projection.digest) {
+            if (std::holds_alternative<mc::NetworkV2>(delivery.projection.payload)) {
+                if (backend_.ipsec_lifecycle()) {
+                    if (auto v2 = build_network_v2_plan(profile_, delivery)) { plan.emplace(std::move(*v2)); }
+                }
+            } else if (auto v1 = build_network_plan(profile_, delivery.projection)) {
+                plan.emplace(std::move(*v1));
+            }
+        }
         work_.emplace(delivery.key, std::move(plan));
         next_receipt_ = Clock::now();
         if (!live(next_receipt_)) { fence(); }
@@ -227,33 +239,59 @@ private:
         auto* plan = &*work.plan;
         const auto deadline = work.deadline();
         work.finished = worker_.post([this, plan, deadline, stop = work.cancel.get_token()] {
-            return apply_network(*plan, backend_, {stop, deadline, &lease_, stop_});
+            const OperationWindow window{stop, deadline, &lease_, stop_};
+            return std::visit([&](const auto& desired) { return apply_network(desired, backend_, window); }, *plan);
         });
         work.stage = Stage::running;
         notify(ParticipantEventKind::accepted, &work);
     }
 
+    void reject_local_proof(Work& work) {
+        if (!work.result.ipsec_undo || work.terminal_sent || !live(Clock::now())) {
+            fence();
+            return;
+        }
+        // Keep polling while the executor contains the failed candidate. The
+        // next report uses the same delivery and sequence only if still live.
+        work.finished = worker_.post([&result = work.result] {
+            result.status = ApplyStatus::readback_failed;
+            result.restore = restore_apply(result);
+            return std::move(result);
+        });
+        work.stage = Stage::running;
+    }
+
     void submit(Clock::time_point started) {
         auto& work = *work_;
         const auto receipt = work.receipt();
+        auto proof_deadline = Clock::time_point::max();
         if (receipt.outcome == mc::Outcome::applied) {
+            auto* ipsec = work.result.ipsec_undo.get();
             if (!work.report_admission.valid()) {
-                work.report_admission = worker_.post([this, deadline = work.deadline(), stop = work.cancel.get_token()] {
-                    const OperationWindow window{stop, std::min(deadline, Clock::now() + rpc_budget), &lease_, stop_};
-                    return window.live() && backend_.may_report_applied(window);
+                work.report_admission = worker_.post([this, ipsec, &undo = work.result.undo,
+                                                      deadline = work.deadline(), stop = work.cancel.get_token()] {
+                    const auto budget = ipsec ? ipsec_readback_budget : rpc_budget;
+                    const OperationWindow window{stop, std::min(deadline, Clock::now() + budget), &lease_, stop_};
+                    return window.live() && backend_.may_report_applied(window) &&
+                        (!ipsec || (backend_.verify(undo, window) && ipsec->verify(window)));
                 });
                 return;
             }
             if (work.report_admission.wait_for(0ms) != std::future_status::ready) { return; }
-            if (!work.report_admission.get() || !live(Clock::now()) || !backend_.report_is_current()) {
-                fence();
+            if (!work.report_admission.get() || !backend_.report_is_current()) {
+                reject_local_proof(work);
                 return;
             }
+            if (ipsec) { proof_deadline = ipsec->report_deadline(); }
             started = Clock::now();
+            if (started >= proof_deadline || !live(started)) {
+                reject_local_proof(work);
+                return;
+            }
         }
         work.terminal_sent = work.stage == Stage::report;
         next_receipt_ = started + receipt_retry;
-        const auto deadline = std::min({started + rpc_budget, lease_.load(), work.deadline()});
+        const auto deadline = std::min({started + rpc_budget, lease_.load(), work.deadline(), proof_deadline});
         auto response = rpc_(receipt, deadline, false);
         const auto now = Clock::now();
         const bool still_live = live(now);
@@ -270,9 +308,10 @@ private:
         }
         const bool applied = receipt.outcome == mc::Outcome::applied;
         if (applied) {
-            worker_.post([this, version = work.key.version, &undo = work.result.undo] {
+            worker_.post([this, version = work.key.version, &result = work.result] {
                 backend_.commit(version);
-                undo.clear();
+                result.undo.clear();
+                result.ipsec_undo.reset();
             }).get();
         }
         const auto event = applied ? ParticipantEventKind::applied : ParticipantEventKind::failed;
@@ -294,13 +333,9 @@ private:
             catch (...) { work_->result.restore = RestoreStatus::failed; }
             if (work_->report_admission.valid()) { work_->report_admission.wait(); }
             restore = work_->result.restore;
-            if (!work_->result.undo.empty()) {
+            if (!work_->result.undo.empty() || work_->result.ipsec_undo) {
                 try {
-                    restore = worker_.post([&undo = work_->result.undo] {
-                        const auto result = restore_network(undo);
-                        undo.clear();
-                        return result;
-                    }).get();
+                    restore = worker_.post([&result = work_->result] { return restore_apply(result); }).get();
                 } catch (...) { restore = RestoreStatus::failed; }
             }
             blocked_ = blocked_ || restore == RestoreStatus::failed;

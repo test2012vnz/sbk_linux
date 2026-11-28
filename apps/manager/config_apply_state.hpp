@@ -8,13 +8,16 @@ namespace sbk::edge::manager::detail {
 class ParticipantLifetime final {
 public:
     using Time = std::chrono::steady_clock::time_point;
-    explicit ParticipantLifetime(Time deadline) noexcept : deadline_(deadline) {}
+    explicit ParticipantLifetime(Time deadline, bool supports_network_v2 = false) noexcept
+        : deadline_(deadline), supports_network_v2_(supports_network_v2) {}
+    [[nodiscard]] bool supports_network_v2() const noexcept { return supports_network_v2_; }
     [[nodiscard]] Time deadline() const noexcept { return deadline_.load(); }
     [[nodiscard]] bool valid(Time now) const noexcept { return now < deadline(); }
     void renew(Time deadline) noexcept { deadline_.store(deadline); }
     void invalidate() noexcept { deadline_.store(Time::min()); }
 private:
     std::atomic<Time> deadline_;
+    const bool supports_network_v2_;
 };
 [[nodiscard]] bool lifetimes_live(const std::array<std::shared_ptr<const ParticipantLifetime>, 2>&,
                                   ParticipantLifetime::Time now) noexcept;

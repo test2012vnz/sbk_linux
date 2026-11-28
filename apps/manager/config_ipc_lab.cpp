@@ -40,9 +40,17 @@ template<class T> T await(mc::Client& client, mc::Payload request) {
     throw std::runtime_error("manager_lab_rpc_deadline");
 }
 void serve(const std::filesystem::path& directory, const std::filesystem::path& keys, const std::filesystem::path& root,
-           const std::filesystem::path& network_fixture = {}) {
-    auto h = std::make_shared<Harness>(root);
+           const std::filesystem::path& network_fixture = {}, const std::filesystem::path& v2_fixtures = {}) {
+    const bool v2 = !v2_fixtures.empty();
+    auto h = v2 ? std::make_shared<Harness>(root, v2_fixtures) : std::make_shared<Harness>(root);
     if (!network_fixture.empty()) { h->network = Json::parse(file_test::get(network_fixture)); }
+    if (v2) {
+        h->network = Json::parse(file_test::get(v2_fixtures / "network-enabled.json"));
+        h->allow_network_v2_lab = true;
+        h->authority->network_v2_compatible.store(true);
+        h->authority->network_recovery_allowed.store(true);
+        h->authority->confirm_allowed.store(true);
+    }
     h->real_identities = true; h->make_owner();
     auto adapter = make_config_ipc_adapter({[h] { return std::shared_ptr<ConfigOwner>(h, h->owner.get()); }, h->hardware,
         [](std::string_view principal, OwnerAction action) -> std::optional<AuthContext> {
@@ -77,7 +85,7 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
     if (h->call(register_site).outcome != OwnerOutcome::accepted) { throw std::runtime_error("manager_lab_site_session"); }
     emit({{"event", "listening"}});
     std::string command;
-    unsigned next_operation = 800;
+    unsigned next_operation = v2 ? 800U + static_cast<unsigned>(h->version().revision % 1000U) * 1000U : 800U;
     while (std::getline(std::cin, command)) {
         if (command == "quit") { break; }
         if (command == "apply") {
@@ -88,15 +96,47 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
                     throw std::runtime_error("manager_lab_site_apply");
                 }
             }
-            emit({{"event", "apply"}, {"accepted", started.outcome == OwnerOutcome::accepted}});
+            Json event{{"event", "apply"}, {"accepted", started.outcome == OwnerOutcome::accepted}};
+            if (v2) {
+                event["outcome"] = static_cast<unsigned>(started.outcome);
+                event["reason"] = static_cast<unsigned>(h->status().apply_reason);
+                event["retryable"] = started.outcome == OwnerOutcome::unavailable || started.outcome == OwnerOutcome::busy;
+            }
+            emit(event);
         } else if (command == "status") {
             const auto status = h->view();
             if (!status.lease || !status.lease.view().version()) { throw std::runtime_error("manager_lab_status"); }
             const auto& view = status.lease.view();
             const auto* confirmed = view.confirmed_version();
-            emit({{"event", "status"}, {"applied", view.status().apply_phase == ApplyPhase::applied},
+            Json event{{"event", "status"}, {"applied", view.status().apply_phase == ApplyPhase::applied},
                 {"failed", view.status().apply_phase == ApplyPhase::failed}, {"revision", view.version()->revision},
-                {"confirmed", confirmed && *confirmed == *view.version()}});
+                {"confirmed", confirmed && *confirmed == *view.version()}};
+            if (v2) {
+                event["applying"] = view.status().apply_phase == ApplyPhase::applying;
+                event["confirmed_revision"] = confirmed ? confirmed->revision : 0;
+                if (const auto* site = view.site()) { event["site_name"] = site->display_name; }
+            }
+            emit(event);
+        } else if (v2 && (command == "confirm" || command == "recover")) {
+            const auto status = h->view();
+            if (!status.lease || !status.lease.view().version()) { throw std::runtime_error("manager_lab_status"); }
+            const auto& view = status.lease.view();
+            auto request = h->request(command == "confirm" ? OwnerAction::confirm : OwnerAction::recover_network, next_operation++);
+            request.expected = view.version();
+            request.apply_id = view.status().apply_id;
+            if (command == "recover") {
+                request.recovery_source = view.confirmed_version();
+                if (!request.recovery_source) { emit({{"event", "recover"}, {"saved", false}}); continue; }
+            }
+            const auto result = h->call(request);
+            emit({{"event", command}, {"saved", result.outcome == OwnerOutcome::saved}, {"revision", h->version().revision}});
+        } else if (v2 && (command == "save-disabled" || command == "save-candidate" || command == "save-expanded")) {
+            const auto fixture = command == "save-candidate" ? "network-enabled.json" : "network-disabled.json";
+            h->network = Json::parse(file_test::get(v2_fixtures / fixture));
+            if (command == "save-candidate") { h->network["ipsec"]["trust_ref"] = "unprovisioned_ca"; }
+            if (command == "save-expanded") { h->network["firewall"]["protected_destinations"].push_back("203.0.113.64/26"); }
+            const auto result = h->wait(h->save_async("VP02 current site", h->version(), next_operation++));
+            emit({{"event", "save"}, {"saved", result.outcome == OwnerOutcome::saved}, {"revision", h->version().revision}});
         } else if (command == "save-fixture" && !network_fixture.empty()) {
             const auto previous = h->network;
             h->network = Json::parse(file_test::get(network_fixture));
@@ -182,6 +222,7 @@ int main(int argc, char** argv) {
         }
         if (argc == 5 && mode == "serve") { serve(argv[2], argv[3], argv[4]); return 0; }
         if (argc == 6 && mode == "serve") { serve(argv[2], argv[3], argv[4], argv[5]); return 0; }
+        if (argc == 6 && mode == "serve-v2") { serve(argv[2], argv[3], argv[4], {}, argv[5]); return 0; }
         if (argc == 4 && mode == "observe") { observe(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "network") { network(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "unknown") {

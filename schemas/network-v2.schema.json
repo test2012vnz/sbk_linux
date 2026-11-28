@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:sbk-edge:config:network:2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ethernet", "firewall", "ipsec"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 2 },
+    "ethernet": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port_id", "role"],
+            "properties": {
+              "port_id": { "$ref": "#/definitions/port_id" },
+              "role": { "const": "disabled" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port_id", "role", "ipv4"],
+            "properties": {
+              "port_id": { "$ref": "#/definitions/port_id" },
+              "role": { "enum": ["wan", "lan"] },
+              "ipv4": { "$ref": "#/definitions/ipv4" }
+            }
+          }
+        ]
+      }
+    },
+    "firewall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protected_destinations", "local", "forwarding", "vpn_acl"],
+      "properties": {
+        "protected_destinations": {
+          "type": "array", "maxItems": 16, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/cidr" }
+        },
+        "local": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/local_rule" }
+        },
+        "forwarding": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/forward_rule" }
+        },
+        "vpn_acl": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/vpn_rule" }
+        }
+      }
+    },
+    "ipsec": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/definitions/tunnel" }
+      ]
+    }
+  },
+  "definitions": {
+    "port_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]*$" },
+    "address": { "type": "string", "minLength": 7, "maxLength": 15, "pattern": "^[0-9.]+$" },
+    "cidr": { "type": "string", "minLength": 9, "maxLength": 18, "pattern": "^[0-9.]+/[0-9]{1,2}$" },
+    "transport": { "enum": ["tcp", "udp"] },
+    "service_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "identity": {
+      "type": "string", "minLength": 3, "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "ipv4": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "dhcp" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "address", "prefix_length"],
+          "properties": {
+            "mode": { "const": "static" },
+            "address": { "$ref": "#/definitions/address" },
+            "prefix_length": { "type": "integer", "minimum": 1, "maximum": 30 },
+            "gateway": { "$ref": "#/definitions/address" },
+            "dns": {
+              "type": "array", "maxItems": 4, "uniqueItems": true,
+              "items": { "$ref": "#/definitions/address" }
+            }
+          }
+        }
+      ]
+    },
+    "local_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port_id", "direction", "peer", "protocol", "destination_port"],
+      "properties": {
+        "port_id": { "$ref": "#/definitions/port_id" },
+        "direction": { "enum": ["input", "output"] },
+        "peer": { "$ref": "#/definitions/cidr" },
+        "protocol": { "$ref": "#/definitions/transport" },
+        "destination_port": { "$ref": "#/definitions/service_port" }
+      }
+    },
+    "forward_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lan_port_id", "wan_port_id", "source", "destination", "protocol", "destination_port", "masquerade"],
+      "properties": {
+        "lan_port_id": { "$ref": "#/definitions/port_id" },
+        "wan_port_id": { "$ref": "#/definitions/port_id" },
+        "source": { "$ref": "#/definitions/cidr" },
+        "destination": { "$ref": "#/definitions/cidr" },
+        "protocol": { "$ref": "#/definitions/transport" },
+        "destination_port": { "$ref": "#/definitions/service_port" },
+        "masquerade": { "type": "boolean" }
+      }
+    },
+    "vpn_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["direction", "source", "destination", "protocol"],
+      "properties": {
+        "direction": { "enum": ["gateway_input", "gateway_output", "lan_to_peer", "peer_to_lan"] },
+        "source": { "$ref": "#/definitions/cidr" },
+        "destination": { "$ref": "#/definitions/cidr" },
+        "protocol": { "enum": ["tcp", "udp", "icmp_echo"] },
+        "destination_port": { "$ref": "#/definitions/service_port" }
+      },
+      "if": { "properties": { "protocol": { "const": "icmp_echo" } } },
+      "then": { "not": { "required": ["destination_port"] } },
+      "else": { "required": ["destination_port"] }
+    },
+    "tunnel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "tunnel_id", "wan_port_id", "lan_port_id", "peer_ipv4", "local_identity", "remote_identity", "proposal_profile"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "tunnel_id": { "$ref": "#/definitions/port_id" },
+        "wan_port_id": { "$ref": "#/definitions/port_id" },
+        "lan_port_id": { "$ref": "#/definitions/port_id" },
+        "peer_ipv4": { "$ref": "#/definitions/address" },
+        "local_identity": { "$ref": "#/definitions/identity" },
+        "remote_identity": { "$ref": "#/definitions/identity" },
+        "credential_ref": { "$ref": "#/definitions/port_id" },
+        "trust_ref": { "$ref": "#/definitions/port_id" },
+        "proposal_profile": { "const": "ikev2-aes256gcm-sha256-ecp256" }
+      },
+      "dependencies": {
+        "credential_ref": ["trust_ref"],
+        "trust_ref": ["credential_ref"]
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": { "required": ["credential_ref", "trust_ref"] }
+    }
+  }
+}

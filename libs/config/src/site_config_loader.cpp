@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <exception>
 #include <new>
@@ -28,7 +29,7 @@ const char* message(Code code) {
     case Code::invalid_bundle: return "Supply exactly site.json and network.json once each.";
     case Code::invalid_profile: return "A validated hardware profile is required.";
     case Code::unsupported_group: return "This build supports only site.json and network.json.";
-    case Code::unsupported_version: return "This build supports only schema version 1.";
+    case Code::unsupported_version: return "This schema version is not enabled for the document.";
     case Code::input_too_large: return "Input or normalized output exceeds the document byte budget.";
     case Code::input_too_complex: return "JSON exceeds the depth, event or decoded string budget.";
     case Code::duplicate_key: return "Duplicate JSON object members are not allowed.";
@@ -38,6 +39,12 @@ const char* message(Code code) {
     case Code::invalid_port_binding: return "List every hardware Ethernet port ID exactly once.";
     case Code::invalid_ipv4: return "IPv4 host, prefix, gateway or DNS violates the supported address policy.";
     case Code::invalid_network_topology: return "Multiple WAN ports or overlapping static networks are unsupported.";
+    case Code::invalid_cidr: return "Use a canonical IPv4 CIDR with network bits only.";
+    case Code::protected_overlap: return "Protected destinations must be disjoint from each other and ordinary network traffic.";
+    case Code::invalid_policy_binding: return "The policy requires enabled port IDs with compatible roles and source subnets.";
+    case Code::invalid_ipsec: return "Check the tunnel bindings, protected destinations, identities and peer reachability.";
+    case Code::invalid_vpn_acl: return "VPN rules require a tunnel and must stay within the bound gateway, LAN and remote selectors.";
+    case Code::conflicting_nat: return "Overlapping ordinary forwarding rules must agree on masquerade.";
     }
     return "Invalid configuration.";
 }
@@ -130,7 +137,7 @@ std::optional<SiteConfig> site_config(Json& document, SiteConfigLoadResult& resu
     return site;
 }
 
-std::optional<std::uint32_t> ipv4(std::string_view text) {
+std::optional<std::uint32_t> ipv4_number(std::string_view text) {
     std::uint32_t address = 0;
     std::size_t start = 0;
     for (unsigned octet = 0; octet < 4; ++octet) {
@@ -148,7 +155,12 @@ std::optional<std::uint32_t> ipv4(std::string_view text) {
         address = (address << 8U) | value;
         start = end + 1;
     }
-    const auto first = address >> 24U;
+    return address;
+}
+std::optional<std::uint32_t> ipv4(std::string_view text) {
+    auto address = ipv4_number(text);
+    if (!address) { return std::nullopt; }
+    const auto first = *address >> 24U;
     if (first == 0 || first == 127 || first >= 224) { return std::nullopt; }
     return address;
 }
@@ -158,11 +170,10 @@ bool subnet_host(std::uint32_t address, std::uint32_t mask) {
 }
 struct Subnet { std::uint32_t first; std::uint32_t last; };
 
-std::optional<NetworkConfig> network_config(Json& document, const domain::HardwareProfile& profile,
+std::optional<NetworkConfig> network_config(Json& document, const domain::HardwareProfile* profile,
                                            SiteConfigLoadResult& result) {
     auto& entries = document.at("ethernet");
-    const auto& ports = profile.inventory().ethernet_ports;
-    if (entries.size() != ports.size()) {
+    if (profile && entries.size() != profile->inventory().ethernet_ports.size()) {
         add(result, Code::invalid_port_binding, "network.json/ethernet");
         return std::nullopt;
     }
@@ -176,9 +187,9 @@ std::optional<NetworkConfig> network_config(Json& document, const domain::Hardwa
         const auto& entry = entries[index];
         const auto location = "network.json/ethernet/" + std::to_string(index);
         const auto& id = entry.at("port_id").get_ref<const std::string&>();
-        if (!seen.insert(id).second || std::none_of(ports.begin(), ports.end(), [&](const auto& port) {
+        if (!seen.insert(id).second || (profile && std::ranges::none_of(profile->inventory().ethernet_ports, [&](const auto& port) {
                 return port.id == id;
-            })) {
+            }))) {
             add(result, Code::invalid_port_binding, location + "/port_id");
             return std::nullopt;
         }
@@ -257,21 +268,247 @@ std::optional<NetworkConfig> network_config(Json& document, const domain::Hardwa
     network.ethernet = std::move(typed);
     return network;
 }
+
+struct PolicyRejection { Code code; const char* location; };
+constexpr char protected_path[] = "network.json/firewall/protected_destinations";
+constexpr char local_path[] = "network.json/firewall/local";
+constexpr char forward_path[] = "network.json/firewall/forwarding";
+constexpr char vpn_acl_path[] = "network.json/firewall/vpn_acl";
+constexpr char ipsec_path[] = "network.json/ipsec";
+
+std::uint32_t cidr_mask(unsigned prefix) {
+    return prefix == 0 ? 0U : UINT32_MAX << (32U - prefix);
+}
+bool contains(Ipv4Cidr outer, Ipv4Cidr inner) {
+    return outer.prefix_length <= inner.prefix_length && (inner.network & cidr_mask(outer.prefix_length)) == outer.network;
+}
+bool overlaps(Ipv4Cidr left, Ipv4Cidr right) {
+    return contains(left, right) || contains(right, left);
+}
+bool overlaps_any(Ipv4Cidr prefix, std::span<const Ipv4Cidr> ranges) {
+    return std::ranges::any_of(ranges, [&](auto range) { return overlaps(prefix, range); });
+}
+Ipv4Cidr read_cidr(const Json& value, const char* location) {
+    const std::string_view text = value.get_ref<const std::string&>();
+    const auto slash = text.find('/');
+    if (slash == text.npos) { throw PolicyRejection{Code::invalid_cidr, location}; }
+    const auto address = ipv4_number(text.substr(0, slash));
+    const auto digits = text.substr(slash + 1);
+    unsigned prefix{};
+    const auto end = digits.data() + digits.size();
+    const auto parsed = std::from_chars(digits.data(), end, prefix);
+    if (!address || parsed.ec != std::errc{} || parsed.ptr != end || prefix > 32 ||
+        (digits.size() > 1 && digits.front() == '0') || (*address & cidr_mask(prefix)) != *address) {
+        throw PolicyRejection{Code::invalid_cidr, location};
+    }
+    return {*address, static_cast<std::uint8_t>(prefix)};
+}
+const StaticIpv4Config* static_ipv4(const EthernetConfig& port) {
+    return port.ipv4 && port.ipv4->static_config ? &*port.ipv4->static_config : nullptr;
+}
+Ipv4Cidr subnet(const StaticIpv4Config& config) {
+    // The v1/v2 Ethernet validator has already checked the address and prefix.
+    return {*ipv4(config.address) & cidr_mask(config.prefix_length), config.prefix_length};
+}
+const EthernetConfig& policy_port(const NetworkConfig& network, const std::string& id, const char* location,
+                                  std::optional<EthernetRole> role = std::nullopt) {
+    const auto port = std::ranges::lower_bound(network.ethernet, id, {}, &EthernetConfig::port_id);
+    if (port == network.ethernet.end() || port->port_id != id || port->role == EthernetRole::disabled ||
+        (role && port->role != *role)) {
+        throw PolicyRejection{Code::invalid_policy_binding, location};
+    }
+    return *port;
+}
+NetworkProtocol protocol(const Json& value) {
+    if (value == "tcp") { return NetworkProtocol::tcp; }
+    if (value == "udp") { return NetworkProtocol::udp; }
+    return NetworkProtocol::icmp_echo;
+}
+std::uint16_t service_port(const Json& value, const char* location) {
+    // Draft 7 also accepts integral floating-point numbers as integer.
+    if (!value.is_number_integer()) { throw PolicyRejection{Code::schema_violation, location}; }
+    return value.get<std::uint16_t>();
+}
+VpnDirection vpn_direction(const Json& value) {
+    if (value == "gateway_input") { return VpnDirection::gateway_input; }
+    if (value == "gateway_output") { return VpnDirection::gateway_output; }
+    if (value == "lan_to_peer") { return VpnDirection::lan_to_peer; }
+    return VpnDirection::peer_to_lan;
+}
+auto optional_string(const Json& object, const char* key) -> std::optional<std::string> {
+    const auto field = object.find(key);
+    if (field == object.end()) { return std::nullopt; }
+    return field->get<std::string>();
+}
+
+template <typename Decode>
+auto normalize_policy_set(Json& array, Decode decode) {
+    using Item = decltype(decode(std::declval<const Json&>()));
+    using Entry = std::pair<Item, Json>;
+    std::vector<Entry> entries;
+    entries.reserve(array.size());
+    for (auto& value : array) {
+        auto item = decode(value);
+        entries.emplace_back(std::move(item), std::move(value));
+    }
+    std::ranges::sort(entries, {}, &Entry::first);
+    std::vector<Item> result;
+    result.reserve(entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        array[i] = std::move(entries[i].second);
+        result.push_back(std::move(entries[i].first));
+    }
+    return result;
+}
+
+IpsecConfig read_ipsec(const Json& value, const NetworkConfig& network, std::span<const Ipv4Cidr> protected_ranges) {
+    IpsecConfig tunnel{
+        value.at("enabled").get<bool>(), value.at("tunnel_id").get<std::string>(),
+        value.at("wan_port_id").get<std::string>(), value.at("lan_port_id").get<std::string>(),
+        value.at("peer_ipv4").get<std::string>(), value.at("local_identity").get<std::string>(),
+        value.at("remote_identity").get<std::string>(), optional_string(value, "credential_ref"),
+        optional_string(value, "trust_ref"), IpsecProposalProfile::ikev2_aes256gcm_sha256_ecp256};
+    const auto& wan = policy_port(network, tunnel.wan_port_id, ipsec_path, EthernetRole::wan);
+    const auto& lan = policy_port(network, tunnel.lan_port_id, ipsec_path, EthernetRole::lan);
+    const auto peer = ipv4(tunnel.peer_ipv4);
+    if (protected_ranges.empty() || !static_ipv4(lan) || !peer || tunnel.local_identity == tunnel.remote_identity) {
+        throw PolicyRejection{Code::invalid_ipsec, ipsec_path};
+    }
+    const Ipv4Cidr peer_host{*peer, 32};
+    if (overlaps_any(peer_host, protected_ranges) || std::ranges::any_of(network.ethernet, [&](const auto& port) {
+            const auto* address = static_ipv4(port);
+            return port.role == EthernetRole::lan && address && contains(subnet(*address), peer_host);
+        })) {
+        throw PolicyRejection{Code::invalid_ipsec, ipsec_path};
+    }
+    if (const auto* address = static_ipv4(wan)) {
+        const auto wan_subnet = subnet(*address);
+        const bool on_link = contains(wan_subnet, peer_host);
+        if (*peer == *ipv4(address->address) || (on_link && !subnet_host(*peer, cidr_mask(wan_subnet.prefix_length))) ||
+            (!on_link && !address->gateway)) {
+            throw PolicyRejection{Code::invalid_ipsec, ipsec_path};
+        }
+    }
+    return tunnel;
+}
+
+NetworkPolicyV2 policy_v2(Json& document, const NetworkConfig& network) {
+    constexpr std::array reserved{Ipv4Cidr{0x00000000U, 8}, Ipv4Cidr{0x7f000000U, 8}, Ipv4Cidr{0xe0000000U, 3}};
+    auto& firewall = document.at("firewall");
+    NetworkPolicyV2 policy;
+    std::vector<Ipv4Cidr> prohibited(reserved.begin(), reserved.end());
+    for (const auto& port : network.ethernet) {
+        if (const auto* address = static_ipv4(port)) { prohibited.push_back(subnet(*address)); }
+    }
+    policy.protected_destinations = normalize_policy_set(firewall.at("protected_destinations"), [&](const Json& value) {
+        const auto range = read_cidr(value, protected_path);
+        if (overlaps_any(range, prohibited)) { throw PolicyRejection{Code::protected_overlap, protected_path}; }
+        prohibited.push_back(range);
+        return range;
+    });
+    if (const auto& ipsec = document.at("ipsec"); !ipsec.is_null()) {
+        policy.ipsec = read_ipsec(ipsec, network, policy.protected_destinations);
+    }
+    policy.local = normalize_policy_set(firewall.at("local"), [&](const Json& value) {
+        const auto& port = policy_port(network, value.at("port_id").get_ref<const std::string&>(), local_path);
+        const auto peer = read_cidr(value.at("peer"), local_path);
+        if (overlaps_any(peer, policy.protected_destinations)) { throw PolicyRejection{Code::protected_overlap, local_path}; }
+        return LocalFirewallRule{port.port_id, value.at("direction") == "input" ? LocalFirewallDirection::input :
+            LocalFirewallDirection::output, peer, protocol(value.at("protocol")),
+            service_port(value.at("destination_port"), local_path)};
+    });
+    policy.forwarding = normalize_policy_set(firewall.at("forwarding"), [&](const Json& value) {
+        const auto& wan = policy_port(network, value.at("wan_port_id").get_ref<const std::string&>(), forward_path, EthernetRole::wan);
+        const auto& lan = policy_port(network, value.at("lan_port_id").get_ref<const std::string&>(), forward_path, EthernetRole::lan);
+        const auto source = read_cidr(value.at("source"), forward_path);
+        const auto destination = read_cidr(value.at("destination"), forward_path);
+        const auto* address = static_ipv4(lan);
+        if (!address || !contains(subnet(*address), source)) {
+            throw PolicyRejection{Code::invalid_policy_binding, forward_path};
+        }
+        if (overlaps_any(destination, policy.protected_destinations)) {
+            throw PolicyRejection{Code::protected_overlap, forward_path};
+        }
+        return ForwardFirewallRule{lan.port_id, wan.port_id, source, destination, protocol(value.at("protocol")),
+            service_port(value.at("destination_port"), forward_path), value.at("masquerade").get<bool>()};
+    });
+    for (auto first = policy.forwarding.begin(); first != policy.forwarding.end(); ++first) {
+        if (std::ranges::any_of(first + 1, policy.forwarding.end(), [&](const auto& other) {
+                return first->lan_port_id == other.lan_port_id && first->wan_port_id == other.wan_port_id &&
+                    first->protocol == other.protocol && first->destination_port == other.destination_port &&
+                    first->masquerade != other.masquerade && overlaps(first->source, other.source) &&
+                    overlaps(first->destination, other.destination);
+            })) {
+            throw PolicyRejection{Code::conflicting_nat, forward_path};
+        }
+    }
+    policy.vpn_acl = normalize_policy_set(firewall.at("vpn_acl"), [&](const Json& value) {
+        if (!policy.ipsec) { throw PolicyRejection{Code::invalid_vpn_acl, vpn_acl_path}; }
+        const auto& lan = policy_port(network, policy.ipsec->lan_port_id, vpn_acl_path, EthernetRole::lan);
+        const auto& address = *static_ipv4(lan);
+        const auto direction = vpn_direction(value.at("direction"));
+        const auto source = read_cidr(value.at("source"), vpn_acl_path);
+        const auto destination = read_cidr(value.at("destination"), vpn_acl_path);
+        const bool incoming = direction == VpnDirection::gateway_input || direction == VpnDirection::peer_to_lan;
+        const bool gateway = direction == VpnDirection::gateway_input || direction == VpnDirection::gateway_output;
+        const auto local = gateway ? Ipv4Cidr{*ipv4(address.address), 32} : subnet(address);
+        const auto remote = incoming ? source : destination;
+        if (!contains(local, incoming ? destination : source) ||
+            !std::ranges::any_of(policy.protected_destinations, [&](auto prefix) { return contains(prefix, remote); })) {
+            throw PolicyRejection{Code::invalid_vpn_acl, vpn_acl_path};
+        }
+        VpnAclRule rule{direction, source, destination, protocol(value.at("protocol")), std::nullopt};
+        if (value.contains("destination_port")) {
+            rule.destination_port = service_port(value.at("destination_port"), vpn_acl_path);
+        }
+        return rule;
+    });
+    return policy;
+}
 }  // namespace
+
+bool valid_network_v2_projection(std::string_view bytes) {
+    if (bytes.size() > network_document_max_bytes) { return false; }
+    static const auto validator = [] {
+        nlohmann::json_schema::json_validator result;
+        result.set_root_schema(Json::parse(detail::network_v2_schema));
+        return result;
+    }();
+    try {
+        std::size_t events{};
+        auto document = parse(bytes, events);
+        SiteConfigLoadResult result{Outcome::invalid, {}, nullptr};
+        SchemaErrors errors(result, "network.json");
+        validator.validate(document, errors);
+        if (!result.diagnostics.empty() || !document.at("schema_version").is_number_integer()) { return false; }
+        const auto network = network_config(document, nullptr, result);
+        if (!network) { return false; }
+        (void)policy_v2(document, *network);
+        return true;
+    } catch (const ParseRejection&) { return false; }
+      catch (const PolicyRejection&) { return false; }
+      catch (const Json::exception&) { return false; }
+}
 
 struct SiteConfigLoader::Impl {
     nlohmann::json_schema::json_validator site_validator;
     nlohmann::json_schema::json_validator network_validator;
-    Impl() {
+    std::optional<nlohmann::json_schema::json_validator> network_v2_validator;
+    explicit Impl(NetworkSchemaSupport support) {
         site_validator.set_root_schema(Json::parse(detail::site_schema));
         network_validator.set_root_schema(Json::parse(detail::network_schema));
+        if (support == NetworkSchemaSupport::v1_and_v2) {
+            network_v2_validator.emplace();
+            network_v2_validator->set_root_schema(Json::parse(detail::network_v2_schema));
+        }
     }
 };
 ValidatedSiteBundle::ValidatedSiteBundle(SiteConfig site, NetworkConfig network,
     std::array<SiteConfigDocument, 2> documents, std::string hardware_profile_digest)
     : site_(std::move(site)), network_(std::move(network)), documents_(std::move(documents)),
       hardware_profile_digest_(std::move(hardware_profile_digest)) {}
-SiteConfigLoader::SiteConfigLoader() : impl_(std::make_unique<Impl>()) {}
+SiteConfigLoader::SiteConfigLoader() : SiteConfigLoader(NetworkSchemaSupport::v1_only) {}
+SiteConfigLoader::SiteConfigLoader(NetworkSchemaSupport support) : impl_(std::make_unique<Impl>(support)) {}
 SiteConfigLoader::~SiteConfigLoader() = default;
 
 SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> documents,
@@ -309,13 +546,16 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
         } catch (const Json::exception&) {
             return failure(Outcome::invalid, Code::malformed_json, std::string(parsing_name));
         }
+        bool network_v2 = false;
         for (const auto& item : {std::pair{"site.json", &site_document}, std::pair{"network.json", &network_document}}) {
             const auto& document = *item.second;
             if (document.is_object() && document.contains("schema_version")) {
                 if (!document.at("schema_version").is_number_integer()) {
                     return failure(Outcome::invalid, Code::schema_violation, item.first);
                 }
-                if (document.at("schema_version") != 1) {
+                if (document.at("schema_version") == 1) { continue; }
+                network_v2 = item.second == &network_document && document.at("schema_version") == 2 && impl_->network_v2_validator.has_value();
+                if (!network_v2) {
                     return failure(Outcome::unsupported, Code::unsupported_version, item.first);
                 }
             }
@@ -325,14 +565,22 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
         SchemaErrors network_errors(result, "network.json");
         // Schemas are embedded and have only local refs. No remote resolver/default insertion.
         impl_->site_validator.validate(site_document, site_errors);
-        impl_->network_validator.validate(network_document, network_errors);
+        const auto& network_validator = network_v2 ? *impl_->network_v2_validator : impl_->network_validator;
+        network_validator.validate(network_document, network_errors);
         if (!result.diagnostics.empty()) { return result; }
         auto site = site_config(site_document, result);
         if (!site) { return result; }
-        auto network = network_config(network_document, *hardware_profile, result);
+        auto network = network_config(network_document, hardware_profile.get(), result);
         if (!network) { return result; }
+        if (network_v2) {
+            try {
+                network->policy_v2 = policy_v2(network_document, *network);
+            } catch (const PolicyRejection& rejection) {
+                return failure(Outcome::invalid, rejection.code, rejection.location);
+            }
+        }
         std::array<SiteConfigDocument, 2> normalized{{
-            {"network.json", "sbk.config.network", "1", network_document.dump(2) + '\n'},
+            {"network.json", "sbk.config.network", network_v2 ? "2" : "1", network_document.dump(2) + '\n'},
             {"site.json", "sbk.config.site", "1", site_document.dump(2) + '\n'}
         }};
         if (normalized[0].bytes.size() > network_document_max_bytes || normalized[1].bytes.size() > site_document_max_bytes ||

@@ -76,6 +76,6 @@ add_library(sbk::edge::manager_config ALIAS sbk_edge_manager_config)
 target_include_directories(sbk_edge_manager_config PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(sbk_edge_manager_config SYSTEM PRIVATE "${protobuf_SOURCE_DIR}/src"
   "${protobuf_SOURCE_DIR}/third_party/utf8_range")
-target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain PRIVATE sbk_edge_build_options
+target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain sbk::edge::config PRIVATE sbk_edge_build_options
   sbk_edge_manager_config_wire nlohmann_json::nlohmann_json OpenSSL::Crypto)
 add_subdirectory(transport)

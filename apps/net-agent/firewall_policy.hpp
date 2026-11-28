@@ -23,7 +23,7 @@ enum class FirewallPolicyError {
     lan_subnet_mismatch, uplink_unready, internal_error
 };
 
-enum class FirewallProtocol { tcp, udp };
+enum class FirewallProtocol { tcp, udp, icmp_echo };
 enum class FirewallDirection { input, output };
 
 struct FirewallCidr {
@@ -32,6 +32,9 @@ struct FirewallCidr {
     std::uint8_t prefix_length{};
     auto operator<=>(const FirewallCidr&) const = default;
 };
+
+[[nodiscard]] std::optional<std::vector<FirewallCidr>> protected_prefix_union(
+    std::span<const FirewallCidr> previous, std::span<const config::Ipv4Cidr> candidate);
 
 struct FirewallEndpoint {
     FirewallCidr peer;
@@ -58,6 +61,7 @@ struct FirewallForwardIntent {
 class FirewallPolicy {
 public:
     [[nodiscard]] static std::variant<FirewallPolicy, FirewallPolicyError> parse(std::string_view);
+    [[nodiscard]] static FirewallPolicy from_network_v2(const config::NetworkPolicyV2&);
     [[nodiscard]] const std::string& digest() const noexcept { return digest_; }
     [[nodiscard]] const std::vector<FirewallLocalIntent>& local() const noexcept { return local_; }
     [[nodiscard]] const std::vector<FirewallForwardIntent>& forwarding() const noexcept { return forwarding_; }
@@ -105,6 +109,19 @@ struct FirewallForwardRule {
     auto operator<=>(const FirewallForwardRule&) const = default;
 };
 
+struct IkeUnderlay {
+    int wan_ifindex{};
+    FirewallCidr local, peer;
+    bool operator==(const IkeUnderlay&) const = default;
+};
+
+struct VpnFirewallPolicy {
+    FirewallZoneBinding xfrm;
+    int lan_ifindex{};
+    std::vector<config::VpnAclRule> acl;
+    bool operator==(const VpnFirewallPolicy&) const = default;
+};
+
 // Explicit allows and guard inputs. An empty allowlist grants no ordinary network flows.
 struct CompiledFirewallPolicy {
     std::vector<FirewallZoneBinding> zones;
@@ -112,6 +129,8 @@ struct CompiledFirewallPolicy {
     std::vector<FirewallForwardRule> forwarding;
     std::vector<FirewallCidr> protected_destinations;
     std::optional<int> dhcp_wan_ifindex;
+    std::optional<IkeUnderlay> ike;
+    std::optional<VpnFirewallPolicy> vpn;
     bool operator==(const CompiledFirewallPolicy&) const = default;
 };
 

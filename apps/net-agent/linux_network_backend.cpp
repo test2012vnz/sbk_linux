@@ -1,4 +1,8 @@
 #include <sbk_edge/net_agent/linux_network_backend.hpp>
+
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+#include "linux_ipsec_backend.hpp"
+#endif
 #include <sbk_edge/platform/linux/durable_files.hpp>
 
 #include "dhcp_lab_client.hpp"
@@ -216,13 +220,27 @@ struct ResolverState {
     std::optional<std::string> bytes;
     bool operator==(const ResolverState&) const = default;
 };
+
+ResolverState lease_resolver(const dh::Parameters& parameters) {
+    if (parameters.dns.empty()) { return {}; }
+    return {resolver_contents(parameters.dns)};
+}
 }  // namespace
 
 struct LinuxNetworkBackend::Impl {
     Impl(LabNamespace value, LinuxLabHooks callbacks, std::optional<DhcpLabConfig> config,
-         const std::optional<FirewallLabConfig>& firewall_config)
+         const std::optional<FirewallLabConfig>& firewall_config, std::optional<IpsecLabConfig> ipsec_config)
         : scope(std::move(value)), hooks(std::move(callbacks)), netlink(scope.target), dhcp(std::move(config)) {
         if (!valid_namespace(scope)) { throw std::runtime_error("netns_scope"); }
+        if (ipsec_config) {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+            if (firewall_config) { throw std::runtime_error("ipsec_firewall_owner_conflict"); }
+            ipsec = std::make_unique<LinuxIpsecBackend>(scope, std::move(*ipsec_config),
+                [this](const ln::NetworkState& state) { return verified_wan(state); });
+#else
+            throw std::runtime_error("ipsec_lab_disabled");
+#endif
+        }
         if (firewall_config) { firewall = std::make_unique<NftablesLab>(scope, *firewall_config); }
         if (dhcp) {
             const auto id = ln::namespace_of_fd(dhcp->upstream_namespace_fd);
@@ -301,9 +319,15 @@ struct LinuxNetworkBackend::Impl {
         bool refresh_candidate(const OperationWindow& window) {
             if (manage_dns) { backend.poll_lease(); }
             if (goal.expires) {
-                if (backend.lease_lost || !backend.lease || !dh::remaining(backend.lease->deadline)) { return false; }
+                if (backend.lease_lost || !backend.lease || !dh::remaining(backend.lease->deadline) ||
+                    backend.lease_dns != wanted_dns) { return false; }
                 if (backend.lease->deadline != *goal.expires) {
-                    if (backend.firewall && backend.lease->deadline < *goal.expires) { return false; }
+                    if (backend.lease->deadline < *goal.expires) {
+                        if (backend.firewall) { return false; }
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+                        if (backend.ipsec) { return false; }
+#endif
+                    }
                     goal.expires = backend.lease->deadline;
                     if (!step(goal, [&] { return window.live(); }, window)) { return false; }
                 }
@@ -345,9 +369,13 @@ struct LinuxNetworkBackend::Impl {
 
         dh::BootTime receipt_deadline() const {
             if (!goal.expires) { return dh::BootTime::max(); }
-            if (!backend.lease || backend.lease_lost || backend.lease->deadline < *goal.expires) {
+            if (!backend.lease || backend.lease_lost || backend.lease->deadline < *goal.expires ||
+                backend.lease_dns != wanted_dns) {
                 return dh::BootTime{};
             }
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+            if (backend.ipsec) { return std::min(*goal.expires - 500ms, backend.ipsec->report_cutoff()); }
+#endif
             return *goal.expires - 500ms;
         }
 
@@ -451,6 +479,7 @@ struct LinuxNetworkBackend::Impl {
                     if (incoming.kind == dh::EventKind::lost) { backend.emit(incoming.reason); return false; }
                     if (incoming.kind == dh::EventKind::bound) {
                         backend.lease = std::move(incoming.lease);
+                        backend.lease_dns = lease_resolver(backend.lease->parameters);
                         break;
                     }
                     std::this_thread::sleep_for(10ms);
@@ -464,7 +493,7 @@ struct LinuxNetworkBackend::Impl {
             goal = {true, lease.parameters.address, lease.parameters.gateway, lease.deadline};
             const auto current = backend.read(owned.binding, live);
             if (!current || backend.conflict(*current, owned.binding, goal)) { return false; }
-            if (!lease.parameters.dns.empty()) { wanted_dns.bytes = resolver_contents(lease.parameters.dns); }
+            wanted_dns = backend.lease_dns;
             return true;
         }
 
@@ -791,14 +820,44 @@ struct LinuxNetworkBackend::Impl {
             if (incoming.kind == dh::EventKind::idle) { return; }
             if (incoming.kind == dh::EventKind::lost) { loss_reason = incoming.reason; break; }
             if (incoming.kind != dh::EventKind::renewed || !lease ||
-                incoming.lease->parameters != lease->parameters) { loss_reason = "lease_changed"; break; }
-            if (firewall && incoming.lease->deadline < lease->deadline) { report_until.store(dh::BootTime{}); }
+                incoming.lease->parameters.address != lease->parameters.address ||
+                incoming.lease->parameters.gateway != lease->parameters.gateway) { loss_reason = "lease_changed"; break; }
+            if (incoming.lease->parameters.dns != lease->parameters.dns) {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+                if (ipsec) {
+                    lease_dns = lease_resolver(incoming.lease->parameters);
+                    lease->parameters.dns = std::move(incoming.lease->parameters.dns);
+                    invalidate_lease_receipt();
+                } else
+#endif
+                { loss_reason = "lease_changed"; break; }
+            }
+            if (incoming.lease->deadline < lease->deadline) { invalidate_lease_receipt(); }
             lease->deadline = incoming.lease->deadline;
         }
-        if (firewall) { report_until.store(dh::BootTime{}); }
+        invalidate_lease_receipt();
         lease_lost = true;
         if (!loss_reason.empty()) { emit(loss_reason); }
     }
+
+    void invalidate_lease_receipt() noexcept {
+        if (firewall || (active && active->expiry())) { report_until.store(dh::BootTime{}); }
+    }
+
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    std::optional<VerifiedWanLease> verified_wan(const ln::NetworkState& snapshot) {
+        poll_lease();
+        if (!client_port || lease_lost || !lease || pending_cleanup || client_port->unverified) { return {}; }
+        const auto& binding = client_port->binding;
+        const auto& state = client_port->state;
+        if (!state.expires || !state.gateway || state.gateway != lease->parameters.gateway ||
+            state.address != lease->parameters.address || !matches(snapshot, binding, state) ||
+            !defaults_owned(snapshot)) { return {}; }
+        const auto deadline = std::min(*state.expires, lease->deadline);
+        if (dh::remaining(deadline) <= 1U) { return {}; }
+        return VerifiedWanLease{binding.link.index, *state.address, deadline};
+    }
+#endif
 
     void reset_client() noexcept {
         if (client) {
@@ -806,6 +865,7 @@ struct LinuxNetworkBackend::Impl {
             retired_client = std::move(client);
         }
         lease.reset();
+        lease_dns = {};
         client_port = nullptr;
         lease_lost = false;
     }
@@ -827,7 +887,7 @@ struct LinuxNetworkBackend::Impl {
 
     void lose_wan(Owned& port, const ResolverState& staged_dns, const ResolverState& prior_dns,
                   const OperationWindow& window) {
-        if (firewall) { report_until.store(dh::BootTime{}); }
+        invalidate_lease_receipt();
         committed_firewall.reset();
         clear_firewall_retry();
         pending_cleanup.emplace(WanCleanup{&port, staged_dns, prior_dns});
@@ -838,7 +898,11 @@ struct LinuxNetworkBackend::Impl {
     void retry_cleanup(const OperationWindow& window, bool firewall_closed = false) {
         const auto live = [&] { return window.live(); };
         auto& cleanup = *pending_cleanup;
-        if (firewall && !firewall_closed && firewall->close(window) != FirewallCheck::ok) {
+        bool closed = firewall_closed || !firewall || firewall->close(window) == FirewallCheck::ok;
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+        if (ipsec && !firewall_closed) { closed = ipsec->withdraw_wan(window); }
+#endif
+        if (!closed) {
             if (!cleanup.failed) { emit("lease_cleanup_failed"); }
             cleanup.failed = true;
             cleanup.retry = Clock::now() + 250ms;
@@ -915,6 +979,9 @@ struct LinuxNetworkBackend::Impl {
         const auto expires = port.state.expires;
         if (active) {
             auto until = active->receipt_deadline();
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+            if (ipsec && (lease_lost || (expires && lease->deadline < *expires))) { (void)ipsec->withdraw_wan(window); }
+#endif
             if (active_firewall) {
                 if (active_firewall->lease_changed()) {
                     report_until.store(dh::BootTime{});
@@ -929,7 +996,8 @@ struct LinuxNetworkBackend::Impl {
             lose_wan(port, owned_resolver, owned_resolver, window);
             return;
         }
-        if (lease->deadline == *expires) { maintain_firewall(window); return; }
+        const bool dns_changed = lease_dns != owned_resolver;
+        if (lease->deadline == *expires && !dns_changed) { maintain_firewall(window); return; }
         const bool shortened = firewall && committed_firewall && lease->deadline < *expires;
         if (shortened) {
             report_until.store(dh::BootTime{});
@@ -938,6 +1006,12 @@ struct LinuxNetworkBackend::Impl {
                 return;
             }
         }
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+        if (ipsec && lease->deadline < *expires && !ipsec->withdraw_wan(window)) {
+            lose_wan(port, owned_resolver, owned_resolver, window);
+            return;
+        }
+#endif
         auto next = port.state;
         next.expires = lease->deadline;
         const auto observed = read(port.binding, live);
@@ -947,17 +1021,28 @@ struct LinuxNetworkBackend::Impl {
             lose_wan(port, owned_resolver, owned_resolver, window);
             return;
         }
-        port.unverified = next;
-        (void)mutate(port.binding, port.state, next, live);
-        auto renewed = read(port.binding, live);
-        if (!renewed && live()) { renewed = read(port.binding, live); }
-        if (!renewed || !matches(*renewed, port.binding, next)) {
-            lease_lost = true;
-            lose_wan(port, owned_resolver, owned_resolver, window);
-            return;
+        if (next != port.state) {
+            port.unverified = next;
+            (void)mutate(port.binding, port.state, next, live);
+            auto renewed = read(port.binding, live);
+            if (!renewed && live()) { renewed = read(port.binding, live); }
+            if (!renewed || !matches(*renewed, port.binding, next)) {
+                lease_lost = true;
+                lose_wan(port, owned_resolver, owned_resolver, window);
+                return;
+            }
+            port.state = next;
+            port.unverified.reset();
         }
-        port.state = next;
-        port.unverified.reset();
+        if (dns_changed) {
+            unverified_resolver = lease_dns;
+            if (!live() || !set_resolver(owned_resolver, lease_dns)) {
+                lose_wan(port, lease_dns, owned_resolver, window);
+                return;
+            }
+            owned_resolver = lease_dns;
+            unverified_resolver.reset();
+        }
         maintain_firewall(window, shortened);
         emit("lease_renewed");
     }
@@ -1061,6 +1146,9 @@ struct LinuxNetworkBackend::Impl {
     std::map<std::string, Owned> ownership;
     std::optional<DhcpLabConfig> dhcp;
     std::unique_ptr<NftablesLab> firewall;
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    std::unique_ptr<LinuxIpsecBackend> ipsec;
+#endif
     std::optional<CompiledFirewallPolicy> committed_firewall;
     std::optional<Clock::time_point> firewall_retry;
     unsigned firewall_retry_count{};
@@ -1073,6 +1161,7 @@ struct LinuxNetworkBackend::Impl {
     std::unique_ptr<dh::Client> retired_client;
     std::optional<WanCleanup> pending_cleanup;
     std::optional<dh::Lease> lease;
+    ResolverState lease_dns;
     std::vector<ln::Ipv4Prefix> planned_static;
     Owned* client_port{};
     Owned* committed_wan{};
@@ -1084,20 +1173,50 @@ struct LinuxNetworkBackend::Impl {
 };
 
 LinuxNetworkBackend::LinuxNetworkBackend(LabNamespace ns, LinuxLabHooks hooks, std::optional<DhcpLabConfig> config,
-                                         std::optional<FirewallLabConfig> firewall)
-    : impl_(std::make_unique<Impl>(std::move(ns), std::move(hooks), std::move(config), firewall)) {}
+                                         std::optional<FirewallLabConfig> firewall, std::optional<IpsecLabConfig> ipsec)
+    : impl_(std::make_unique<Impl>(std::move(ns), std::move(hooks), std::move(config), firewall, std::move(ipsec))) {}
 LinuxNetworkBackend::~LinuxNetworkBackend() = default;
 
-void LinuxNetworkBackend::maintain(const OperationWindow& window) { impl_->maintain(window); }
-Clock::time_point LinuxNetworkBackend::maintenance_deadline() const noexcept { return impl_->maintenance_deadline(); }
-bool LinuxNetworkBackend::shutdown(const OperationWindow& window) { return impl_->shutdown(window); }
-std::chrono::milliseconds LinuxNetworkBackend::shutdown_budget() const noexcept { return impl_->firewall ? 2500ms : 1s; }
+IpsecLifecycle* LinuxNetworkBackend::ipsec_lifecycle() noexcept {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec) { return &impl_->ipsec->lifecycle(); }
+#endif
+    return nullptr;
+}
+void LinuxNetworkBackend::maintain(const OperationWindow& window) {
+    impl_->maintain(window);
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec && Clock::now() >= impl_->ipsec->maintenance_deadline()) { impl_->ipsec->maintain(window); }
+#endif
+}
+Clock::time_point LinuxNetworkBackend::maintenance_deadline() const noexcept {
+    auto due = impl_->maintenance_deadline();
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec) { due = std::min(due, impl_->ipsec->maintenance_deadline()); }
+#endif
+    return due;
+}
+bool LinuxNetworkBackend::shutdown(const OperationWindow& window) {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec && !impl_->ipsec->shutdown(window)) { return false; }
+#endif
+    return impl_->shutdown(window);
+}
+std::chrono::milliseconds LinuxNetworkBackend::shutdown_budget() const noexcept {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec) { return 3s; }
+#endif
+    return impl_->firewall ? 2500ms : 1s;
+}
 void LinuxNetworkBackend::commit(const mc::Version& version) noexcept {
     if (impl_->active) { impl_->active->confirm(version.revision); }
     if (impl_->active_firewall) {
         impl_->active_firewall->confirm();
         impl_->revision = version.revision;
     }
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec) { impl_->ipsec->commit(version); }
+#endif
 }
 bool LinuxNetworkBackend::may_report_applied(const OperationWindow& window) {
     if (impl_->active_firewall) { return impl_->active_firewall->may_report(window); }

@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -459,5 +460,259 @@ TEST_F(SiteConfigTest, RejectsDuplicateAndOverlappingStaticNetworksInEitherOrder
     expect_failure(load(), Outcome::invalid);
     std::reverse(network["ethernet"].begin(), network["ethernet"].end());
     expect_failure(load(), Outcome::invalid);
+}
+
+class NetworkV2Test : public SiteConfigTest {
+protected:
+    SiteConfigLoader v2_loader{NetworkSchemaSupport::v1_and_v2};
+    const Json valid_v2 = Json::parse(fixture("network-v2-2eth.json"));
+    SiteConfigLoadResult load_v2() {
+        const auto site_text = site.dump();
+        const auto network_text = network.dump();
+        const std::array inputs{SiteConfigInput{"site.json", site_text}, SiteConfigInput{"network.json", network_text}};
+        return v2_loader.load(inputs, hardware);
+    }
+    void expect_v2_error(Code expected) {
+        const auto result = load_v2();
+        expect_failure(result, Outcome::invalid);
+        ASSERT_FALSE(result.diagnostics.empty());
+        EXPECT_EQ(result.diagnostics.front().code, expected);
+    }
+};
+
+TEST_F(NetworkV2Test, OptInLoaderPreservesV1GoldenAndDefaultLoaderFencesV2) {
+    const auto v1 = load_v2();
+    ASSERT_TRUE(v1.valid());
+    EXPECT_FALSE(v1.bundle->network().policy_v2);
+    EXPECT_EQ(v1.bundle->documents()[0].bytes, fixture("network-2eth.normalized.json"));
+    network = valid_v2;
+    expect_failure(load(), Outcome::unsupported);
+    network["schema_version"] = 3;
+    expect_failure(load_v2(), Outcome::unsupported);
+    network = valid_v2;
+    network["schema_version"] = 2.0;
+    expect_v2_error(Code::schema_violation);
+    network = valid_v2;
+    site["schema_version"] = 2;
+    expect_failure(load_v2(), Outcome::unsupported);
+}
+
+TEST_F(NetworkV2Test, NormalizesPolicyAsSetsAndPreservesTypedValues) {
+    network = valid_v2;
+    const auto first = load_v2();
+    ASSERT_TRUE(first.valid());
+    const auto& typed = first.bundle->network();
+    ASSERT_TRUE(typed.policy_v2);
+    const auto& policy = *typed.policy_v2;
+    EXPECT_EQ(policy.protected_destinations, (std::vector<Ipv4Cidr>{{0xc6120000, 24}, {0xcb007180, 25}}));
+    ASSERT_TRUE(policy.ipsec);
+    EXPECT_EQ(policy.ipsec->credential_ref, "lab_gateway");
+    EXPECT_EQ(policy.ipsec->proposal_profile, IpsecProposalProfile::ikev2_aes256gcm_sha256_ecp256);
+    ASSERT_EQ(policy.vpn_acl.size(), 4);
+    EXPECT_EQ(policy.vpn_acl[0].direction, VpnDirection::gateway_input);
+    EXPECT_EQ(policy.vpn_acl[0].destination_port, 8443);
+    EXPECT_EQ(policy.vpn_acl[1].protocol, NetworkProtocol::icmp_echo);
+    EXPECT_FALSE(policy.vpn_acl[1].destination_port);
+    EXPECT_EQ(first.bundle->documents()[0], (SiteConfigDocument{
+        "network.json", "sbk.config.network", "2", fixture("network-v2-2eth.normalized.json")}));
+    EXPECT_EQ(first.bundle->documents()[1].bytes, fixture("site.normalized.json"));
+    network = Json::parse(first.bundle->documents()[0].bytes);
+    const auto second = load_v2();
+    ASSERT_TRUE(second.valid());
+    EXPECT_EQ(second.bundle->documents(), first.bundle->documents());
+    EXPECT_EQ(second.bundle->network().policy_v2, typed.policy_v2);
+}
+
+TEST_F(NetworkV2Test, DisabledAndUnprovisionedTunnelKeepProtectedDestinations) {
+    network = valid_v2;
+    network["ipsec"]["enabled"] = false;
+    network["ipsec"].erase("credential_ref");
+    network["ipsec"].erase("trust_ref");
+    const auto disabled = load_v2();
+    ASSERT_TRUE(disabled.valid());
+    const auto& policy = *disabled.bundle->network().policy_v2;
+    ASSERT_TRUE(policy.ipsec);
+    EXPECT_FALSE(policy.ipsec->enabled);
+    EXPECT_FALSE(policy.ipsec->credential_ref);
+    EXPECT_EQ(policy.protected_destinations.size(), 2);
+    network["ipsec"] = nullptr;
+    expect_v2_error(Code::invalid_vpn_acl);
+    network["firewall"]["vpn_acl"] = Json::array();
+    const auto deny = load_v2();
+    ASSERT_TRUE(deny.valid());
+    EXPECT_FALSE(deny.bundle->network().policy_v2->ipsec);
+    EXPECT_EQ(deny.bundle->network().policy_v2->protected_destinations, policy.protected_destinations);
+    network["firewall"]["forwarding"][0]["destination"] = "203.0.113.145/32";
+    expect_v2_error(Code::protected_overlap);
+}
+
+TEST_F(NetworkV2Test, EnforcesCanonicalDisjointProtectedPrefixes) {
+    for (const auto* cidr : {"203.0.113.129/25", "203.0.113.128/025", "203.000.113.128/25", "203.0.113.128/33"}) {
+        SCOPED_TRACE(cidr);
+        network = valid_v2;
+        network["firewall"]["protected_destinations"][0] = cidr;
+        expect_failure(load_v2(), Outcome::invalid);
+    }
+    for (const auto* cidr : {"0.0.0.0/0", "203.0.113.145/32", "198.51.100.0/24", "192.0.2.0/24",
+                             "127.0.0.0/8", "224.0.0.0/4"}) {
+        SCOPED_TRACE(cidr);
+        network = valid_v2;
+        network["firewall"]["protected_destinations"].push_back(cidr);
+        expect_v2_error(Code::protected_overlap);
+    }
+    network["firewall"]["protected_destinations"] = {"203.0.113.128/25", "203.0.113.128/25"};
+    expect_v2_error(Code::schema_violation);
+}
+
+TEST_F(NetworkV2Test, OrdinaryRuleOverlapFailsRegardlessOfPortsOrMasquerade) {
+    for (const auto* cidr : {"203.0.113.145/32", "203.0.113.0/24", "0.0.0.0/0"}) {
+        SCOPED_TRACE(cidr);
+        network = valid_v2;
+        network["firewall"]["forwarding"][0]["destination"] = cidr;
+        network["firewall"]["forwarding"][0]["masquerade"] = false;
+        expect_v2_error(Code::protected_overlap);
+        network = valid_v2;
+        network["firewall"]["local"][0]["peer"] = cidr;
+        expect_v2_error(Code::protected_overlap);
+        network = valid_v2;
+        network["firewall"]["local"][1]["peer"] = cidr;
+        expect_v2_error(Code::protected_overlap);
+    }
+    network = valid_v2;
+    auto overlap = network["firewall"]["forwarding"][0];
+    overlap["source"] = "198.51.100.128/25";
+    overlap["masquerade"] = false;
+    network["firewall"]["forwarding"].push_back(std::move(overlap));
+    expect_v2_error(Code::conflicting_nat);
+}
+
+TEST_F(NetworkV2Test, BindsRolesAndStaticLanWhileAllowingDhcpWan) {
+    network = valid_v2;
+    wan()["ipv4"] = {{"mode", "dhcp"}};
+    ASSERT_TRUE(load_v2().valid());
+    network["ipsec"]["wan_port_id"] = "eth_lan";
+    expect_v2_error(Code::invalid_policy_binding);
+    network = valid_v2;
+    network["ipsec"]["lan_port_id"] = "missing_port";
+    expect_v2_error(Code::invalid_policy_binding);
+    network = valid_v2;
+    lan()["ipv4"] = {{"mode", "dhcp"}};
+    expect_v2_error(Code::invalid_ipsec);
+    network = valid_v2;
+    network["firewall"]["forwarding"][0]["source"] = "198.51.100.0/23";
+    expect_v2_error(Code::invalid_policy_binding);
+    network = valid_v2;
+    network["firewall"]["local"][0]["port_id"] = "missing_port";
+    expect_v2_error(Code::invalid_policy_binding);
+}
+
+TEST_F(NetworkV2Test, PeerCannotPointInsideTunnelLanOrInvalidWanEndpoints) {
+    for (const auto* peer : {"203.0.113.145", "198.18.0.1", "198.51.100.10", "192.0.2.2",
+                             "192.0.2.0", "192.0.2.255", "192.000.2.1", "127.0.0.1"}) {
+        SCOPED_TRACE(peer);
+        network = valid_v2;
+        network["ipsec"]["peer_ipv4"] = peer;
+        expect_v2_error(Code::invalid_ipsec);
+    }
+    network = valid_v2;
+    network["ipsec"]["peer_ipv4"] = "192.0.3.1";
+    ASSERT_TRUE(load_v2().valid());
+    wan()["ipv4"].erase("gateway");
+    expect_v2_error(Code::invalid_ipsec);
+}
+
+TEST_F(NetworkV2Test, EnforcesCredentialReferenceAndRedactsUnsupportedFields) {
+    for (const auto* ref : {"credential_ref", "trust_ref"}) {
+        network = valid_v2;
+        network["ipsec"].erase(ref);
+        expect_v2_error(Code::schema_violation);
+    }
+    network = valid_v2;
+    network["ipsec"]["credential_ref"] = "../private.key";
+    expect_v2_error(Code::schema_violation);
+    network = valid_v2;
+    network["ipsec"]["remote_identity"] = "192.0.2.1";
+    expect_v2_error(Code::schema_violation);
+    network = valid_v2;
+    network["ipsec"]["remote_identity"] = network["ipsec"]["local_identity"];
+    expect_v2_error(Code::invalid_ipsec);
+    network = valid_v2;
+    network["ipsec"]["proposal_profile"] = "downgraded";
+    expect_v2_error(Code::schema_violation);
+    network = valid_v2;
+    network["ipsec"]["SECRET_FIELD"] = "SECRET_VALUE";
+    const auto rejected = load_v2();
+    expect_failure(rejected, Outcome::invalid);
+    for (const auto& diagnostic : rejected.diagnostics) {
+        EXPECT_EQ(diagnostic.location, "network.json");
+        EXPECT_EQ(diagnostic.message.find("SECRET"), std::string::npos);
+    }
+}
+
+TEST_F(NetworkV2Test, VpnAclUsesExactDirectionAndSelectorAndStrictPortTokens) {
+    network = valid_v2;
+    network["firewall"]["vpn_acl"][0]["source"] = "203.0.113.0/24";
+    expect_v2_error(Code::invalid_vpn_acl);
+    network = valid_v2;
+    network["firewall"]["vpn_acl"][1]["source"] = "198.51.100.0/23";
+    expect_v2_error(Code::invalid_vpn_acl);
+    network = valid_v2;
+    network["firewall"]["vpn_acl"][2]["source"] = "198.51.100.10/32";
+    expect_v2_error(Code::invalid_vpn_acl);
+    network = valid_v2;
+    network["firewall"]["vpn_acl"][3]["destination"] = "198.51.100.0/24";
+    expect_v2_error(Code::invalid_vpn_acl);
+    network = valid_v2;
+    network["firewall"]["vpn_acl"][0]["destination_port"] = 1;
+    expect_v2_error(Code::schema_violation);
+    for (const auto& port : {Json(0), Json(65536), Json(443.0), Json("443")}) {
+        network = valid_v2;
+        network["firewall"]["vpn_acl"][1]["destination_port"] = port;
+        expect_v2_error(Code::schema_violation);
+    }
+}
+
+TEST_F(NetworkV2Test, MaximumPolicyFitsExistingFileBudgetAndExtraEntriesFail) {
+    network = valid_v2;
+    auto hardware_document = Json::parse(fixture("lab-2eth.hardware.json"));
+    for (unsigned index = 2; index < site_config_max_ethernet_ports; ++index) {
+        const auto suffix = std::to_string(index);
+        const auto id = "eth_extra_" + suffix;
+        hardware_document["ethernet_ports"].push_back(
+            {{"id", id}, {"required", true}, {"match", {{"name", "labeth" + suffix}}}});
+        network["ethernet"].push_back({{"port_id", id}, {"role", "lan"},
+            {"ipv4", {{"mode", "static"}, {"address", "10.24." + suffix + ".1"}, {"prefix_length", 24}}}});
+    }
+    const auto inventory = HardwareConfigLoader{}.load_profile_text(hardware_document.dump());
+    ASSERT_TRUE(inventory.valid());
+    hardware = inventory.profile;
+    auto& firewall = network["firewall"];
+    auto& protected_ranges = firewall["protected_destinations"];
+    for (unsigned index = 1; protected_ranges.size() < 16; ++index) {
+        protected_ranges.push_back("198.18." + std::to_string(index) + ".0/24");
+    }
+    for (const auto& [name, rule_index] : {std::pair{"local", 1U}, {"forwarding", 0U}, {"vpn_acl", 1U}}) {
+        auto& rules = firewall[name];
+        const auto rule = rules[rule_index];
+        for (unsigned port = 10000; rules.size() < 32; ++port) {
+            auto added = rule;
+            added["destination_port"] = port;
+            rules.push_back(std::move(added));
+        }
+    }
+    const auto full = load_v2();
+    ASSERT_TRUE(full.valid());
+    EXPECT_EQ(full.bundle->network().ethernet.size(), site_config_max_ethernet_ports);
+    EXPECT_LE(full.bundle->documents()[0].bytes.size(), network_document_max_bytes);
+    protected_ranges.push_back("198.18.200.0/24");
+    expect_v2_error(Code::schema_violation);
+    protected_ranges.erase(protected_ranges.size() - 1);
+    for (const auto& [name, rule_index] : {std::pair{"local", 1U}, {"forwarding", 0U}, {"vpn_acl", 1U}}) {
+        auto extra = firewall[name][rule_index];
+        extra["destination_port"] = 65535;
+        firewall[name].push_back(std::move(extra));
+        expect_v2_error(Code::schema_violation);
+        firewall[name].erase(firewall[name].size() - 1);
+    }
 }
 }  // namespace

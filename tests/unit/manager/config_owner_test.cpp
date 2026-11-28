@@ -6,6 +6,48 @@
 namespace {
 using namespace owner_test;
 class OwnerTest : public testing::Test, public Harness {};
+TEST_F(OwnerTest, NetworkV2SaveRequiresGateAndReopensWithoutDowngrading) {
+    allow_network_v2_lab = true;
+    ready();
+    sessions();
+    const auto original = version();
+    const auto v1 = network;
+    const auto fixtures = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site";
+    network = Json::parse(file_test::get(fixtures / "network-v2-2eth.json"));
+    EXPECT_EQ(wait(save_async("v2 denied", original, 600)).outcome, OwnerOutcome::unavailable);
+    EXPECT_EQ(version(), original);
+    authority->network_v2_compatible.store(true);
+    const auto saved = wait(save_async("v2 saved", original, 601));
+    ASSERT_EQ(saved.outcome, OwnerOutcome::saved);
+    ASSERT_TRUE(saved.version);
+    EXPECT_EQ(saved.version->revision, original.revision + 1);
+    EXPECT_EQ(wait(save_async("stale", original, 602)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(apply_start().outcome, OwnerOutcome::unavailable);
+    EXPECT_FALSE(owner->take_apply(peer(Participant::network), {Participant::network, id(51)}));
+    const auto v2 = network;
+    network = v1;
+    EXPECT_EQ(wait(save_async("downgrade", *saved.version, 603)).outcome, OwnerOutcome::conflict);
+    network = v2;
+    network["firewall"]["protected_destinations"].erase(1);
+    EXPECT_EQ(wait(save_async("reduced guard", *saved.version, 604)).outcome, OwnerOutcome::conflict);
+    stop();
+    allow_network_v2_lab = false;
+    start();
+    EXPECT_EQ(status().readiness, ConfigReadiness::unsupported);
+    EXPECT_FALSE(view().lease.view().authoritative());
+    stop();
+    allow_network_v2_lab = true;
+    start();
+    EXPECT_EQ(version(), *saved.version);
+    const auto reopened = view();
+    ASSERT_TRUE(reopened.lease.view().network()->policy_v2);
+    EXPECT_EQ(reopened.lease.view().network()->policy_v2->protected_destinations.size(), 2U);
+    EXPECT_EQ(reopened.lease.view().status().apply_phase, ApplyPhase::unknown);
+    auto audit = request(OwnerAction::query_operation, 601);
+    const auto operation = call(audit);
+    ASSERT_TRUE(operation.change_context);
+    EXPECT_EQ(operation.version, saved.version);
+}
 TEST_F(OwnerTest, ProvisionSaveTypedViewAndReopenPreserveVersion) {
     ready(); const auto initial = version();
     auto before = view(); ASSERT_TRUE(before.lease.view().authoritative());

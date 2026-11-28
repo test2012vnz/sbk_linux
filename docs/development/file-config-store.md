@@ -124,4 +124,10 @@ Retention getter trả immutable cached `StoreRetentionView` gồm floor/context
 
 B đã đạt legacy/audited/context/golden/upgrade/dedup/retention/fault/process boundary: storage **57/57** trên Release/ASan và full Debug **544/544** có cả storage. Kết quả/reuse/hash theo [report B](../releases/pl06.3b-config-owner-native.md). SIGKILL/host fsync không thay power-cut eMMC; rollback-reader admission test không thay boot A/B.
 
+## Đọc generation confirmed cho recovery mạng
+
+`load_confirmed(active, confirmed, operation)` kiểm cặp `ConfigVersion` của binding hiện tại dưới cùng owner lock, xác minh lại control record và đọc generation đã giữ theo giới hạn store. `ConfirmedConfigRead` mang snapshot lịch sử riêng. Store giữ nguyên active, confirmed và journal khi đọc thành công. Deadline hoặc mất quyền trả `cancelled`. Xác minh integrity thất bại đưa store vào `recovery_required`.
+
+ConfigOwner chịu trách nhiệm validate profile, schema và policy trước khi đưa nội dung phục hồi vào commit có audit/CAS. [Recovery mạng v2](config-owner.md#phục-hồi-cấu-hình-mạng-v2-ở-vp024).
+
 ## 11 Reset extension PL06.4

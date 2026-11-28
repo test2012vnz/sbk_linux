@@ -106,6 +106,75 @@ message Ethernet {
   }
 }
 message Network { repeated Ethernet ports = 1; }
+message Cidr {
+  optional uint32 network = 1;
+  optional uint32 prefix = 2;
+}
+enum NetworkProtocol {
+  NETWORK_PROTOCOL_UNSPECIFIED = 0;
+  TCP = 1;
+  UDP = 2;
+  ICMP_ECHO = 3;
+}
+enum LocalDirection {
+  LOCAL_DIRECTION_UNSPECIFIED = 0;
+  INPUT = 1;
+  OUTPUT = 2;
+}
+enum VpnDirection {
+  VPN_DIRECTION_UNSPECIFIED = 0;
+  GATEWAY_INPUT = 1;
+  GATEWAY_OUTPUT = 2;
+  LAN_TO_PEER = 3;
+  PEER_TO_LAN = 4;
+}
+message LocalFirewallRule {
+  optional string port_id = 1;
+  optional LocalDirection direction = 2;
+  optional Cidr peer = 3;
+  optional NetworkProtocol protocol = 4;
+  optional uint32 destination_port = 5;
+}
+message ForwardFirewallRule {
+  optional string lan_port_id = 1;
+  optional string wan_port_id = 2;
+  optional Cidr source = 3;
+  optional Cidr destination = 4;
+  optional NetworkProtocol protocol = 5;
+  optional uint32 destination_port = 6;
+  optional bool masquerade = 7;
+}
+message VpnAclRule {
+  optional VpnDirection direction = 1;
+  optional Cidr source = 2;
+  optional Cidr destination = 3;
+  optional NetworkProtocol protocol = 4;
+  optional uint32 destination_port = 5;
+}
+enum IpsecProposalProfile {
+  IPSEC_PROPOSAL_UNSPECIFIED = 0;
+  IKEV2_AES256GCM_SHA256_ECP256 = 1;
+}
+message IpsecConfig {
+  optional bool enabled = 1;
+  optional string tunnel_id = 2;
+  optional string wan_port_id = 3;
+  optional string lan_port_id = 4;
+  optional string peer_ipv4 = 5;
+  optional string local_identity = 6;
+  optional string remote_identity = 7;
+  optional string credential_ref = 8;
+  optional string trust_ref = 9;
+  optional IpsecProposalProfile proposal_profile = 10;
+}
+message NetworkV2 {
+  optional Network ethernet = 1;
+  repeated Cidr protected_destinations = 2;
+  repeated LocalFirewallRule local = 3;
+  repeated ForwardFirewallRule forwarding = 4;
+  repeated VpnAclRule vpn_acl = 5;
+  optional IpsecConfig ipsec = 6;
+}
 message Projection {
   optional uint32 schema_version = 1;
   optional string profile = 2;
@@ -114,6 +183,7 @@ message Projection {
   oneof payload {
     Site site = 5;
     Network network = 6;
+    NetworkV2 network_v2 = 7;
   }
 }
 message Empty {}

@@ -337,7 +337,8 @@ struct FileConfigStore::Impl {
     struct ManifestIdentity { std::string_view operation, request; };
     std::shared_ptr<const FileConfigSnapshot> load_snapshot(const Ref& r, std::string_view name,
         std::string_view snapshot_epoch = {}, unsigned snapshot_format = 0, bool check_journal = true,
-        std::optional<ManifestIdentity> expected_identity = {}) {
+        std::optional<ManifestIdentity> expected_identity = {}, const FileOperation& op = {}) {
+        check_admission(op);
         if (snapshot_epoch.empty()) { snapshot_epoch = epoch; }
         if (!snapshot_format) { snapshot_format = std::min(format, 2U); }
         const auto path = "generations/" + r.generation + '/';
@@ -364,6 +365,7 @@ struct FileConfigStore::Impl {
         FileHashes hashes;
         std::set<std::string> expected{"manifest.json"};
         for (const auto& item : j.at("files")) {
+            check_admission(op);
             exact(item, {"name", "schema_id", "schema_version", "bytes", "sha256"});
             auto file = ConfigFile{str(item, "name"), str(item, "schema_id"), str(item, "schema_version"), {}};
             if (std::find(catalog.begin(), catalog.end(), file.name) == catalog.end() || !expected.insert(file.name).second ||
@@ -380,6 +382,7 @@ struct FileConfigStore::Impl {
         // Require canonical bytes and order, not merely equivalent JSON.
         auto normalized = normalize(std::move(c), std::move(hashes));
         if (normalized.content_hash != str(j, "content_digest")) { invalid(); }
+        check_admission(op);
         return std::make_shared<const FileConfigSnapshot>(FileConfigSnapshot{{store_id, std::string(name), std::string(snapshot_epoch), r.revision, r.generation}, std::move(normalized.candidate.hardware_profile_digest), std::move(normalized.content_hash), std::move(normalized.candidate.files), manifest_format, std::move(change)});
     }
     std::uint64_t usage(std::string_view path = {}, unsigned depth = 0) {
@@ -1132,6 +1135,28 @@ std::optional<StoreOperationInfo> FileConfigStore::operation_info(std::string_vi
 }
 StoreResult FileConfigStore::mark_confirmed(const ConfigVersion& v) { return impl_->retention(v, 0); }
 StoreResult FileConfigStore::mark_confirmed(const ConfigVersion& v, FileOperation op) { return impl_->retention(v, 0, op); }
+ConfirmedConfigRead FileConfigStore::load_confirmed(const ConfigVersion& active, const ConfigVersion& confirmed, FileOperation op) {
+    auto& p = *impl_;
+    if (p.state != StoreState::ready || !p.current) { return {}; }
+    if (!p.binding.confirmed) { return {StoreOutcome::not_initialized, FileError::none, {}}; }
+    if (p.current->version != active || p.version(*p.binding.confirmed, p.selected) != confirmed) {
+        return {StoreOutcome::conflict, FileError::none, {}};
+    }
+    try {
+        check_admission(op);
+        io_check(p.fs->check_root());
+        p.verify_current();
+        return {StoreOutcome::loaded, FileError::none,
+            p.load_snapshot(*p.binding.confirmed, p.selected, {}, 0, true, {}, op)};
+    } catch (const Fault& f) {
+        if (f.outcome == StoreOutcome::cancelled) { return {f.outcome, f.error, {}}; }
+        p.state = StoreState::recovery_required;
+        return {StoreOutcome::recovery_required, f.error, {}};
+    } catch (...) {
+        p.state = StoreState::recovery_required;
+        return {StoreOutcome::recovery_required, FileError::io, {}};
+    }
+}
 StoreResult FileConfigStore::pin(const ConfigVersion& v) { return impl_->retention(v, 1); }
 StoreResult FileConfigStore::unpin(const ConfigVersion& v) { return impl_->retention(v, -1); }
 StoreResult FileConfigStore::collect_garbage() { return impl_->gc(); }

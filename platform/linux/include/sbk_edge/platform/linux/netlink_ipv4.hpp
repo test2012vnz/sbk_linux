@@ -34,6 +34,8 @@ struct LinkIdentity {
     bool ipv6_disabled{};
     std::string name, alias, kind;
     std::array<std::uint8_t, 6> mac{};
+    std::optional<std::uint32_t> xfrm_id;
+    int xfrm_parent{};
     bool operator==(const LinkIdentity&) const = default;
 };
 
@@ -75,6 +77,13 @@ public:
     [[nodiscard]] bool address(int index, const Ipv4Prefix&, bool add, const Continue&,
                                std::optional<std::uint32_t> lifetime = {}, bool replace = false) const;
     [[nodiscard]] bool default_route(int index, const Ipv4&, bool add, const Continue&, bool dhcp = false) const;
+    [[nodiscard]] bool create_xfrm(const std::string& name, const std::string& alias, int parent,
+                                   std::uint32_t id, const Continue&) const;
+    [[nodiscard]] bool set_alias(int index, const std::string&, const Continue&) const;
+    [[nodiscard]] bool delete_link(int index, const Continue&) const;
+    [[nodiscard]] bool protected_route(int index, const Ipv4Prefix&, const Ipv4& source, bool add, const Continue&) const;
+    [[nodiscard]] bool uses_default_ipv4_rules(const Continue&) const;
+    [[nodiscard]] std::optional<Route> route_to(const Ipv4&, const Ipv4& source, const Continue&) const;
 
 private:
     NamespaceId target_;

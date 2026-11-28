@@ -39,6 +39,7 @@ std::string_view name(na::RestoreStatus result) {
     case na::RestoreStatus::not_needed: return "not_needed";
     case na::RestoreStatus::restored: return "restored";
     case na::RestoreStatus::failed: return "failed";
+    case na::RestoreStatus::contained: return "contained";
     }
     std::terminate();
 }
@@ -102,7 +103,7 @@ void run(const std::filesystem::path& directory, const std::filesystem::path& ke
          na::NetworkBackend& backend, const std::atomic<unsigned>& writes, const std::function<bool()>& baseline,
          std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr, bool pause_reapply = false) {
     mc::Client client({directory, keys / "network.secret", keys / "network.public", keys / "server.public",
-                       {}, {std::string(mc::features[3])}});
+                       {}, {std::string(mc::features[3])}, backend.ipsec_lifecycle() != nullptr});
     std::exception_ptr failure;
     std::jthread worker([&](std::stop_token stop) {
         try {

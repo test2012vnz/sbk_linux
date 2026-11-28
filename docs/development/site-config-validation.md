@@ -14,13 +14,13 @@ SiteConfigLoadResult SiteConfigLoader::load(
 
 `SiteConfigInput` chỉ có borrowed `{name, bytes}` cho thời gian gọi. Loader không đọc file, gọi OS/network, authorize, save hoặc apply. HardwareProfile phải được tạo qua hardware loader hiện có; null profile bị từ chối. Validator không xác nhận tài nguyên vật lý đang tồn tại.
 
-Loader constructor biên dịch hai schema nhúng một lần; schema hỏng ở build là exception khi khởi tạo. Các lần load dùng lại validator. Không có schema resolver mạng hoặc file bên ngoài. Constructor/copy của loader không tạo writer/worker; không công bố thread-safety guarantee mới cho việc dùng chung một instance.
+Constructor mặc định biên dịch hai schema v1 nhúng một lần. Constructor có `NetworkSchemaSupport::v1_and_v2` biên dịch thêm schema network v2. Schema hỏng ở build gây exception khi khởi tạo. Các lần load dùng lại validator. Không có schema resolver mạng hoặc file bên ngoài. Constructor/copy của loader không tạo writer/worker; không công bố thread-safety guarantee mới cho việc dùng chung một instance.
 
 Khi valid, result giữ `shared_ptr<const ValidatedSiteBundle>` sở hữu typed site/network DTO, normalized document bytes và hardware digest. Private constructor chỉ loader gọi sau tất cả bước kiểm. Getter trả const reference, snapshot không giữ view vào input hoặc cần giữ profile sống. DTO chứa giá trị riêng; sửa bản copy DTO không sửa bundle. Public API không lộ nlohmann hoặc storage internals.
 
 ## Schema và giá trị
 
-Hai schema Draft 7 là [site](../../schemas/site.schema.json) và [network](../../schemas/network.schema.json). Mỗi bundle bắt buộc đủ đúng hai tên một lần, không nhận path/label từ caller. Metadata output cố định: `site.json` → `sbk.config.site`/`"1"`, `network.json` → `sbk.config.network`/`"1"`; hardware digest lấy từ profile đã cung cấp. Payload `schema_version` phải là integer token 1; `1.0`, string hoặc boolean bị từ chối. Integer version khác 1 trả unsupported.
+Hai schema Draft 7 v1 là [site](../../schemas/site.schema.json) và [network](../../schemas/network.schema.json). Mỗi bundle bắt buộc đủ đúng hai tên một lần, không nhận path/label từ caller. Metadata của bản v1 là `site.json` → `sbk.config.site`/`"1"` và `network.json` → `sbk.config.network`/`"1"`. Hardware digest lấy từ profile đã cung cấp. Payload `schema_version` phải là integer token thuộc phiên bản được constructor hỗ trợ. Token float, string hoặc boolean trả invalid. Integer version chưa bật trả unsupported.
 
 Site required `site_id` nullable và `display_name`, optional `description`. ID phân biệt case, 1–64 ASCII alphanumeric/underscore/hyphen, ký tự đầu alphanumeric; null biểu diễn chưa gán site. Display name tối đa 128 UTF-8 byte, không rỗng/chỉ space ASCII. Description tối đa 512 byte; cả hai không có NUL/C0/DEL. `description: ""` được bỏ. Không thực hiện association transition hoặc cấp authority từ site ID.
 
@@ -30,7 +30,23 @@ IPv4 DHCP chỉ nhận `mode=dhcp`, nghĩa DHCP **client**. Static required addr
 
 DNS tối đa bốn unicast IPv4 duy nhất, giữ thứ tự ưu tiên, không bắt cùng subnet. DTO dùng optional vector để giữ khác biệt absent/explicit empty array; normalized bytes giữ khai báo này, không tự điền DNS/gateway. Static enabled interfaces không trùng/chồng subnet; DHCP lease/route thực chưa được biết ở validation.
 
-Exact keys ở mọi tầng; không giữ field lạ hoặc default injection. VLAN/bridge/VRF/IPv6, multi-WAN/failover, DHCP server, Wi-Fi/BT/4G/IPsec không nằm trong hai schema đầu. Sáu nhóm catalog chưa đăng ký trả unsupported; kế hoạch các tính năng đó vẫn giữ nguyên, chưa có network backend do schema này.
+Hai schema v1 dùng exact keys ở mọi tầng, không giữ field lạ hoặc default injection. VLAN/bridge/VRF/IPv6, multi-WAN/failover, DHCP server, Wi-Fi/BT/4G/IPsec không nằm trong v1. Sáu nhóm catalog chưa đăng ký trả unsupported.
+
+## Network v2 của VP02.1
+
+Loader opt-in dùng [network v2](../../schemas/network-v2.schema.json) và trả `network.json` với label `sbk.config.network`/`"2"`. `NetworkConfig::policy_v2` hiện diện cho v2, kể cả policy chỉ chặn. `site.json` vẫn là v1. Manager mặc định dùng v1. VP02.2 nối loader opt-in vào ConfigOwner lab và tái dùng validator ngữ nghĩa cho projection v2 dựng từ DTO. Consumer đối chiếu membership với hardware inventory riêng. [Technical Manager](manager-config-ipc.md#network-v2-của-vp022).
+
+| Trường | Hành vi validator |
+| --- | --- |
+| `ethernet` | Cùng shape và kiểm inventory như v1. WAN được khai báo static hoặc DHCP. Tunnel và rule LAN → WAN yêu cầu binding LAN static để kiểm source subnet. Net-agent sẽ xác minh lease WAN thực tế trước apply. |
+| `firewall.protected_destinations` | Tối đa 16 CIDR IPv4 canonical, disjoint với nhau, static WAN/LAN và các dải `0/8`, `127/8`, `224/3`. `0.0.0.0/0` bị từ chối. Một danh sách duy nhất biểu diễn policy chặn và remote selector. |
+| `firewall.local`, `firewall.forwarding` | Tối đa 32 rule mỗi nhóm, TCP/UDP có cổng đích integer `1..65535`. Kiểm port ID và role, source của forwarding nằm trong LAN đã bind. Peer/destination của rule thường không được chồng lên protected CIDR. Hai rule forwarding chồng range trên cùng đường, giao thức và cổng phải đồng nhất `masquerade`. |
+| `ipsec` | `null` biểu diễn policy chưa có tunnel. Object chọn một tunnel, một WAN, một LAN, peer IPv4 literal, identity dạng FQDN chữ thường và proposal `ikev2-aes256gcm-sha256-ecp256`. Peer tránh các mạng protected, mạng LAN và địa chỉ WAN không dùng được. Peer ngoài WAN static subnet cần gateway. Khi `enabled=true`, bắt buộc cả `credential_ref` và `trust_ref` là ID theo grammar của port ID. `enabled=false` nhận cả hai ID hoặc vắng cả hai. Giữ danh sách protected ở cả hai trạng thái. |
+| `firewall.vpn_acl` | Tối đa 32 rule theo `gateway_input`, `gateway_output`, `lan_to_peer`, `peer_to_lan`. Remote CIDR phải nằm trong một protected prefix, phía local phải nằm trong LAN static đã bind. Hai hướng gateway kiểm đúng IP LAN của gateway dạng `/32`. TCP/UDP cần cổng đích, ICMP echo dùng `icmp_echo`. `ipsec: null` yêu cầu danh sách VPN ACL rỗng. |
+
+Các mảng policy là tập hợp và được sắp theo thứ tự DTO trước khi chuẩn hóa, cùng encoder JSON indent 2/LF của v1. Từ chối key lạ, phần tử trùng, port số thực và CIDR có host bits hoặc leading zero. Trần file và parser hiện có tiếp tục áp dụng. Các lỗi thuộc policy chỉ báo đường dẫn cố định, giữ tham chiếu credential và input thô ngoài diagnostics. Selector và ACL đã validate là desired config. Kiểm hành vi chặn packet trên kernel thuộc VP02.3–.4.
+
+CP1 WSL Debug ngày 27/11/2026 đạt **64/64** ca `site_config` và **2/2** smoke `ConfigOwner`. Schema Ethernet v2 khớp các định nghĩa v1. Fixture chuẩn hóa v2 và ca 64 Ethernet kiểm khả năng đọc lại canonical bytes và trần file. Xem log và JUnit local ở `build/evidence/vp02-1/`. [Checkpoint VP02.1](vp02-ipsec-integration-plan.md#6-kết-quả-vp021-ngày-27112026).
 
 ## Bounded parsing và lỗi
 
@@ -48,7 +64,7 @@ Trần parser độc lập hardware loader. Parse dùng `string_view` trực ti�
 | --- | --- |
 | valid | Có bundle, diagnostics rỗng |
 | invalid | Thiếu/trùng document, null profile, malformed/duplicate JSON, field/type/semantic sai |
-| unsupported | Tên nhóm chưa hỗ trợ hoặc integer payload version khác 1 |
+| unsupported | Tên nhóm chưa hỗ trợ hoặc integer payload version chưa bật |
 | capacity | Input list/bytes/parse work hoặc normalized output quá trần |
 | internal_error | Allocation/library exception ngoài lỗi input đã phân loại; không có bundle, có thể không có diagnostic |
 

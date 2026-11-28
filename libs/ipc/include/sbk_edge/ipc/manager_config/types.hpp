@@ -1,4 +1,5 @@
 #pragma once
+#include <sbk_edge/config/site_config.hpp>
 #include <sbk_edge/ipc/types.hpp>
 
 namespace sbk::edge::ipc::manager_config {
@@ -7,6 +8,8 @@ inline constexpr std::uint32_t request_cap = 4096;
 inline constexpr std::uint32_t reply_cap = 131072;
 inline constexpr std::array<std::string_view, 4> features{
     "manager.status.v1", "manager.desired.site.v1", "manager.desired.network.v1", "manager.apply.network.v1"};
+inline constexpr std::string_view desired_network_v2 = "manager.desired.network.v2";
+inline constexpr std::string_view apply_network_v2 = "manager.apply.network.v2";
 struct Limits {
     std::uint32_t request{request_cap}, reply{reply_cap};
     bool operator==(const Limits&) const = default;
@@ -64,9 +67,10 @@ struct Ethernet {
     std::variant<std::monostate, Dhcp, StaticIpv4> ipv4;
 };
 struct Network { std::vector<Ethernet> ports; };
+struct NetworkV2 { Network ethernet; config::NetworkPolicyV2 policy; };
 struct Projection {
     ProfileHash hardware{}, digest{};
-    std::variant<Site, Network> payload;
+    std::variant<Site, Network, NetworkV2> payload;
 };
 struct GetOwnerStatus {};
 struct GetDesired { ProjectionKind kind{}; std::optional<Version> expected; };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -45,7 +46,60 @@ struct EthernetConfig {
     EthernetRole role{EthernetRole::disabled};
     std::optional<Ipv4Config> ipv4;
 };
-struct NetworkConfig { std::vector<EthernetConfig> ethernet; };
+struct Ipv4Cidr {
+    // Canonical IPv4 network in network-byte significance, independent of host byte order.
+    std::uint32_t network{};
+    std::uint8_t prefix_length{};
+    auto operator<=>(const Ipv4Cidr&) const = default;
+};
+enum class NetworkProtocol { tcp, udp, icmp_echo };
+enum class LocalFirewallDirection { input, output };
+enum class VpnDirection { gateway_input, gateway_output, lan_to_peer, peer_to_lan };
+struct LocalFirewallRule {
+    std::string port_id;
+    LocalFirewallDirection direction{};
+    Ipv4Cidr peer;
+    NetworkProtocol protocol{};
+    std::uint16_t destination_port{};
+    auto operator<=>(const LocalFirewallRule&) const = default;
+};
+struct ForwardFirewallRule {
+    std::string lan_port_id, wan_port_id;
+    Ipv4Cidr source, destination;
+    NetworkProtocol protocol{};
+    std::uint16_t destination_port{};
+    bool masquerade{};
+    auto operator<=>(const ForwardFirewallRule&) const = default;
+};
+struct VpnAclRule {
+    VpnDirection direction{};
+    Ipv4Cidr source, destination;
+    NetworkProtocol protocol{};
+    std::optional<std::uint16_t> destination_port;
+    auto operator<=>(const VpnAclRule&) const = default;
+};
+enum class IpsecProposalProfile { ikev2_aes256gcm_sha256_ecp256 };
+struct IpsecConfig {
+    bool enabled{};
+    std::string tunnel_id, wan_port_id, lan_port_id;
+    std::string peer_ipv4, local_identity, remote_identity;
+    std::optional<std::string> credential_ref, trust_ref;
+    IpsecProposalProfile proposal_profile{};
+    auto operator<=>(const IpsecConfig&) const = default;
+};
+struct NetworkPolicyV2 {
+    std::vector<Ipv4Cidr> protected_destinations;
+    std::vector<LocalFirewallRule> local;
+    std::vector<ForwardFirewallRule> forwarding;
+    std::vector<VpnAclRule> vpn_acl;
+    std::optional<IpsecConfig> ipsec;
+    bool operator==(const NetworkPolicyV2&) const = default;
+};
+struct NetworkConfig {
+    std::vector<EthernetConfig> ethernet;
+    // Present for a validated network v2 document, including deny-only policy.
+    std::optional<NetworkPolicyV2> policy_v2;
+};
 struct SiteConfigDocument {
     std::string name;
     std::string schema_id;
@@ -75,7 +129,8 @@ enum class SiteConfigOutcome { valid, invalid, unsupported, capacity, internal_e
 enum class SiteConfigDiagnosticCode {
     invalid_bundle, invalid_profile, unsupported_group, unsupported_version,
     input_too_large, input_too_complex, duplicate_key, malformed_json, schema_violation,
-    invalid_site_text, invalid_port_binding, invalid_ipv4, invalid_network_topology
+    invalid_site_text, invalid_port_binding, invalid_ipv4, invalid_network_topology,
+    invalid_cidr, protected_overlap, invalid_policy_binding, invalid_ipsec, invalid_vpn_acl, conflicting_nat
 };
 struct SiteConfigDiagnostic {
     SiteConfigDiagnosticCode code;

@@ -8,7 +8,8 @@
 
 namespace sbk::edge::manager {
 enum class OwnerAction { read_view, take_apply, save, provision, upgrade_metadata, reconcile, query_operation,
-                         register_session, revoke_session, start_apply, receive_receipt, confirm, factory_reset, query_reset };
+                         register_session, revoke_session, start_apply, receive_receipt, confirm, factory_reset, query_reset,
+                         recover_network };
 // Opaque in-memory session handle, never persisted or echoed in results.
 struct AuthContext { OwnerId session{}; };
 class AdmissionLease {
@@ -23,6 +24,7 @@ struct AuthorizationScope {
     std::span<const ParticipantEvidence> evidence{};
     std::optional<Participant> participant{};
     OwnerId participant_epoch{};
+    const storage::ConfigVersion* recovery_source{};  // Borrowed only during authorize().
 };
 struct Authorization {
     std::string actor_id;
@@ -31,6 +33,8 @@ struct Authorization {
     bool audit_read_all{};
     bool metadata_v2_compatible{};  // All active/rollback/recovery readers; trusted proof only.
     bool confirmation_allowed{};
+    bool network_v2_compatible{};   // Explicit lab reader/applier floor for v2 writes.
+    bool network_recovery_allowed{};
 };
 class OwnerAuthority {
 public:

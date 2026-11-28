@@ -13,6 +13,7 @@ struct RequestContext {
     Uuid transport_session;
     Uuid request_id;
     std::int64_t now_ns{}, deadline_ns{};
+    bool network_read_v2{}, network_apply_v2{};
 };
 // Called by the socket owner thread. Return nullopt while an admitted local operation is pending.
 class Handler {

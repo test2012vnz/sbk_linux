@@ -100,18 +100,35 @@ std::shared_ptr<zmq::context_t> shared_context() {
 Clock::Clock(std::shared_ptr<const platform::linux::HostClockSource> source)
     : source_(source ? std::move(source) : std::make_shared<platform::linux::LinuxHostClock>()) {}
 std::optional<std::int64_t> Clock::check() noexcept {
-    if (failed_) { return {}; }
-    const auto sample = source_->sample();
-    std::lock_guard lock(guard_mutex_);
-    if (failed_) { return {}; }
-    if (!sample || guard_.observe({sample->monotonic_before_ns, sample->boottime_ns, sample->monotonic_after_ns})) {
-        failed_ = true; return {};
+    constexpr unsigned attempts = 3;
+    for (unsigned attempt = 1; attempt <= attempts && !failed(); ++attempt) {
+        const auto sample = source_->sample();
+        std::lock_guard lock(guard_mutex_);
+        if (failed()) { return {}; }
+        if (!sample) {
+            if (attempt == attempts) { failure_ = ClockFailure::sample_unavailable; }
+            continue;
+        }
+        const ClockIdentity current{ClockMode::time_namespace, sample->namespace_device, sample->namespace_inode};
+        if (!sample->namespace_inode || std::ranges::all_of(sample->boot, [](auto byte) { return byte == 0; }) ||
+            (initialized_ && (sample->boot != boot_ || current != identity_))) {
+            failure_ = ClockFailure::identity;
+            return {};
+        }
+        const auto before = sample->monotonic_before_ns;
+        const auto after = sample->monotonic_after_ns;
+        if (before >= 0 && sample->boottime_ns >= 0 && after >= before && after - before > limits::bracket_ns) {
+            if (attempt == attempts) { failure_ = ClockFailure::bracket_too_wide; }
+            continue;
+        }
+        if (const auto error = guard_.observe({before, sample->boottime_ns, after})) {
+            failure_ = *error == CodecError::clock_discontinuity ? ClockFailure::discontinuity : ClockFailure::invalid_sample;
+            return {};
+        }
+        if (!initialized_) { boot_ = sample->boot; identity_ = current; initialized_ = true; }
+        return after;
     }
-    ClockIdentity current; current.namespace_device = sample->namespace_device; current.namespace_inode = sample->namespace_inode;
-    if (!initialized_) { boot_ = sample->boot; identity_ = current; initialized_ = true; }
-    if (sample->boot != boot_ || current != identity_ || sample->namespace_inode == 0 ||
-        std::all_of(boot_.begin(), boot_.end(), [](auto v) { return v == 0; })) { failed_ = true; return {}; }
-    return sample->monotonic_after_ns;
+    return {};
 }
 struct Zap::Broker {
     zmq::context_t* context;

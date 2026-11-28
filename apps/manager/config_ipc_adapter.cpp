@@ -74,7 +74,9 @@ mc::Projection projection(const config::NetworkConfig& value, ipc::ProfileHash h
         }
         network.ports.push_back(std::move(port));
     }
-    mc::Projection result{hash, {}, std::move(network)};
+    mc::Projection result{hash, {}, mc::Network{}};
+    if (value.policy_v2) { result.payload = mc::NetworkV2{std::move(network), *value.policy_v2}; }
+    else { result.payload = std::move(network); }
     const auto digest = mc::projection_digest(result);
     if (!digest.successful()) { throw std::runtime_error("config_ipc_projection"); }
     result.digest = *digest.value;
@@ -177,12 +179,20 @@ public:
             if (slot_) { begin_close(*slot_, time_at(ctx.now_ns)); }
             return mc::Unavailable{mc::UnavailableReason::owner_not_ready, stamp};
         }
+        const bool network_v2 = pinned.network()->policy_v2.has_value();
+        if (network_v2 && slot_ && !slot_->lifetime->supports_network_v2()) {
+            begin_close(*slot_, time_at(ctx.now_ns));
+        }
         if (const auto* desired = std::get_if<mc::GetDesired>(&payload)) {
             if (desired->expected && desired->expected != stamp.current) { return mc::Error{ErrorCode::view_changed}; }
+            if (desired->kind == mc::ProjectionKind::network && network_v2 && !ctx.network_read_v2) {
+                return mc::Error{ErrorCode::unsupported_feature};
+            }
             auto projected = desired->kind == mc::ProjectionKind::site ?
                 projection(*pinned.site(), hardware_) : projection(*pinned.network(), hardware_);
             return mc::Desired{std::move(stamp), std::move(projected)};
         }
+        if (network_v2 && !ctx.network_apply_v2) { return mc::Error{ErrorCode::unsupported_feature}; }
         if (std::holds_alternative<mc::OpenParticipant>(payload)) { return open(ctx, owner, stamp); }
         if (const auto* get = std::get_if<mc::GetApply>(&payload)) { return deliver(ctx, get->session, std::move(stamp)); }
         if (const auto* receipt = std::get_if<mc::SubmitReceipt>(&payload)) { return accept(ctx, *receipt, stamp); }
@@ -233,7 +243,8 @@ private:
         Slot next;
         next.owner = owner; next.principal = ctx.principal; next.transport = ctx.transport_session;
         next.session = {stamp.instance, identity()};
-        next.lifetime = std::make_shared<detail::ParticipantLifetime>(time_at(ctx.now_ns) + participant_timeout);
+        next.lifetime = std::make_shared<detail::ParticipantLifetime>(time_at(ctx.now_ns) + participant_timeout,
+            ctx.network_apply_v2);
         const auto deadline = time_at(ctx.deadline_ns);
         auto submission = submit(next, OwnerAction::register_session, deadline);
         if (submission.outcome != OwnerOutcome::accepted) { return error(submission.outcome); }

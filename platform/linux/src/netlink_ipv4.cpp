@@ -1,12 +1,16 @@
 #include <sbk_edge/platform/linux/netlink_ipv4.hpp>
+#include <sbk_edge/platform/linux/xfrm_metadata.hpp>
 
 #include "netlink_message.hpp"
 
 #include <linux/capability.h>
+#include <linux/fib_rules.h>
 #include <linux/if.h>
 #include <linux/ipv6.h>
 #include <linux/net_namespace.h>
 #include <linux/rtnetlink.h>
+#include <linux/xfrm.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -103,7 +107,13 @@ bool parse_link(Bytes bytes, Link& link) {
             return true;
         case IFLA_LINKINFO:
             return attributes(attr, [&](unsigned kind, Bytes value) {
-                return kind != IFLA_INFO_KIND || string_field(value, id.kind);
+                if (kind == IFLA_INFO_KIND) { return string_field(value, id.kind); }
+                if (kind != IFLA_INFO_DATA || id.kind != "xfrm") { return true; }
+                return attributes(value, [&](unsigned type, Bytes field_data) {
+                    if (type == IFLA_XFRM_IF_ID) { return field(field_data, id.xfrm_id); }
+                    if (type == IFLA_XFRM_LINK) { return field(field_data, id.xfrm_parent); }
+                    return true;
+                });
             });
         default: return true;
         }
@@ -171,9 +181,39 @@ bool parse_route(Bytes bytes, Route& route) {
     });
 }
 
+bool parse_default_rule(Bytes bytes, unsigned& table_bit) {
+    const auto rule = load<fib_rule_hdr>(bytes);
+    if (!rule || rule->family != AF_INET || rule->action != FR_ACT_TO_TBL || rule->flags != 0 ||
+        rule->dst_len != 0 || rule->src_len != 0 || rule->tos != 0) { return false; }
+    std::uint32_t table = rule->table;
+    std::uint32_t priority{};
+    const auto valid = attributes(bytes.subspan(sizeof(*rule)), [&](unsigned type, Bytes attr) {
+        switch (type) {
+        case FRA_TABLE: return field(attr, table);
+        case FRA_PRIORITY: return field(attr, priority);
+        case FRA_PROTOCOL: {
+            std::uint8_t protocol{};
+            return field(attr, protocol) && (protocol == RTPROT_UNSPEC || protocol == RTPROT_KERNEL);
+        }
+        case FRA_SUPPRESS_IFGROUP:
+        case FRA_SUPPRESS_PREFIXLEN: {
+            std::uint32_t suppressed{};
+            return field(attr, suppressed) && suppressed == UINT32_MAX;
+        }
+        default: return false;
+        }
+    });
+    if (!valid || (rule->table != RT_TABLE_UNSPEC && rule->table != table)) { return false; }
+    if (table == RT_TABLE_LOCAL && priority == 0) { table_bit = 1U; }
+    else if (table == RT_TABLE_MAIN && priority == 32766U) { table_bit = 2U; }
+    else if (table == RT_TABLE_DEFAULT && priority == 32767U) { table_bit = 4U; }
+    else { return false; }
+    return true;
+}
+
 class Socket {
 public:
-    Socket() : fd_(::socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE)) {}
+    explicit Socket(int protocol) : fd_(::socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol)) {}
     ~Socket() { if (fd_ >= 0) { ::close(fd_); } }
     Socket(const Socket&) = delete;
     Socket& operator=(const Socket&) = delete;
@@ -195,13 +235,14 @@ Attribute attr(std::uint16_t type, const T& value) {
 template<class Message>
 bool transact(const NamespaceId& target, std::uint16_t type, const Message& body,
               std::initializer_list<Attribute> attrs, bool dump, bool add, const Continue& live,
-              const detail::OnMessage& on_message, bool replace = false, bool direct = false) {
+              const detail::OnMessage& on_message, bool replace = false, bool direct = false,
+              int protocol = NETLINK_ROUTE) {
     if (!live() || current_namespace() != target) { return false; }
     if (!dump && !direct) {
         const auto init = init_namespace();
         if (!init || *init == target || !has_net_admin()) { return false; }
     }
-    const Socket socket;
+    const Socket socket(protocol);
     if (socket.fd() < 0) { return false; }
     sockaddr_nl local{};
     local.nl_family = AF_NETLINK;
@@ -210,8 +251,7 @@ bool transact(const NamespaceId& target, std::uint16_t type, const Message& body
         ::getsockname(socket.fd(), reinterpret_cast<sockaddr*>(&local), &size) != 0 ||
         size != sizeof(local) || local.nl_family != AF_NETLINK || local.nl_pid == 0) { return false; }
 
-    std::array<std::byte, NLMSG_SPACE(sizeof(Message)) + 2 * RTA_SPACE(sizeof(Ipv4)) +
-                          RTA_SPACE(sizeof(ifa_cacheinfo))> request{};
+    std::array<std::byte, NLMSG_SPACE(sizeof(Message)) + 256> request{};
     auto length = static_cast<std::size_t>(NLMSG_LENGTH(sizeof(Message)));
     std::memcpy(request.data() + NLMSG_HDRLEN, &body, sizeof(body));
     if (attrs.size() != 0) { length = static_cast<std::size_t>(NLMSG_ALIGN(length)); }
@@ -234,6 +274,11 @@ bool transact(const NamespaceId& target, std::uint16_t type, const Message& body
                            sizeof(kernel)) != static_cast<ssize_t>(length)) { return false; }
 
     std::array<std::byte, max_datagram> buffer;
+    struct Erase {
+        std::array<std::byte, max_datagram>& bytes;
+        bool secret;
+        ~Erase() { if (secret) { ::explicit_bzero(bytes.data(), bytes.size()); } }
+    } erase{buffer, protocol == NETLINK_XFRM};
     std::size_t consumed{};
     while (live()) {
         pollfd ready{socket.fd(), POLLIN, 0};
@@ -256,6 +301,7 @@ bool transact(const NamespaceId& target, std::uint16_t type, const Message& body
         if (consumed > max_dump) { return false; }
         const auto received = detail::receive(Bytes(buffer).first(static_cast<std::size_t>(count)),
             local.nl_pid, sequence, type, dump, on_message, direct);
+        if (protocol == NETLINK_XFRM) { ::explicit_bzero(buffer.data(), static_cast<std::size_t>(count)); }
         if (received != detail::Receive::more) { return received == detail::Receive::complete && live(); }
     }
     return false;
@@ -378,6 +424,138 @@ bool NetlinkIpv4::default_route(int index, const Ipv4& gateway, bool add, const 
     const rtmsg route{AF_INET, 0, 0, 0, RT_TABLE_MAIN, protocol, RT_SCOPE_UNIVERSE, RTN_UNICAST, 0};
     return transact(target_, add ? RTM_NEWROUTE : RTM_DELROUTE, route,
         {attr(RTA_GATEWAY, gateway), attr(RTA_OIF, index)}, false, add, live, {});
+}
+
+bool NetlinkIpv4::create_xfrm(const std::string& name, const std::string& alias, int parent, std::uint32_t id,
+                               const Continue& live) const {
+    if (name.empty() || name.size() >= IFNAMSIZ || alias.empty() || alias.size() > 96 || parent <= 0 || id == 0) {
+        return false;
+    }
+    const auto text = [](std::uint16_t type, const std::string& value) {
+        return Attribute{type, std::as_bytes(std::span(value.c_str(), value.size() + 1))};
+    };
+    struct XfrmLinkInfo {
+        rtattr kind{static_cast<std::uint16_t>(RTA_LENGTH(5)), IFLA_INFO_KIND};
+        char xfrm[8]{'x', 'f', 'r', 'm'};
+        rtattr data{static_cast<std::uint16_t>(RTA_LENGTH(2 * RTA_SPACE(4))),
+                    static_cast<std::uint16_t>(IFLA_INFO_DATA | NLA_F_NESTED)};
+        rtattr parent_header{static_cast<std::uint16_t>(RTA_LENGTH(4)), IFLA_XFRM_LINK};
+        int parent{};
+        rtattr id_header{static_cast<std::uint16_t>(RTA_LENGTH(4)), IFLA_XFRM_IF_ID};
+        std::uint32_t id{};
+    } detail;
+    static_assert(sizeof(detail) == 32);
+    detail.parent = parent;
+    detail.id = id;
+    return transact(target_, RTM_NEWLINK, ifinfomsg{}, {text(IFLA_IFNAME, name), text(IFLA_IFALIAS, alias),
+        attr(static_cast<std::uint16_t>(IFLA_LINKINFO | NLA_F_NESTED), detail)}, false, true, live, {});
+}
+
+bool NetlinkIpv4::delete_link(int index, const Continue& live) const {
+    if (index <= 0) { return false; }
+    ifinfomsg link{};
+    link.ifi_index = index;
+    return transact(target_, RTM_DELLINK, link, {}, false, false, live, {});
+}
+
+bool NetlinkIpv4::set_alias(int index, const std::string& alias, const Continue& live) const {
+    if (index <= 0 || alias.empty() || alias.size() > 96) { return false; }
+    ifinfomsg link{};
+    link.ifi_index = index;
+    return transact(target_, RTM_NEWLINK, link,
+        {Attribute{IFLA_IFALIAS, std::as_bytes(std::span(alias.c_str(), alias.size() + 1))}}, false, false, live, {});
+}
+
+bool NetlinkIpv4::protected_route(int index, const Ipv4Prefix& prefix, const Ipv4& source, bool add,
+                                  const Continue& live) const {
+    if (index <= 0 || prefix.length == 0 || prefix.length > 32) { return false; }
+    const rtmsg route{AF_INET, prefix.length, 0, 0, RT_TABLE_MAIN, RTPROT_STATIC, RT_SCOPE_LINK, RTN_UNICAST, 0};
+    return transact(target_, add ? RTM_NEWROUTE : RTM_DELROUTE, route,
+        {attr(RTA_DST, prefix.address), attr(RTA_OIF, index), attr(RTA_PREFSRC, source)}, false, add, live, {});
+}
+
+bool NetlinkIpv4::uses_default_ipv4_rules(const Continue& live) const {
+    fib_rule_hdr filter{};
+    filter.family = AF_INET;
+    unsigned tables{};
+    const bool valid = transact(target_, RTM_GETRULE, filter, {}, true, false, live,
+        [&](unsigned type, Bytes bytes) {
+            unsigned bit{};
+            if (type != RTM_NEWRULE || !parse_default_rule(bytes, bit) || (tables & bit) != 0) { return false; }
+            tables |= bit;
+            return true;
+        });
+    return valid && tables == 7U;
+}
+
+std::optional<Route> NetlinkIpv4::route_to(const Ipv4& destination, const Ipv4& source, const Continue& live) const {
+    const rtmsg route{AF_INET, 32, 32, 0, 0, 0, 0, 0, 0};
+    Route result;
+    const bool valid = transact(target_, RTM_GETROUTE, route, {attr(RTA_DST, destination), attr(RTA_SRC, source)},
+        false, false, live, [&](unsigned type, Bytes bytes) {
+            return type == RTM_NEWROUTE && parse_route(bytes, result);
+        }, false, true);
+    return valid && result.family == AF_INET && result.type == RTN_UNICAST && result.index > 0 && !result.indirect
+        ? std::optional{result} : std::nullopt;
+}
+
+std::optional<XfrmMetadata> read_xfrm_metadata(NamespaceId target, std::uint32_t if_id, const Continue& live) {
+    auto ipv4 = [](xfrm_address_t address) {
+        Ipv4 result{};
+        std::memcpy(result.data(), &address.a4, result.size());
+        return result;
+    };
+    const auto init = init_namespace();
+    if (if_id == 0 || !init || *init == target || current_namespace() != target || !has_net_admin()) { return {}; }
+    XfrmMetadata result;
+    const bool sas = transact(target, XFRM_MSG_GETSA, xfrm_usersa_id{}, {}, true, false, live,
+        [&](unsigned type, Bytes bytes) {
+            const auto sa = load<xfrm_usersa_info>(bytes);
+            std::optional<std::uint32_t> id;
+            if (!sa || type != XFRM_MSG_NEWSA || !attributes(bytes.subspan(sizeof(*sa)), [&](unsigned field_type, Bytes value) {
+                return field_type != XFRMA_IF_ID || field(value, id);
+            })) { return false; }
+            if (id != if_id) { return true; }
+            if (result.sas.size() == max_entries || sa->family != AF_INET) { return false; }
+            result.sas.push_back({ipv4(sa->saddr), ipv4(sa->id.daddr), ntohl(sa->id.spi), sa->reqid,
+                                  sa->id.proto == IPPROTO_ESP && sa->mode == XFRM_MODE_TUNNEL});
+            return true;
+        }, false, false, NETLINK_XFRM);
+    if (!sas) { return {}; }
+    const bool policies = transact(target, XFRM_MSG_GETPOLICY, xfrm_userpolicy_id{}, {}, true, false, live,
+        [&](unsigned type, Bytes bytes) {
+            const auto policy = load<xfrm_userpolicy_info>(bytes);
+            std::optional<std::uint32_t> id;
+            std::optional<xfrm_user_tmpl> tunnel;
+            bool exact = true;
+            if (!policy || type != XFRM_MSG_NEWPOLICY ||
+                !attributes(bytes.subspan(sizeof(*policy)), [&](unsigned field_type, Bytes value) {
+                    if (field_type == XFRMA_TMPL) { exact = field(value, tunnel) && exact; }
+                    if (field_type == XFRMA_MARK || field_type == XFRMA_SEC_CTX) { exact = false; }
+                    return field_type != XFRMA_IF_ID || field(value, id);
+                })) { return false; }
+            if (id != if_id) { return true; }
+            const auto& selector = policy->sel;
+            if (result.policies.size() == max_entries || selector.family != AF_INET || selector.prefixlen_s > 32 ||
+                selector.prefixlen_d > 32) { return false; }
+            using Direction = XfrmPolicy::Direction;
+            const auto direction = policy->dir == XFRM_POLICY_OUT ? Direction::outbound :
+                policy->dir == XFRM_POLICY_IN ? Direction::inbound :
+                policy->dir == XFRM_POLICY_FWD ? Direction::forward : Direction::invalid;
+            XfrmPolicy metadata{{ipv4(selector.saddr), selector.prefixlen_s}, {ipv4(selector.daddr), selector.prefixlen_d},
+                {}, {}, 0, direction, false};
+            if (exact && tunnel && tunnel->family == AF_INET && policy->action == XFRM_POLICY_ALLOW &&
+                selector.proto == 0 && selector.ifindex == 0 && selector.sport_mask == 0 && selector.dport_mask == 0) {
+                metadata.tunnel_source = ipv4(tunnel->saddr);
+                metadata.tunnel_destination = ipv4(tunnel->id.daddr);
+                metadata.reqid = tunnel->reqid;
+                metadata.esp_tunnel = tunnel->id.proto == IPPROTO_ESP && tunnel->mode == XFRM_MODE_TUNNEL &&
+                    tunnel->optional == 0;
+            }
+            result.policies.push_back(metadata);
+            return true;
+        }, false, false, NETLINK_XFRM);
+    return policies ? std::optional{std::move(result)} : std::nullopt;
 }
 
 }  // namespace sbk::edge::platform::linux_net

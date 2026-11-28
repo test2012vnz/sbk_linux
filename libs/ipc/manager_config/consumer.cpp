@@ -22,7 +22,8 @@ std::size_t projection_charge(const Desired& value) {
     if (std::holds_alternative<Site>(value.projection.payload)) {
         return bytes + 704; // All three site strings including capacity and terminators.
     }
-    const auto& network = std::get<Network>(value.projection.payload);
+    const auto& network = *ethernet(value.projection);
+    if (std::holds_alternative<NetworkV2>(value.projection.payload)) { bytes += config::network_document_max_bytes; }
     return bytes + network.ports.capacity() * sizeof(Ethernet) + network.ports.size() * 420U;
 }
 struct Stored {

@@ -68,6 +68,14 @@
       "license": "MIT",
       "transport_only": true
     },
+    "davici": {
+      "version": "1.7",
+      "commit": "c8f55cc8df7d2333422dc9233b30bd0eb9917883",
+      "url": "https://codeload.github.com/strongswan/davici/tar.gz/c8f55cc8df7d2333422dc9233b30bd0eb9917883",
+      "sha256": "633bc2ea96adff04e559797c4b5d783585ac5c789305a6078c903937b758a203",
+      "license": "LGPL-2.1-or-later",
+      "test_only": true
+    },
     "googletest": {
       "version": "1.18.0",
       "url": "https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.18.0",

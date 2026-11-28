@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "ethernet": [
+    {"port_id": "eth_wan", "role": "wan", "ipv4": {"mode": "static", "address": "192.0.2.2", "prefix_length": 24, "gateway": "192.0.2.1"}},
+    {"port_id": "eth_lan", "role": "lan", "ipv4": {"mode": "static", "address": "198.51.100.2", "prefix_length": 24}}
+  ],
+  "firewall": {
+    "protected_destinations": ["203.0.113.128/25"],
+    "local": [
+      {"port_id": "eth_lan", "direction": "input", "peer": "198.51.100.10/32", "protocol": "tcp", "destination_port": 8443},
+      {"port_id": "eth_wan", "direction": "output", "peer": "192.0.2.1/32", "protocol": "tcp", "destination_port": 18443}
+    ],
+    "forwarding": [
+      {"lan_port_id": "eth_lan", "wan_port_id": "eth_wan", "source": "198.51.100.10/32", "destination": "203.0.113.11/32", "protocol": "tcp", "destination_port": 18443, "masquerade": true}
+    ],
+    "vpn_acl": [
+      {"direction": "gateway_output", "source": "198.51.100.2/32", "destination": "203.0.113.145/32", "protocol": "icmp_echo"},
+      {"direction": "lan_to_peer", "source": "198.51.100.10/32", "destination": "203.0.113.145/32", "protocol": "icmp_echo"}
+    ]
+  },
+  "ipsec": {
+    "enabled": true,
+    "tunnel_id": "site_to_hub",
+    "wan_port_id": "eth_wan",
+    "lan_port_id": "eth_lan",
+    "peer_ipv4": "192.0.2.1",
+    "local_identity": "gateway.vp01.test",
+    "remote_identity": "hub.vp01.test",
+    "credential_ref": "lab_gateway",
+    "trust_ref": "lab_ca",
+    "proposal_profile": "ikev2-aes256gcm-sha256-ecp256"
+  }
+}

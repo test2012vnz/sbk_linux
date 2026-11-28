@@ -4,6 +4,7 @@
 #include <sbk_edge/platform/linux/netlink_ipv4.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <string_view>
 
 namespace sbk::edge::net_agent {
@@ -36,14 +37,27 @@ struct FirewallLabConfig {
     std::filesystem::path policy, binary, library_directory;
 };
 
+enum class IpsecLabCheck { vici_readback, vici_connection, vpn_rules_replaced, vpn_rules_activated };
+
+struct IpsecLabConfig {
+    std::filesystem::path socket, nft, nft_library_directory;
+    std::string credential_ref, trust_ref;
+    std::filesystem::path certificate, authority;
+    std::uint32_t interface_id{};
+    std::function<void(std::string_view)> fault{};
+    // Fixture fault points. The default path checks the real kernel and daemon.
+    std::function<bool(IpsecLabCheck)> allow_check{};
+};
+
 class LinuxNetworkBackend final : public NetworkBackend {
 public:
     explicit LinuxNetworkBackend(LabNamespace, LinuxLabHooks = {}, std::optional<DhcpLabConfig> = {},
-                                 std::optional<FirewallLabConfig> = {});
+                                 std::optional<FirewallLabConfig> = {}, std::optional<IpsecLabConfig> = {});
     ~LinuxNetworkBackend() override;
     std::optional<NetworkChanges> prepare(const NetworkPlan&, const OperationWindow&) override;
     std::optional<NetworkChanges> assemble(const NetworkPlan&, NetworkChanges&&, const OperationWindow&) override;
     bool verify(const NetworkChanges&, const OperationWindow&) override;
+    [[nodiscard]] IpsecLifecycle* ipsec_lifecycle() noexcept override;
     void maintain(const OperationWindow&) override;
     [[nodiscard]] Clock::time_point maintenance_deadline() const noexcept override;
     bool shutdown(const OperationWindow&) override;

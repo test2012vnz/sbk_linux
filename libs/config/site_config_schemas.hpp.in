@@ -9,4 +9,7 @@ inline constexpr std::string_view site_schema = R"sbk_site_schema(
 inline constexpr std::string_view network_schema = R"sbk_net_schema(
 @SBK_EDGE_NETWORK_SCHEMA@
 )sbk_net_schema";
+inline constexpr std::string_view network_v2_schema = R"sbk_net2_schema(
+@SBK_EDGE_NETWORK_V2_SCHEMA@
+)sbk_net2_schema";
 }

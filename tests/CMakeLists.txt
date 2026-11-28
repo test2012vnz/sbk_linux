@@ -35,6 +35,12 @@ gtest_discover_tests(sbk-edge-net-agent-tests NO_PRETTY_VALUES DISCOVERY_MODE PR
 add_executable(sbk-edge-net-agent-lab unit/net_agent/net_agent_lab.cpp)
 target_link_libraries(sbk-edge-net-agent-lab PRIVATE sbk_edge_build_options sbk::edge::net_agent
   sbk_edge_net_agent_linux_lab sbk::edge::manager_config_transport sbk::edge::config nlohmann_json::nlohmann_json)
+if(SBK_EDGE_ENABLE_IPSEC_LAB)
+  add_executable(sbk-edge-ipsec-vp02-lab lab/ipsec_vp02_lab.cpp)
+  target_include_directories(sbk-edge-ipsec-vp02-lab PRIVATE "${PROJECT_SOURCE_DIR}/apps/net-agent")
+  target_link_libraries(sbk-edge-ipsec-vp02-lab PRIVATE sbk_edge_build_options sbk_edge_net_agent_linux_lab
+    sbk::edge::config sbk::edge::manager_config_transport)
+endif()
 add_test(NAME net-agent-process COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/net_agent_test.py"
   "$<TARGET_FILE:sbk-edge-manager-config-lab>" "$<TARGET_FILE:sbk-edge-net-agent-lab>"
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")

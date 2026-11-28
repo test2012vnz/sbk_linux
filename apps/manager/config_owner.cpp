@@ -40,7 +40,16 @@ bool version_valid(const storage::ConfigVersion& v) {
     return parse_owner_id(v.store_id) && parse_owner_id(v.config_epoch) && parse_owner_id(v.generation_id) && binding_name(v.binding_id) && v.revision != 0;
 }
 bool mutation(OwnerAction a) {
-    return a == OwnerAction::save || a == OwnerAction::provision || a == OwnerAction::upgrade_metadata || a == OwnerAction::reconcile || a == OwnerAction::confirm || a == OwnerAction::factory_reset;
+    return a == OwnerAction::save || a == OwnerAction::provision || a == OwnerAction::upgrade_metadata ||
+        a == OwnerAction::reconcile || a == OwnerAction::confirm || a == OwnerAction::factory_reset || a == OwnerAction::recover_network;
+}
+bool covers_protected(const config::NetworkPolicyV2& before, const config::NetworkPolicyV2& after) {
+    return std::ranges::all_of(before.protected_destinations, [&](const auto& prefix) {
+        return std::ranges::any_of(after.protected_destinations, [&](const auto& guard) {
+            const auto mask = guard.prefix_length == 0 ? 0U : UINT32_MAX << (32U - guard.prefix_length);
+            return prefix.prefix_length >= guard.prefix_length && (prefix.network & mask) == guard.network;
+        });
+    });
 }
 bool grant_valid(const Authorization& a) {
     return a.lease && a.lease->valid() && storage::valid_change_context({a.actor_id, a.source, a.actor_id});
@@ -117,6 +126,7 @@ struct ConfigOwner::Impl {
         OwnerAction action{}; AuthContext auth; OwnerId operation{}; OwnerId trace{}; OwnerId actor{}; OwnerId apply_id{};
         storage::ChangeSource source{};
         std::optional<storage::ConfigVersion> expected;
+        std::optional<storage::ConfigVersion> recovery_source;
         std::array<std::string, 2> documents;
         std::optional<ParticipantSession> session;
         std::shared_ptr<const detail::ParticipantLifetime> session_lifetime;
@@ -139,6 +149,8 @@ struct ConfigOwner::Impl {
     OwnerOptions options;
     std::unique_ptr<OwnerIdentitySource> identities;
     config::SiteConfigLoader loader;
+    explicit Impl(bool allow_network_v2_lab)
+        : loader(allow_network_v2_lab ? config::NetworkSchemaSupport::v1_and_v2 : config::NetworkSchemaSupport::v1_only) {}
     std::atomic<OwnerLifecycle> lifecycle{OwnerLifecycle::created};
     std::atomic<OwnerOutcome> primary{OwnerOutcome::loaded};
     std::atomic<bool> exited{true};
@@ -188,13 +200,15 @@ struct ConfigOwner::Impl {
 
     std::optional<Authorization> authorize(const Job& job) const {
         AuthorizationScope scope{job.action, job.expected ? &*job.expected : nullptr, job.apply_id, apply.evidence};
+        if (job.recovery_source) { scope.recovery_source = &*job.recovery_source; }
         if (job.session) { scope.participant = job.session->participant; scope.participant_epoch = job.session->epoch; }
         if (job.receipt) {
             scope.participant = job.receipt->participant; scope.participant_epoch = job.receipt->session_epoch;
             scope.target = &job.receipt->version; scope.apply_id = job.receipt->apply_id;
         }
         auto grant = authority->authorize(job.auth, scope);
-        if (!grant || !grant_valid(*grant) || grant->actor_id != id_text(job.actor) || grant->source != job.source) { return {}; }
+        if (!grant || !grant_valid(*grant) || grant->actor_id != id_text(job.actor) || grant->source != job.source ||
+            (job.recovery_source && !grant->network_recovery_allowed)) { return {}; }
         return grant;
     }
     void clear_outbound() {
@@ -258,12 +272,22 @@ struct ConfigOwner::Impl {
                 for (std::size_t i = 0; i < inputs.size(); ++i) {
                     const auto& file = snapshot->files[i];
                     const auto label = file.name == "site.json" ? "sbk.config.site" : file.name == "network.json" ? "sbk.config.network" : "";
-                    if (file.schema_id != label || file.schema_version != "1") { status.readiness = ConfigReadiness::unsupported; return; }
+                    const bool v2 = file.name == "network.json" && file.schema_version == "2" && options.allow_network_v2_lab;
+                    if (file.schema_id != label || (file.schema_version != "1" && !v2)) {
+                        status.readiness = ConfigReadiness::unsupported; return;
+                    }
                     inputs[i] = {file.name, file.bytes};
                 }
                 auto validated = loader.load(inputs, hardware);
                 if (!validated.valid()) {
                     status.readiness = validated.outcome == config::SiteConfigOutcome::unsupported ? ConfigReadiness::unsupported : ConfigReadiness::recovery_required;
+                    return;
+                }
+                if (std::ranges::any_of(snapshot->files, [&](const auto& file) {
+                        const auto normalized = std::ranges::find(validated.bundle->documents(), file.name, &config::SiteConfigDocument::name);
+                        return normalized == validated.bundle->documents().end() || normalized->schema_version != file.schema_version;
+                    })) {
+                    status.readiness = ConfigReadiness::recovery_required;
                     return;
                 }
                 bundle = std::move(validated.bundle);
@@ -299,6 +323,57 @@ struct ConfigOwner::Impl {
         if (output.outcome == OwnerOutcome::loaded && (!bundle || !retained)) {
             output.outcome = status.readiness == ConfigReadiness::unsupported ? OwnerOutcome::unsupported : OwnerOutcome::unavailable;
         }
+    }
+    void recover_network(const Job& job, const Authorization& admission, OwnerResult& output) {
+        if (status.readiness != ConfigReadiness::ready || !snapshot || !bundle || !retained || !retained->confirmed) {
+            output.outcome = OwnerOutcome::unavailable;
+            return;
+        }
+        if (*job.expected != snapshot->version || *job.recovery_source != *retained->confirmed ||
+            store->operation_info(id_text(job.operation))) {
+            output.outcome = OwnerOutcome::conflict;
+            return;
+        }
+        const auto& previous = bundle->network().policy_v2;
+        if (!previous || !admission.network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+
+        struct Boundary { const Impl& owner; const AdmissionLease& lease; } boundary{*this, *admission.lease};
+        auto operation = storage::FileOperation{job.deadline, cancellation.get_token(), [](const void* value) noexcept {
+            const auto& check = *static_cast<const Boundary*>(value);
+            return check.lease.valid() && !check.owner.reset_blocked();
+        }, &boundary};
+        const auto loaded = store->load_confirmed(*job.expected, *job.recovery_source, operation);
+        if (!loaded.confirmed) {
+            if (store->state() == storage::StoreState::recovery_required) {
+                bundle.reset();
+                clear_outbound();
+                apply.reset(ApplyPhase::unknown);
+            }
+            accept_store({loaded.outcome, loaded.file_error, {}, store->current()}, output);
+            return;
+        }
+        const auto& files = loaded.confirmed->files;
+        const auto old = std::ranges::find(files, "network.json", &storage::ConfigFile::name);
+        const auto live = std::ranges::find(snapshot->files, "site.json", &storage::ConfigFile::name);
+        if (loaded.confirmed->hardware_profile_digest != hardware->sha256() || old == files.end() ||
+            live == snapshot->files.end() || old->schema_id != "sbk.config.network" || old->schema_version != "2") {
+            output.outcome = OwnerOutcome::conflict;
+            return;
+        }
+        const std::array inputs{config::SiteConfigInput{live->name, live->bytes}, config::SiteConfigInput{old->name, old->bytes}};
+        const auto recovered = loader.load(inputs, hardware);
+        if (!recovered.valid() || !recovered.bundle->network().policy_v2 ||
+            !covers_protected(*previous, *recovered.bundle->network().policy_v2)) {
+            output.outcome = OwnerOutcome::conflict;
+            return;
+        }
+        const auto commit_grant = authorize(job);
+        if (!commit_grant) { output.outcome = OwnerOutcome::denied; return; }
+        if (!commit_grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+        const Boundary commit_boundary{*this, *commit_grant->lease};
+        operation.admission_context = &commit_boundary;
+        accept_store(store->commit_audited(candidate(*recovered.bundle), *job.expected, std::string(id_text(job.operation)),
+            change_context(job), operation), output, recovered.bundle);
     }
     std::shared_ptr<const ApplyEnvelope> envelope(std::size_t index, const detail::ApplyState& next) {
         bool expected = false;
@@ -367,10 +442,13 @@ struct ConfigOwner::Impl {
             if (f.schema_id != label || f.schema_version != "1") { return {}; } inputs[i] = {f.name, f.bytes};
         }
         auto valid = loader.load(inputs, hardware);
-        return valid.valid() && !valid.bundle->site().site_id ? std::move(valid.bundle) : nullptr;
+        return valid.valid() && !valid.bundle->site().site_id && !valid.bundle->network().policy_v2 ? std::move(valid.bundle) : nullptr;
     }
     bool start_reset_work(Job* job, OwnerResult& output) {
         output.action = OwnerAction::factory_reset;
+        if (job && bundle && bundle->network().policy_v2) {
+            output.outcome = OwnerOutcome::unsupported; return false;
+        }
         if (!reset_work && reset_fence.load()) {
             // Resolve a previous uncertain intent rename before deciding which operation exists.
             auto reconciled = store->reconcile(); refresh(reconciled, {}, true);
@@ -660,6 +738,11 @@ struct ConfigOwner::Impl {
             return;
         }
         const auto operation = storage::FileOperation{job.deadline, cancellation.get_token()};
+        if (job.action == OwnerAction::recover_network) {
+            recover_network(job, *grant, output);
+            publish(std::move(view));
+            return;
+        }
         if (job.action == OwnerAction::save || job.action == OwnerAction::provision) {
             const bool initial = job.action == OwnerAction::provision;
             const bool known = store->operation_info(id_text(job.operation)).has_value();
@@ -677,25 +760,44 @@ struct ConfigOwner::Impl {
             if (!initial && !known && (job.expected != std::optional{snapshot->version} ||
                 (bundle->site().site_id && bundle->site().site_id != validated.bundle->site().site_id))) { output.outcome = OwnerOutcome::conflict; return; }
             if (initial && !initial_retry && (validated.bundle->site().site_id || job.source != storage::ChangeSource::provisioner)) { output.outcome = OwnerOutcome::invalid; return; }
+            const auto& network_v2 = validated.bundle->network().policy_v2;
+            if (!initial && !known && bundle->network().policy_v2) {
+                if (!network_v2 || !covers_protected(*bundle->network().policy_v2, *network_v2)) {
+                    output.outcome = OwnerOutcome::conflict; return;
+                }
+            }
             auto c = candidate(*validated.bundle); auto context = change_context(job);
             grant = authorize(job);
             if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+            if (network_v2 && !grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+            const auto guarded_operation = [&](const Authorization& admission) {
+                auto bounded = operation;
+                if (network_v2) {
+                    bounded.admitted = [](const void* lease) noexcept {
+                        return static_cast<const AdmissionLease*>(lease)->valid();
+                    };
+                    bounded.admission_context = admission.lease.get();
+                }
+                return bounded;
+            };
             if (initial) {
                 if (!grant->metadata_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
                 const auto store_id = initial_retry ? parse_owner_id(snapshot->version.store_id) : identities->next();
                 const auto epoch = initial_retry ? parse_owner_id(snapshot->version.config_epoch) : identities->next();
                 if (!store_id || !epoch || !valid_owner_id(*store_id) || !valid_owner_id(*epoch)) { output.outcome = OwnerOutcome::internal_error; return; }
                 accept_store(store->initialize_audited(options.binding_id, std::string(id_text(*store_id)), std::string(id_text(*epoch)),
-                    std::move(c), std::string(id_text(job.operation)), std::move(context), operation), output, std::move(validated.bundle));
+                    std::move(c), std::string(id_text(job.operation)), std::move(context), guarded_operation(*grant)), output, std::move(validated.bundle));
             } else {
-                auto saved = store->commit_audited(c, *job.expected, std::string(id_text(job.operation)), context, operation);
+                auto saved = store->commit_audited(c, *job.expected, std::string(id_text(job.operation)), context, guarded_operation(*grant));
                 if (saved.outcome == StoreOutcome::capacity && store->state() == storage::StoreState::ready &&
                     !store->operation_info(id_text(job.operation)) && Clock::now() < job.deadline && !stop.load()) {
                     auto gc = store->collect_garbage();
                     if (gc.outcome == StoreOutcome::saved && Clock::now() < job.deadline && !stop.load()) {
                         grant = authorize(job);
-                        if (grant) { saved = store->commit_audited(std::move(c), *job.expected, std::string(id_text(job.operation)), std::move(context), operation); }
-                        else { output.outcome = OwnerOutcome::denied; return; }
+                        if (!grant) { output.outcome = OwnerOutcome::denied; return; }
+                        if (network_v2 && !grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+                        saved = store->commit_audited(std::move(c), *job.expected, std::string(id_text(job.operation)),
+                            std::move(context), guarded_operation(*grant));
                     } else if (gc.outcome != StoreOutcome::saved) { saved = std::move(gc); }
                 }
                 accept_store(std::move(saved), output, std::move(validated.bundle));
@@ -728,6 +830,11 @@ struct ConfigOwner::Impl {
         }
         if (job.action == OwnerAction::register_session || job.action == OwnerAction::revoke_session) {
             const auto index = *detail::participant_index(job.session->participant);
+            if (job.action == OwnerAction::register_session && job.session->participant == Participant::network &&
+                bundle && bundle->network().policy_v2 &&
+                (!job.session_lifetime || !job.session_lifetime->supports_network_v2())) {
+                output.outcome = OwnerOutcome::unsupported; return;
+            }
             if (job.action == OwnerAction::revoke_session && apply.sessions[index] != std::optional{job.session->epoch}) { output.outcome = OwnerOutcome::no_change; return; }
             const auto next = job.action == OwnerAction::register_session ? std::optional{job.session->epoch} : std::nullopt;
             if (job.session_lifetime && !job.session_lifetime->valid(Clock::now())) { output.outcome = OwnerOutcome::cancelled; return; }
@@ -749,6 +856,11 @@ struct ConfigOwner::Impl {
             const auto sessions_live = apply.sessions_live(Clock::now());
             if (apply.phase == ApplyPhase::applying && sessions_live) { output.outcome = OwnerOutcome::busy; return; }
             clear_outbound();
+            const auto& network_session = apply.lifetimes[*detail::participant_index(Participant::network)];
+            if (bundle->network().policy_v2 && (!network_session || !network_session->supports_network_v2())) {
+                apply.reset(ApplyPhase::unavailable); apply.reason = ApplyReason::missing_session;
+                output.outcome = OwnerOutcome::unavailable; publish(std::move(view)); return;
+            }
             if (!sessions_live) {
                 (void)expire_sessions(Clock::now());
                 apply.reset(ApplyPhase::unavailable); apply.reason = ApplyReason::missing_session;
@@ -902,7 +1014,7 @@ ConfigOwner::ConfigOwner(std::unique_ptr<storage::FileConfigStore> store,
     std::shared_ptr<const domain::HardwareProfile> hardware, std::shared_ptr<const OwnerAuthority> authority,
     std::shared_ptr<OwnerResources> resources, OwnerOptions options, std::unique_ptr<OwnerIdentitySource> identities) {
     if (!store || !hardware || !authority || !resources || !binding_name(options.binding_id)) { throw std::invalid_argument("invalid owner dependencies"); }
-    impl_ = std::make_unique<Impl>(); impl_->store = std::move(store); impl_->hardware = std::move(hardware);
+    impl_ = std::make_unique<Impl>(options.allow_network_v2_lab); impl_->store = std::move(store); impl_->hardware = std::move(hardware);
     impl_->authority = std::move(authority); impl_->pool = resources->state_; impl_->options = std::move(options);
     impl_->identities = identities ? std::move(identities) : std::make_unique<RandomIdentity>();
 }
@@ -949,8 +1061,11 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         if (!valid_owner_id(request.operation_id) || !valid_owner_id(request.trace_id) ||
             (request.expected && !version_valid(*request.expected))) { return {OwnerOutcome::invalid, {}}; }
         const bool needs_expected = request.action == OwnerAction::save || request.action == OwnerAction::upgrade_metadata ||
-            request.action == OwnerAction::start_apply || request.action == OwnerAction::confirm || request.action == OwnerAction::factory_reset;
+            request.action == OwnerAction::start_apply || request.action == OwnerAction::confirm || request.action == OwnerAction::factory_reset ||
+            request.action == OwnerAction::recover_network;
         if (needs_expected && !request.expected) { return {OwnerOutcome::invalid, {}}; }
+        if ((request.action == OwnerAction::recover_network) != (request.recovery_source != nullptr) ||
+            (request.recovery_source && !version_valid(*request.recovery_source))) { return {OwnerOutcome::invalid, {}}; }
         if (request.action == OwnerAction::provision && request.expected) { return {OwnerOutcome::invalid, {}}; }
         const bool docs = request.action == OwnerAction::save || request.action == OwnerAction::provision;
         std::array<std::string_view, 2> input;
@@ -973,9 +1088,10 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             !valid_owner_id(request.receipt->manager_instance) || !valid_owner_id(request.receipt->apply_id) || !valid_owner_id(request.receipt->session_epoch) ||
             !version_valid(request.receipt->version))) { return {OwnerOutcome::invalid, {}}; }
         if (request.action == OwnerAction::read_view || request.action == OwnerAction::take_apply ||
-            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::query_reset)) { return {OwnerOutcome::invalid, {}}; }
+            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::recover_network)) { return {OwnerOutcome::invalid, {}}; }
         if (reset_entry) { reserved_bytes = reset_candidate_bytes; }
         AuthorizationScope scope{request.action, request.expected, request.apply_id, {}};
+        scope.recovery_source = request.recovery_source;
         if (session) { scope.participant = request.session->participant; scope.participant_epoch = request.session->epoch; }
         if (request.action == OwnerAction::receive_receipt) { scope.participant = request.receipt->participant; scope.participant_epoch = request.receipt->session_epoch; scope.target = &request.receipt->version; scope.apply_id = request.receipt->apply_id; }
         if (!take(p.pool->completions, completion_limit)) { return {OwnerOutcome::busy, {}}; }
@@ -992,13 +1108,14 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         }
         auto state = std::make_shared<OperationHandle::State>(p.pool); completion_credit = false;
         auto grant = p.authority->authorize(request.auth, scope);
-        if (!grant || !grant_valid(*grant)) {
+        if (!grant || !grant_valid(*grant) || (request.recovery_source && !grant->network_recovery_allowed)) {
             { std::lock_guard lock(p.mutex); p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; } }
             reserved = false; p.changed.notify_all(); return {OwnerOutcome::denied, {}};
         }
         Impl::Job job; job.action = request.action; job.auth = request.auth; job.operation = request.operation_id; job.trace = request.trace_id;
         job.actor = *parse_owner_id(grant->actor_id); job.source = grant->source; job.apply_id = request.apply_id;
         if (request.expected) { job.expected = *request.expected; }
+        if (request.recovery_source) { job.recovery_source = *request.recovery_source; }
         for (std::size_t i = 0; i < input.size(); ++i) { if (docs) { job.documents[i] = input[i]; } }
         if (session) { job.session = *request.session; job.session_lifetime = request.session_lifetime; }
         if (request.action == OwnerAction::receive_receipt) { job.receipt = *request.receipt; }
