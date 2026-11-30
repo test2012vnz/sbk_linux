@@ -24,6 +24,16 @@ Ví dụ sau khi build Debug:
 
 CLI G0.1 yêu cầu rõ chế độ `--validate-hardware` và đường dẫn file; không tự khởi động daemon hoặc chọn profile thay thế. Kết quả JSON ra stdout, log tóm tắt ra stderr. Dùng `--help` hoặc `--version` để xem thông tin.
 
+### Profile phần cứng 256 MiB
+
+```sh
+sbk-edge-runtime --validate-hardware --hardware-config hardware.json --profile-256-mib
+```
+
+Tùy chọn áp tối đa hai mục trong `ethernet_ports`. Cổng vẫn tính vào giới hạn nếu role của cổng trong `network.json` là `disabled`. Khi vượt trần, CLI trả exit 4 với `hardware_capacity_exceeded` tại `/ethernet_ports`, kèm số cổng khai báo. Mẫu đủ hai cổng dùng WAN và LAN theo ID logic trong `network.json`.
+
+Composition bật cùng policy bằng `HardwareConfigLoader{HardwareCapacityProfile::low_memory_256_mib}` khi nạp inventory để truyền cho Manager và Runtime. Schema chung tiếp tục mô tả được board nhiều cổng. Profile 256 MiB đến từ cấu hình khởi động tin cậy của image.
+
 ## Cấu trúc và tương thích
 
 Các trường bắt buộc:

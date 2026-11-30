@@ -30,8 +30,11 @@ bool catalog_valid(std::span<const Feature> catalog) {
 }
 }
 std::span<const Feature> baseline_features() noexcept {
+    return runtime_read_features().first(3);
+}
+std::span<const Feature> runtime_read_features() noexcept {
     static constexpr std::array catalog{Feature{feature_id::snapshot_full, 0}, Feature{feature_id::service_status_read, 0},
-        Feature{feature_id::status_subscribe, 0}};
+        Feature{feature_id::status_subscribe, 0}, Feature{feature_id::telemetry_evn_read, 1}};
     return catalog;
 }
 std::optional<CodecError> validate_offer(const HelloRequest& offer) noexcept {

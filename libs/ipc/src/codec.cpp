@@ -1,10 +1,12 @@
 #include <sbk_edge/ipc/codec.hpp>
+#include "encode_frame.hpp"
 #include "internal.hpp"
 #include "../internal/header_codec.hpp"
 #include "wire_budget.hpp"
 #include "runtime_read/v1/runtime_read.pb.h"
 
 #include <google/protobuf/io/coded_stream.h>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -107,8 +109,57 @@ RuntimeFailure read_failure(const wr::RuntimeFailure& in) {
     if (in.has_detail()) { out.detail = domain_enum<domain::ResourceErrorCode>(in.detail()); }
     return out;
 }
-wr::Envelope write_message(const Message& message) {
-    wr::Envelope out; write_header(message.header, *out.mutable_header());
+
+void write_telemetry_field(const northbound::EvnField& in, wr::EvnTelemetryField& out) {
+    out.set_quality(static_cast<std::uint32_t>(in.quality));
+    if (in.value) { out.set_float32_bits(std::bit_cast<std::uint32_t>(*in.value)); }
+    if (in.oldest_sample_at) {
+        out.set_oldest_sample_ns(static_cast<std::uint64_t>(in.oldest_sample_at->time_since_epoch().count()));
+        out.set_newest_sample_ns(static_cast<std::uint64_t>(in.newest_sample_at->time_since_epoch().count()));
+    }
+}
+northbound::EvnField read_telemetry_field(const wr::EvnTelemetryField& in) {
+    need(in.has_quality() && in.quality() <= 9 && in.quality() != 8 &&
+         in.has_oldest_sample_ns() == in.has_newest_sample_ns());
+    northbound::EvnField field{};
+    field.quality = static_cast<domain::PointQuality>(in.quality());
+    if (in.has_float32_bits()) { field.value = std::bit_cast<float>(in.float32_bits()); }
+    if (in.has_oldest_sample_ns()) {
+        field.oldest_sample_at = domain::MonotonicTime{std::chrono::nanoseconds{time_value(in.oldest_sample_ns())}};
+        field.newest_sample_at = domain::MonotonicTime{std::chrono::nanoseconds{time_value(in.newest_sample_ns())}};
+    }
+    return field;
+}
+void write_telemetry(const TelemetrySnapshot& in, wr::TelemetrySnapshot& out) {
+    const auto& c = in.capture;
+    const auto ns = [](auto elapsed) { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()); };
+    out.set_runtime_epoch(bytes_string(c.scope.runtime_epoch.bytes));
+    out.set_site_revision(c.scope.site_revision);
+    out.set_sequence(c.sequence);
+    out.set_captured_ns(ns(c.captured_at.time_since_epoch()));
+    out.set_max_age_ns(ns(c.max_age));
+    out.set_max_skew_ns(ns(c.max_skew));
+    for (const auto& field : in.fields) { write_telemetry_field(field, *out.add_fields()); }
+    write_telemetry_field(in.limit_applied_kw, *out.mutable_limit());
+    out.set_enable_applied(in.enable_applied);
+    out.set_device_status_fault(in.device_status_fault);
+}
+TelemetrySnapshot read_telemetry(const wr::TelemetrySnapshot& in) {
+    need(in.has_runtime_epoch() && in.has_site_revision() && in.has_sequence() && in.has_captured_ns() &&
+        in.has_max_age_ns() && in.has_max_skew_ns() && in.has_limit() && in.has_enable_applied() &&
+        in.has_device_status_fault() && in.fields_size() == static_cast<int>(northbound::evn_metric_count));
+    TelemetrySnapshot out{};
+    out.capture = {{{bytes_value<16>(in.runtime_epoch())}, in.site_revision()}, in.sequence(),
+        domain::MonotonicTime{std::chrono::nanoseconds{time_value(in.captured_ns())}},
+        std::chrono::nanoseconds{time_value(in.max_age_ns())}, std::chrono::nanoseconds{time_value(in.max_skew_ns())}};
+    for (std::size_t i = 0; i < out.fields.size(); ++i) { out.fields[i] = read_telemetry_field(in.fields(static_cast<int>(i))); }
+    out.limit_applied_kw = read_telemetry_field(in.limit());
+    out.enable_applied = in.enable_applied();
+    out.device_status_fault = in.device_status_fault();
+    return out;
+}
+wr::Envelope write_message(const Header& header, const Payload& payload) {
+    wr::Envelope out; write_header(header, *out.mutable_header());
     std::visit([&out](const auto& body) {
         using T = std::decay_t<decltype(body)>;
         if constexpr (std::is_same_v<T, HelloRequest>) {
@@ -126,6 +177,8 @@ wr::Envelope write_message(const Message& message) {
         } else if constexpr (std::is_same_v<T, GetSnapshot>) {
             auto& to = *out.mutable_get_snapshot(); if (body.expected_view) { write_view(*body.expected_view, *to.mutable_expected_view()); }
         } else if constexpr (std::is_same_v<T, GetServiceStatus>) { out.mutable_get_service_status(); }
+        else if constexpr (std::is_same_v<T, GetTelemetrySnapshot>) { out.mutable_get_telemetry_snapshot(); }
+        else if constexpr (std::is_same_v<T, TelemetrySnapshot>) { write_telemetry(body, *out.mutable_telemetry_snapshot()); }
         else if constexpr (std::is_same_v<T, Snapshot>) { write_snapshot(body, *out.mutable_snapshot()); }
         else if constexpr (std::is_same_v<T, ServiceStatus>) {
             auto& to = *out.mutable_service_status(); to.set_lifecycle(static_cast<wr::Lifecycle>(*detail::to_wire(body.lifecycle)));
@@ -141,7 +194,7 @@ wr::Envelope write_message(const Message& message) {
             const auto code = body.opaque_code ? body.opaque_code : static_cast<std::uint32_t>(body.code);
             to.set_code(static_cast<wc::ErrorCode>(code)); to.set_reason(error_reason(body));
         }
-    }, message.payload);
+    }, payload);
     return out;
 }
 Message read_message(const wr::Envelope& in) {
@@ -166,6 +219,8 @@ Message read_message(const wr::Envelope& in) {
             out.payload = std::move(body); break;
         }
         case wr::Envelope::kGetServiceStatus: out.payload = GetServiceStatus{}; break;
+        case wr::Envelope::kGetTelemetrySnapshot: out.payload = GetTelemetrySnapshot{}; break;
+        case wr::Envelope::kTelemetrySnapshot: out.payload = read_telemetry(in.telemetry_snapshot()); break;
         case wr::Envelope::kSnapshot: out.payload = read_snapshot(in.snapshot()); break;
         case wr::Envelope::kServiceStatus: {
             const auto& body = in.service_status(); need(body.has_lifecycle() && body.has_startup_finished() && body.has_cleanup_complete() &&
@@ -195,7 +250,7 @@ Result<std::size_t> encoded_size(const Message& message, Channel channel, const 
     try {
         if (const auto e = validate_limits(effective_limits)) { return detail::fail<std::size_t>(*e); }
         if (const auto e = validate_message(message, channel)) { return detail::fail<std::size_t>(*e); }
-        const auto size = write_message(message).ByteSizeLong();
+        const auto size = write_message(message.header, message.payload).ByteSizeLong();
         const auto prefix = channel == Channel::status_feed ? sizeof(limits::status_prefix) : std::size_t{0};
         const auto cap = channel == Channel::rpc_request ? effective_limits.request_bytes :
             channel == Channel::status_feed ? effective_limits.status_bytes : effective_limits.reply_bytes;
@@ -204,16 +259,19 @@ Result<std::size_t> encoded_size(const Message& message, Channel channel, const 
     } catch (const std::bad_alloc&) { return detail::fail<std::size_t>(CodecError::allocation_failed); }
     catch (...) { return detail::fail<std::size_t>(CodecError::invalid_message); }
 }
-Result<std::size_t> encode_into(const Message& message, Channel channel, std::span<char> output, const FrameLimits& effective_limits) noexcept {
+Result<std::size_t> detail::encode_frame(const Header& header, const Payload& payload, Channel channel,
+    const FrameLimits& effective_limits, void* context, AllocateFrame allocate) noexcept {
     try {
         if (const auto error = validate_limits(effective_limits)) { return detail::fail<std::size_t>(*error); }
-        if (const auto error = validate_message(message, channel)) { return detail::fail<std::size_t>(*error); }
-        const auto wire = write_message(message);
+        if (const auto error = validate_payload(header, payload, channel)) { return detail::fail<std::size_t>(*error); }
+        const auto wire = write_message(header, payload);
         const auto size = wire.ByteSizeLong();
         const auto prefix = channel == Channel::status_feed ? sizeof(limits::status_prefix) : std::size_t{0};
         const auto cap = channel == Channel::rpc_request ? effective_limits.request_bytes :
             channel == Channel::status_feed ? effective_limits.status_bytes : effective_limits.reply_bytes;
-        if (size > cap - prefix || output.size() < size + prefix) { return detail::fail<std::size_t>(CodecError::resource_limit); }
+        if (size > cap - prefix) { return detail::fail<std::size_t>(CodecError::resource_limit); }
+        const auto output = allocate(context, size + prefix);
+        if (output.size() < size + prefix) { return detail::fail<std::size_t>(CodecError::resource_limit); }
         if (prefix) { std::memcpy(output.data(), limits::status_prefix, prefix); }
         if (!wire.SerializeToArray(output.data() + prefix, static_cast<int>(size))) {
             return detail::fail<std::size_t>(CodecError::invalid_message);
@@ -222,22 +280,20 @@ Result<std::size_t> encode_into(const Message& message, Channel channel, std::sp
     } catch (const std::bad_alloc&) { return detail::fail<std::size_t>(CodecError::allocation_failed); }
     catch (...) { return detail::fail<std::size_t>(CodecError::invalid_message); }
 }
+Result<std::size_t> encode_into(const Message& message, Channel channel, std::span<char> output, const FrameLimits& effective_limits) noexcept {
+    return detail::encode_frame(message.header, message.payload, channel, effective_limits, &output,
+        [](void* context, std::size_t) { return *static_cast<const std::span<char>*>(context); });
+}
 Result<std::string> encode(const Message& message, Channel channel, const FrameLimits& effective_limits) noexcept {
-    try {
-        if (const auto error = validate_limits(effective_limits)) { return detail::fail<std::string>(*error); }
-        if (const auto error = validate_message(message, channel)) { return detail::fail<std::string>(*error); }
-        const auto wire = write_message(message);
-        const auto size = wire.ByteSizeLong();
-        const auto prefix = channel == Channel::status_feed ? sizeof(limits::status_prefix) : std::size_t{0};
-        const auto cap = channel == Channel::rpc_request ? effective_limits.request_bytes :
-            channel == Channel::status_feed ? effective_limits.status_bytes : effective_limits.reply_bytes;
-        if (size > cap - prefix) { return detail::fail<std::string>(CodecError::resource_limit); }
-        std::string bytes(size + prefix, '\0');
-        if (prefix) { std::memcpy(bytes.data(), limits::status_prefix, prefix); }
-        if (!wire.SerializeToArray(bytes.data() + prefix, static_cast<int>(size))) { return detail::fail<std::string>(CodecError::invalid_message); }
-        return {std::move(bytes), std::nullopt};
-    } catch (const std::bad_alloc&) { return detail::fail<std::string>(CodecError::allocation_failed); }
-    catch (...) { return detail::fail<std::string>(CodecError::invalid_message); }
+    std::string bytes;
+    const auto result = detail::encode_frame(message.header, message.payload, channel, effective_limits, &bytes,
+        [](void* context, std::size_t size) {
+            auto& output = *static_cast<std::string*>(context);
+            output.resize(size);
+            return std::span{output.data(), output.size()};
+        });
+    if (result.error) { return detail::fail<std::string>(*result.error); }
+    return {std::move(bytes), std::nullopt};
 }
 Result<Message> decode(std::string_view frame, Channel channel, const FrameLimits& effective_limits) noexcept {
     try {

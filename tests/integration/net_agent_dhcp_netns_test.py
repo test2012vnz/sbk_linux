@@ -72,8 +72,9 @@ def upstream(root, base, tag, supervisor, dut):
     ip_write(here, forbidden, "addr", "add", "192.0.2.1/24", "dev", PEER)
     ip_write(here, forbidden, "link", "set", "dev", PEER, "up")
     _, dnsmasq = tools(root)
+    triplet = f"{os.uname().machine}-linux-gnu"
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "LD_LIBRARY_PATH":
-           str(root / "support/usr/lib/x86_64-linux-gnu")}
+           str(root / "support/usr/lib" / triplet)}
     range_option = "--dhcp-range=192.0.2.20,192.0.2.20,255.255.255.0,"
     argv = [dnsmasq, "--conf-file=/dev/null", "--keep-in-foreground", "--user=root", "--no-hosts",
             "--no-resolv", "--bind-interfaces", f"--interface={PEER}", "--except-interface=lo",
@@ -344,12 +345,14 @@ def run_integration(root, supervisor, tag, arguments):
             self.event(manager, "listening")
             return manager
 
-        def agent(self, mode="dhcp", peer_offset=0):
-            fd = self.lab.peer_fd
+        def agent(self, mode="dhcp", peer_offset=0, hardware=HARDWARE):
+            direct = mode == "dhcp-virtio"
+            fd = -1 if direct else self.lab.peer_fd
+            index = 0 if direct else self.lab.peer_index + peer_offset
             busybox, _ = tools(root)
-            child = subprocess.Popen([str(arg) for arg in (AGENT, self.endpoint, self.keys, HARDWARE,
-                                     mode, *self.lab.dut, *supervisor, tag, fd, self.lab.peer_index + peer_offset,
-                                     busybox, self.lab.hook, self.dns_dir)], pass_fds=(fd,), stdin=subprocess.PIPE,
+            child = subprocess.Popen([str(arg) for arg in (AGENT, self.endpoint, self.keys, hardware,
+                                     mode, *self.lab.dut, *supervisor, tag, fd, index,
+                                     busybox, self.lab.hook, self.dns_dir)], pass_fds=() if direct else (fd,), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
             self.addCleanup(self.cleanup_child, child)
             self.event(child, "registered")
@@ -451,6 +454,35 @@ def run_integration(root, supervisor, tag, arguments):
             self.assertEqual(self.event(agent, "preflight")["reason"], "missing_or_unowned_link")
             self.assertEqual(self.event(agent, "failed")["writes"], 0)
             self.assertEqual(snapshot(), baseline)
+
+        def test_direct_virtio_rejects_veth_before_any_write(self):
+            # Give direct mode the expected shape and MAC selectors but real
+            # veth links. The bus identity must still block ownership.
+            peer = self.lab.peer.pid
+            self.assertEqual(namespace(f"/proc/{peer}/ns/net"), namespace(f"/proc/self/fd/{self.lab.peer_fd}"))
+            self.lab.ip("link", "set", "dev", LAN_PEER, "netns", str(peer))
+            fixtures = self.base / "direct-fixtures"
+            fixtures.mkdir()
+            hardware = fixtures / "lab-2eth.hardware.json"
+            data = json.loads(HARDWARE.read_text())
+            for port in data["ethernet_ports"]:
+                name = port["match"]["name"]
+                link, = ip_json("link", "show", "dev", name)
+                port["match"] = {"mac_address": link["address"]}
+            hardware.write_text(json.dumps(data))
+            shutil.copyfile(FIXTURES.parent / "site/site.json", fixtures / "site.json")
+            shutil.copyfile(self.network, fixtures / "network-2eth.json")
+
+            baseline = snapshot()
+            manager = self.start(MANAGER, "serve-256mib", self.endpoint, self.keys, self.store, self.network, fixtures)
+            self.event(manager, "listening")
+            agent = self.agent("dhcp-virtio", hardware=hardware)
+            self.apply(manager)
+            self.assertEqual(self.event(agent, "preflight")["reason"], "missing_or_unowned_link")
+            self.assertEqual(self.event(agent, "failed")["writes"], 0)
+            self.assertEqual(snapshot(), baseline)
+            self.finish(agent)
+            self.finish(manager)
 
         def test_graceful_stop_restores_baseline_and_allows_restart(self):
             baseline = snapshot()

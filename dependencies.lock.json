@@ -76,6 +76,29 @@
       "license": "LGPL-2.1-or-later",
       "test_only": true
     },
+    "libmodbus": {
+      "version": "3.1.10",
+      "url": "https://codeload.github.com/stephane/libmodbus/tar.gz/refs/tags/v3.1.10",
+      "sha256": "e93503749cd89fda4c8cf1ee6371a3a9cc1f0a921c165afbbc4fd96d4813fa1a",
+      "license": "LGPL-2.1-or-later",
+      "test_only": true
+    },
+    "lib60870": {
+      "version": "2.4.1",
+      "commit": "7a388e3e133999e1ca77ba7521d55d074b7cd2bc",
+      "url": "https://codeload.github.com/mz-automation/lib60870/tar.gz/7a388e3e133999e1ca77ba7521d55d074b7cd2bc",
+      "sha256": "8bde18d06ae131cda2e49f8aa902ba1daaf1b32283afb39d741563e4291e21ff",
+      "license": "GPL-3.0-or-later OR commercial",
+      "test_only": true
+    },
+    "sqlite": {
+      "version": "3.54.1",
+      "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+      "url": "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip",
+      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "license": "blessing",
+      "test_only": true
+    },
     "googletest": {
       "version": "1.18.0",
       "url": "https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.18.0",

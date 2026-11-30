@@ -1,12 +1,13 @@
 #pragma once
 #include <sbk_edge/ipc/manager_config/types.hpp>
+#include <sbk_edge/ipc/resource_profile.hpp>
 #include <sbk_edge/platform/linux/ipc_host.hpp>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 
 namespace sbk::edge::ipc::manager_config {
-enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4 };
+enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16 };
 struct Peer { std::filesystem::path public_key; std::string principal; unsigned roles{}; };
 struct RequestContext {
     std::string_view principal;
@@ -14,6 +15,22 @@ struct RequestContext {
     Uuid request_id;
     std::int64_t now_ns{}, deadline_ns{};
     bool network_read_v2{}, network_apply_v2{};
+};
+struct CredentialBundleMaterial {
+    std::uint64_t generation{};
+    std::string credential_ref, trust_ref;
+    std::span<const std::byte> bytes;
+    // Keeps bytes alive through ZeroMQ message creation. The source must wipe
+    // secret backing when this final owner is released.
+    std::shared_ptr<const void> pin;
+};
+class CredentialBundleSource {
+public:
+    virtual ~CredentialBundleSource() = default;
+    // Runs on the server socket-owner thread. Return material only for the
+    // exact generation and references in the request.
+    [[nodiscard]] virtual std::optional<CredentialBundleMaterial> read(
+        const RequestContext&, const CredentialBundleRequest&) = 0;
 };
 // Called by the socket owner thread. Return nullopt while an admitted local operation is pending.
 class Handler {
@@ -29,6 +46,9 @@ struct ServerOptions {
     std::shared_ptr<Handler> handler;
     std::shared_ptr<const platform::linux::HostClockSource> clock;
     std::string build_id{"development"};
+    std::shared_ptr<CredentialBundleSource> credential_source{};
+    ResourceProfile resource_profile{ResourceProfile::standard};
+    bool enable_polling{};
 };
 class Server final {
 public:

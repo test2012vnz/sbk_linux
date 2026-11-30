@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "poll_interval_ms": 200,
+  "max_age_ms": 1000,
+  "max_skew_ms": 500,
+  "tcp_endpoints": [],
+  "devices": [
+    {
+      "id": 101,
+      "role": "pcc",
+      "profile": {"id": "schneider.pm5300", "revision": 1},
+      "transport": "rtu",
+      "endpoint": "rs485_1",
+      "unit": 1,
+      "power_point": "ac.active_power.total",
+      "inverted": false
+    }
+  ]
+}

@@ -12,12 +12,20 @@ struct ClientOptions {
     std::vector<std::string> required_features;
     // Callers opt in only when their consumer can handle the v2 policy.
     bool offer_network_v2{};
+    // Raises the pre-connect receive cap and offers credential delivery. The
+    // server still requires the peer's credential_consumer role.
+    bool offer_credential_delivery{};
+    bool offer_polling{};
 };
 class Client final {
 public:
     explicit Client(ClientOptions);
     ~Client();
     [[nodiscard]] Result<Message> call(Payload, std::chrono::steady_clock::time_point deadline, bool liveness = false);
+    [[nodiscard]] CredentialBundleCall get_credential_bundle(
+        CredentialBundleRequest, std::chrono::steady_clock::time_point deadline);
+    [[nodiscard]] Result<Message> acknowledge_credential_bundle(
+        CredentialBundleDelivery&, std::chrono::steady_clock::time_point deadline);
     void stop() noexcept;
 private:
     class Impl;

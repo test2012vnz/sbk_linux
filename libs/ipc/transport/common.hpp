@@ -4,15 +4,19 @@
 #include <sbk_edge/ipc/compatibility.hpp>
 #include <cerrno>
 #include <chrono>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace sbk::edge::ipc::transport {
 inline ByteBudget& process_budget() { static ByteBudget budget; return budget; }
 inline std::span<const Feature> features(bool status) { return baseline_features().first(status ? 3U : 2U); }
-inline HelloRequest offer(bool status = false, bool required = false) {
+inline HelloRequest offer(bool status = false, bool required = false, bool telemetry = false) {
     HelloRequest h;
     for (const auto& feature : features(status)) { h.supported_features.emplace_back(feature.id); }
     if (required) { h.required_features.emplace_back(feature_id::snapshot_full); h.required_features.emplace_back(feature_id::status_subscribe); }
+    if (telemetry) { h.max_minor = 1; h.supported_features.emplace_back(feature_id::telemetry_evn_read); }
     return h;
 }
 inline std::int64_t nanos(domain::MonotonicTime time) { return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count(); }
@@ -31,11 +35,4 @@ inline bool drain(zmq::socket_t& socket, bool more) {
     }
     return !more;
 }
-struct Credit final {
-    ByteBudget& budget; std::size_t size;
-    Credit(ByteBudget& b, std::size_t n, bool control = false) : budget(b), size(b.reserve(n, control) ? n : 0) {}
-    [[nodiscard]] explicit operator bool() const noexcept { return size != 0; }
-    ~Credit() { budget.release(size); }
-    Credit(const Credit&) = delete; Credit& operator=(const Credit&) = delete;
-};
 }  // namespace sbk::edge::ipc::transport

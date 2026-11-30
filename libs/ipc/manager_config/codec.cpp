@@ -4,6 +4,7 @@
 #include "../src/wire_budget.hpp"
 #include "manager_config/v1/manager_config.pb.h"
 #include <algorithm>
+#include <cstring>
 #include <set>
 
 namespace sbk::edge::ipc::manager_config {
@@ -336,6 +337,31 @@ HelloReply read(const wire::HelloReply& in) {
     if (in.has_owner_instance()) { out.owner = bytes_value<16>(in.owner_instance()); }
     return out;
 }
+void write(const CredentialBundleRequest& in, wire::CredentialBundleRequest& out) {
+    out.set_generation(in.generation);
+    out.set_credential_ref(in.credential_ref);
+    out.set_trust_ref(in.trust_ref);
+}
+CredentialBundleRequest read(const wire::CredentialBundleRequest& in) {
+    need(in.has_generation() && in.has_credential_ref() && in.has_trust_ref());
+    return {in.generation(), in.credential_ref(), in.trust_ref()};
+}
+void write(const CredentialBundleAckRequest& in, wire::CredentialBundleAckRequest& out) {
+    out.set_delivery_id(bytes_string(in.delivery_id));
+    out.set_generation(in.generation);
+}
+CredentialBundleAckRequest read(const wire::CredentialBundleAckRequest& in) {
+    need(in.has_delivery_id() && in.has_generation());
+    return {bytes_value<16>(in.delivery_id()), in.generation()};
+}
+void write(const CredentialBundleAckReply& in, wire::CredentialBundleAckReply& out) {
+    out.set_delivery_id(bytes_string(in.delivery_id));
+    out.set_generation(in.generation);
+}
+CredentialBundleAckReply read(const wire::CredentialBundleAckReply& in) {
+    need(in.has_delivery_id() && in.has_generation());
+    return {bytes_value<16>(in.delivery_id()), in.generation()};
+}
 void write(const ApplyDelivery& in, wire::ApplyDelivery& out) {
     write(in.owner, *out.mutable_owner());
     if (in.delivery) { write(*in.delivery, *out.mutable_delivery()); } else { out.mutable_no_pending(); }
@@ -384,6 +410,35 @@ wire::Envelope write(const Message& m) {
         else if constexpr (std::is_same_v<T, CloseAck>) { write(value, *out.mutable_close_ack()); }
         else if constexpr (std::is_same_v<T, Unavailable>) { write(value, *out.mutable_unavailable()); }
         else if constexpr (std::is_same_v<T, Error>) { write_error(value, *out.mutable_error()); }
+        else if constexpr (std::is_same_v<T, CredentialBundleReply>) {
+            auto& descriptor = *out.mutable_credential_bundle_reply();
+            descriptor.set_version(value.descriptor.version);
+            descriptor.set_total_bytes(value.descriptor.total_bytes);
+            descriptor.set_sha256(reinterpret_cast<const char*>(value.descriptor.sha256.data()), value.descriptor.sha256.size());
+            descriptor.set_generation(value.generation);
+            descriptor.set_credential_ref(value.credential_ref);
+            descriptor.set_trust_ref(value.trust_ref);
+        } else if constexpr (std::is_same_v<T, CredentialBundleRequest>) {
+            write(value, *out.mutable_credential_bundle_request());
+        } else if constexpr (std::is_same_v<T, CredentialBundleAckRequest>) {
+            write(value, *out.mutable_credential_bundle_ack_request());
+        } else if constexpr (std::is_same_v<T, CredentialBundleAckReply>) {
+            write(value, *out.mutable_credential_bundle_ack_reply());
+        } else if constexpr (std::is_same_v<T, GetPollingConfig>) {
+            out.mutable_get_polling_config()->set_runtime_instance(bytes_string(value.runtime));
+            out.mutable_get_polling_config()->set_confirmed(value.confirmed);
+        } else if constexpr (std::is_same_v<T, PollingConfig>) {
+            auto& body = *out.mutable_polling_config();
+            write(value.key, *body.mutable_key());
+            body.set_hardware_sha256(bytes_string(value.hardware));
+            body.set_document(value.document);
+            body.set_phase(static_cast<wire::ApplyPhase>(value.phase));
+            body.set_confirmed(value.confirmed);
+        } else if constexpr (std::is_same_v<T, SubmitPollingReceipt>) {
+            write(value.receipt, *out.mutable_submit_polling_receipt());
+        } else if constexpr (std::is_same_v<T, PollingReceiptAck>) {
+            write(value.receipt, *out.mutable_polling_receipt_ack()->mutable_receipt());
+        }
     }, m.payload);
     return out;
 }
@@ -405,6 +460,35 @@ Payload read_payload(const wire::Envelope& in) {
     case 45: return read(in.close_ack());
     case 46: return read(in.unavailable());
     case 47: return read_error(in.error());
+    case 48: {
+        const auto& descriptor = in.credential_bundle_reply();
+        need(descriptor.has_version() && descriptor.has_total_bytes() && descriptor.has_sha256() &&
+            descriptor.sha256().size() == credential_bundle_sha256_bytes && descriptor.has_generation() &&
+            descriptor.has_credential_ref() && descriptor.has_trust_ref());
+        CredentialBundleDescriptor value;
+        value.version = descriptor.version();
+        value.total_bytes = descriptor.total_bytes();
+        std::memcpy(value.sha256.data(), descriptor.sha256().data(), value.sha256.size());
+        return CredentialBundleReply{descriptor.generation(), descriptor.credential_ref(), descriptor.trust_ref(), value};
+    }
+    case 49: return read(in.credential_bundle_request());
+    case 50: return read(in.credential_bundle_ack_request());
+    case 51: return read(in.credential_bundle_ack_reply());
+    case 52: {
+        const auto& body = in.get_polling_config();
+        need(body.has_runtime_instance() && body.has_confirmed());
+        return GetPollingConfig{bytes_value<16>(body.runtime_instance()), body.confirmed()};
+    }
+    case 53: {
+        const auto& body = in.polling_config();
+        need(body.has_key() && body.has_hardware_sha256() && body.has_document() && body.has_phase() && body.has_confirmed());
+        return PollingConfig{read(body.key()), bytes_value<32>(body.hardware_sha256()), body.document(),
+            enumeration<ApplyPhase>(body.phase(), 6), body.confirmed()};
+    }
+    case 54: return SubmitPollingReceipt{read(in.submit_polling_receipt())};
+    case 55:
+        need(in.polling_receipt_ack().has_receipt());
+        return PollingReceiptAck{read(in.polling_receipt_ack().receipt())};
     default: throw Invalid{};
     }
 }
@@ -414,6 +498,12 @@ bool ascii(std::string_view s, bool binding = false) {
     if (binding && !base(s.front())) { return false; }
     return std::all_of(s.begin(), s.end(), [&](char c) { return base(c) || c == '_' || c == '-' ||
         (!binding && (c == '.' || (c >= 'A' && c <= 'Z'))); });
+}
+bool credential_reference(std::string_view value) {
+    const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    return !value.empty() && value.size() <= 64 && lower(value.front()) &&
+        std::all_of(value.begin(), value.end(), [&](char c) { return lower(c) || digit(c) || c == '_' || c == '-'; });
 }
 bool valid(Limits x) { return x.request >= 512 && x.request <= request_cap && x.reply >= 512 && x.reply <= reply_cap; }
 void validate(const Version& v) { need(nonzero(v.store) && nonzero(v.epoch) && nonzero(v.generation) && v.revision && ascii(v.binding, true)); }
@@ -447,12 +537,21 @@ void validate(const Message& m, MessageKind channel) {
     const auto index = m.payload.index();
     const bool request = channel == MessageKind::request;
     if (request) {
-        need(index < 14 && index % 2 == 0 && !h.server_instance);
+        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22) && !h.server_instance);
         need(index == 0 ? !h.expected_server : present(h.expected_server));
-    } else { need((index % 2 == 1 || index == 14) && !h.expected_server && present(h.server_instance)); }
+    } else { need((index % 2 == 1 || index == 14 || index == 16 || index == 19) &&
+                  !h.expected_server && present(h.server_instance)); }
     std::visit([](const auto& x) {
         using T = std::decay_t<decltype(x)>;
-        if constexpr (std::is_same_v<T, HelloRequest>) {
+        if constexpr (std::is_same_v<T, GetPollingConfig>) {
+            need(nonzero(x.runtime));
+        } else if constexpr (std::is_same_v<T, PollingConfig>) {
+            validate(x.key);
+            const auto digest = polling_document_digest(x.document);
+            need(nonzero(x.hardware) && digest.successful() && *digest.value == x.key.digest && known(x.phase, 6));
+        } else if constexpr (std::is_same_v<T, SubmitPollingReceipt> || std::is_same_v<T, PollingReceiptAck>) {
+            validate(x.receipt);
+        } else if constexpr (std::is_same_v<T, HelloRequest>) {
             need(x.min_minor <= x.max_minor && valid(x.limits) && feature_list(x.supported) && feature_list(x.required));
             for (const auto& f : x.required) { need(std::find(x.supported.begin(), x.supported.end(), f) != x.supported.end()); }
         } else if constexpr (std::is_same_v<T, HelloReply>) {
@@ -481,6 +580,17 @@ void validate(const Message& m, MessageKind channel) {
         } else if constexpr (std::is_same_v<T, Error>) {
             need(known(x.code, 14) && (x.reason == Reason::none ||
                 (x.code == ErrorCode::bad_request && (x.reason == Reason::receipt_stale || x.reason == Reason::receipt_conflict))));
+        } else if constexpr (std::is_same_v<T, CredentialBundleReply>) {
+            need(x.descriptor.version == credential_bundle_version &&
+                x.descriptor.total_bytes >= credential_bundle_header_bytes +
+                    credential_bundle_min_entries * (credential_bundle_entry_header_bytes + 1U) &&
+                x.descriptor.total_bytes <= credential_bundle_max_bytes && x.generation != 0 &&
+                credential_reference(x.credential_ref) && credential_reference(x.trust_ref));
+        } else if constexpr (std::is_same_v<T, CredentialBundleRequest>) {
+            need(x.generation != 0 && credential_reference(x.credential_ref) && credential_reference(x.trust_ref));
+        } else if constexpr (std::is_same_v<T, CredentialBundleAckRequest> ||
+                             std::is_same_v<T, CredentialBundleAckReply>) {
+            need(x.generation != 0 && nonzero(x.delivery_id));
         }
     }, m.payload);
 }
@@ -532,14 +642,24 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
         return size;
     });
 }
-std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner) {
+std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner,
+                                   bool credential_consumer, bool polling) {
     if (in.min_minor != 0 || !valid(in.limits) || !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
     HelloReply out{{}, in.limits, std::string(build), owner};
+    out.limits.reply = std::min(in.limits.reply, legacy_reply_cap);
     for (const auto f : features) {
         if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
     }
     for (const auto f : {desired_network_v2, apply_network_v2}) {
         if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
+    }
+    if (credential_consumer && in.limits.reply >= credential_reply_cap &&
+        std::find(in.supported.begin(), in.supported.end(), credential_delivery_v1) != in.supported.end()) {
+        out.features.emplace_back(credential_delivery_v1);
+        out.limits.reply = credential_reply_cap;
+    }
+    if (polling && std::find(in.supported.begin(), in.supported.end(), polling_v1) != in.supported.end()) {
+        out.features.emplace_back(polling_v1);
     }
     for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }
     return out;
@@ -552,7 +672,23 @@ bool correlates(const Message& request, const Message& reply) noexcept {
     if (const auto* error = std::get_if<Error>(&reply.payload); error && error->code == ErrorCode::server_changed) { return true; }
     if (a.expected_server && a.expected_server != b.server_instance) { return false; }
     if (std::holds_alternative<Error>(reply.payload) || std::holds_alternative<Unavailable>(reply.payload)) { return true; }
+    if (const auto* credential = std::get_if<CredentialBundleRequest>(&request.payload)) {
+        const auto* response = std::get_if<CredentialBundleReply>(&reply.payload);
+        return response && credential->generation == response->generation &&
+            credential->credential_ref == response->credential_ref && credential->trust_ref == response->trust_ref;
+    }
+    if (const auto* ack = std::get_if<CredentialBundleAckRequest>(&request.payload)) {
+        const auto* response = std::get_if<CredentialBundleAckReply>(&reply.payload);
+        return response && ack->delivery_id == response->delivery_id && ack->generation == response->generation;
+    }
     if (reply.payload.index() != request.payload.index() + 1) { return false; }
+    if (const auto* polling = std::get_if<GetPollingConfig>(&request.payload)) {
+        const auto& response = std::get<PollingConfig>(reply.payload);
+        return response.key.session.epoch == polling->runtime && response.confirmed == polling->confirmed;
+    }
+    if (const auto* receipt = std::get_if<SubmitPollingReceipt>(&request.payload)) {
+        return receipt->receipt == std::get<PollingReceiptAck>(reply.payload).receipt;
+    }
     if (const auto* desired = std::get_if<GetDesired>(&request.payload)) {
         const auto& observed = std::get<Desired>(reply.payload);
         return desired->kind == kind(observed.projection) && (!desired->expected || desired->expected == observed.owner.current);

@@ -35,6 +35,12 @@ Trước commit, view() trả null. Required init/probe lỗi, report conflict, 
 
 Optional factory/init/probe lỗi giữ nguyên entry/binding trong registry, có reason trong status và tắt context phụ thuộc. Worker lỗi không được tạo lại tự động. Optional đang Starting có thể trở thành healthy sau probe đầu tiên trên cùng owner và làm Degraded → Running; sau fault đã latch thì cần instance/process mới.
 
+### Admission của profile 256 MiB
+
+`RuntimePolicy::hardware_capacity` nhận `config::HardwareCapacityProfile::low_memory_256_mib`. Composition lab chọn bằng `--profile-256-mib` trong chế độ `--run-lab`. Cả `start(path)` và `start_profile(profile)` kiểm cùng policy ở ranh giới trước `RuntimeBackend::prepare`. Profile vượt hai cổng trả `profile_failed` và diagnostic `hardware_capacity_exceeded`. Startup kết thúc trước bước resolve, mở tài nguyên hoặc publish registry.
+
+Lựa chọn này xử lý inventory phần cứng. Composition IPC chọn profile IPC 256 MiB qua API của nó. [Hardware config](hardware-config-v1.md#profile-phần-cứng-256-mib).
+
 ## 3 Lifecycle và status
 
 | Lifecycle | Hành vi |

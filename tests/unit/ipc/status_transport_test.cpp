@@ -9,10 +9,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <latch>
-#include <sys/resource.h>
+#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,8 +57,9 @@ protected:
     }
     std::unique_ptr<zmq::socket_t> subscriber(zmq::context_t& context, std::string name = "allowed", std::string pin = "server", zmq::socket_t* monitor = nullptr) {
         auto sub = std::make_unique<zmq::socket_t>(context, zmq::socket_type::sub); transport::configure(*sub, limits::reply_bytes);
-        sub->set(zmq::sockopt::rcvhwm, 2); transport::client_keys(*sub, client_options(std::move(name), std::move(pin)));
-        sub->set(zmq::sockopt::subscribe, "");
+        sub->set(zmq::sockopt::sndhwm, 2); sub->set(zmq::sockopt::rcvhwm, 2);
+        transport::client_keys(*sub, client_options(std::move(name), std::move(pin)));
+        sub->set(zmq::sockopt::subscribe, std::string_view(limits::status_prefix, sizeof(limits::status_prefix)));
         if (monitor) {
             static std::atomic<unsigned> serial{0}; const auto address = "inproc://test.status.auth." + std::to_string(++serial);
             transport::configure(*monitor, 4096);
@@ -68,6 +70,18 @@ protected:
         sub->connect(platform::linux::ipc_endpoint_uri(endpoint, platform::linux::IpcChannel::status)); return sub;
     }
     std::size_t fds() { std::size_t count = 0; for ([[maybe_unused]] const auto& item : std::filesystem::directory_iterator("/proc/self/fd")) { ++count; } return count; }
+    std::size_t rss_kib() {
+        std::ifstream input("/proc/self/smaps_rollup");
+        std::string line;
+        while (std::getline(input, line)) {
+            if (!line.starts_with("Rss:")) { continue; }
+            std::istringstream fields(line);
+            std::string label, unit;
+            std::size_t value{};
+            if (fields >> label >> value >> unit) { return value; }
+        }
+        throw std::runtime_error("status_pressure_rss_unavailable");
+    }
 };
 TEST_F(IpcStatusTransport, NoViewThenBootstrapAndLiveProgress) {
     QueryServer server(server_options()); server.start(); QueryClient client(client_options());
@@ -93,6 +107,29 @@ TEST_F(IpcStatusTransport, QueryOnlyPeerDoesNotAdvertiseSubscription) {
     QueryClient required(client_options()); ASSERT_TRUE(until([&] { return required.status_metrics().resync_failures > 0; })); EXPECT_FALSE(required.view().sample);
     auto legacy_options = client_options(); legacy_options.status_subscription = false; QueryClient legacy(std::move(legacy_options));
     const auto reply = legacy.query(Query::service_status, Steady::now() + 1s); ASSERT_TRUE(reply.successful()); EXPECT_TRUE(std::holds_alternative<ServiceStatus>(reply.message->payload));
+}
+TEST_F(IpcStatusTransport, LowMemoryProfileUsesQueryWithoutCreatingStatusEndpoint) {
+    auto options = server_options();
+    options.resource_profile = ResourceProfile::low_memory_256_mib;
+    QueryServer server(std::move(options));
+    server.start();
+    start_runtime();
+    EXPECT_FALSE(std::filesystem::exists(endpoint / "status.sock"));
+
+    QueryClient required(client_options());
+    ASSERT_TRUE(until([&] { return required.status_metrics().resync_failures > 0; }));
+    EXPECT_FALSE(required.view().sample);
+    required.stop();
+
+    auto polling = client_options();
+    polling.resource_profile = ResourceProfile::low_memory_256_mib;
+    EXPECT_THROW(QueryClient{polling}, std::invalid_argument);
+    polling.status_subscription = false;
+    QueryClient client(std::move(polling));
+    const auto snapshot = client.query(Query::snapshot, Steady::now() + 1s);
+    ASSERT_TRUE(snapshot.successful());
+    EXPECT_TRUE(std::holds_alternative<Snapshot>(snapshot.message->payload));
+    EXPECT_EQ(server.metrics().published, 0U);
 }
 TEST_F(IpcStatusTransport, SmallerFeedBudgetCannotNegotiateRequiredSubscription) {
     QueryServer server(server_options()); server.start(); auto context = transport::shared_context();
@@ -212,36 +249,128 @@ TEST_F(IpcStatusTransport, FatalPublicRpcFramingReportsFailedAndCleanStopDoesNot
     ASSERT_TRUE(until([&] { return client.status_metrics().stopped; })); EXPECT_TRUE(client.status_metrics().failed); EXPECT_FALSE(client.view().sample);
     QueryClient clean(client_options()); clean.stop(); EXPECT_TRUE(clean.status_metrics().stopped); EXPECT_FALSE(clean.status_metrics().failed);
 }
-TEST_F(IpcStatusTransport, FullSizePubPressureAcrossEightSlowConnections) {
-    for (unsigned principals : {1U, 2U}) {
-        ByteBudget ledger; ASSERT_TRUE(ledger.reserve(limits::reply_bytes)); auto frame = std::make_unique<char[]>(limits::reply_bytes);
-        auto context = transport::shared_context(); platform::linux::IpcEndpoint path(endpoint); auto options = server_options();
-        auto peers = transport::permissions({{keys / "allowed.public", "p-a", true}, {keys / "denied.public", "p-b", true}});
-        transport::Zap zap(*context, peers, true); transport::ReadListeners listeners(*context, path, options); const auto baseline = fds();
+TEST_F(IpcStatusTransport, FullSizePubPressureAtEightAndThirtyTwoSubscribers) {
+    for (unsigned principal = 0; principal < 8; ++principal) {
+        const auto name = "p" + std::to_string(principal);
+        try { create_lab_keypair(keys, name); }
+        catch (const std::exception& error) { throw std::runtime_error("pressure_identity_" + name + ":" + error.what()); }
+    }
+    for (const auto& [connections, principal_count] : {std::pair{8U, 2U}, std::pair{32U, 8U}}) {
+        ByteBudget ledger;
+        ASSERT_TRUE(ledger.reserve(limits::reply_bytes));
+        auto frame = std::make_unique<char[]>(limits::reply_bytes);
+        auto context = transport::shared_context();
+        platform::linux::IpcEndpoint path(endpoint);
+        const auto options = server_options();
+        std::vector<PeerPermission> allowed;
+        allowed.reserve(principal_count);
+        for (unsigned principal = 0; principal < principal_count; ++principal) {
+            const auto name = "p" + std::to_string(principal);
+            allowed.push_back({keys / (name + ".public"), name, true});
+        }
+        const auto peers = transport::permissions(allowed);
+        transport::Zap zap(*context, peers, true);
+        transport::ReadListeners listeners(*context, path, options);
+        const auto baseline = fds();
         std::vector<std::unique_ptr<zmq::socket_t>> clients;
-        for (unsigned i = 0; i < 8; ++i) { clients.push_back(subscriber(*context, principals == 2 && i % 2 ? "denied" : "allowed")); }
-        std::this_thread::sleep_for(150ms); std::size_t peak_fds = baseline; std::uint64_t sequence = 0;
-        const auto end = Steady::now() + 1200ms;
-        while (Steady::now() < end) {
-            auto event = status_event(); event.header.sequence = ++sequence;
-            const auto count = encode_into(event, Channel::status_feed, {frame.get(), limits::reply_bytes}); ASSERT_TRUE(count.successful());
+        clients.reserve(connections);
+        const auto clients_per_principal = connections / principal_count;
+        for (unsigned principal = 0; principal < principal_count; ++principal) {
+            const auto name = "p" + std::to_string(principal);
+            for (unsigned session = 0; session < clients_per_principal; ++session) {
+                clients.push_back(subscriber(*context, name));
+            }
+        }
+        ASSERT_EQ(clients.size(), connections);
+
+        std::uint64_t sequence{};
+        // PUB has no subscription acknowledgement. Send a bounded sequence while draining all
+        // readers so the test only enters pressure after every authenticated SUB received data.
+        std::vector<bool> warm_received(clients.size());
+        ASSERT_TRUE(until([&] {
+            auto event = status_event();
+            event.header.sequence = ++sequence;
+            const auto encoded = encode(event, Channel::status_feed);
+            if (!encoded.successful()) { return false; }
+            (void)listeners.status()->send(zmq::buffer(*encoded.value), zmq::send_flags::dontwait);
+            for (std::size_t i = 0; i < clients.size(); ++i) {
+                zmq::message_t received;
+                while (clients[i]->recv(received, zmq::recv_flags::dontwait)) {
+                    const auto decoded = decode({static_cast<const char*>(received.data()), received.size()}, Channel::status_feed);
+                    if (decoded.successful()) { warm_received[i] = true; }
+                }
+            }
+            std::this_thread::sleep_for(5ms);
+            return std::all_of(warm_received.begin(), warm_received.end(), [](bool value) { return value; });
+        }, 2s));
+
+        constexpr std::size_t pressure_publications = 16;
+        const auto pressure_sequence_start = sequence + 1;
+        const auto slow_count = clients.size() - 1;
+        std::size_t fast_received{}, publication_drops{}, publications_sent{};
+        std::size_t peak_fds = fds();
+        const auto rss_baseline_kib = rss_kib();
+        auto rss_peak_kib = rss_baseline_kib;
+        std::size_t slow_unread_messages{}, slow_min_messages = pressure_publications, slow_max_messages{};
+        std::size_t unread_bytes{};
+        for (std::size_t i = 0; i < pressure_publications; ++i) {
+            auto event = status_event();
+            event.header.sequence = ++sequence;
+            const auto count = encode_into(event, Channel::status_feed, {frame.get(), limits::reply_bytes});
+            ASSERT_TRUE(count.successful());
             const auto padding = limits::reply_bytes - *count.value - 5;
-            const auto prefix = varint((100U << 3U) | 2U) + varint(padding); ASSERT_EQ(prefix.size(), 5);
-            std::memcpy(frame.get() + *count.value, prefix.data(), prefix.size()); std::memset(frame.get() + *count.value + prefix.size(), 'x', padding);
-            ASSERT_TRUE(listeners.status()->send(zmq::buffer(frame.get(), limits::reply_bytes), zmq::send_flags::dontwait));
-            peak_fds = std::max(peak_fds, fds()); std::this_thread::sleep_for(1ms);
+            const auto prefix = varint((100U << 3U) | 2U) + varint(padding);
+            ASSERT_EQ(prefix.size(), 5U);
+            std::memcpy(frame.get() + *count.value, prefix.data(), prefix.size());
+            std::memset(frame.get() + *count.value + prefix.size(), 'x', padding);
+            auto publication = transport::make_budgeted_message_copy(ledger, {frame.get(), limits::reply_bytes});
+            if (!publication || !listeners.status()->send(std::move(*publication), zmq::send_flags::dontwait)) {
+                ++publication_drops;
+                continue;
+            }
+            ++publications_sent;
+            ASSERT_TRUE(until([&] {
+                zmq::message_t received;
+                while (clients.front()->recv(received, zmq::recv_flags::dontwait)) {
+                    const auto decoded = decode({static_cast<const char*>(received.data()), received.size()}, Channel::status_feed);
+                    if (decoded.successful() && decoded.value->header.sequence &&
+                        *decoded.value->header.sequence >= pressure_sequence_start) { ++fast_received; }
+                }
+                return fast_received >= publications_sent;
+            }, 500ms));
+            peak_fds = std::max(peak_fds, fds());
+            rss_peak_kib = std::max(rss_peak_kib, rss_kib());
         }
-        {
-            transport::Credit receive_credit(ledger, limits::reply_bytes, true); ASSERT_TRUE(receive_credit); zmq::message_t received;
-            ASSERT_TRUE(until([&] { return clients.front()->recv(received, zmq::recv_flags::dontwait).has_value(); })); EXPECT_EQ(received.size(), limits::reply_bytes);
-            EXPECT_TRUE(decode({static_cast<const char*>(received.data()), received.size()}, Channel::status_feed).successful());
+        std::this_thread::sleep_for(20ms);
+        for (std::size_t client = 1; client < clients.size(); ++client) {
+            std::size_t pending{};
+            zmq::message_t received;
+            while (clients[client]->recv(received, zmq::recv_flags::dontwait)) { ++pending; }
+            slow_unread_messages += pending;
+            slow_min_messages = std::min(slow_min_messages, pending);
+            slow_max_messages = std::max(slow_max_messages, pending);
         }
-        clients.clear(); ASSERT_TRUE(until([&] { return fds() <= baseline + 1; }));
-        rusage usage{}; ASSERT_EQ(::getrusage(RUSAGE_SELF, &usage), 0);
-        std::cout << "[PUB_PRESSURE] {\"principals\":" << principals << ",\"connections\":8,\"frames_attempted\":" << sequence
-            << ",\"frame_bytes\":" << limits::reply_bytes << ",\"encoded_peak\":" << ledger.peak() << ",\"baseline_fds\":" << baseline
-            << ",\"peak_fds\":" << peak_fds << ",\"final_fds\":" << fds() << ",\"peak_rss_kib\":" << usage.ru_maxrss << "}\n";
-        frame.reset(); ledger.release(limits::reply_bytes); EXPECT_EQ(ledger.used(), 0);
+        unread_bytes = slow_unread_messages * limits::reply_bytes;
+        EXPECT_EQ(fast_received, pressure_publications - publication_drops);
+        EXPECT_GT(slow_min_messages, 0U);
+        EXPECT_LE(slow_max_messages, pressure_publications);
+        EXPECT_LE(ledger.peak(), encoded_budget_bytes);
+        ASSERT_TRUE(until([&] { return ledger.used() == limits::reply_bytes; }, 2s));
+        clients.clear();
+        ASSERT_TRUE(until([&] { return fds() <= baseline + 1; }));
+        std::cout << "[PUB_MAX_ROUTE_PRESSURE] {\"connections\":" << connections
+            << ",\"principals\":" << principal_count << ",\"slow_subscribers\":" << slow_count
+            << ",\"publications_attempted\":" << pressure_publications << ",\"publication_drops\":" << publication_drops
+            << ",\"fast_received\":" << fast_received << ",\"slow_unread_messages\":" << slow_unread_messages
+            << ",\"slow_unread_payload_bytes\":" << unread_bytes << ",\"slow_pending_min\":" << slow_min_messages
+            << ",\"slow_pending_max\":" << slow_max_messages << ",\"encoded_peak_bytes\":" << ledger.peak()
+            << ",\"fd_baseline\":" << baseline << ",\"fd_peak\":" << peak_fds
+            << ",\"fd_final\":" << fds() << ",\"rss_baseline_kib\":" << rss_baseline_kib
+            << ",\"rss_sampled_peak_kib\":" << rss_peak_kib
+            << ",\"rss_sampled_delta_kib\":" << (rss_peak_kib - rss_baseline_kib) << "}\n";
+        frame.reset();
+        ledger.release(limits::reply_bytes);
+        EXPECT_EQ(ledger.used(), 0U);
     }
 }
 TEST(IpcStatusBudget, ProcessQuotaIsSharedAcrossConcurrentOwners) {

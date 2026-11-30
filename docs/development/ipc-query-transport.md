@@ -4,7 +4,7 @@ Phạm vi gốc: [kế hoạch G0.3.3](g0.3.3-query-transport-plan.md). Code b�
 
 ## Interface và ownership
 
-`include/sbk_edge/ipc/query.hpp` cung cấp `QueryServer`, `QueryClient`, options, kết quả và metrics redacted. `RuntimeReadSource` chỉ có hai projection cục bộ `view()`/`diagnostics()`; provider phải còn sống đến sau `server.stop()`, hữu hạn và không làm I/O ngoài. Không giữ Runtime state lock khi encode/send, không mở bus/driver qua IPC.
+`include/sbk_edge/ipc/query.hpp` cung cấp `QueryServer`, `QueryClient`, options, kết quả và metrics redacted. `RuntimeReadSource` cung cấp `view()`, `diagnostics()` và provider telemetry tùy chọn. Provider phải còn sống đến sau `server.stop()`, hữu hạn và không làm I/O ngoài. Encode/send chạy ngoài lock Runtime. Quyền mở bus và driver thuộc Runtime.
 
 G0.3.5 R5/R6: server kiểm build ID theo cùng format codec và resource_max_age_ns trong [1 ms,5 s] trước thread/listener. Expected view sai epoch/generation của snapshot query trả invalid_request trước enqueue, không bị gộp thành BUSY. Validator giá trị nhỏ được chia sẻ nội bộ giữa codec và transport; không đổi API/enum/schema. Regression trực tiếp R1/R2/R3/R5/R6 đạt 9/9 trước đợt thêm R4/O1/O2; trạng thái bản source cuối ở [checkpoint G0.3.5](g0.3.5-checkpoint.md).
 
@@ -34,6 +34,8 @@ Query-only mặc định 500 ms, tối đa 5 s, absolute `steady_clock` deadline
 
 Snapshot pin immutable envelope và capture tối đa 5 Hz/200 ms, cùng cached sample/sequence giữa query và PUB. Capture timestamp trước pin; domain time và bracket sau phải trong 5 ms. Không truncate resource list; không có view hoặc không project/encode được trả error/ViewUnavailable, không tạo snapshot rỗng khỏe mạnh. ServiceStatus project redacted lifecycle/failure, không raw diagnostics. Snapshot từ query là giá trị immutable phía consumer tại thời điểm admission; caller giữ lâu phải tính lại age/quality, không suy ra Synced/control-ready. Subscription current dùng API view riêng theo technical G0.3.4.
 
+Khi lần capture vượt 5 ms và clock guard còn hợp lệ, transport bỏ sample, giữ nhịp capture và báo `ViewUnavailable` trên PUB. `GetSnapshot` có thể chờ tối đa một nhịp kế tiếp trong pending nếu deadline còn đủ. Hết budget retry trả `busy` bằng error payload v1. Mỗi request vẫn đi qua deadline, admission, trần phiên/pending và kiểm tra lại trước gửi. [Kế hoạch và evidence QEMU](qemu-ipc-capture-overrun-plan.md).
+
 Linux adapter lấy boot UUID, dev/inode `/proc/self/ns/time`, MONOTONIC→BOOTTIME→MONOTONIC. `ClockGuard` fixed baseline, bracket ≤1 ms, latch discontinuity >5 ms; bootstrap, receive/capture/enqueue/send/admit reply và idle loop đều kiểm lại (idle ≤100 ms). Unavailable/identity đổi cũng latch; không tự fallback kernel cũ. Fault provider trong lab chỉ đổi sample, không chỉnh clock máy host. Clock fault xóa cache/pending, đóng IPC nhưng Runtime vẫn do composition/operator quản lý.
 
 ## Framing và memory
@@ -46,6 +48,14 @@ HWM RPC 4, IMMEDIATE trên DEALER, ROUTER_MANDATORY, không blocking send. **lib
 
 Full-size queue pressure dùng fixture transport có reply v1 hợp lệ + một unknown metadata field để đạt đúng 256 KiB, 8 connection không đọc với 1 rồi 2 principal. Đây là phép đo libzmq/application boundary, không giả lập thêm resource vào snapshot Runtime hoặc chứng minh toàn bộ workload production. RSS của fixture gồm cả phía client/server trong cùng process; multi-process composition đo server riêng với snapshot Runtime thực. HWM không là hard RSS/connection bound; OS isolation/supervision còn gate trước production.
 
+### Profile 256 MiB
+
+Composition chọn `ResourceProfile::low_memory_256_mib` qua `QueryServerOptions::resource_profile`. Runtime nhận tối đa 4 principal và 1 session mỗi principal. Hàng đợi có tối đa 8 request tổng và 2 request mỗi principal. Hello thương lượng reply tối đa 32 KiB. Snapshot vượt cap trả `resource_limit`. Một client mới dùng cùng principal nhận `busy` khi session trước còn hoạt động. Runtime cho phép thay session sau 5 giây không có hoạt động đã nhận và khi route cũ hết request đang chờ.
+
+Client đọc snapshot qua `QueryClient::query(Query::snapshot, deadline)`. Composition có thể đặt cùng profile trong `QueryClientOptions::resource_profile` để áp 32 KiB ngay từ lúc tạo DEALER. Tổ hợp profile 256 MiB và `status_subscription=true` bị từ chối lúc tạo client. Client query-only thông thường vẫn dùng được qua Hello.
+
+Codec đọc trực tiếp payload snapshot do socket owner giữ trong cache. Header và correlation được tạo riêng cho từng request. Encoder dựng một Protobuf envelope, kiểm kích thước và lấy credit trước khi cấp phát buffer đầu ra. Queue chỉ giữ frame đã encode. Trong profile polling, cap được áp tại lần encode reply thật nên cache chỉ giữ DTO. Kết quả tại [CP0.3G](vp03-cp0.3g-256mib-encoding-and-pressure.md).
+
 ## Build/chạy
 
 Native Linux/WSL: `cmake --preset linux-debug`, `cmake --build build/linux-debug --target sbk-edge-ipc-lab sbk-edge-ipc-query-tests -j4`; focused test `ctest --test-dir build/linux-debug -L ipc_transport --output-on-failure`. CMake source-build đúng pins đã khóa, static libzmq/libsodium, draft/shared/perf/test upstream OFF; không tìm ZeroMQ hệ thống. C/C++ compiler cùng family cho Clang; cross-build hiện fail rõ `SBK_EDGE_QUERY_TRANSPORT_NATIVE_ONLY` tới khi target toolchain/ABI được duyệt. Không lấy binary host làm artifact ARM.
@@ -55,3 +65,11 @@ Lab: tạo hai directory tạm bằng `mktemp -d`/`mkdir -m 700` bên ngoài rep
 Fixture `ipc-query-process` yêu cầu Snapshot trước `start` trả `error=view_unavailable` trong deadline 1.200 ms. Nếu assertion sai, CTest lưu JSON phản hồi của executable lab để phân biệt lỗi protocol, lỗi transport ở trường `failure` và payload thành công ngoài dự kiến.
 
 Kết quả thực chạy, source/artifact hash, sanitizer coverage, giới hạn và phần chưa kiểm chứng được ghi trong [báo cáo CP2 G0.3.3](../releases/g0.3.3-query-native.md) và [SESSION](../../SESSION.md); không suy từ build thành công ra target/HIL hoặc production.
+
+## Đọc snapshot telemetry EVN
+
+Runtime Read thêm `GetTelemetrySnapshot` và `TelemetrySnapshot` tại tag 24–25, yêu cầu RPC minor 1 và feature `telemetry.evn.read`. Client trạng thái và PUB base giữ wire minor 0. Server quảng bá feature cho principal `telemetry_reader` khi có provider. Quyền này cấp riêng qua khóa CURVE. Principal chỉ có quyền telemetry bị từ chối khi gọi snapshot tài nguyên hoặc service status.
+
+Payload giữ đúng 12 field EVN theo thứ tự IOA và trường limit. Mỗi field có PointQuality, Float32 được biểu diễn bằng IEEE-754 bit pattern khi GOOD, cùng timestamp monotonic nếu có. Snapshot giữ Runtime epoch, site revision, sequence, timestamp capture, max age và max skew. Schema đóng trần số field trước khi cấp phát từ Protobuf. Provider đọc từ một slot immutable có một writer. Server lấy immutable HardwareViewEnvelope hiện hành, yêu cầu lifecycle `running` hoặc `degraded` và epoch trùng snapshot telemetry. Thiếu view, owner chưa chạy/đã dừng, sai epoch hoặc hết tuổi trả `VIEW_UNAVAILABLE`. Quality từng điểm tiếp tục quyết định dữ liệu dùng được khi Runtime degraded. Client kiểm lại clock namespace, boot ID, đúng reply và tuổi snapshot trước khi chuyển vào Connector. Mỗi poll tối đa 350 ms và cách lần trước ít nhất 250 ms. Tổ hợp này dùng cùng endpoint, bộ giới hạn 256 MiB và ZAP đã có.
+
+Khi process Runtime khởi động lại, QueryClient hủy binding server cũ, thương lượng lại với cùng khóa đã provision và nhận epoch mới. Connector chấp nhận sequence bắt đầu lại từ 1 nếu capture timestamp mới hơn capture trước. Trong thời gian mất IPC, tuổi snapshot cũ tiếp tục tăng theo deadline gốc. `VIEW_UNAVAILABLE` xác thực xóa snapshot live. Kho replay có lifecycle riêng và tiếp tục dùng cursor bền vững. Regression cho owner và quá trình reconnect được ghi ở [checkpoint phục hồi](nb03-connector-runtime-recovery-plan.md).

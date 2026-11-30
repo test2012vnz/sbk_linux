@@ -1,5 +1,6 @@
 #pragma once
 #include <sbk_edge/ipc/codec.hpp>
+#include <sbk_edge/ipc/resource_profile.hpp>
 #include <sbk_edge/ipc/status.hpp>
 #include <sbk_edge/platform/linux/ipc_host.hpp>
 #include <chrono>
@@ -38,11 +39,13 @@ private:
 struct RuntimeReadSource {
     std::function<std::shared_ptr<const platform::HardwareViewEnvelope>()> view;
     std::function<runtime::RuntimeDiagnostics()> diagnostics;
+    std::function<std::shared_ptr<const TelemetrySnapshot>()> telemetry{};
 };
 struct PeerPermission {
     std::filesystem::path public_key_file;
     std::string principal;
     bool status_reader{true};
+    bool telemetry_reader{false};
 };
 struct QueryServerOptions {
     std::filesystem::path endpoint_directory, secret_key_file;
@@ -52,11 +55,14 @@ struct QueryServerOptions {
     std::string build_id{"development"};
     std::int64_t resource_max_age_ns{600'000'000};
     bool status_enabled{true};
+    ResourceProfile resource_profile{ResourceProfile::standard};
 };
 struct QueryClientOptions {
     std::filesystem::path endpoint_directory, secret_key_file, public_key_file, server_key_file;
     std::shared_ptr<const platform::linux::HostClockSource> clock;
     bool status_subscription{false};
+    ResourceProfile resource_profile{ResourceProfile::standard};
+    bool require_telemetry{};
 };
 struct QueryMetrics {
     std::uint64_t received{}, replied{}, denied{}, busy{}, expired{}, malformed{}, resets{}, captures{};

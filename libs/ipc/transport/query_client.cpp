@@ -6,6 +6,7 @@
 #include <deque>
 #include <limits>
 #include <random>
+#include <stdexcept>
 
 namespace sbk::edge::ipc {
 namespace {
@@ -25,6 +26,9 @@ public:
     mutable std::mutex status_mutex; std::optional<StatusState> status; ConsumerMetrics status_report;
     std::jthread thread; // join before any state/mutex dies on constructor failure
     explicit Impl(QueryClientOptions o) : options(std::move(o)), clock(options.clock) {
+        if (options.resource_profile == ResourceProfile::low_memory_256_mib && options.status_subscription) {
+            throw std::invalid_argument("ipc_profile_requires_polling");
+        }
         std::promise<void> ready; auto future = ready.get_future();
         thread = std::jthread([this, signal = std::move(ready)](std::stop_token stop) mutable { run(stop, signal); }); future.get();
     }
@@ -56,7 +60,8 @@ public:
     }
     QueryResult query(Query operation, domain::MonotonicTime deadline, std::optional<ViewIdentity> expected) {
         const auto now = Steady::now();
-        if ((operation != Query::snapshot && operation != Query::service_status) || deadline <= now ||
+        if ((operation != Query::snapshot && operation != Query::service_status && operation != Query::telemetry_snapshot) ||
+            (operation == Query::telemetry_snapshot && !options.require_telemetry) || deadline <= now ||
             deadline == domain::MonotonicTime::max() || deadline - now > 5s ||
             (operation == Query::snapshot && expected && !detail::view_valid(*expected))) { return {{}, QueryFailure::invalid_request}; }
         auto job = std::make_shared<Job>(); job->operation = operation; job->deadline = deadline; job->expected = std::move(expected);
@@ -94,11 +99,16 @@ public:
                 sub->connect(platform::linux::ipc_endpoint_uri(options.endpoint_directory, platform::linux::IpcChannel::status));
             }
             // SUB auth/filter/connect precedes every first Hello/Snapshot.
-            zmq::socket_t dealer(*context, zmq::socket_type::dealer); configure(dealer, limits::reply_bytes);
+            auto local_offer = offer(options.status_subscription, options.status_subscription, options.require_telemetry);
+            if (options.require_telemetry) { local_offer.required_features.emplace_back(feature_id::telemetry_evn_read); }
+            if (options.resource_profile == ResourceProfile::low_memory_256_mib) {
+                local_offer.frame_limits.reply_bytes = low_memory::regular_reply_bytes;
+            }
+            zmq::socket_t dealer(*context, zmq::socket_type::dealer);
+            configure(dealer, local_offer.frame_limits.reply_bytes);
             dealer.set(zmq::sockopt::immediate, 1); client_keys(dealer, options); dealer.connect(endpoint);
             const Uuid client = uuid(); std::optional<Uuid> server; HelloReply selection;
             std::minstd_rand random(static_cast<unsigned>(client[0]) + (static_cast<unsigned>(client[1]) << 8U));
-            const auto local_offer = offer(options.status_subscription, options.status_subscription);
             ready.set_value(); signaled = true;
             const auto lose_binding = [&] {
                 server.reset();
@@ -135,7 +145,14 @@ public:
                     Header h; h.request_id = uuid(); h.client_instance = client; h.expected_server = operation == Query::hello ? std::nullopt : server;
                     h.host_boot = clock.boot(); h.clock = clock.identity(); h.sampled_ns = *now; h.deadline_ns = deadline;
                     h.minor = operation == Query::hello ? 0 : selection.selected_minor;
-                    Message request{h, operation == Query::hello ? Payload{local_offer} : operation == Query::snapshot ? Payload{GetSnapshot{expected}} : Payload{GetServiceStatus{}}};
+                    Payload payload;
+                    switch (operation) {
+                        case Query::hello: payload = local_offer; break;
+                        case Query::snapshot: payload = GetSnapshot{expected}; break;
+                        case Query::service_status: payload = GetServiceStatus{}; break;
+                        case Query::telemetry_snapshot: payload = GetTelemetrySnapshot{}; break;
+                    }
+                    Message request{h, std::move(payload)};
                     Buffer bytes(budget, request, Channel::rpc_request); if (!bytes.data) { return {{}, QueryFailure::busy}; }
                     bool sent = false;
                     const auto attempt_end = attempt == 0 ? *now + std::max<std::int64_t>(1, (deadline - *now - 50'000'000) / 2) : deadline;
@@ -146,12 +163,13 @@ public:
                         if (operation != Query::hello && !server) { return {{}, QueryFailure::unavailable}; }
                         if (!sent) { sent = dealer.send(zmq::buffer(bytes.data.get(), bytes.size), zmq::send_flags::dontwait).has_value(); }
                         if (readable(dealer, 5)) {
-                            Credit incoming(budget, 2 * limits::reply_bytes, true);
+                            const auto& receive_limits = operation == Query::hello ? local_offer.frame_limits : selection.frame_limits;
+                            Credit incoming(budget, 2 * receive_limits.reply_bytes, true);
                             if (!incoming) { std::this_thread::sleep_for(1ms); continue; } zmq::message_t frame;
                             if (!dealer.recv(frame, zmq::recv_flags::dontwait)) { continue; }
                             if (frame.more()) { if (!drain(dealer, true)) { return {{}, QueryFailure::protocol_error}; } continue; }
                             auto decoded = decode({static_cast<const char*>(frame.data()), frame.size()}, Channel::rpc_reply,
-                                operation == Query::hello ? FrameLimits{} : selection.frame_limits);
+                                receive_limits);
                             if (!decoded.successful()) { continue; }
                             const auto received = clock.check(); if (!received) { return {{}, QueryFailure::clock_failed}; }
                             ReceiveContext rc{clock.boot(), clock.identity(), false, *received, selection.selected_minor,
@@ -201,7 +219,7 @@ public:
                     answer = exchange(Query::hello, deadline, {});
                     if (answer.successful() && std::holds_alternative<HelloReply>(answer.message->payload)) {
                         const auto& hello = std::get<HelloReply>(answer.message->payload);
-                        if (validate_selection(local_offer, hello, features(options.status_subscription))) { answer = {{}, QueryFailure::protocol_error}; }
+                        if (validate_selection(local_offer, hello, runtime_read_features())) { answer = {{}, QueryFailure::protocol_error}; }
                         else {
                             selection = hello; server = answer.message->header.server_instance;
                             if (options.status_subscription) {

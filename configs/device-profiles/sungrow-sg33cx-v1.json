@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "profile_id": "sungrow.string-inverter",
+  "profile_revision": 1,
+  "variant": "sg33cx",
+  "protocol": "modbus_rtu",
+  "function": 4,
+  "word_order": "lsw_first",
+  "invalid": "all_ones",
+  "identity": {"address": 4989, "count": 11, "word_offset": 10, "device_code": 11264},
+  "blocks": [
+    {"address": 5002, "count": 43, "points": [
+      {"point": "energy.generated.daily", "instance": 0, "word_offset": 0, "format": "uint16", "scale": 100.0},
+      {"point": "energy.generated.total", "instance": 0, "word_offset": 1, "format": "uint32", "scale": 1000.0},
+      {"point": "ac.voltage.l1_n", "instance": 0, "word_offset": 16, "format": "uint16", "scale": 0.1},
+      {"point": "ac.active_power.total", "instance": 0, "word_offset": 28, "format": "uint32", "scale": 1.0},
+      {"point": "ac.frequency", "instance": 0, "word_offset": 33, "format": "uint16", "scale": 0.1}
+    ]}
+  ]
+}

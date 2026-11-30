@@ -1,5 +1,11 @@
 #include <sbk_edge/ipc/query.hpp>
 #include <sbk_edge/runtime/lab_runtime.hpp>
+#include <sbk_edge/runtime/evn_telemetry_slot.hpp>
+#include <sbk_edge/ipc/development/evn_fixture_json.hpp>
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+#include <sbk_edge/runtime/device_polling.hpp>
+#endif
+#include <sbk_edge/platform/hardware_registry_store.hpp>
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <iostream>
@@ -60,34 +66,101 @@ int main(int argc, char** argv) {
             for (auto name : {"server", "allowed", "denied", "unknown", "wrong-server"}) { ipc::create_lab_keypair(argv[2], name); }
             emit({{"event", "keys_created"}}); return 0;
         }
-        if (argc == 5 && std::string_view(argv[1]) == "serve") {
-            const std::filesystem::path directory(argv[2]), keys(argv[3]); runtime::LabRuntime runtime;
+        if (argc == 3 && std::string_view(argv[1]) == "telemetry-key") {
+            ipc::create_lab_keypair(argv[2], "connector");
+            emit({{"event", "keys_created"}}); return 0;
+        }
+        bool polling_enabled = false;
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+        polling_enabled = argc == 5 && std::string_view(argv[1]) == "serve-256mib-polling";
+#endif
+        const bool telemetry_enabled = argc == 5 && (std::string_view(argv[1]) == "serve-256mib-telemetry" || polling_enabled);
+        const bool low_memory = argc == 5 && (std::string_view(argv[1]) == "serve-256mib" || telemetry_enabled);
+        if (argc == 5 && (std::string_view(argv[1]) == "serve" || low_memory)) {
+            const std::filesystem::path directory(argv[2]), keys(argv[3]);
+            runtime::LabRuntimePolicy policy;
+            if (low_memory) { policy.hardware_capacity = config::HardwareCapacityProfile::low_memory_256_mib; }
+            runtime::LabRuntime runtime(policy);
+            runtime::EvnTelemetrySlot telemetry;
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+            std::unique_ptr<runtime::DevicePolling> polling;
+#endif
             auto clock = std::make_shared<LabClock>();
             ipc::QueryServerOptions options; options.endpoint_directory = directory; options.secret_key_file = keys / "server.secret";
+            if (low_memory) { options.resource_profile = ipc::ResourceProfile::low_memory_256_mib; }
             options.peers = {{keys / "allowed.public", "lab-reader", true}, {keys / "denied.public", "lab-denied", false}};
             options.runtime = {[&] { return runtime.view(); }, [&] { return runtime.diagnostics(); }}; options.clock = clock;
+            if (telemetry_enabled) {
+                options.peers.push_back({keys / "connector.public", "connector", false, true});
+                options.runtime.telemetry = [&] { return telemetry.read(); };
+            }
             ipc::QueryServer server(std::move(options)); server.start(); emit({{"event", "listening"}});
             bool running = false; std::string input;
             for (;;) {
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+                if (polling) { (void)polling->capture(telemetry); }
+#endif
                 pollfd fd{STDIN_FILENO, POLLIN, 0}; const auto count = ::poll(&fd, 1, 50);
                 if (count < 0) { break; }
                 if (!count) { continue; }
                 char buffer[256]; const auto bytes = ::read(STDIN_FILENO, buffer, sizeof(buffer));
                 if (bytes <= 0) { break; }
                 input.append(buffer, static_cast<std::size_t>(bytes));
-                if (input.size() > 1024) { throw std::runtime_error("lab_input_limit"); }
+                if (input.size() > (telemetry_enabled ? 4096U : 1024U)) { throw std::runtime_error("lab_input_limit"); }
                 std::size_t newline{}; bool quit = false;
                 while ((newline = input.find('\n')) != std::string::npos) {
                     const auto command = input.substr(0, newline); input.erase(0, newline + 1);
                     if (command == "start" && !running) { const auto result = runtime.start(argv[4]); running = result.started; emit({{"event", "runtime_started"}, {"started", running}}); }
-                    else if (command == "stats") { auto data = metrics(server.metrics()); data["runtime_running"] = runtime.lifecycle() == domain::RuntimeLifecycle::running; emit(std::move(data)); }
+                    else if (command == "stats") {
+                        auto data = metrics(server.metrics()); data["runtime_running"] = runtime.lifecycle() == domain::RuntimeLifecycle::running;
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+                        if (polling) {
+                            const auto report = polling->report();
+                            data["polling"] = {{"devices", report.devices}, {"reads", report.reads},
+                                {"unsuccessful_reads", report.unsuccessful_reads}, {"identity_rejections", report.identity_rejections},
+                                {"captures", report.captures}, {"failed", report.failed}};
+                        }
+#endif
+                        emit(std::move(data));
+                    }
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+                    else if (polling_enabled && running && !polling && command.starts_with("polling-start ")) {
+                        bool started = false;
+                        try {
+                            const auto view = runtime.view();
+                            if (view) {
+                                polling = std::make_unique<runtime::DevicePolling>(view->registry().profile(), view->registry().version().epoch,
+                                    command.substr(14));
+                                started = true;
+                            }
+                        } catch (const std::exception&) {}
+                        emit({{"event", "polling_started"}, {"started", started}});
+                    }
+#endif
                     else if (command == "stop-ipc") { server.stop(); emit(metrics(server.metrics())); }
                     else if (command == "clock-fault") { clock->fault = true; emit({{"event", "clock_fault_injected"}}); }
+                    else if (telemetry_enabled && !polling_enabled && running && command.starts_with("telemetry ")) {
+                        bool published = false;
+                        try {
+                            auto sample = ipc::development::read_projection(Json::parse(std::string_view(command).substr(10)));
+                            if (const auto view = runtime.view()) {
+                                sample.capture.scope.runtime_epoch = view->registry().version().epoch;
+                                published = telemetry.publish(std::move(sample));
+                            }
+                        } catch (const Json::exception&) {
+                        } catch (const std::invalid_argument&) {
+                        }
+                        emit({{"event", "telemetry_offered"}, {"published", published}});
+                    }
                     else if (command == "quit") { quit = true; break; }
                     else { emit({{"event", "invalid_command"}}); }
                 }
                 if (quit) { break; }
             }
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+            telemetry.clear();
+            polling.reset();
+#endif
             server.stop(); const bool stopped = runtime.stop(); auto final = metrics(server.metrics()); final["event"] = "stopped";
             final["runtime_stopped"] = stopped; emit(std::move(final)); return 0;
         }

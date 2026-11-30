@@ -1,6 +1,34 @@
 #include "fixture.hpp"
 
 namespace sbk::edge::ipc::test {
+TEST(IpcCodec, TelemetryMinorOneRoundTripAndAge) {
+    using namespace std::chrono_literals;
+    auto header = reply_header();
+    header.minor = 1;
+    header.sampled_ns = 1'000'000'000;
+    header.deadline_ns = 3'000'000'000;
+    const auto at = domain::MonotonicTime{} + 950ms;
+    TelemetrySnapshot telemetry{};
+    telemetry.capture = {{{uuid(7)}, 5}, 8, at, 500ms, 50ms};
+    telemetry.fields[0] = {domain::PointQuality::good, -2.5F, at - 5ms, at};
+    telemetry.fields[1].quality = domain::PointQuality::stale;
+    Message reply{header, telemetry};
+    const auto encoded = encode(reply, Channel::rpc_reply);
+    ASSERT_TRUE(encoded.successful());
+    EXPECT_LT(encoded.value->size(), 1024U);
+    const auto decoded = decode(*encoded.value, Channel::rpc_reply);
+    ASSERT_TRUE(decoded.successful());
+    EXPECT_EQ(*decoded.value, reply);
+    auto context = receiver(reply, Query::telemetry_snapshot);
+    EXPECT_TRUE(assess_received(reply, Channel::rpc_reply, context).successful());
+    context.now_ns = 1'450'000'000;
+    EXPECT_EQ(assess_received(reply, Channel::rpc_reply, context).error, CodecError::deadline_expired);
+    auto extra = wire(reply);
+    extra.mutable_telemetry_snapshot()->add_fields()->set_quality(0);
+    EXPECT_EQ(decode(extra.SerializeAsString(), Channel::rpc_reply).error, CodecError::resource_limit);
+    reply.header.minor = 0;
+    EXPECT_FALSE(encode(reply, Channel::rpc_reply).successful());
+}
 TEST(IpcCodec, EncodeIntoMatchesWireAndPreservesRejectedOutput) {
     struct Case { Message message; Channel channel; };
     for (const auto& item : {Case{request(), Channel::rpc_request}, Case{snapshot_reply(), Channel::rpc_reply},

@@ -1,6 +1,9 @@
 #include <sbk_edge/ipc/manager_config/server.hpp>
 #include "../transport/listeners.hpp"
+#include "credential_multipart.hpp"
+#include "credential_secret_frame.hpp"
 #include "transport_support.hpp"
+#include <algorithm>
 #include <deque>
 #include <stdexcept>
 
@@ -19,9 +22,27 @@ struct Job {
     Uuid key;
     Message request;
 };
+struct CredentialSlot {
+    std::size_t principal{};
+    std::string route;
+    Uuid session{}, client{}, delivery_id{};
+    std::uint64_t generation{};
+};
+struct CompletedCredentialAck {
+    std::size_t principal{};
+    Uuid delivery_id{};
+    std::uint64_t generation{};
+};
 bool has(const Peer& p, Role role) { return (p.roles & static_cast<unsigned>(role)) != 0; }
 struct Access { bool allowed; std::string_view feature; };
 Access access(const Peer& p, const Payload& body) {
+    if (std::holds_alternative<GetPollingConfig>(body) || std::holds_alternative<SubmitPollingReceipt>(body)) {
+        return {has(p, Role::runtime_owner), polling_v1};
+    }
+    if (std::holds_alternative<CredentialBundleRequest>(body) ||
+        std::holds_alternative<CredentialBundleAckRequest>(body)) {
+        return {has(p, Role::credential_consumer), credential_delivery_v1};
+    }
     if (std::holds_alternative<GetOwnerStatus>(body)) { return {has(p, Role::status_reader), features[0]}; }
     if (const auto* desired = std::get_if<GetDesired>(&body)) {
         return desired->kind == ProjectionKind::site ? Access{has(p, Role::site_reader), features[1]} :
@@ -32,7 +53,9 @@ Access access(const Peer& p, const Payload& body) {
 }
 class Server::Impl {
 public:
-    explicit Impl(ServerOptions value) : options(std::move(value)), clock(options.clock) {}
+    explicit Impl(ServerOptions value)
+        : options(std::move(value)), clock(options.clock),
+          low_memory_profile(options.resource_profile == ResourceProfile::low_memory_256_mib) {}
     void start() {
         if (started || !options.handler || !negotiate(HelloRequest{}, options.build_id)) { throw std::invalid_argument("manager_ipc_options"); }
         started = true;
@@ -45,15 +68,26 @@ public:
 private:
     ServerOptions options;
     Clock clock;
+    const bool low_memory_profile;
     bool started{};
     std::jthread worker;
     Uuid instance{};
     std::vector<Session> sessions;
     std::deque<Job> pending;
+    std::optional<CredentialSlot> credential_slot;
+    std::deque<CompletedCredentialAck> completed_credential_acks;
 
-    void send(zmq::socket_t& socket, const std::string& route, const Message& req, Payload payload, Limits effective) {
+    bool send(zmq::socket_t& socket, const std::string& route, const Message& req, Payload payload, Limits effective) {
+        // A credential-capable Hello can advertise 160 KiB. Its ordinary
+        // replies still follow the board profile's cap.
+        if (low_memory_profile) { effective.reply = std::min(effective.reply, low_memory::regular_reply_bytes); }
+        // The regular reply path is single-frame. Until a caller supplies a secret frame,
+        // never publish a descriptor without its corresponding binary bundle.
+        if (std::holds_alternative<CredentialBundleReply>(payload)) {
+            payload = Error{ErrorCode::unsupported_feature};
+        }
         const auto now = clock.check();
-        if (!now || !fresh(req.header, clock, *now)) { return; }
+        if (!now || !fresh(req.header, clock, *now)) { return false; }
         auto h = req.header;
         h.kind = MessageKind::reply;
         h.expected_server.reset();
@@ -62,31 +96,85 @@ private:
         const bool control = std::holds_alternative<Error>(payload);
         Frame frame({h, std::move(payload)}, effective, control);
         std::optional<Frame> overflow;
-        const Frame* response = &frame;
+        Frame* response = &frame;
         if (!frame.bytes) {
             overflow.emplace(Message{h, Error{ErrorCode::resource_limit}}, effective, true);
             response = &*overflow;
         }
-        if (!response->bytes) { return; }
+        if (!response->bytes) { return false; }
+        auto outbound = response->take_message();
+        if (!outbound) { return false; }
         bool routed = false;
         try {
             routed = socket.send(zmq::buffer(route), zmq::send_flags::dontwait | zmq::send_flags::sndmore).has_value();
-            if (routed && !socket.send(zmq::buffer(response->bytes.get(), response->size), zmq::send_flags::dontwait)) {
+            if (!routed) { return false; }
+            if (routed && !socket.send(std::move(*outbound), zmq::send_flags::dontwait)) {
                 throw std::runtime_error("manager_ipc_partial_send");
             }
+            return true;
         } catch (const zmq::error_t& e) {
             if (routed || (e.num() != EAGAIN && e.num() != EHOSTUNREACH)) { throw; }
+            return false;
+        }
+    }
+    bool send_credential(zmq::socket_t& socket, const Session& session, const Message& request,
+                         const CredentialBundleRequest& binding, const RequestContext& context, bool& delivered) {
+        delivered = false;
+        if (!options.credential_source) { return send(socket, session.route, request, Error{ErrorCode::unsupported_feature}, session.hello.limits); }
+        std::optional<CredentialBundleMaterial> material;
+        try { material = options.credential_source->read(context, binding); }
+        catch (...) { return send(socket, session.route, request, Error{ErrorCode::internal}, session.hello.limits); }
+        if (!material || !material->pin || material->generation != binding.generation ||
+            material->credential_ref != binding.credential_ref || material->trust_ref != binding.trust_ref ||
+            material->bytes.empty() ||
+            material->bytes.size() > credential_bundle_max_bytes) {
+            return send(socket, session.route, request, Error{ErrorCode::view_unavailable}, session.hello.limits);
+        }
+        const auto descriptor = describe_credential_bundle(material->bytes);
+        if (!descriptor || !parse_credential_bundle(material->bytes, *descriptor).successful()) {
+            return send(socket, session.route, request, Error{ErrorCode::internal}, session.hello.limits);
+        }
+        CredentialBundleReply reply{binding.generation, binding.credential_ref, binding.trust_ref, *descriptor};
+        const auto now = clock.check();
+        if (!now || !fresh(request.header, clock, *now)) { return false; }
+        auto header = request.header;
+        header.kind = MessageKind::reply; header.expected_server.reset(); header.server_instance = instance;
+        header.sampled_ns = *now;
+        Frame metadata(Message{header, reply}, session.hello.limits);
+        auto secret = make_credential_secret_message(process_budget(), material->bytes);
+        if (!metadata.bytes || !secret) {
+            return send(socket, session.route, request, Error{ErrorCode::resource_limit}, session.hello.limits);
+        }
+        auto metadata_message = metadata.take_message();
+        if (!metadata_message) {
+            return send(socket, session.route, request, Error{ErrorCode::resource_limit}, session.hello.limits);
+        }
+        bool routed = false;
+        try {
+            routed = socket.send(zmq::buffer(session.route), zmq::send_flags::dontwait | zmq::send_flags::sndmore).has_value();
+            if (!routed) { return false; }
+            if (!socket.send(std::move(*metadata_message),
+                             zmq::send_flags::dontwait | zmq::send_flags::sndmore) ||
+                !socket.send(std::move(*secret), zmq::send_flags::dontwait)) {
+                throw std::runtime_error("manager_ipc_partial_credential_send");
+            }
+            delivered = true;
+            return true;
+        } catch (const zmq::error_t& error) {
+            if (routed || (error.num() != EAGAIN && error.num() != EHOSTUNREACH)) { throw; }
+            return false;
         }
     }
     void receive(zmq::socket_t& socket, std::int64_t now) {
         Credit scratch(process_budget(), request_cap);
         if (!scratch) { return; }
         zmq::message_t route, body;
+        SecretMessageWiper wipe_body(body);
         if (!socket.recv(route, zmq::recv_flags::dontwait)) { return; }
         if (!route.more() || !socket.recv(body, zmq::recv_flags::dontwait)) { throw std::runtime_error("manager_ipc_framing"); }
         if (body.more()) {
-            Credit drain_credit(process_budget(), limits::reply_bytes);
-            if (!drain_credit || !drain(socket, true)) { throw std::runtime_error("manager_ipc_framing"); }
+            const auto remaining = body.size() <= request_cap ? request_cap - body.size() : 0U;
+            if (!drain_and_wipe(socket, true, remaining)) { throw std::runtime_error("manager_ipc_framing"); }
             return;
         }
         if (route.size() == 0 || route.size() > 64 || body.size() > request_cap) { return; }
@@ -103,10 +191,19 @@ private:
             return s.principal == principal && s.route == address && s.client == *req.header.client_instance;
         });
         if (const auto* hello = std::get_if<HelloRequest>(&req.payload)) {
-            auto choice = negotiate(*hello, options.build_id);
+            auto choice = negotiate(*hello, options.build_id, {},
+                has(*who, Role::credential_consumer) && static_cast<bool>(options.credential_source),
+                options.enable_polling && has(*who, Role::runtime_owner));
             if (!choice) { send(socket, address, req, Error{ErrorCode::unsupported_feature}, {}); return; }
+            if (low_memory_profile && !selected(*choice, credential_delivery_v1)) {
+                choice->limits.reply = std::min(choice->limits.reply, low_memory::regular_reply_bytes);
+            }
             if (session == sessions.end()) {
-                if (std::count_if(sessions.begin(), sessions.end(), [&](const auto& s) { return s.principal == principal; }) >= 4) {
+                const std::size_t session_limit = low_memory_profile ? low_memory::sessions_per_principal :
+                    (options.credential_source ? 1U : 4U);
+                const auto count = std::count_if(sessions.begin(), sessions.end(),
+                    [&](const auto& s) { return s.principal == principal; });
+                if (static_cast<std::size_t>(count) >= session_limit) {
                     send(socket, address, req, Error{ErrorCode::busy}, {}); return;
                 }
                 sessions.push_back({principal, address, *req.header.client_instance, uuid(), *choice, now});
@@ -130,6 +227,15 @@ private:
         if (body.size() > session->hello.limits.request) {
             send(socket, address, req, Error{ErrorCode::resource_limit}, session->hello.limits); return;
         }
+        if (const auto* credential = std::get_if<CredentialBundleRequest>(&req.payload)) {
+            const bool queued = std::any_of(pending.begin(), pending.end(), [](const Job& job) {
+                return std::holds_alternative<CredentialBundleRequest>(job.request.payload);
+            });
+            if (credential_slot || queued) {
+                send(socket, address, req, Error{ErrorCode::busy}, session->hello.limits); return;
+            }
+            (void)credential;
+        }
         const auto duplicate = std::any_of(pending.begin(), pending.end(), [&](const Job& job) {
             return job.key == session->key && job.request.header.request_id == req.header.request_id;
         });
@@ -139,7 +245,9 @@ private:
             const auto existing = std::find_if(sessions.begin(), sessions.end(), [&](const Session& s) { return s.key == job.key; });
             return existing != sessions.end() && existing->principal == principal;
         });
-        if (pending.size() >= 32 || count >= 4) {
+        const std::size_t pending_limit = low_memory_profile ? low_memory::pending_total : 32;
+        const std::size_t pending_per_peer = low_memory_profile ? low_memory::manager_pending_per_principal : 4;
+        if (pending.size() >= pending_limit || static_cast<std::size_t>(count) >= pending_per_peer) {
             send(socket, address, req, Error{ErrorCode::busy}, session->hello.limits); return;
         }
         session->used = now;
@@ -150,15 +258,19 @@ private:
         try {
             std::vector<PeerPermission> keys;
             if (options.peers.size() > 8) { throw std::invalid_argument("manager_ipc_peers"); }
+            constexpr auto known_roles = static_cast<unsigned>(Role::status_reader) |
+                static_cast<unsigned>(Role::site_reader) | static_cast<unsigned>(Role::network_owner) |
+                static_cast<unsigned>(Role::credential_consumer) | static_cast<unsigned>(Role::runtime_owner);
             for (const auto& p : options.peers) {
-                if (!p.roles || (p.roles & ~7U)) { throw std::invalid_argument("manager_ipc_role"); }
+                if (!p.roles || (p.roles & ~known_roles)) { throw std::invalid_argument("manager_ipc_role"); }
                 keys.push_back({p.public_key, p.principal, true});
             }
             auto peers = permissions(keys);
             auto context = shared_context();
             platform::linux::IpcEndpoint endpoint(options.directory);
             Zap zap(*context, peers, std::string_view(manager_domain));
-            ReadListeners listener(*context, endpoint, options.secret_key, manager_domain);
+            ReadListeners listener(*context, endpoint, options.secret_key, manager_domain,
+                4);
             instance = uuid();
             if (!clock.check()) { throw std::runtime_error("manager_ipc_clock"); }
             ready.set_value(); signaled = true;
@@ -166,7 +278,11 @@ private:
             while (!stop.stop_requested() && !zap.failed()) {
                 const auto now = clock.check();
                 if (!now) { break; }
-                std::erase_if(sessions, [&](const Session& s) { return *now - s.used >= 5'000'000'000LL; });
+                std::erase_if(sessions, [&](const Session& s) {
+                    if (credential_slot && credential_slot->session == s.key) { return false; }
+                    if (*now - s.used < 5'000'000'000LL) { return false; }
+                    return true;
+                });
                 options.handler->tick(*now);
                 // Read at most four frames per pass so callbacks and clock checks make progress.
                 for (int i = 0; i < 4 && readable(socket); ++i) { receive(socket, *now); }
@@ -176,15 +292,51 @@ private:
                     const auto session = std::find_if(sessions.begin(), sessions.end(), [&](const Session& s) { return s.key == it->key; });
                     if (session == sessions.end()) { it = pending.erase(it); continue; }
                     const auto& h = it->request.header;
-                    auto reply = options.handler->handle({options.peers[session->principal].principal, session->key,
+                    const RequestContext request_context{options.peers[session->principal].principal, session->key,
                         *h.request_id, *t, *h.deadline_ns, selected(session->hello, desired_network_v2),
-                        selected(session->hello, apply_network_v2)}, it->request.payload);
+                        selected(session->hello, apply_network_v2)};
+                    if (const auto* binding = std::get_if<CredentialBundleRequest>(&it->request.payload)) {
+                        if (credential_slot) {
+                            (void)send(socket, session->route, it->request, Error{ErrorCode::busy}, session->hello.limits);
+                        } else {
+                            bool delivered = false;
+                            (void)send_credential(socket, *session, it->request, *binding, request_context, delivered);
+                            if (delivered) {
+                                credential_slot = CredentialSlot{session->principal, session->route, session->key,
+                                    *h.client_instance, *h.request_id, binding->generation};
+                            }
+                        }
+                        it = pending.erase(it);
+                        continue;
+                    }
+                    if (const auto* ack = std::get_if<CredentialBundleAckRequest>(&it->request.payload)) {
+                        const auto matches_slot = credential_slot && credential_slot->principal == session->principal &&
+                            credential_slot->session == session->key && credential_slot->route == session->route &&
+                            credential_slot->client == *h.client_instance && credential_slot->delivery_id == ack->delivery_id &&
+                            credential_slot->generation == ack->generation;
+                        const auto completed = std::find_if(completed_credential_acks.begin(), completed_credential_acks.end(),
+                            [&](const auto& item) { return item.principal == session->principal &&
+                                item.delivery_id == ack->delivery_id && item.generation == ack->generation; });
+                        if (matches_slot || completed != completed_credential_acks.end()) {
+                            const CredentialBundleAckReply result{ack->delivery_id, ack->generation};
+                            if (send(socket, session->route, it->request, result, session->hello.limits) && matches_slot) {
+                                completed_credential_acks.push_back({session->principal, ack->delivery_id, ack->generation});
+                                while (completed_credential_acks.size() > 32) { completed_credential_acks.pop_front(); }
+                                credential_slot.reset();
+                            }
+                        } else {
+                            (void)send(socket, session->route, it->request, Error{ErrorCode::bad_request}, session->hello.limits);
+                        }
+                        it = pending.erase(it);
+                        continue;
+                    }
+                    auto reply = options.handler->handle(request_context, it->request.payload);
                     if (!reply) { ++it; continue; }
                     const auto feature = required_reply_feature(*reply);
                     if (!feature.empty() && !selected(session->hello, feature)) {
                         *reply = Error{ErrorCode::unsupported_feature};
                     }
-                    send(socket, session->route, it->request, std::move(*reply), session->hello.limits);
+                    (void)send(socket, session->route, it->request, std::move(*reply), session->hello.limits);
                     it = pending.erase(it);
                 }
                 (void)readable(socket, 5);
@@ -194,7 +346,7 @@ private:
                 try { ready.set_exception(std::make_exception_ptr(std::runtime_error("manager_ipc_start"))); } catch (...) {}
             }
         }
-        pending.clear(); sessions.clear();
+        pending.clear(); sessions.clear(); credential_slot.reset(); completed_credential_acks.clear();
         if (options.handler) { options.handler->closed(); }
     }
 };

@@ -141,14 +141,17 @@ int startup_exit_code(const RuntimeStartResult& result, const RuntimeDiagnostics
 }
 }
 
-int run_lab_process(const std::filesystem::path& config, std::optional<std::chrono::milliseconds> duration) {
+int run_lab_process(const std::filesystem::path& hardware_config, std::optional<std::chrono::milliseconds> duration,
+                    config::HardwareCapacityProfile capacity) {
     platform::linux::BoundedStdout output;
     if (!output.ready()) { return 8; }
     try {
         platform::linux::ProcessSignalBridge signals;
-        LabRuntime engine;
+        LabRuntimePolicy policy;
+        policy.hardware_capacity = capacity;
+        LabRuntime engine(policy);
         if (!output.write_line(event_base("starting").dump())) { return 8; }
-        const auto started = engine.start(config, signals.cancellation());
+        const auto started = engine.start(hardware_config, signals.cancellation());
         int exit_code = 0;
         const char* reason = "runtime_failure";
         if (!started.successful()) {

@@ -1,0 +1,10 @@
+{
+  "max_age_ms": 1000,
+  "max_sample_skew_ms": 500,
+  "production_ceiling_w": 33000,
+  "sources": [
+    {"id": 101, "role": "pcc", "point": "ac.active_power.total", "inverted": false},
+    {"id": 102, "role": "pv", "point": "ac.active_power.total", "inverted": false},
+    {"id": 203, "role": "pcs", "point": "battery.active_power", "inverted": false}
+  ]
+}

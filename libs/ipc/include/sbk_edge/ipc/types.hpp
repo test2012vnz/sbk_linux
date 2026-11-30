@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sbk_edge/domain/resource_status.hpp>
+#include <sbk_edge/northbound/evn_telemetry.hpp>
 
 #include <array>
 #include <cstddef>
@@ -91,6 +92,8 @@ struct GetSnapshot {
     bool operator==(const GetSnapshot&) const = default;
 };
 struct GetServiceStatus { bool operator==(const GetServiceStatus&) const = default; };
+struct GetTelemetrySnapshot { bool operator==(const GetTelemetrySnapshot&) const = default; };
+using TelemetrySnapshot = northbound::EvnProjection;
 struct LabState {
     bool simulated{true}, resources_verified{false}, ready_for_control{false};
     bool operator==(const LabState&) const = default;
@@ -158,7 +161,7 @@ struct ViewUnavailable {
     bool operator==(const ViewUnavailable&) const = default;
 };
 using Payload = std::variant<std::monostate, HelloRequest, HelloReply, GetSnapshot, Snapshot,
-    GetServiceStatus, ServiceStatus, ViewUnavailable, ErrorPayload>;
+    GetServiceStatus, ServiceStatus, ViewUnavailable, ErrorPayload, GetTelemetrySnapshot, TelemetrySnapshot>;
 struct Message {
     Header header;
     Payload payload;

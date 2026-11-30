@@ -1,0 +1,337 @@
+#include <sbk_edge/manager/polling_owner.hpp>
+#include <sbk_edge/config/hardware_loader.hpp>
+#include <sbk_edge/ipc/manager_config/codec.hpp>
+#include "support/durable_test_support.hpp"
+#include "development_reset.hpp"
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <thread>
+#include <semaphore>
+#ifdef SBK_EDGE_TEST_RUNTIME_POLLING
+#include <sbk_edge/runtime/polling_apply.hpp>
+#include <sbk_edge/ipc/query.hpp>
+#endif
+
+namespace {
+using namespace sbk::edge;
+namespace mc = ipc::manager_config;
+using Json = nlohmann::json;
+using namespace std::chrono_literals;
+ipc::Uuid id(unsigned char value) { ipc::Uuid result{}; result.back() = value; return result; }
+struct Inputs {
+    file_test::TempRoot root;
+    std::shared_ptr<const domain::HardwareProfile> hardware;
+    std::shared_ptr<const config::PollingProfileCatalog> catalog;
+    Json logical;
+    Inputs() {
+        const auto source = std::filesystem::path(SBK_EDGE_SOURCE_ROOT);
+        hardware = config::HardwareConfigLoader{}.load_profile_file(source / "configs/lab/lab-2rs485-2eth.hardware.json").profile;
+        file_test::put(root.path / "catalog.json", Json{{"schema_version", 1}, {"profiles", Json::array({
+            {{"id", "schneider.pm5300"}, {"revision", 1}, {"path", (source / "configs/device-profiles/schneider-pm5300-v1.json").string()}}})}}.dump());
+        catalog = std::make_shared<const config::PollingProfileCatalog>(root.path / "catalog.json");
+        logical = {{"schema_version", 1}, {"poll_interval_ms", 200}, {"max_age_ms", 1000}, {"max_skew_ms", 500},
+            {"tcp_endpoints", Json::array()}, {"devices", Json::array({{{"id", 101}, {"role", "pcc"},
+            {"profile", {{"id", "schneider.pm5300"}, {"revision", 1}}}, {"transport", "rtu"}, {"endpoint", "rs485_1"},
+            {"unit", 1}, {"power_point", "ac.active_power.total"}, {"inverted", false}}})}};
+    }
+    std::string validate(std::string_view text) { return config::validate_polling_document(text, *hardware, *catalog); }
+    std::unique_ptr<manager::PollingConfigOwner> owner(const std::filesystem::path& store, bool factory = true) {
+        storage::StoreLimits limits;
+        limits.document_bytes = config::polling_document_max_bytes; limits.generation_bytes = 32 * 1024;
+        limits.quota_bytes = 2 * 1024 * 1024; limits.free_space_floor_bytes = 64 * 1024;
+        limits.retained_generations = 4; limits.operation_records = 32;
+        return std::make_unique<manager::PollingConfigOwner>(std::make_unique<storage::FileConfigStore>(file_test::files(store), limits),
+            hardware, catalog, factory ? std::optional(logical.dump()) : std::nullopt);
+    }
+};
+TEST(PollingConfig, RejectsMalformedDuplicateUnknownAndPhysicalBinding) {
+    Inputs in;
+    EXPECT_NO_THROW(in.validate(in.logical.dump()));
+    for (const auto& text : {std::string("{"), std::string("{\"schema_version\":1,\"schema_version\":1}"), std::string(16385, ' ')}) {
+        EXPECT_THROW(in.validate(text), std::invalid_argument);
+    }
+    auto candidate = in.logical;
+    candidate["devices"][0]["endpoint"] = "missing";
+    EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
+    candidate = in.logical; candidate["devices"][0]["profile"]["revision"] = 99;
+    EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
+    candidate = in.logical; candidate["rs485"] = Json::array();
+    EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
+    candidate = in.logical; candidate["devices"].push_back(candidate["devices"][0]);
+    EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
+    candidate = in.logical; candidate["poll_interval_ms"] = true;
+    EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
+}
+TEST(PollingOwner, InvalidInputKeepsAuthorityCasAndExclusiveOwnerSurviveReopen) {
+    Inputs in; file_test::TempRoot store;
+    auto owner = in.owner(store.path);
+    const auto version = owner->current()->version;
+    EXPECT_THROW(in.owner(store.path), std::runtime_error);
+    EXPECT_EQ(owner->save("{", version).get().outcome, storage::StoreOutcome::invalid_input);
+    ASSERT_TRUE(owner->current()); EXPECT_EQ(owner->current()->version, version);
+    auto changed = in.logical; changed["poll_interval_ms"] = 250;
+    auto stale = version; stale.revision = 0;
+    EXPECT_EQ(owner->save(changed.dump(), stale).get().outcome, storage::StoreOutcome::conflict);
+    EXPECT_EQ(owner->save(changed.dump(), version).get().outcome, storage::StoreOutcome::saved);
+    const auto saved = owner->current()->version;
+    owner.reset(); owner = in.owner(store.path, false);
+    EXPECT_EQ(owner->current()->version, saved);
+}
+TEST(PollingOwner, ReceiptsBindPrincipalRuntimeSessionVersionAndConfirmedRecovery) {
+    Inputs in; file_test::TempRoot store;
+    auto owner = in.owner(store.path);
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    mc::RequestContext context{"runtime", id(1), id(2), now, now + 5'000'000'000LL, false, false};
+    auto response = owner->handle(context, mc::GetPollingConfig{id(3), false});
+    ASSERT_TRUE(response && std::holds_alternative<mc::PollingConfig>(*response));
+    const auto config = std::get<mc::PollingConfig>(*response);
+    mc::SubmitPollingReceipt accepted{{config.key, 1, mc::Outcome::accepted}};
+    auto wrong = context; wrong.transport_session = id(4);
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(wrong, accepted)));
+    wrong = context; wrong.principal = "other";
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(wrong, accepted)));
+    auto altered = accepted; ++altered.receipt.key.version.revision;
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, altered)));
+    EXPECT_TRUE(std::holds_alternative<mc::PollingReceiptAck>(*owner->handle(context, accepted)));
+    EXPECT_TRUE(std::holds_alternative<mc::PollingReceiptAck>(*owner->handle(context, accepted)));
+    mc::SubmitPollingReceipt applied{{config.key, 2, mc::Outcome::applied}};
+    const auto until = std::chrono::steady_clock::now() + 3s;
+    do {
+        response = owner->handle(context, applied);
+        if (response) { break; }
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < until);
+    ASSERT_TRUE(response && std::holds_alternative<mc::PollingReceiptAck>(*response));
+    owner->tick(now + 2'000'000'000LL);
+    EXPECT_EQ(owner->phase(), mc::ApplyPhase::unavailable);
+    auto changed = in.logical; changed["poll_interval_ms"] = 250;
+    EXPECT_EQ(owner->save(changed.dump(), owner->current()->version).get().outcome, storage::StoreOutcome::saved);
+    owner.reset(); owner = in.owner(store.path, false);
+    response = owner->handle(context, mc::GetPollingConfig{id(5), true});
+    ASSERT_TRUE(response && std::holds_alternative<mc::PollingConfig>(*response));
+    EXPECT_EQ(std::get<mc::PollingConfig>(*response).key.version, config.key.version);
+    EXPECT_EQ(owner->current()->version.revision, 2);
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, applied)));
+}
+manager::OwnerId reset_id(unsigned value) { return *manager::parse_owner_id(file_test::identifier(value)); }
+manager::ResetStepReceipt reset_step(manager::PollingConfigOwner& owner, manager::ResetStepRequest request) {
+    const auto deadline = std::chrono::steady_clock::now() + 4s;
+    do {
+        if (const auto receipt = owner.step(request)) { return *receipt; }
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw std::runtime_error("polling reset step timeout");
+}
+TEST(PollingReset, FencePurgeVerifyRotateEpochAndRejectOldCasAndReceipt) {
+    Inputs in; file_test::TempRoot root;
+    auto owner = in.owner(root.path);
+    const auto old = owner->current()->version;
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    mc::RequestContext context{"runtime", id(1), id(2), now, now + 5'000'000'000LL, false, false};
+    const auto delivery = std::get<mc::PollingConfig>(*owner->handle(context, mc::GetPollingConfig{id(3), false}));
+    const mc::SubmitPollingReceipt accepted{{delivery.key, 1, mc::Outcome::accepted}}, applied{{delivery.key, 2, mc::Outcome::applied}};
+    ASSERT_TRUE(std::holds_alternative<mc::PollingReceiptAck>(*owner->handle(context, accepted)));
+    const auto confirmed_until = std::chrono::steady_clock::now() + 3s;
+    std::optional<mc::Payload> acknowledgement;
+    do {
+        acknowledgement = owner->handle(context, applied);
+        if (acknowledgement) { break; }
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < confirmed_until);
+    ASSERT_TRUE(acknowledgement && std::holds_alternative<mc::PollingReceiptAck>(*acknowledgement));
+    auto changed = in.logical; changed["poll_interval_ms"] = 300;
+    ASSERT_EQ(owner->save(changed.dump(), old).get().outcome, storage::StoreOutcome::saved);
+    for (unsigned interval = 310; interval <= 370; interval += 10) {
+        changed["poll_interval_ms"] = interval;
+        ASSERT_EQ(owner->save(changed.dump(), owner->current()->version).get().outcome, storage::StoreOutcome::saved);
+    }
+    const auto saved = owner->current()->version;
+    manager::ResetStepRequest request{reset_id(81), file_test::identifier(82), file_test::identifier(83), file_test::identifier(84),
+        "polling_store", owner->session_epoch(), manager::ResetStep::quiesce, reset_id(85), reset_id(86)};
+    ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    EXPECT_FALSE(owner->current());
+    EXPECT_EQ(owner->save(changed.dump(), saved).get().outcome, storage::StoreOutcome::maintenance);
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, mc::GetPollingConfig{id(3), false})));
+    request.step = manager::ResetStep::purge;
+    ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    request.step = manager::ResetStep::verify;
+    ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    owner->finish_attempt(manager::ResetDisposition::completed);
+    const auto until = std::chrono::steady_clock::now() + 3s;
+    while (!owner->current() && std::chrono::steady_clock::now() < until) { std::this_thread::sleep_for(1ms); }
+    ASSERT_TRUE(owner->current());
+    EXPECT_EQ(owner->current()->version.config_epoch, request.new_epoch);
+    EXPECT_EQ(owner->current()->version.revision, 1);
+    owner->tick(now + 3'000'000'000LL);
+    EXPECT_EQ(owner->phase(), mc::ApplyPhase::unavailable);
+    EXPECT_EQ(Json::parse(owner->current()->files[0].bytes)["poll_interval_ms"], 200);
+    EXPECT_EQ(owner->save(changed.dump(), saved).get().outcome, storage::StoreOutcome::conflict);
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, applied)));
+    EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, mc::GetPollingConfig{id(3), true})));
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root.path)) {
+        if (entry.path().filename() == "devices.json") { EXPECT_EQ(Json::parse(file_test::get(entry.path()))["poll_interval_ms"], 200); }
+    }
+    owner.reset(); owner = in.owner(root.path);
+    EXPECT_EQ(owner->current()->version.config_epoch, request.new_epoch);
+}
+TEST(PollingReset, InterruptedSecondaryJournalReopensFencedAndResumesSameParentOperation) {
+    Inputs in; file_test::TempRoot root;
+    const auto faults = std::make_shared<file_test::FaultControl>();
+    auto owner = std::make_unique<manager::PollingConfigOwner>(std::make_unique<storage::FileConfigStore>(
+        std::make_unique<file_test::FaultFiles>(file_test::files(root.path), faults)), in.hardware, in.catalog, in.logical.dump());
+    manager::ResetStepRequest request{reset_id(91), file_test::identifier(92), file_test::identifier(93), file_test::identifier(94),
+        "polling_store", owner->session_epoch(), manager::ResetStep::quiesce, reset_id(95), reset_id(96)};
+    ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    bool fired = false;
+    faults->fault = [&](std::string_view method, std::string_view path, bool after) -> std::optional<platform::FileError> {
+        if (!fired && method == "replace" && path == "store.json" && after) { fired = true; return platform::FileError::io; }
+        return {};
+    };
+    request.step = manager::ResetStep::purge;
+    EXPECT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::failed);
+    EXPECT_TRUE(fired);
+    owner.reset(); owner = in.owner(root.path);
+    EXPECT_FALSE(owner->current());
+    request.session = owner->session_epoch(); request.attempt = reset_id(97);
+    request.step = manager::ResetStep::quiesce;
+    ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    request.step = manager::ResetStep::purge;
+    EXPECT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+    request.step = manager::ResetStep::verify;
+    EXPECT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
+}
+void confirm_current(manager::PollingConfigOwner& owner) {
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    mc::RequestContext context{"runtime", id(1), id(2), now, now + 5'000'000'000LL, false, false};
+    const auto config = std::get<mc::PollingConfig>(*owner.handle(context, mc::GetPollingConfig{id(3), false}));
+    (void)owner.handle(context, mc::SubmitPollingReceipt{{config.key, 1, mc::Outcome::accepted}});
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (!owner.handle(context, mc::SubmitPollingReceipt{{config.key, 2, mc::Outcome::applied}})) {
+        if (std::chrono::steady_clock::now() >= deadline) { throw std::runtime_error("confirm timeout"); }
+        std::this_thread::sleep_for(1ms);
+    }
+}
+TEST(PollingReset, PreviousFinishCannotReleaseNewQuiesce) {
+    Inputs in; file_test::TempRoot root;
+    const auto faults = std::make_shared<file_test::FaultControl>();
+    auto owner = std::make_unique<manager::PollingConfigOwner>(std::make_unique<storage::FileConfigStore>(
+        std::make_unique<file_test::FaultFiles>(file_test::files(root.path), faults)), in.hardware, in.catalog, in.logical.dump());
+    confirm_current(*owner);
+    manager::ResetStepRequest first{reset_id(501), file_test::identifier(502), file_test::identifier(503), file_test::identifier(504),
+        "polling_store", owner->session_epoch(), manager::ResetStep::quiesce, reset_id(505), reset_id(506)};
+    ASSERT_EQ(reset_step(*owner, first).outcome, manager::ResetStepOutcome::done);
+    struct Block { std::binary_semaphore entered{0}, resume{0}; std::atomic_bool once{true}; };
+    const auto block = std::make_shared<Block>();
+    faults->observe = [block](std::string_view method, std::string_view path, bool after) {
+        if (method == "read" && path.starts_with("bindings/") && after && block->once.exchange(false)) {
+            block->entered.release();
+            if (!block->resume.try_acquire_for(5s)) { throw std::runtime_error("finish gate timed out"); }
+        }
+    };
+    owner->finish_attempt(manager::ResetDisposition::aborted_before_intent);
+    const auto blocked = block->entered.try_acquire_for(2s);
+    auto second = first; second.operation = reset_id(507); second.attempt = reset_id(508);
+    if (blocked) { (void)owner->step(second); }
+    if (blocked) {
+        for (unsigned index = 0; index < 32; ++index) {
+            auto rejected = owner->save(in.logical.dump(), std::nullopt);
+            const auto immediate = rejected.wait_for(0ms) == std::future_status::ready;
+            EXPECT_TRUE(immediate);
+            if (immediate) { EXPECT_EQ(rejected.get().outcome, storage::StoreOutcome::maintenance); }
+        }
+    }
+    block->resume.release();
+    ASSERT_TRUE(blocked);
+    EXPECT_EQ(reset_step(*owner, second).outcome, manager::ResetStepOutcome::done);
+    EXPECT_FALSE(owner->current());
+    EXPECT_EQ(owner->save(in.logical.dump(), std::nullopt).get().outcome, storage::StoreOutcome::maintenance);
+}
+TEST(DevelopmentReset, AdmissionMustMatchMaintenanceOperation) {
+    Inputs in; file_test::TempRoot root;
+    const auto source = std::filesystem::path(SBK_EDGE_SOURCE_ROOT);
+    const auto site = file_test::get(source / "tests/fixtures/config/site/site.json");
+    const auto network = Json{{"schema_version", 1}, {"ethernet", Json::array({
+        {{"port_id", "eth_1"}, {"role", "wan"}, {"ipv4", {{"mode", "dhcp"}}}},
+        {{"port_id", "eth_2"}, {"role", "lan"}, {"ipv4", {{"mode", "static"}, {"address", "198.51.100.2"}, {"prefix_length", 24}}}}})}}.dump();
+    const std::array docs{config::SiteConfigInput{"site.json", site}, config::SiteConfigInput{"network.json", network}};
+    const auto defaults = config::SiteConfigLoader{}.load(docs, in.hardware);
+    ASSERT_TRUE(defaults.valid());
+    const auto proof = in.root.path / "maintenance.json";
+    auto boot = file_test::get("/proc/sys/kernel/random/boot_id"); boot.pop_back();
+    file_test::put(proof, Json{{"schema_version", 1}, {"token", file_test::identifier(601)}, {"phase", "quiesced"},
+        {"boot_id", boot}, {"supervisor_pid", ::getppid()}, {"services", {"runtime", "connector"}}}.dump());
+    auto owner = std::shared_ptr<manager::PollingConfigOwner>{in.owner(root.path)};
+    manager::development::GatewayResetEnvironment environment(owner, defaults.bundle, proof);
+    const auto expected = owner->current()->version;
+    const auto admitted = environment.admit({reset_id(602), reset_id(601), &expected, nullptr});
+    ASSERT_TRUE(admitted);
+    EXPECT_TRUE(admitted->lease->valid());
+    EXPECT_FALSE(environment.admit({reset_id(602), reset_id(603), &expected, nullptr}));
+    auto marker = Json::parse(file_test::get(proof)); marker["token"] = file_test::identifier(604);
+    file_test::put(proof, marker.dump()); ASSERT_TRUE(environment.refresh());
+    EXPECT_FALSE(admitted->lease->valid());
+    manager::FactoryResetStatus completed;
+    completed.phase = manager::ResetRunPhase::completed; completed.operation = reset_id(601);
+    EXPECT_FALSE(environment.completed_for(completed));
+    completed.operation = reset_id(604); EXPECT_TRUE(environment.completed_for(completed));
+    marker["token"] = file_test::identifier(605); marker["phase"] = "aborted";
+    file_test::put(proof, marker.dump()); ASSERT_TRUE(environment.refresh());
+    EXPECT_FALSE(environment.reset_permitted());
+    EXPECT_FALSE(environment.admit({reset_id(602), reset_id(605), &expected, nullptr}));
+    EXPECT_TRUE(environment.aborted_for(completed));
+    completed.phase = manager::ResetRunPhase::pending;
+    EXPECT_FALSE(environment.aborted_for(completed));
+}
+#ifdef SBK_EDGE_TEST_RUNTIME_POLLING
+class ExpiringDelivery final : public mc::Handler {
+public:
+    explicit ExpiringDelivery(bool late) : late_(late) {}
+    std::optional<mc::Payload> handle(const mc::RequestContext& context, const mc::Payload& request) override {
+        if (const auto* get = std::get_if<mc::GetPollingConfig>(&request)) {
+            const std::string document = "{}";
+            const auto digest = mc::polling_document_digest(document);
+            return mc::PollingConfig{{{id(1), get->runtime}, id(2), {id(3), "polling-v1", id(4), 1, id(5)},
+                *digest.value, context.now_ns + (late_ ? 700'000'000LL : 100'000'000LL)}, {9}, document, mc::ApplyPhase::pending, false};
+        }
+        if (late_) {
+            if (const auto* receipt = std::get_if<mc::SubmitPollingReceipt>(&request)) {
+                std::this_thread::sleep_for(300ms);
+                return mc::PollingReceiptAck{receipt->receipt};
+            }
+        }
+        return {}; // The Manager does not complete receipt delivery within the attempt.
+    }
+    void tick(std::int64_t) override {}
+    void closed() noexcept override {}
+private:
+    bool late_{};
+};
+TEST(PollingApply, ExpiredAttemptRequestsNewProcessInsteadOfRetryingExpiredKeyForever) {
+    for (const bool late : {false, true}) {
+    SCOPED_TRACE(late);
+    Inputs in; file_test::TempRoot endpoint, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    ipc::create_lab_keypair(keys.path, "server"); ipc::create_lab_keypair(keys.path, "runtime");
+    mc::ServerOptions server_options{endpoint.path, keys.path / "server.secret",
+        {{keys.path / "runtime.public", "runtime", static_cast<unsigned>(mc::Role::runtime_owner)}},
+        std::make_shared<ExpiringDelivery>(late), {}, "test"};
+    server_options.enable_polling = true;
+    mc::Server server(std::move(server_options)); server.start();
+    runtime::PollingApply apply(in.hardware, domain::RuntimeEpoch{id(6)}, in.catalog, {},
+        {endpoint.path, keys.path / "runtime.secret", keys.path / "runtime.public", keys.path / "server.public", {}, {}});
+    runtime::EvnTelemetrySlot telemetry;
+    const auto deadline = std::chrono::steady_clock::now() + 1500ms;
+    do {
+        apply.tick(telemetry);
+        if (apply.report().restart_required) { break; }
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    EXPECT_TRUE(apply.report().restart_required);
+    EXPECT_EQ(apply.report().applied, 0);
+    EXPECT_EQ(apply.report().active_revision, 0);
+    apply.stop(telemetry);
+    }
+}
+#endif
+}  // namespace

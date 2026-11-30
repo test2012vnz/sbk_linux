@@ -9,6 +9,7 @@
 #include "nftables_lab.hpp"
 
 #include <arpa/inet.h>
+#include <netinet/ether.h>
 #include <fcntl.h>
 #include <linux/rtnetlink.h>
 #include <unistd.h>
@@ -204,6 +205,20 @@ std::optional<Binding> resolve(const ln::NetworkState& snapshot, const std::stri
     return Binding{link->identity, peer->identity};
 }
 
+std::optional<Binding> resolve_virtio(const ln::NetworkState& snapshot, const std::string& mac, const std::string& tag) {
+    ether_addr address{};
+    if (!::ether_aton_r(mac.c_str(), &address)) { return {}; }
+    const auto link = std::find_if(snapshot.links.begin(), snapshot.links.end(), [&](const auto& item) {
+        return std::ranges::equal(item.identity.mac, address.ether_addr_octet);
+    });
+    if (link == snapshot.links.end()) { return {}; }
+    const auto& id = link->identity;
+    if (!id.ethernet || id.parent_bus != "virtio" || !id.parent_device.starts_with("virtio") ||
+        id.master_index || id.peer_namespace || (id.peer_index && id.peer_index != id.index) ||
+        !id.ipv6_disabled || id.alias != "sbk-net-agent:" + tag + ":" + id.name) { return {}; }
+    return Binding{id, {}};
+}
+
 std::string resolver_contents(const std::vector<ln::Ipv4>& addresses) {
     std::string result;
     for (const auto& address : addresses) {
@@ -232,6 +247,8 @@ struct LinuxNetworkBackend::Impl {
          const std::optional<FirewallLabConfig>& firewall_config, std::optional<IpsecLabConfig> ipsec_config)
         : scope(std::move(value)), hooks(std::move(callbacks)), netlink(scope.target), dhcp(std::move(config)) {
         if (!valid_namespace(scope)) { throw std::runtime_error("netns_scope"); }
+        const bool direct = scope.link_mode == LabLinkMode::qemu_virtio;
+        if (direct && (ipsec_config || firewall_config)) { throw std::runtime_error("virtio_lab_policy"); }
         if (ipsec_config) {
 #ifdef SBK_EDGE_ENABLE_IPSEC_LAB
             if (firewall_config) { throw std::runtime_error("ipsec_firewall_owner_conflict"); }
@@ -243,16 +260,25 @@ struct LinuxNetworkBackend::Impl {
         }
         if (firewall_config) { firewall = std::make_unique<NftablesLab>(scope, *firewall_config); }
         if (dhcp) {
-            const auto id = ln::namespace_of_fd(dhcp->upstream_namespace_fd);
-            if (!id || id == scope.target || id == scope.supervisor || id == ln::init_namespace() ||
-                dhcp->upstream_link_index <= 0 || !dhcp->client.is_absolute() || !dhcp->hook.is_absolute()) {
+            if (!dhcp->client.is_absolute() || !dhcp->hook.is_absolute()) {
                 throw std::runtime_error("dhcp_scope");
+            }
+            if (direct) {
+                if (dhcp->upstream_namespace_fd != -1 || dhcp->upstream_link_index != 0) {
+                    throw std::runtime_error("virtio_lab_peer");
+                }
+            } else {
+                const auto id = ln::namespace_of_fd(dhcp->upstream_namespace_fd);
+                if (!id || id == scope.target || id == scope.supervisor || id == ln::init_namespace() ||
+                    dhcp->upstream_link_index <= 0) { throw std::runtime_error("dhcp_scope"); }
             }
             auto opened = platform::linux::open_durable_files(dhcp->resolver_directory);
             if (!opened.ok()) { throw std::runtime_error("dhcp_resolver_scope"); }
             resolver = std::move(opened.files);
-            upstream = ::fcntl(dhcp->upstream_namespace_fd, F_DUPFD_CLOEXEC, 0);
-            if (upstream < 0) { throw std::runtime_error("dhcp_peer_descriptor"); }
+            if (!direct) {
+                upstream = ::fcntl(dhcp->upstream_namespace_fd, F_DUPFD_CLOEXEC, 0);
+                if (upstream < 0) { throw std::runtime_error("dhcp_peer_descriptor"); }
+            }
         }
     }
 
@@ -1264,10 +1290,15 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
             return backend.reject("foreign_resolver_or_unhealthy");
         }
     }
-    const auto remote = backend.dhcp ? backend.netlink.peer_namespace(backend.upstream, live) : std::nullopt;
-    if (backend.dhcp && !remote) { return backend.reject("dhcp_peer_namespace"); }
+    const bool direct = backend.scope.link_mode == LabLinkMode::qemu_virtio;
+    const auto remote = backend.dhcp && !direct ? backend.netlink.peer_namespace(backend.upstream, live) : std::nullopt;
+    if (backend.dhcp && !direct && !remote) { return backend.reject("dhcp_peer_namespace"); }
     const auto snapshot = backend.capture(live);
     if (!snapshot) { return backend.reject("kernel_snapshot"); }
+    if (direct && (plan.empty() || plan.size() > 2 || snapshot->links.size() != plan.size() + 1 ||
+        std::count_if(snapshot->links.begin(), snapshot->links.end(), [](const auto& link) {
+            return link.identity.name == "lo" && !link.identity.ethernet;
+        }) != 1)) { return backend.reject("virtio_lab_topology"); }
     if (!backend.defaults_owned(*snapshot)) { return backend.reject("foreign_default_route"); }
 
     struct Prepared {
@@ -1282,7 +1313,8 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
     prepared.reserve(plan.size());
     for (const auto& entry : plan) {
         if (!window.live()) { return {}; }
-        if (entry.binding.selector_kind != domain::SelectorKind::interface_name) {
+        const auto selector_kind = direct ? domain::SelectorKind::mac_address : domain::SelectorKind::interface_name;
+        if (entry.binding.selector_kind != selector_kind) {
             return backend.reject("unsupported_selector");
         }
         auto policy = entry.desired;
@@ -1303,9 +1335,10 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
         }
         const auto goal = acquire && backend.dhcp && wan ? std::optional{State{true, {}, {}, {}}} : desired_state(policy);
         if (!goal) { return backend.reject("unsupported_ipv4_policy"); }
-        const auto binding = resolve(*snapshot, entry.binding.selector, backend.scope.tag, remote,
-                                     backend.dhcp ? backend.dhcp->upstream_link_index : 0);
-        if (!binding || (acquire && !binding->link.peer_namespace) ||
+        const auto binding = direct ? resolve_virtio(*snapshot, entry.binding.selector, backend.scope.tag)
+            : resolve(*snapshot, entry.binding.selector, backend.scope.tag, remote,
+                      backend.dhcp ? backend.dhcp->upstream_link_index : 0);
+        if (!binding || (acquire && !direct && !binding->link.peer_namespace) ||
             (binding->link.peer_namespace && policy.role == mc::EthernetRole::lan)) {
             return backend.reject("missing_or_unowned_link");
         }

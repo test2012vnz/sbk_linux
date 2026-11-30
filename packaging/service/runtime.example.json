@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "hardware": "/etc/sbk-edge/hardware.json",
+  "catalog": "/etc/sbk-edge/polling-catalog.json",
+  "bindings": "/run/sbk-edge/lab/bindings.json",
+  "runtime_endpoint": "/run/sbk-edge/runtime",
+  "runtime_keys": "/var/lib/sbk-edge/development/runtime-keys",
+  "manager_endpoint": "/run/sbk-edge/manager",
+  "manager_keys": "/var/lib/sbk-edge/development/manager-keys"
+}

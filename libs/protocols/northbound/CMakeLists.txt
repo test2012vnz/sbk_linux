@@ -1,0 +1,5 @@
+add_library(sbk_edge_northbound STATIC src/evn_telemetry.cpp src/grid_limit.cpp)
+add_library(sbk::edge::northbound ALIAS sbk_edge_northbound)
+target_include_directories(sbk_edge_northbound PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(sbk_edge_northbound PUBLIC cxx_std_20)
+target_link_libraries(sbk_edge_northbound PUBLIC sbk::edge::domain PRIVATE sbk_edge_build_options)

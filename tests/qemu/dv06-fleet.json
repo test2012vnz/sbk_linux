@@ -1,0 +1,9 @@
+{
+  "levels": [60, 100, 200, 300],
+  "responsive_endpoints": ["tcp_a", "tcp_b", "tcp_c"],
+  "silent_endpoint": "tcp_silent",
+  "workers": 2,
+  "waiting_capacity": 16,
+  "sweep_period_ms": 150,
+  "max_age_ms": 1000
+}

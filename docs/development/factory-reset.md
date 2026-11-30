@@ -1,5 +1,7 @@
 # Factory reset — triển khai PL06.4
 
+Mở rộng ngày 30/11/2026 tích hợp owner file polling vào cùng coordinator và thêm maintenance proof của supervisor development. [Technical startup/polling reset](startup-polling-reset.md) mô tả secondary journal, quiesce/purge/verify, bootstrap fence và scope dữ liệu. Nội dung PL06.4 dưới đây giữ evidence checkpoint trước; reset toàn sản phẩm/GPIO vẫn chưa nghiệm thu.
+
 Ngày 25/11/2026. Người dùng đã **duyệt source trọn C1–C3 mục 2–6** của [plan](pl06.4-factory-reset-plan.md), **hoàn thành CP2 native library +lab participant model** theo [report](../releases/pl06.4-factory-reset-native.md). [Contract](../architecture/factory-reset-contract.md) chốt thiết kế; API/hành vi thực và checkpoint/reuse mô tả dưới đây. Chưa real service purge hoặc production.
 
 ## C1 storage hiện có

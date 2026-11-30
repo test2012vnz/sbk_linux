@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "profile_id": "schneider.pm5300",
+  "profile_revision": 1,
+  "protocol": "modbus_rtu",
+  "function": 3,
+  "encoding": "float32",
+  "word_order": "msw_first",
+  "blocks": [
+    {"address": 2699, "count": 24, "points": [
+      {"point": "energy.active.imported", "instance": 0, "word_offset": 0, "scale": 1000.0},
+      {"point": "energy.active.exported", "instance": 0, "word_offset": 2, "scale": 1000.0}
+    ]},
+    {"address": 2999, "count": 94, "points": [
+      {"point": "ac.voltage.l1_n", "instance": 0, "word_offset": 28, "scale": 1.0},
+      {"point": "ac.active_power.total", "instance": 0, "word_offset": 60, "scale": 1000.0}
+    ]},
+    {"address": 3109, "count": 2, "points": [
+      {"point": "ac.frequency", "instance": 0, "word_offset": 0, "scale": 1.0}
+    ]}
+  ]
+}

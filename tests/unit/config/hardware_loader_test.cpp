@@ -56,6 +56,33 @@ INSTANTIATE_TEST_SUITE_P(PortMatrix, LabProfileTest, testing::Values(
     ProfileCase{"configs/lab/lab-2rs485-2eth.hardware.json", 2, 2},
     ProfileCase{"configs/lab/lab-3rs485-4eth.hardware.json", 3, 4}));
 
+TEST(HardwareConfig, LowMemoryCapacityAcceptsOneOrTwoEthernetPorts) {
+    HardwareConfigLoader loader(sbk::edge::config::HardwareCapacityProfile::low_memory_256_mib);
+    for (const auto& item : {ProfileCase{"configs/lab/lab-1rs485-1eth.hardware.json", 1, 1},
+                            ProfileCase{"configs/lab/lab-2rs485-2eth.hardware.json", 2, 2}}) {
+        const auto result = loader.load_profile_file(source_path(item.file));
+        ASSERT_TRUE(result.valid()) << item.file;
+        EXPECT_EQ(result.profile->inventory().ethernet_ports.size(), item.ethernet);
+        EXPECT_EQ(result.profile->inventory().rs485_ports.size(), item.serial);
+    }
+}
+
+TEST(HardwareConfig, LowMemoryCapacityRejectsThirdEthernetPort) {
+    auto document = lab_document();
+    document["ethernet_ports"].erase(3);
+    const auto bytes = document.dump();
+    HardwareConfigLoader standard;
+    ASSERT_TRUE(standard.validate_text(bytes).valid());
+
+    HardwareConfigLoader constrained(sbk::edge::config::HardwareCapacityProfile::low_memory_256_mib);
+    const auto result = constrained.load_profile_text(bytes);
+    EXPECT_FALSE(result.valid());
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(result.diagnostics.front().code, DiagnosticCode::hardware_capacity_exceeded);
+    EXPECT_EQ(result.diagnostics.front().path, "/ethernet_ports");
+    EXPECT_NE(result.diagnostics.front().message.find("declares 3"), std::string::npos);
+}
+
 TEST(HardwareConfig, ZeroPortsAreExplicitAndDoNotCreateDefaults) {
     auto document = lab_document();
     document["rs485_ports"] = Json::array();

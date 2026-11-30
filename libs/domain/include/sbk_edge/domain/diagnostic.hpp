@@ -17,7 +17,8 @@ enum class DiagnosticCode {
     noncanonical_device_path,
     unsupported_adapter,
     invalid_adapter_binding,
-    invalid_capability
+    invalid_capability,
+    hardware_capacity_exceeded
 };
 
 [[nodiscard]] constexpr const char* diagnostic_code_name(DiagnosticCode code) noexcept {
@@ -35,6 +36,7 @@ enum class DiagnosticCode {
         case DiagnosticCode::unsupported_adapter: return "unsupported_adapter";
         case DiagnosticCode::invalid_adapter_binding: return "invalid_adapter_binding";
         case DiagnosticCode::invalid_capability: return "invalid_capability";
+        case DiagnosticCode::hardware_capacity_exceeded: return "hardware_capacity_exceeded";
     }
     return "unknown";
 }

@@ -1,0 +1,120 @@
+#include <sbk_edge/runtime/polling_apply.hpp>
+#include <sbk_edge/ipc/manager_config/codec.hpp>
+#include <algorithm>
+#include <stdexcept>
+
+namespace sbk::edge::runtime {
+namespace {
+namespace mc = ipc::manager_config;
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+mc::ClientOptions options(mc::ClientOptions value) {
+    value.offer_polling = true;
+    value.required_features.emplace_back(mc::polling_v1);
+    return value;
+}
+bool matches(const ipc::ProfileHash& hash, const domain::HardwareProfile& hardware) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string hex;
+    for (const auto byte : hash) { hex.push_back(digits[byte >> 4U]); hex.push_back(digits[byte & 15U]); }
+    return hex == hardware.sha256();
+}
+}
+class PollingApply::Impl {
+public:
+    std::shared_ptr<const domain::HardwareProfile> hardware;
+    domain::RuntimeEpoch epoch;
+    std::shared_ptr<const config::PollingProfileCatalog> catalog;
+    std::vector<config::PollingPortBinding> bindings;
+    mc::Client client;
+    std::unique_ptr<DevicePolling> polling;
+    std::optional<mc::Version> active;
+    std::optional<mc::DeliveryKey> handled;
+    std::optional<mc::PollingConfig> target;
+    std::optional<mc::SubmitReceipt> receipt;
+    Clock::time_point due{};
+    Report state;
+
+    Impl(std::shared_ptr<const domain::HardwareProfile> hw, domain::RuntimeEpoch instance,
+        std::shared_ptr<const config::PollingProfileCatalog> profiles, std::vector<config::PollingPortBinding> ports,
+        mc::ClientOptions connection)
+        : hardware(std::move(hw)), epoch(instance), catalog(std::move(profiles)), bindings(std::move(ports)), client(options(std::move(connection))) {}
+
+    void open(const mc::PollingConfig& config, EvnTelemetrySlot& slot) {
+        if (!matches(config.hardware, *hardware)) { throw std::runtime_error("polling_hardware_mismatch"); }
+        const auto resolved = config::resolve_polling_document(config.document, *hardware, *catalog, bindings, config.key.version.revision);
+        slot.clear();
+        polling.reset();
+        polling = std::make_unique<DevicePolling>(*hardware, epoch, std::string_view(resolved), *catalog);
+        active = config.key.version;
+        state.active_revision = active->revision;
+    }
+    bool apply(EvnTelemetrySlot& slot) {
+        if (active == target->key.version && polling && !polling->report().failed) { return true; }
+        try { open(*target, slot); return true; }
+        catch (const std::exception&) {
+            ++state.failures;
+            if (!polling) {
+                const auto result = client.call(mc::GetPollingConfig{epoch.bytes, true}, Clock::now() + 500ms);
+                if (result.value) {
+                    if (const auto* confirmed = std::get_if<mc::PollingConfig>(&result.value->payload)) {
+                        try { open(*confirmed, slot); ++state.recoveries; }
+                        catch (const std::exception&) { slot.clear(); polling.reset(); active.reset(); state.active_revision = 0; }
+                    }
+                }
+            }
+            return false;
+        }
+    }
+    bool retire_expired(EvnTelemetrySlot& slot) {
+        if (!receipt || std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count() < receipt->key.deadline_ns) {
+            return false;
+        }
+        slot.clear(); polling.reset(); active.reset(); receipt.reset(); target.reset();
+        state.active_revision = 0;
+        state.restart_required = true;
+        return true;
+    }
+    void tick(EvnTelemetrySlot& slot) {
+        if (polling) { (void)polling->capture(slot); state.worker_failed = polling->report().failed; }
+        if (Clock::now() < due || state.restart_required) { return; }
+        due = Clock::now() + (receipt ? 100ms : 500ms);
+        if (receipt) {
+            if (retire_expired(slot)) { return; }
+            const auto result = client.call(mc::SubmitPollingReceipt{*receipt}, Clock::now() + 500ms);
+            if (retire_expired(slot)) { return; }
+            if (!result.value) { return; }
+            if (const auto* ack = std::get_if<mc::PollingReceiptAck>(&result.value->payload)) {
+                if (ack->receipt != *receipt) { return; }
+                if (receipt->outcome == mc::Outcome::accepted) {
+                    const auto success = apply(slot);
+                    receipt = mc::SubmitReceipt{target->key, 2, success ? mc::Outcome::applied : mc::Outcome::failed};
+                } else {
+                    handled = target->key;
+                    if (receipt->outcome == mc::Outcome::applied) { ++state.applied; }
+                    receipt.reset(); target.reset();
+                }
+            } else { receipt.reset(); target.reset(); }
+            return;
+        }
+        const auto result = client.call(mc::GetPollingConfig{epoch.bytes, false}, Clock::now() + 500ms);
+        if (!result.value) { return; }
+        const auto* config = std::get_if<mc::PollingConfig>(&result.value->payload);
+        if (!config || (handled && *handled == config->key)) { return; }
+        state.desired_revision = config->key.version.revision;
+        if (active && *active != config->key.version) {
+            slot.clear(); polling.reset(); state.restart_required = true; return;
+        }
+        target = *config;
+        receipt = mc::SubmitReceipt{config->key, 1, mc::Outcome::accepted};
+    }
+};
+PollingApply::PollingApply(std::shared_ptr<const domain::HardwareProfile> hardware, domain::RuntimeEpoch epoch,
+    std::shared_ptr<const config::PollingProfileCatalog> catalog, std::vector<config::PollingPortBinding> bindings,
+    mc::ClientOptions options)
+    : impl_(std::make_unique<Impl>(std::move(hardware), epoch, std::move(catalog), std::move(bindings), std::move(options))) {}
+PollingApply::~PollingApply() = default;
+void PollingApply::tick(EvnTelemetrySlot& slot) { impl_->tick(slot); }
+void PollingApply::stop(EvnTelemetrySlot& slot) noexcept { slot.clear(); impl_->polling.reset(); impl_->client.stop(); }
+PollingApply::Report PollingApply::report() const noexcept { return impl_->state; }
+}  // namespace sbk::edge::runtime

@@ -102,6 +102,25 @@ TEST_F(SiteConfigTest, GoldenBytesLabelsAndTypedView) {
     static_assert(!std::is_default_constructible_v<ValidatedSiteBundle>);
     static_assert(std::is_const_v<std::remove_reference_t<decltype(bundle.site())>>);
 }
+TEST_F(SiteConfigTest, TwoPortCapacityKeepsWanLanBindingsById) {
+    const auto admitted = HardwareConfigLoader{HardwareCapacityProfile::low_memory_256_mib}
+        .load_profile_text(fixture("lab-2eth.hardware.json"));
+    ASSERT_TRUE(admitted.valid());
+    hardware = admitted.profile;
+    const auto result = load();
+    ASSERT_TRUE(result.valid());
+    const auto& ports = result.bundle->network().ethernet;
+    ASSERT_EQ(ports.size(), 2U);
+    EXPECT_EQ(ports[0].port_id, "eth_lan");
+    EXPECT_EQ(ports[0].role, EthernetRole::lan);
+    EXPECT_EQ(ports[1].port_id, "eth_wan");
+    EXPECT_EQ(ports[1].role, EthernetRole::wan);
+
+    network["ethernet"].push_back({{"port_id", "eth_extra"}, {"role", "disabled"}});
+    const auto extra = load();
+    expect_failure(extra, Outcome::invalid);
+    EXPECT_EQ(extra.diagnostics.front().code, Code::invalid_port_binding);
+}
 TEST_F(SiteConfigTest, CanonicalizationIsIdempotentAndPortOrderIndependent) {
     const auto first = load();
     ASSERT_TRUE(first.valid());

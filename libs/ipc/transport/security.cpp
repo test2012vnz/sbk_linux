@@ -30,7 +30,7 @@ std::vector<Permission> permissions(const std::vector<PeerPermission>& peers) {
     for (const auto& peer : peers) {
         if (!identifier(peer.principal)) { throw std::runtime_error("ipc_peer_policy"); }
         const auto key = platform::linux::read_curve_key(peer.public_key_file);
-        Permission p; p.principal = peer.principal; p.reader = peer.status_reader;
+        Permission p; p.principal = peer.principal; p.reader = peer.status_reader; p.telemetry_reader = peer.telemetry_reader;
         if (!zmq_z85_decode(p.key.data(), key.data()) || std::any_of(result.begin(), result.end(), [&](const auto& existing) {
             return existing.key == p.key || existing.principal == p.principal;
         })) { throw std::runtime_error("ipc_peer_policy"); }

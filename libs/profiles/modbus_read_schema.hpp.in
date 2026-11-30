@@ -1,0 +1,15 @@
+#pragma once
+
+#include <string_view>
+
+namespace sbk::edge::profiles::detail {
+inline constexpr std::string_view read_schema = R"sbk_edge_schema(
+@SBK_EDGE_MODBUS_READ_SCHEMA@
+)sbk_edge_schema";
+inline constexpr std::string_view input_schema = R"sbk_edge_schema(
+@SBK_EDGE_MODBUS_INPUT_SCHEMA@
+)sbk_edge_schema";
+inline constexpr std::string_view tcp_input_schema = R"sbk_edge_schema(
+@SBK_EDGE_MODBUS_TCP_INPUT_SCHEMA@
+)sbk_edge_schema";
+}

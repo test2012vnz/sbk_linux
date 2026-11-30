@@ -142,19 +142,10 @@ public:
     }
     FileBytes read(std::string_view path, std::size_t max_bytes) override {
         if (max_bytes == 0 || max_bytes == std::numeric_limits<std::size_t>::max()) { return {{FileError::limit}, {}}; }
-        auto p = parent(path);
-        if (p.error != FileError::none) { return {{p.error}, {}}; }
-        Fd pin(::openat(p.fd.get(), p.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
-        if (pin.get() < 0) { return {{system_error()}, {}}; }
-        if (!regular(pin.get())) { return {{FileError::unsafe}, {}}; }
-        struct stat st{};
-        if (::fstat(pin.get(), &st) != 0 || st.st_size < 0) { return {{FileError::io}, {}}; }
-        if (static_cast<std::uint64_t>(st.st_size) > max_bytes) { return {{FileError::limit}, {}}; }
-        const auto name = "/proc/self/fd/" + std::to_string(pin.get());
-        Fd fd(::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
-        if (fd.get() < 0 || !regular(fd.get()) || !same(fd.get(), pin.get())) { return {{FileError::unsafe}, {}}; }
+        auto [fd, size, error] = open_read(path, max_bytes);
+        if (error != FileError::none) { return {{error}, {}}; }
         std::string bytes;
-        bytes.reserve(static_cast<std::size_t>(st.st_size));
+        bytes.reserve(size);
         std::array<char, 16384> buffer{};
         unsigned interrupted = 0;
         while (bytes.size() <= max_bytes) {
@@ -167,9 +158,30 @@ public:
             interrupted = 0; bytes.append(buffer.data(), static_cast<std::size_t>(count));
         }
         if (bytes.size() > max_bytes) { return {{FileError::limit}, {}}; }
-        if (bytes.size() != static_cast<std::uint64_t>(st.st_size)) { return {{FileError::io}, {}}; }
+        if (bytes.size() != size) { return {{FileError::io}, {}}; }
         if (io_->close(fd.release()) != 0) { return {{FileError::io}, {}}; }
         return {{}, std::move(bytes)};
+    }
+    FileRead read_into(std::string_view path, std::span<char> output) override {
+        if (output.empty()) { return {{FileError::limit}, 0}; }
+        auto [fd, size, error] = open_read(path, output.size());
+        if (error != FileError::none) { return {{error}, 0}; }
+        unsigned interrupted = 0;
+        std::size_t offset = 0;
+        while (offset < size) {
+            const auto amount = std::min(size - offset, std::size_t{16384});
+            const auto count = io_->read(fd.get(), output.data() + offset, amount);
+            if (count < 0 && errno == EINTR && ++interrupted < interrupted_limit) { continue; }
+            if (count <= 0 || static_cast<std::size_t>(count) > amount) { return {{FileError::io}, 0}; }
+            interrupted = 0;
+            offset += static_cast<std::size_t>(count);
+        }
+        struct stat current{};
+        if (::fstat(fd.get(), &current) != 0 || current.st_size < 0) { return {{FileError::io}, 0}; }
+        const auto final_size = static_cast<std::uint64_t>(current.st_size);
+        if (final_size > output.size()) { return {{FileError::limit}, 0}; }
+        if (final_size != size || io_->close(fd.release()) != 0) { return {{FileError::io}, 0}; }
+        return {{}, size};
     }
     FileResult sync_directory(std::string_view path) override {
         auto dir = directory(path);
@@ -249,6 +261,21 @@ public:
         return {{}, blocks * size};
     }
 private:
+    struct ReadDescriptor { Fd fd; std::size_t size{}; FileError error{FileError::none}; };
+    ReadDescriptor open_read(std::string_view path, std::size_t max_bytes) {
+        auto p = parent(path);
+        if (p.error != FileError::none) { return {{}, 0, p.error}; }
+        Fd pin(::openat(p.fd.get(), p.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+        if (pin.get() < 0) { return {{}, 0, system_error()}; }
+        if (!regular(pin.get())) { return {{}, 0, FileError::unsafe}; }
+        struct stat st{};
+        if (::fstat(pin.get(), &st) != 0 || st.st_size < 0) { return {{}, 0, FileError::io}; }
+        if (static_cast<std::uint64_t>(st.st_size) > max_bytes) { return {{}, 0, FileError::limit}; }
+        const auto name = "/proc/self/fd/" + std::to_string(pin.get());
+        Fd fd(::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        if (fd.get() < 0 || !regular(fd.get()) || !same(fd.get(), pin.get())) { return {{}, 0, FileError::unsafe}; }
+        return {std::move(fd), static_cast<std::size_t>(st.st_size), FileError::none};
+    }
     struct Parent { Fd fd; std::string leaf; FileError error{FileError::none}; };
     Parent directory(std::string_view path) {
         if (!path_valid(path, true)) { return {{}, {}, FileError::invalid_path}; }

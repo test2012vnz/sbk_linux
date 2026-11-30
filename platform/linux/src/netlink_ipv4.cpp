@@ -6,6 +6,7 @@
 #include <linux/capability.h>
 #include <linux/fib_rules.h>
 #include <linux/if.h>
+#include <linux/if_arp.h>
 #include <linux/ipv6.h>
 #include <linux/net_namespace.h>
 #include <linux/rtnetlink.h>
@@ -82,11 +83,14 @@ bool parse_link(Bytes bytes, Link& link) {
     if (!info || info->ifi_index <= 0) { return false; }
     auto& id = link.identity;
     id.index = info->ifi_index;
+    id.ethernet = info->ifi_type == ARPHRD_ETHER;
     link.up = (info->ifi_flags & IFF_UP) != 0;
     return attributes(bytes.subspan(sizeof(*info)), [&](unsigned type, Bytes attr) {
         switch (type) {
         case IFLA_IFNAME: return string_field(attr, id.name);
         case IFLA_IFALIAS: return string_field(attr, id.alias);
+        case IFLA_PARENT_DEV_NAME: return string_field(attr, id.parent_device);
+        case IFLA_PARENT_DEV_BUS_NAME: return string_field(attr, id.parent_bus);
         case IFLA_LINK: return field(attr, id.peer_index);
         case IFLA_MASTER: return field(attr, id.master_index);
         case IFLA_LINK_NETNSID: return field(attr, id.peer_namespace);

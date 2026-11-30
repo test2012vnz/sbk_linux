@@ -1,17 +1,24 @@
 #pragma once
 #include <sbk_edge/config/site_config.hpp>
+#include <sbk_edge/ipc/manager_config/credential_bundle.hpp>
 #include <sbk_edge/ipc/types.hpp>
+#include <memory>
+#include <string>
 
 namespace sbk::edge::ipc::manager_config {
 inline constexpr std::string_view marker = "sbk.manager.config.v1";
 inline constexpr std::uint32_t request_cap = 4096;
-inline constexpr std::uint32_t reply_cap = 131072;
+inline constexpr std::uint32_t legacy_reply_cap = 128U * 1024U;
+inline constexpr std::uint32_t credential_reply_cap = 160U * 1024U;
+inline constexpr std::uint32_t reply_cap = credential_reply_cap;
+inline constexpr std::string_view credential_delivery_v1 = "manager.credentials.delivery.v1";
+inline constexpr std::string_view polling_v1 = "manager.polling.v1";
 inline constexpr std::array<std::string_view, 4> features{
     "manager.status.v1", "manager.desired.site.v1", "manager.desired.network.v1", "manager.apply.network.v1"};
 inline constexpr std::string_view desired_network_v2 = "manager.desired.network.v2";
 inline constexpr std::string_view apply_network_v2 = "manager.apply.network.v2";
 struct Limits {
-    std::uint32_t request{request_cap}, reply{reply_cap};
+    std::uint32_t request{request_cap}, reply{legacy_reply_cap};
     bool operator==(const Limits&) const = default;
 };
 struct HelloRequest {
@@ -103,10 +110,62 @@ struct CloseParticipant { ParticipantSession session; };
 struct CloseAck { ParticipantSession session; };
 enum class UnavailableReason { owner_bootstrapping = 1, owner_not_ready };
 struct Unavailable { UnavailableReason reason{}; std::optional<OwnerStatus> owner; };
+struct CredentialBundleRequest {
+    std::uint64_t generation{};
+    std::string credential_ref, trust_ref;
+    bool operator==(const CredentialBundleRequest&) const = default;
+};
+struct CredentialBundleReply {
+    std::uint64_t generation{};
+    std::string credential_ref, trust_ref;
+    CredentialBundleDescriptor descriptor;
+    bool operator==(const CredentialBundleReply&) const = default;
+};
+struct CredentialBundleAckRequest {
+    Uuid delivery_id{};
+    std::uint64_t generation{};
+    bool operator==(const CredentialBundleAckRequest&) const = default;
+};
+struct CredentialBundleAckReply {
+    Uuid delivery_id{};
+    std::uint64_t generation{};
+    bool operator==(const CredentialBundleAckReply&) const = default;
+};
+struct CredentialBundleDelivery {
+    Uuid delivery_id{};
+    std::uint64_t generation{};
+    std::string credential_ref, trust_ref;
+    CredentialBundleDescriptor descriptor;
+    std::unique_ptr<CredentialBundleLease> bundle;
+    CredentialBundleDelivery() = default;
+    CredentialBundleDelivery(const CredentialBundleDelivery&) = delete;
+    CredentialBundleDelivery& operator=(const CredentialBundleDelivery&) = delete;
+    CredentialBundleDelivery(CredentialBundleDelivery&&) noexcept = default;
+    CredentialBundleDelivery& operator=(CredentialBundleDelivery&&) noexcept = default;
+};
+struct GetPollingConfig { Uuid runtime{}; bool confirmed{}; };
+struct PollingConfig {
+    DeliveryKey key;
+    ProfileHash hardware{};
+    std::string document;
+    ApplyPhase phase{ApplyPhase::pending};
+    bool confirmed{};
+};
+struct SubmitPollingReceipt { SubmitReceipt receipt; };
+struct PollingReceiptAck { SubmitReceipt receipt; };
 enum class Reason { none, receipt_stale, receipt_conflict };
 struct Error { ErrorCode code; Reason reason{Reason::none}; };
 using Payload = std::variant<HelloRequest, HelloReply, GetOwnerStatus, OwnerStatus, GetDesired, Desired,
     OpenParticipant, ParticipantSession, GetApply, ApplyDelivery, SubmitReceipt, ReceiptAck,
-    CloseParticipant, CloseAck, Unavailable, Error>;
+    CloseParticipant, CloseAck, Unavailable, Error, CredentialBundleReply,
+    CredentialBundleRequest, CredentialBundleAckRequest, CredentialBundleAckReply,
+    GetPollingConfig, PollingConfig, SubmitPollingReceipt, PollingReceiptAck>;
 struct Message { Header header; Payload payload; };
+struct CredentialBundleCall {
+    std::optional<CredentialBundleDelivery> delivery;
+    std::optional<Message> response;
+    std::optional<Error> response_error;
+    std::optional<CodecError> codec_error;
+    [[nodiscard]] bool successful() const noexcept { return delivery.has_value() && !response_error && !codec_error; }
+};
 }

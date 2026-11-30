@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Modbus input profile version 2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "profile_id", "profile_revision", "variant", "protocol", "function", "word_order", "invalid", "identity", "blocks"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "profile_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+    "profile_revision": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "variant": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+    "protocol": {"const": "modbus_rtu"},
+    "function": {"const": 4},
+    "word_order": {"const": "lsw_first"},
+    "invalid": {"const": "all_ones"},
+    "identity": {
+      "type": "object", "additionalProperties": false, "required": ["address", "count", "word_offset", "device_code"],
+      "properties": {
+        "address": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "count": {"type": "integer", "minimum": 1, "maximum": 125},
+        "word_offset": {"type": "integer", "minimum": 0, "maximum": 124},
+        "device_code": {"type": "integer", "minimum": 1, "maximum": 65534}
+      }
+    },
+    "blocks": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": {"$ref": "#/definitions/block"}
+    }
+  },
+  "definitions": {
+    "block": {
+      "type": "object", "additionalProperties": false, "required": ["address", "count", "points"],
+      "properties": {
+        "address": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "count": {"type": "integer", "minimum": 1, "maximum": 125},
+        "points": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/definitions/point"}}
+      }
+    },
+    "point": {
+      "type": "object", "additionalProperties": false, "required": ["point", "instance", "word_offset", "format", "scale"],
+      "properties": {
+        "point": {"type": "string", "minLength": 1, "maxLength": 128},
+        "instance": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "word_offset": {"type": "integer", "minimum": 0, "maximum": 124},
+        "format": {"enum": ["uint16", "uint32"]},
+        "scale": {"type": "number"}
+      }
+    }
+  }
+}

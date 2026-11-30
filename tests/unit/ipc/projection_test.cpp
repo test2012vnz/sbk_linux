@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include <sbk_edge/ipc/resource_profile.hpp>
 #include <sbk_edge/runtime/runtime_core.hpp>
 #include <nlohmann/json.hpp>
 
@@ -26,9 +27,9 @@ TEST(IpcProjection, Full64By64ProfileRoundTripsAll133Resources) {
     const auto rs = json["rs485_ports"][0], eth = json["ethernet_ports"][0];
     json["rs485_ports"] = nlohmann::json::array(); json["ethernet_ports"] = nlohmann::json::array();
     for (int i = 1; i <= 64; ++i) {
-        auto port = rs; port["id"] = "rs485_" + std::to_string(i); port["device"] = "/dev/sbk-edge/lab-rs485-" + std::to_string(i);
+        auto port = rs; port["id"] = std::string(60, 'r') + std::to_string(1000 + i); port["device"] = "/dev/sbk-edge/lab-rs485-" + std::to_string(i);
         json["rs485_ports"].push_back(std::move(port));
-        port = eth; port["id"] = "eth_" + std::to_string(i); port["match"]["name"] = "labeth" + std::to_string(i);
+        port = eth; port["id"] = std::string(60, 'e') + std::to_string(1000 + i); port["match"]["name"] = "labeth" + std::to_string(i);
         json["ethernet_ports"].push_back(std::move(port));
     }
     config::HardwareConfigLoader loader; auto loaded = loader.load_profile_text(json.dump()); ASSERT_TRUE(loaded.valid());
@@ -40,8 +41,16 @@ TEST(IpcProjection, Full64By64ProfileRoundTripsAll133Resources) {
     ASSERT_FALSE(store.publish_initial(registry.registry, sbk::edge::test::progressed_status(*registry.registry, clock.now()), clock.now()));
     auto projected = project_snapshot(*store.acquire(), {0, 0, clock.now(), 600'000'000}); ASSERT_TRUE(projected.successful());
     EXPECT_EQ(projected.value->resources.size(), 133U);
-    auto message = snapshot_reply(); message.payload = *projected.value; auto bytes = encode(message, Channel::rpc_reply); ASSERT_TRUE(bytes.successful());
-    auto decoded = decode(*bytes.value, Channel::rpc_reply); ASSERT_TRUE(decoded.successful()); EXPECT_EQ(*decoded.value, message);
+    FrameLimits frame_limits;
+    frame_limits.reply_bytes = low_memory::regular_reply_bytes;
+    auto message = snapshot_reply();
+    message.payload = std::move(*projected.value);
+    auto bytes = encode(message, Channel::rpc_reply, frame_limits);
+    ASSERT_TRUE(bytes.successful());
+    auto decoded = decode(*bytes.value, Channel::rpc_reply, frame_limits);
+    ASSERT_TRUE(decoded.successful());
+    EXPECT_EQ(*decoded.value, message);
+    RecordProperty("snapshot_wire_bytes", static_cast<int>(bytes.value->size()));
 }
 TEST(IpcProjection, DuplicateGlobalIdsMissingSingletonAndUnsafeProvenanceFail) {
     auto message = snapshot_reply(); auto& snap = std::get<Snapshot>(message.payload);

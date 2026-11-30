@@ -2,7 +2,7 @@
 
 Ngày 26/11/2026. Người dùng đã duyệt N1.1–N1.3 sau PL06 và N2.1–N2.3 cho backend Linux lab. N3 có phạm vi source riêng.
 
-**Quyết định đã chốt ngày 26/11/2026.** IPC chạy giữa các service trên cùng một board. N1 dùng ZeroMQ + CURVE qua `ipc://` và Protobuf v1 theo baseline PL06. Thử nghiệm AF_UNIX trực tiếp trong lab lưu kết quả đối chiếu quyền theo UID, restart và backpressure.
+**Quyết định đã chốt ngày 26/11/2026.** IPC chạy giữa các service trên cùng một board. N1 dùng ZeroMQ + CURVE qua `ipc://` và Protobuf v1 theo baseline PL06. [Thử nghiệm `AF_UNIX` trực tiếp](manager-unix-ipc-spike.md) lưu kết quả đối chiếu quyền theo UID, restart và backpressure.
 
 ## Mục tiêu
 

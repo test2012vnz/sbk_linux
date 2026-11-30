@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "endpoint": "/run/sbk-edge/manager",
+  "keys": "/var/lib/sbk-edge/development/manager-keys",
+  "store": "/var/lib/sbk-edge/development/site-network",
+  "network": "/etc/sbk-edge/network.json",
+  "fixtures": "/etc/sbk-edge/development-fixtures",
+  "polling_store": "/var/lib/sbk-edge/config/polling",
+  "catalog": "/etc/sbk-edge/polling-catalog.json",
+  "polling_factory": "/etc/sbk-edge/polling-factory.json",
+  "maintenance_file": "/var/lib/sbk-edge/development/maintenance.json"
+}

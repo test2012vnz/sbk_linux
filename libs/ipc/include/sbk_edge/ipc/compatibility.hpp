@@ -10,16 +10,17 @@ namespace feature_id {
 inline constexpr std::string_view snapshot_full = "snapshot.full";
 inline constexpr std::string_view service_status_read = "service_status.read";
 inline constexpr std::string_view status_subscribe = "status.subscribe";
+inline constexpr std::string_view telemetry_evn_read = "telemetry.evn.read";
 }
 struct Feature { std::string_view id; std::uint32_t minimum_minor{}; };
 struct NegotiationPolicy {
     HelloRequest offer;
-    // Trusted local catalog, not supplied by a peer. Production currently
-    // supports only the three baseline features at minor zero.
+    // Trusted local catalog, independent of the per-peer offer.
     std::span<const Feature> catalog;
     std::string build_id;
 };
 [[nodiscard]] std::span<const Feature> baseline_features() noexcept;
+[[nodiscard]] std::span<const Feature> runtime_read_features() noexcept;
 [[nodiscard]] Result<HelloReply> negotiate(const HelloRequest& client, const NegotiationPolicy& server) noexcept;
 [[nodiscard]] std::optional<CodecError> validate_selection(const HelloRequest& client,
     const HelloReply& reply, std::span<const Feature> local_catalog) noexcept;

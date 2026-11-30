@@ -23,6 +23,12 @@ struct Frame {
         if (result.value) { size = *result.value; }
         else { bytes.reset(); credit.reset(); error = result.error; }
     }
+    [[nodiscard]] std::optional<zmq::message_t> take_message() noexcept {
+        if (!bytes || !credit || !*credit) { return std::nullopt; }
+        auto message = transport::make_budgeted_message(std::move(*credit), std::move(bytes));
+        credit.reset(); size = 0;
+        return message;
+    }
 };
 inline bool fresh(const Header& h, const transport::Clock& clock, std::int64_t now) {
     return h.host_boot == clock.boot() && h.clock == clock.identity() &&

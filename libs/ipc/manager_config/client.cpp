@@ -1,4 +1,5 @@
 #include <sbk_edge/ipc/manager_config/client.hpp>
+#include "credential_multipart.hpp"
 #include "transport_support.hpp"
 #include <condition_variable>
 #include <deque>
@@ -9,11 +10,16 @@ namespace {
 using namespace support;
 using namespace transport;
 Result<Message> fail(CodecError error) { return {{}, error}; }
+using CallResult = std::variant<Result<Message>, Result<CredentialBundleDelivery>>;
+CallResult fail_call(CodecError error, bool credential) {
+    return credential ? CallResult{Result<CredentialBundleDelivery>{{}, error}} : CallResult{fail(error)};
+}
 struct Call {
     Payload payload;
     Steady::time_point deadline;
-    std::promise<Result<Message>> completion;
+    std::promise<CallResult> completion;
     bool liveness{};
+    bool credential{};
 };
 }
 class Client::Impl {
@@ -27,25 +33,52 @@ public:
         if (worker.joinable()) { worker.join(); }
     }
     Result<Message> call(Payload payload, Steady::time_point deadline, bool liveness) {
+        if (std::holds_alternative<CredentialBundleRequest>(payload)) { return fail(CodecError::invalid_message); }
+        auto outcome = call_job(std::move(payload), deadline, liveness, false);
+        if (auto* result = std::get_if<Result<Message>>(&outcome)) { return std::move(*result); }
+        return fail(CodecError::invalid_message);
+    }
+    CredentialBundleCall credential_call(CredentialBundleRequest request, Steady::time_point deadline) {
+        CredentialBundleCall call;
+        auto outcome = call_job(Payload{std::move(request)}, deadline, false, true);
+        if (auto* result = std::get_if<Result<CredentialBundleDelivery>>(&outcome)) {
+            if (result->value) { call.delivery = std::move(*result->value); }
+            else { call.codec_error = result->error; }
+            return call;
+        }
+        const auto* message = std::get_if<Result<Message>>(&outcome);
+        if (!message) { call.codec_error = CodecError::invalid_message; return call; }
+        if (!message->value) { call.codec_error = message->error; return call; }
+        call.response = std::move(*message->value);
+        if (const auto* error = std::get_if<Error>(&call.response->payload)) { call.response_error = *error; }
+        return call;
+    }
+    CallResult call_job(Payload payload, Steady::time_point deadline, bool liveness, bool credential) {
         const auto now = Steady::now();
-        if (deadline <= now || deadline > now + 5s) { return fail(CodecError::deadline_expired); }
+        if (deadline <= now || deadline > now + 5s) { return fail_call(CodecError::deadline_expired, credential); }
         const auto index = payload.index();
-        if (!index || index >= 14 || index % 2 != 0) { return fail(CodecError::invalid_message); }
-        Call job{std::move(payload), std::min(deadline, now + 500ms), {}, liveness};
+        const bool regular = (index < 14 && index % 2 == 0) || std::holds_alternative<GetPollingConfig>(payload) ||
+            std::holds_alternative<SubmitPollingReceipt>(payload);
+        const bool credential_ack = std::holds_alternative<CredentialBundleAckRequest>(payload);
+        const bool credential_request = std::holds_alternative<CredentialBundleRequest>(payload);
+        if ((!regular && !credential_ack && !credential_request) || credential != credential_request) {
+            return fail_call(CodecError::invalid_message, credential);
+        }
+        Call job{std::move(payload), credential ? deadline : std::min(deadline, now + 500ms), {}, liveness, credential};
         const auto expiry = job.deadline;
         auto result = job.completion.get_future();
         {
             std::lock_guard lock(mutex);
-            if (closed) { return fail(CodecError::clock_unavailable); }
+            if (closed) { return fail_call(CodecError::clock_unavailable, credential); }
             if (credits == 4 || (liveness ? liveness_credit : credits - static_cast<unsigned>(liveness_credit) >= 3)) {
-                return fail(CodecError::resource_limit);
+                return fail_call(CodecError::resource_limit, credential);
             }
             if (liveness) { queue.push_front(std::move(job)); liveness_credit = true; }
             else { queue.push_back(std::move(job)); }
             ++credits;
         }
         changed.notify_one();
-        if (result.wait_until(expiry) != std::future_status::ready) { return fail(CodecError::deadline_expired); }
+        if (result.wait_until(expiry) != std::future_status::ready) { return fail_call(CodecError::deadline_expired, credential); }
         return result.get();
     }
 
@@ -60,7 +93,8 @@ private:
     std::jthread worker;
 
     Result<Message> exchange(zmq::socket_t& socket, Payload payload, Steady::time_point deadline,
-                             const Uuid& client, std::optional<Uuid> server, Limits effective, std::stop_token stop) {
+                             const Uuid& client, std::optional<Uuid> server, Limits effective, std::stop_token stop,
+                             std::optional<CredentialBundleDelivery>* credential_delivery = nullptr) {
         const auto now = clock.check();
         if (!now) { return fail(CodecError::clock_unavailable); }
         const auto end = nanos(deadline);
@@ -81,14 +115,53 @@ private:
             Credit scratch(process_budget(), effective.reply);
             if (!scratch) { continue; }
             zmq::message_t response;
+            SecretMessageWiper wipe_response(response);
             if (!socket.recv(response, zmq::recv_flags::dontwait)) { continue; }
             if (response.more()) {
-                Credit drain_credit(process_budget(), limits::reply_bytes);
-                if (drain_credit) { (void)drain(socket, true); }
+                const bool expected_credential = credential_delivery &&
+                    std::holds_alternative<CredentialBundleRequest>(request.payload);
+                if (expected_credential) {
+                    auto decoded = decode(view(response), MessageKind::reply, effective);
+                    if (!decoded.successful()) {
+                        const auto remaining = response.size() <= effective.reply ? effective.reply - response.size() : 0U;
+                        if (!drain_and_wipe(socket, true, remaining)) { return fail(CodecError::malformed_wire); }
+                        return decoded;
+                    }
+                    if (decoded.value->header.request_id != header.request_id) {
+                        const auto remaining = response.size() <= effective.reply ? effective.reply - response.size() : 0U;
+                        if (!drain_and_wipe(socket, true, remaining)) { return fail(CodecError::malformed_wire); }
+                        continue;
+                    }
+                    const auto received = clock.check();
+                    const auto* reply = std::get_if<CredentialBundleReply>(&decoded.value->payload);
+                    if (!received || !fresh(decoded.value->header, clock, *received) ||
+                        !correlates(request, *decoded.value) || !reply) {
+                        const auto remaining = response.size() <= effective.reply ? effective.reply - response.size() : 0U;
+                        if (!drain_and_wipe(socket, true, remaining)) { return fail(CodecError::malformed_wire); }
+                        return fail(CodecError::correlation_mismatch);
+                    }
+                    auto secret = receive_credential_frame(socket, reply->descriptor, std::move(scratch));
+                    if (!secret.successful()) { return {{}, secret.error}; }
+                    CredentialBundleDelivery delivery;
+                    delivery.delivery_id = *header.request_id;
+                    delivery.generation = reply->generation;
+                    delivery.credential_ref = reply->credential_ref;
+                    delivery.trust_ref = reply->trust_ref;
+                    delivery.descriptor = reply->descriptor;
+                    delivery.bundle = std::make_unique<CredentialSecretFrame>(std::move(*secret.value));
+                    *credential_delivery = std::move(delivery);
+                    return decoded;
+                }
+                const auto remaining = response.size() <= effective.reply ? effective.reply - response.size() : 0U;
+                if (!drain_and_wipe(socket, true, remaining)) { return fail(CodecError::malformed_wire); }
                 return fail(CodecError::malformed_wire);
             }
             auto decoded = decode(view(response), MessageKind::reply, effective);
             if (!decoded.successful()) { return decoded; }
+            if (credential_delivery && std::holds_alternative<CredentialBundleRequest>(request.payload) &&
+                std::holds_alternative<CredentialBundleReply>(decoded.value->payload)) {
+                return fail(CodecError::malformed_wire);
+            }
             if (decoded.value->header.request_id != header.request_id) { continue; }
             const auto received = clock.check();
             if (!received || !fresh(decoded.value->header, clock, *received) || !correlates(request, *decoded.value)) {
@@ -115,6 +188,7 @@ private:
             auto reconnect = Steady::time_point{};
             auto delay = 250ms;
             unsigned timeouts = 0;
+            const auto requested_reply_cap = options.offer_credential_delivery ? credential_reply_cap : legacy_reply_cap;
             const auto reset = [&] {
                 const auto jitter = std::chrono::milliseconds(client.back() % 101U);
                 socket.reset(); server.reset(); negotiated_features.clear(); timeouts = 0;
@@ -131,12 +205,17 @@ private:
                 }
                 if (!job) { continue; }
                 auto result = fail(CodecError::deadline_expired);
+                std::optional<CredentialBundleDelivery> credential_delivery;
                 try {
                     if (Steady::now() < job->deadline && Steady::now() >= reconnect) {
                         bool negotiated = server.has_value();
                         if (!socket) {
                             socket.emplace(*context, zmq::socket_type::dealer);
-                            configure(*socket, reply_cap); socket->set(zmq::sockopt::immediate, 1);
+                            configure(*socket, requested_reply_cap); socket->set(zmq::sockopt::immediate, 1);
+                            if (options.offer_credential_delivery) {
+                                socket->set(zmq::sockopt::sndhwm, 1);
+                                socket->set(zmq::sockopt::rcvhwm, 1);
+                            }
                             client_keys(*socket, keys);
                             socket->connect(platform::linux::query_endpoint_uri(options.directory));
                             client = uuid(); effective = {};
@@ -148,6 +227,11 @@ private:
                                 offer.supported.emplace_back(desired_network_v2);
                                 offer.supported.emplace_back(apply_network_v2);
                             }
+                            if (options.offer_credential_delivery) {
+                                offer.supported.emplace_back(credential_delivery_v1);
+                            }
+                            if (options.offer_polling) { offer.supported.emplace_back(polling_v1); }
+                            offer.limits.reply = requested_reply_cap;
                             offer.required = options.required_features;
                             result = exchange(*socket, offer, job->deadline, client, {}, effective, stop);
                             if (result.successful()) {
@@ -163,12 +247,16 @@ private:
                                 }
                             }
                         }
-                        if (negotiated) { result = exchange(*socket, std::move(job->payload), job->deadline, client, server, effective, stop); }
+                        if (negotiated) {
+                            result = exchange(*socket, std::move(job->payload), job->deadline, client, server,
+                                effective, stop, job->credential ? &credential_delivery : nullptr);
+                        }
                         if (result.successful()) {
                             const auto required = required_reply_feature(result.value->payload);
                             if (!required.empty() && std::find(negotiated_features.begin(), negotiated_features.end(), required) ==
                                 negotiated_features.end()) { result = fail(CodecError::unsupported_feature); }
                         }
+                        if (!result.successful()) { credential_delivery.reset(); }
                         const auto* error = result.value ? std::get_if<Error>(&result.value->payload) : nullptr;
                         if (result.error == CodecError::deadline_expired) { ++timeouts; }
                         else if (result.successful()) { timeouts = 0; }
@@ -186,12 +274,16 @@ private:
                     std::lock_guard lock(mutex);
                     --credits; if (internal) { liveness_credit = false; }
                 }
-                job->completion.set_value(std::move(result));
+                if (job->credential && credential_delivery) {
+                    job->completion.set_value(Result<CredentialBundleDelivery>{std::move(credential_delivery), {}});
+                } else {
+                    job->completion.set_value(std::move(result));
+                }
             }
         } catch (...) {}
         std::lock_guard lock(mutex);
         closed = true;
-        for (auto& job : queue) { job.completion.set_value(fail(CodecError::clock_unavailable)); }
+        for (auto& job : queue) { job.completion.set_value(fail_call(CodecError::clock_unavailable, job.credential)); }
         queue.clear();
     }
 };
@@ -200,6 +292,20 @@ Client::~Client() = default;
 Result<Message> Client::call(Payload payload, std::chrono::steady_clock::time_point end, bool liveness) {
     try { return impl_->call(std::move(payload), end, liveness); }
     catch (...) { return {{}, CodecError::allocation_failed}; }
+}
+CredentialBundleCall Client::get_credential_bundle(CredentialBundleRequest request,
+    std::chrono::steady_clock::time_point end) {
+    try {
+        return impl_->credential_call(std::move(request), end);
+    } catch (...) { CredentialBundleCall result; result.codec_error = CodecError::allocation_failed; return result; }
+}
+Result<Message> Client::acknowledge_credential_bundle(CredentialBundleDelivery& delivery,
+    std::chrono::steady_clock::time_point end) {
+    try {
+        const CredentialBundleAckRequest request{delivery.delivery_id, delivery.generation};
+        delivery.bundle.reset();
+        return impl_->call(Payload{request}, end, false);
+    } catch (...) { return {{}, CodecError::allocation_failed}; }
 }
 void Client::stop() noexcept { impl_->stop(); }
 }

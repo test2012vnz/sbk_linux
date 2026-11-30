@@ -54,6 +54,28 @@ class HardwareCliTest(unittest.TestCase):
                 self.assertEqual(output["errors"][0]["code"], code)
                 self.assertNotIn("inventory", output)
 
+    def test_profile_256_mib_checks_ethernet_before_validation_and_lab_start(self):
+        fixtures = SOURCE / "configs/lab"
+        valid = fixtures / "lab-2rs485-2eth.hardware.json"
+        document = json.loads((fixtures / "lab-3rs485-4eth.hardware.json").read_text())
+        document["ethernet_ports"].pop()
+        with tempfile.TemporaryDirectory() as temporary:
+            oversized = Path(temporary) / "hardware.json"
+            oversized.write_text(json.dumps(document), encoding="utf-8")
+            for args, errors in ((("--validate-hardware",), "errors"),
+                                 (("--run-lab", "--duration-ms", "1"), "profile_errors")):
+                with self.subTest(mode=args[0]):
+                    accepted = self.run_cli(*args, "--profile-256-mib", "--hardware-config", valid)
+                    self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+                    rejected = self.run_cli(*args, "--profile-256-mib", "--hardware-config", oversized)
+                    self.assertEqual(rejected.returncode, 4, rejected.stdout + rejected.stderr)
+                    final = json.loads(rejected.stdout.splitlines()[-1] if errors == "profile_errors" else rejected.stdout)
+                    self.assertEqual(final[errors][0]["code"], "hardware_capacity_exceeded")
+                    self.assertEqual(final[errors][0]["path"], "/ethernet_ports")
+                    self.assertNotIn("inventory", final)
+                    if errors == "profile_errors":
+                        self.assertIsNone(final["registry"])
+
     def test_no_required_argument_is_usage_error(self):
         result = self.run_cli()
         self.assertEqual(result.returncode, 2)

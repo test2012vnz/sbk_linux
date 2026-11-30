@@ -42,9 +42,15 @@ struct ValidationResult {
     [[nodiscard]] bool valid() const noexcept { return inventory.has_value(); }
 };
 
+// Selected by the deployment composition independently of the hardware file.
+enum class HardwareCapacityProfile { standard, low_memory_256_mib };
+[[nodiscard]] std::optional<domain::Diagnostic> check_hardware_capacity(
+    const domain::HardwareInventory&, HardwareCapacityProfile);
+
 class HardwareConfigLoader {
 public:
     HardwareConfigLoader();
+    explicit HardwareConfigLoader(HardwareCapacityProfile);
     ~HardwareConfigLoader();
     HardwareConfigLoader(const HardwareConfigLoader&) = delete;
     HardwareConfigLoader& operator=(const HardwareConfigLoader&) = delete;

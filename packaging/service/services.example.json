@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "status_file": "/run/sbk-edge/services-status.json",
+  "maintenance_file": "/var/lib/sbk-edge/development/maintenance.json",
+  "services": [
+    {"id": "manager", "command": ["/usr/bin/sbk-edge-manager-config-lab", "run-config", "/etc/sbk-edge/manager.json"]},
+    {"id": "runtime", "requires": ["manager"], "command": ["/usr/bin/sbk-edge-runtime-service", "/etc/sbk-edge/runtime.json"]},
+    {"id": "connector", "requires": ["runtime"], "network_ready": {"interface": "eth1", "address": "192.168.10.1"}, "command": ["/usr/bin/sbk-edge-connector", "/etc/sbk-edge/connector.json"]}
+  ]
+}

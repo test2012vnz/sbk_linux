@@ -14,6 +14,7 @@ struct RuntimePolicy {
     std::chrono::milliseconds monitor_interval{20};
     std::chrono::milliseconds shutdown_timeout{2000};
     std::size_t max_workers{128};
+    config::HardwareCapacityProfile hardware_capacity{config::HardwareCapacityProfile::standard};
 };
 enum class RuntimeError {
     invalid_state, invalid_policy, profile_failed, lab_required, epoch_failed,

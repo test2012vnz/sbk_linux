@@ -239,6 +239,38 @@ message Unavailable {
   optional UnavailableReason reason = 1;
   optional OwnerStatus owner = 2;
 }
+message CredentialBundleReply {
+  optional uint32 version = 1;
+  optional uint32 total_bytes = 2;
+  optional bytes sha256 = 3;
+  optional uint64 generation = 4;
+  optional string credential_ref = 5;
+  optional string trust_ref = 6;
+}
+message CredentialBundleRequest {
+  optional uint64 generation = 1;
+  optional string credential_ref = 2;
+  optional string trust_ref = 3;
+}
+message CredentialBundleAckRequest {
+  optional bytes delivery_id = 1;
+  optional uint64 generation = 2;
+}
+message CredentialBundleAckReply {
+  optional bytes delivery_id = 1;
+  optional uint64 generation = 2;
+}
+message GetPollingConfig {
+  optional bytes runtime_instance = 1;
+  optional bool confirmed = 2;
+}
+message PollingConfig {
+  optional DeliveryKey key = 1;
+  optional bytes hardware_sha256 = 2;
+  optional string document = 3;
+  optional ApplyPhase phase = 4;
+  optional bool confirmed = 5;
+}
 message Envelope {
   optional sbk.edge.ipc.common.v1.Header header = 1;
   optional string family_marker = 2;
@@ -259,5 +291,13 @@ message Envelope {
     CloseAck close_ack = 45;
     Unavailable unavailable = 46;
     sbk.edge.ipc.common.v1.Error error = 47;
+    CredentialBundleReply credential_bundle_reply = 48;
+    CredentialBundleRequest credential_bundle_request = 49;
+    CredentialBundleAckRequest credential_bundle_ack_request = 50;
+    CredentialBundleAckReply credential_bundle_ack_reply = 51;
+    GetPollingConfig get_polling_config = 52;
+    PollingConfig polling_config = 53;
+    Receipt submit_polling_receipt = 54;
+    ReceiptAck polling_receipt_ack = 55;
   }
 }

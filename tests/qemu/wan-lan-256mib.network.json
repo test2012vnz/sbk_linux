@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "ethernet": [
+    {"port_id": "eth_1", "role": "wan", "ipv4": {"mode": "dhcp"}},
+    {"port_id": "eth_2", "role": "lan", "ipv4": {"mode": "static", "address": "192.168.10.1", "prefix_length": 24}}
+  ]
+}

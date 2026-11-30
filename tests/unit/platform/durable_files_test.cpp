@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <fcntl.h>
 
@@ -122,5 +123,48 @@ TEST(DurableFiles, UnexpectedEofDoesNotReturnSuccessfulPartialBytes) {
     auto io = std::make_shared<ShortIo>(); io->early_eof = true; auto opened = open_durable_files(root.path, io);
     ASSERT_TRUE(opened.ok()); const auto result = opened.files->read("data", 64);
     EXPECT_EQ(result.error, FileError::io); EXPECT_TRUE(result.bytes.empty());
+}
+
+TEST(DurableFiles, ReadIntoUsesCallerBufferAndHonorsLimitsAndTypes) {
+    TempRoot root;
+    auto io = std::make_shared<ShortIo>();
+    auto opened = open_durable_files(root.path, io);
+    ASSERT_TRUE(opened.ok());
+    put(root.path / "data", "abcdef");
+    put(root.path / "empty", "");
+    std::array<char, 8> buffer{};
+    buffer.fill('!');
+    EXPECT_EQ(opened.files->read_into("data", std::span{buffer}.first(5)).error, FileError::limit);
+    EXPECT_EQ(io->reads, 0U);
+    const auto result = opened.files->read_into("data", buffer);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.bytes, 6U);
+    EXPECT_EQ(std::string_view(buffer.data(), buffer.size()), "abcdef!!");
+    EXPECT_GT(io->reads, 3U);
+    EXPECT_EQ(opened.files->read_into("empty", buffer).bytes, 0U);
+    EXPECT_EQ(opened.files->read_into("data", {}).error, FileError::limit);
+    EXPECT_EQ(opened.files->read_into("../data", buffer).error, FileError::invalid_path);
+    std::filesystem::create_symlink(root.path / "data", root.path / "link");
+    EXPECT_EQ(opened.files->read_into("link", buffer).error, FileError::unsafe);
+    ASSERT_EQ(::mkfifo((root.path / "fifo").c_str(), 0600), 0);
+    EXPECT_EQ(opened.files->read_into("fifo", buffer).error, FileError::unsafe);
+}
+
+TEST(DurableFiles, ReadIntoReturnsNoLengthAfterShortReadOrCloseFailure) {
+    TempRoot root;
+    put(root.path / "data", "abcdef");
+    auto io = std::make_shared<ShortIo>();
+    auto opened = open_durable_files(root.path, io);
+    ASSERT_TRUE(opened.ok());
+    std::array<char, 6> buffer{};
+    io->early_eof = true;
+    const auto short_read = opened.files->read_into("data", buffer);
+    EXPECT_EQ(short_read.error, FileError::io);
+    EXPECT_EQ(short_read.bytes, 0U);
+    io->early_eof = false;
+    io->fail_close = true;
+    const auto failed_close = opened.files->read_into("data", buffer);
+    EXPECT_EQ(failed_close.error, FileError::io);
+    EXPECT_EQ(failed_close.bytes, 0U);
 }
 }  // namespace

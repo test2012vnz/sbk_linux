@@ -36,6 +36,8 @@ struct LinkIdentity {
     std::array<std::uint8_t, 6> mac{};
     std::optional<std::uint32_t> xfrm_id;
     int xfrm_parent{};
+    bool ethernet{};
+    std::string parent_device, parent_bus;
     bool operator==(const LinkIdentity&) const = default;
 };
 

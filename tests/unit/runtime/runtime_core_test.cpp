@@ -209,6 +209,32 @@ TEST(RuntimeCore, PreCancelledStartupDoesNotPrepareBackend) {
     EXPECT_EQ(engine.diagnostics().lifecycle, RuntimeLifecycle::stopped);
 }
 
+TEST(RuntimeCore, EthernetCapacityRejectsFileAndPreloadedProfileBeforeBackend) {
+    const auto path = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "configs/lab/lab-3rs485-4eth.hardware.json";
+    const auto loaded = config::HardwareConfigLoader{}.load_profile_file(path);
+    ASSERT_TRUE(loaded.valid());
+    ASSERT_EQ(loaded.profile->inventory().ethernet_ports.size(), 4U);
+
+    RuntimePolicy policy;
+    policy.hardware_capacity = config::HardwareCapacityProfile::low_memory_256_mib;
+    for (const bool preloaded : {false, true}) {
+        SCOPED_TRACE(preloaded);
+        const auto counters = std::make_shared<Counters>();
+        RuntimeCore engine(policy, dependencies(counters));
+        const auto result = preloaded ? engine.start_profile(loaded.profile) : engine.start(path);
+        ASSERT_TRUE(result.failure);
+        EXPECT_EQ(result.failure->code, RuntimeError::profile_failed);
+        EXPECT_EQ(counters->preparations, 0U);
+        EXPECT_EQ(counters->owners, 0U);
+        EXPECT_EQ(engine.view(), nullptr);
+        const auto diagnostics = engine.diagnostics();
+        ASSERT_EQ(diagnostics.profile_errors.size(), 1U);
+        EXPECT_EQ(diagnostics.profile_errors.front().code, DiagnosticCode::hardware_capacity_exceeded);
+        EXPECT_EQ(diagnostics.profile_errors.front().path, "/ethernet_ports");
+        EXPECT_TRUE(diagnostics.cleanup_complete);
+    }
+}
+
 class CancellingWorker final : public ResourceWorker {
 public:
     CancellingWorker(std::unique_ptr<ResourceOwner> owner, std::stop_source cancellation)

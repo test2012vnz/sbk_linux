@@ -78,6 +78,8 @@ Json inventory_json(const sbk::edge::domain::HardwareInventory& inventory) {
 
 int run(int argc, char** argv) {
     bool validate = false;
+    using sbk::edge::config::HardwareCapacityProfile;
+    auto capacity = HardwareCapacityProfile::standard;
 #ifdef SBK_EDGE_ENABLE_LAB_CLI
     bool lab = false;
     std::optional<std::chrono::milliseconds> duration;
@@ -87,12 +89,13 @@ int run(int argc, char** argv) {
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
         if (argument == "--help") {
-            return emit_stdout("Usage: sbk-edge-runtime --validate-hardware --hardware-config FILE\n"
+            return emit_stdout("Usage: sbk-edge-runtime --validate-hardware --hardware-config FILE [--profile-256-mib]\n"
 #ifdef SBK_EDGE_ENABLE_LAB_CLI
-                         "       sbk-edge-runtime --run-lab --hardware-config FILE [--duration-ms N]\n"
+                         "       sbk-edge-runtime --run-lab --hardware-config FILE [--profile-256-mib] [--duration-ms N]\n"
                          "Lab duration: 1..86400000 ms after startup; omitted means wait for SIGINT/SIGTERM.\n"
                          "Lab stdout: JSON Lines; exit 0 clean stop, 6 startup, 7 runtime/cleanup, 8 output IO.\n"
 #endif
+                         "--profile-256-mib limits declared Ethernet ports to two.\n"
                          "Validate declared hardware only; no OS resource resolution or device IO.\n"
                          "Exit: 0 valid, 2 usage, 3 input IO, 4 invalid config, 5 internal error, 8 output IO.\n", 0);
         }
@@ -115,6 +118,8 @@ int run(int argc, char** argv) {
             }
             duration = std::chrono::milliseconds(milliseconds);
 #endif
+        } else if (argument == "--profile-256-mib" && capacity == HardwareCapacityProfile::standard) {
+            capacity = HardwareCapacityProfile::low_memory_256_mib;
         } else if (argument == "--hardware-config" && !has_path && index + 1 < argc &&
                    !std::string_view(argv[index + 1]).starts_with("--")) {
             path = argv[++index];
@@ -124,14 +129,14 @@ int run(int argc, char** argv) {
         }
     }
 #ifdef SBK_EDGE_ENABLE_LAB_CLI
-    if (lab && !validate && has_path) { return sbk::edge::runtime::run_lab_process(path, duration); }
+    if (lab && !validate && has_path) { return sbk::edge::runtime::run_lab_process(path, duration, capacity); }
     if (lab || duration) { return report_error("usage_error", "Select one mode; duration is only valid with --run-lab.", 2); }
 #endif
     if (!validate || !has_path) {
         return report_error("usage_error", "Use --validate-hardware --hardware-config FILE.", 2);
     }
 
-    sbk::edge::config::HardwareConfigLoader loader;
+    sbk::edge::config::HardwareConfigLoader loader(capacity);
     const auto result = loader.load_file(path);
     auto output = envelope(result.valid() ? "valid" : "invalid");
     output["errors"] = Json::array();

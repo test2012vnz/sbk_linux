@@ -9,10 +9,14 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace sbk::edge::platform::linux_net {
@@ -146,6 +150,136 @@ void event_cb(davici_conn*, int err, const char*, davici_response* response, voi
     } catch (...) { state.failed = true; }
 }
 
+enum class CredentialReplyKind { ack, key_ack, inventory };
+
+struct CredentialField {
+    const char* name;
+    std::string_view bytes;
+};
+
+struct RequestActive {
+    explicit RequestActive(bool& flag) : flag_(flag) { flag_ = true; }
+    ~RequestActive() { flag_ = false; }
+    RequestActive(const RequestActive&) = delete;
+    RequestActive& operator=(const RequestActive&) = delete;
+
+private:
+    bool& flag_;
+};
+
+bool key_id_valid(std::string_view id) {
+    return id.size() == ViciKeyId{}.size() &&
+           id.find_first_not_of("0123456789abcdef") == id.npos;
+}
+
+void copy_key(ViciKeyId& destination, std::string_view id) {
+    std::copy(id.begin(), id.end(), destination.begin());
+}
+
+std::optional<std::string_view> value_bytes(davici_response* response) {
+    unsigned length{};
+    const auto* value = static_cast<const char*>(davici_get_value(response, &length));
+    if (!value || length > max_value) {
+        return std::nullopt;
+    }
+    return std::string_view{value, length};
+}
+
+bool parse_inventory(davici_response* response, ViciCredentialReply& reply) {
+    if (davici_parse(response) != DAVICI_LIST_START || davici_name_strcmp(response, "keys") != 0) {
+        return false;
+    }
+    for (;;) {
+        const auto element = davici_parse(response);
+        if (element == DAVICI_LIST_END) {
+            break;
+        }
+        if (element != DAVICI_LIST_ITEM || reply.key_count == reply.key_ids.size()) {
+            return false;
+        }
+        const auto value = value_bytes(response);
+        if (!value || !key_id_valid(*value)) {
+            return false;
+        }
+        copy_key(reply.key_ids[reply.key_count++], *value);
+    }
+    auto ids = std::span{reply.key_ids}.first(reply.key_count);
+    std::sort(ids.begin(), ids.end());
+    return std::adjacent_find(ids.begin(), ids.end()) == ids.end() &&
+           davici_parse(response) == DAVICI_END;
+}
+
+bool parse_credential_ack(davici_response* response, CredentialReplyKind kind,
+                          ViciCredentialReply& reply) {
+    std::optional<bool> accepted;
+    bool has_error = false;
+    for (std::size_t count = 0; count <= 3; ++count) {
+        const auto element = davici_parse(response);
+        if (element == DAVICI_END) {
+            if (!accepted || (*accepted && has_error) ||
+                reply.key_count != (*accepted && kind == CredentialReplyKind::key_ack ? 1U : 0U)) {
+                return false;
+            }
+            reply.status = *accepted ? ViciCredentialStatus::ok : ViciCredentialStatus::rejected;
+            return true;
+        }
+        if (element != DAVICI_KEY_VALUE) {
+            return false;
+        }
+        const auto value = value_bytes(response);
+        if (!value) {
+            return false;
+        }
+        if (davici_name_strcmp(response, "success") == 0 && !accepted) {
+            if (*value != "yes" && *value != "no") {
+                return false;
+            }
+            accepted = *value == "yes";
+        } else if (davici_name_strcmp(response, "id") == 0 && reply.key_count == 0 &&
+                   kind == CredentialReplyKind::key_ack && key_id_valid(*value)) {
+            copy_key(reply.key_ids[reply.key_count++], *value);
+        } else if (davici_name_strcmp(response, "errmsg") == 0 && !has_error) {
+            // Treat error data as opaque. Do not retain it in any result.
+            has_error = true;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+struct CredentialExchange {
+    CredentialReplyKind kind;
+    ViciCredentialReply reply{};
+    bool done{}, failed{};
+};
+
+void credential_response(davici_conn*, int error, const char*, davici_response* response,
+                         void* user) noexcept {
+    auto& state = *static_cast<CredentialExchange*>(user);
+    state.done = true;
+    if (error != 0 || !response) {
+        state.failed = true;
+    } else if (state.kind == CredentialReplyKind::inventory) {
+        const bool parsed = parse_inventory(response, state.reply);
+        state.failed = !parsed;
+        if (parsed) {
+            state.reply.status = ViciCredentialStatus::ok;
+        }
+    } else {
+        state.failed = !parse_credential_ack(response, state.kind, state.reply);
+    }
+}
+
+bool permitted(const Continue& live) noexcept {
+    try {
+        return live && live();
+    } catch (...) {
+        // Once queued, the caller receives reconcile_required if this stops the pump.
+        return false;
+    }
+}
+
 }  // namespace
 
 struct ViciLab::Impl {
@@ -175,7 +309,8 @@ struct ViciLab::Impl {
         return 0;
     }
 
-    bool pump(const Continue& live, const bool& finished, const bool& failed) const {
+    template <typename Check>
+    bool pump(const Check& live, const bool& finished, const bool& failed) const {
         while (live() && !finished && !failed) {
             pollfd ready{fd, static_cast<short>(events | POLLRDHUP), 0};
             const int count = ::poll(&ready, 1, poll_ms);
@@ -187,6 +322,56 @@ struct ViciLab::Impl {
         return live() && finished && !failed;
     }
 
+    void close_socket() noexcept {
+        if (conn) { davici_disconnect(std::exchange(conn, nullptr)); }
+        fd = -1;
+    }
+
+    ViciCredentialReply credential_request(const char* command, CredentialReplyKind kind,
+                                           std::initializer_list<CredentialField> fields,
+                                           const Continue& live) {
+        using Status = ViciCredentialStatus;
+        if (request_active || !conn || davici_queue_len(conn) != 0) {
+            return {Status::unavailable};
+        }
+        const RequestActive active(request_active);
+        if (!permitted(live)) {
+            return {Status::cancelled};
+        }
+        if (!conn || !process_live(pidfd)) {
+            close_socket();
+            return {Status::reconcile_required};
+        }
+
+        davici_request* raw{};
+        if (davici_new_cmd(command, &raw) != 0) {
+            return {Status::unavailable};
+        }
+        std::unique_ptr<davici_request, decltype(&davici_cancel)> message(raw, davici_cancel);
+        for (const auto& field : fields) {
+            davici_kv(message.get(), field.name, field.bytes.data(),
+                      static_cast<unsigned>(field.bytes.size()));
+        }
+        if (!permitted(live)) {
+            return {Status::cancelled};
+        }
+        if (!conn || !process_live(pidfd)) {
+            close_socket();
+            return {Status::reconcile_required};
+        }
+
+        CredentialExchange exchange{kind};
+        const auto available = [&] { return permitted(live) && conn && process_live(pidfd); };
+        if (davici_queue(conn, message.release(), credential_response, &exchange) != 0 ||
+            !pump(available, exchange.done, exchange.failed)) {
+            close_socket();
+            return {Status::reconcile_required};
+        }
+        exchange.reply.socket_epoch = epoch_counter;
+        exchange.reply.peer_epoch = process_epoch;
+        return exchange.reply;
+    }
+
     NamespaceId target;
     const std::filesystem::path path;
     davici_conn* conn{};
@@ -194,6 +379,7 @@ struct ViciLab::Impl {
     int peer{}, pidfd{-1};
     short events{};
     std::uint64_t epoch_counter{}, process_epoch{};
+    bool request_active{};
 };
 
 ViciLab::ViciLab(NamespaceId target, std::filesystem::path socket)
@@ -201,10 +387,7 @@ ViciLab::ViciLab(NamespaceId target, std::filesystem::path socket)
 
 ViciLab::~ViciLab() { disconnect(); }
 
-void ViciLab::disconnect() noexcept {
-    if (impl_->conn) { davici_disconnect(std::exchange(impl_->conn, nullptr)); }
-    impl_->fd = -1;
-}
+void ViciLab::disconnect() noexcept { impl_->close_socket(); }
 
 std::uint64_t ViciLab::epoch() const noexcept { return impl_->conn ? impl_->epoch_counter : 0; }
 std::uint64_t ViciLab::peer_epoch() const noexcept {
@@ -239,8 +422,16 @@ bool ViciLab::connect(const Continue& live) {
 
 std::unique_ptr<ViciLabReply> ViciLab::request(const char* command, const Json& value, const Continue& live,
                                               const char* event) {
+    if (!command || !*command) { return {}; }
+    const std::string_view command_name{command};
+    if (command_name.size() > 255 || command_name == "load-key" || command_name == "load-cert" ||
+        command_name == "get-keys" || command_name == "unload-key") {
+        return {};
+    }
     auto& state = *impl_;
-    if (!state.conn || !live() || davici_queue_len(state.conn) != 0) { return {}; }
+    if (!state.conn || state.request_active || davici_queue_len(state.conn) != 0) { return {}; }
+    const RequestActive active(state.request_active);
+    if (!live() || !state.conn) { return {}; }
     davici_request* message{};
     if (davici_new_cmd(command, &message) != 0) { return {}; }
     std::unique_ptr<davici_request, decltype(&davici_cancel)> builder(message, davici_cancel);
@@ -268,5 +459,79 @@ std::unique_ptr<ViciLabReply> ViciLab::request(const char* command, const Json& 
     }
     return std::make_unique<ViciLabReply>(std::move(exchange.reply));
 }
+
+ViciCredentialReply ViciLab::load_private_key(ViciKeyAlgorithm algorithm, std::span<const char> bytes,
+                                              const Continue& live) {
+    if (bytes.empty() || bytes.size() > ViciCredentialLimits::private_key_bytes ||
+        (algorithm != ViciKeyAlgorithm::rsa && algorithm != ViciKeyAlgorithm::ecdsa)) {
+        return {ViciCredentialStatus::invalid_input};
+    }
+    const auto* type = algorithm == ViciKeyAlgorithm::rsa ? "rsa" : "ecdsa";
+    return impl_->credential_request("load-key", CredentialReplyKind::key_ack,
+        {{"type", type}, {"data", {bytes.data(), bytes.size()}}}, live);
+}
+
+ViciCredentialReply ViciLab::load_certificate(ViciCertificateKind kind, std::span<const char> bytes,
+                                              const Continue& live) {
+    if (bytes.empty() || bytes.size() > ViciCredentialLimits::certificate_bytes) {
+        return {ViciCredentialStatus::invalid_input};
+    }
+    const char* type = "X509";
+    const char* flag = "NONE";
+    switch (kind) {
+        case ViciCertificateKind::leaf: break;
+        case ViciCertificateKind::issuer: flag = "CA"; break;
+        case ViciCertificateKind::crl: type = "X509_CRL"; break;
+        default: return {ViciCredentialStatus::invalid_input};
+    }
+    return impl_->credential_request("load-cert", CredentialReplyKind::ack,
+        {{"type", type}, {"flag", flag}, {"data", {bytes.data(), bytes.size()}}}, live);
+}
+
+ViciCredentialReply ViciLab::list_private_keys(const Continue& live) {
+    return impl_->credential_request("get-keys", CredentialReplyKind::inventory, {}, live);
+}
+
+ViciCredentialReply ViciLab::unload_private_key(const ViciKeyId& id, const Continue& live) {
+    const std::string_view view{id.data(), id.size()};
+    if (!key_id_valid(view)) {
+        return {ViciCredentialStatus::invalid_input};
+    }
+    return impl_->credential_request("unload-key", CredentialReplyKind::ack, {{"id", view}}, live);
+}
+
+#ifdef SBK_EDGE_TEST_VICI_CREDENTIAL
+bool ViciLab::attach_fixture_socket(int fd) {
+    auto& state = *impl_;
+    if (state.epoch_counter == std::numeric_limits<std::uint64_t>::max() ||
+        state.process_epoch == std::numeric_limits<std::uint64_t>::max()) {
+        return false;
+    }
+    ucred peer{};
+    socklen_t length = sizeof(peer);
+    if (state.conn || ::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
+        length != sizeof(peer) || peer.pid != ::getpid() || peer.uid != ::geteuid()) {
+        return false;
+    }
+    const bool same_peer = process_live(state.pidfd);
+    const int pinned = same_peer ? state.pidfd : static_cast<int>(::syscall(SYS_pidfd_open, peer.pid, 0));
+    if (pinned < 0) {
+        return false;
+    }
+    if (davici_connect_socket(fd, Impl::watch, &state, &state.conn) != 0) {
+        if (!same_peer) { ::close(pinned); }
+        return false;
+    }
+    if (!same_peer) {
+        if (state.pidfd >= 0) { ::close(state.pidfd); }
+        state.pidfd = pinned;
+        state.peer = peer.pid;
+        ++state.process_epoch;
+    }
+    state.fd = fd;
+    ++state.epoch_counter;
+    return true;
+}
+#endif
 
 }  // namespace sbk::edge::platform::linux_net

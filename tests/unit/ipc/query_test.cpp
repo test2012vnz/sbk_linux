@@ -13,6 +13,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 namespace sbk::edge::ipc::test {
 using namespace std::chrono_literals;
@@ -20,8 +21,13 @@ using Steady = std::chrono::steady_clock;
 class MutableClock final : public platform::linux::HostClockSource {
 public:
     std::atomic<int> fault{0};
+    std::atomic<std::int64_t> advance_ns{0};
     std::optional<platform::linux::HostClockSample> sample() const noexcept override {
         auto value = linux_clock.sample(); if (!value) { return {}; }
+        const auto advance = advance_ns.load();
+        value->monotonic_before_ns += advance;
+        value->monotonic_after_ns += advance;
+        value->boottime_ns += advance;
         switch (fault.load()) {
             case 1: value->boottime_ns += 100'000'000; break;
             case 2: ++value->namespace_inode; break;
@@ -68,6 +74,85 @@ protected:
         }
     }
 };
+
+TEST_F(IpcQuery, TelemetryReadsRequireDedicatedRoleAndFreshProjection) {
+    create_lab_keypair(keys, "connector");
+    auto options = server_options();
+    options.peers.push_back({keys / "connector.public", "connector", false, true});
+    options.resource_profile = ResourceProfile::low_memory_256_mib;
+    std::atomic<std::shared_ptr<const TelemetrySnapshot>> current;
+    options.runtime.telemetry = [&] { return current.load(); };
+    QueryServer server(std::move(options));
+    server.start();
+    start_runtime();
+    auto consumer = client_options("connector");
+    consumer.require_telemetry = true;
+    consumer.resource_profile = ResourceProfile::low_memory_256_mib;
+    QueryClient connector(std::move(consumer));
+    const auto expect_error = [](const QueryResult& outcome, ErrorCode code) {
+        ASSERT_TRUE(outcome.successful());
+        const auto* failure = std::get_if<ErrorPayload>(&outcome.message->payload);
+        ASSERT_NE(failure, nullptr);
+        EXPECT_EQ(failure->code, code);
+    };
+    expect_error(query(connector, Query::telemetry_snapshot), ErrorCode::view_unavailable);
+    expect_error(query(connector, Query::service_status), ErrorCode::forbidden);
+
+    auto status_reader = client_options();
+    status_reader.require_telemetry = true;
+    QueryClient unauthorized(std::move(status_reader));
+    expect_error(query(unauthorized, Query::telemetry_snapshot), ErrorCode::unsupported_feature);
+
+    TelemetrySnapshot sample{};
+    const auto stamp = Steady::now();
+    sample.capture = {{runtime.view()->registry().version().epoch, 1}, 1, stamp, 2s, 500ms};
+    sample.fields[0] = {domain::PointQuality::good, 2.5F, stamp, stamp};
+    current.store(std::make_shared<const TelemetrySnapshot>(sample));
+    const auto response = query(connector, Query::telemetry_snapshot);
+    ASSERT_TRUE(response.successful());
+    ASSERT_TRUE(std::holds_alternative<TelemetrySnapshot>(response.message->payload));
+    EXPECT_EQ(std::get<TelemetrySnapshot>(response.message->payload), sample);
+
+    sample.capture.captured_at -= 3s;
+    sample.fields[0].oldest_sample_at = sample.capture.captured_at;
+    sample.fields[0].newest_sample_at = sample.capture.captured_at;
+    current.store(std::make_shared<const TelemetrySnapshot>(sample));
+    expect_error(query(connector, Query::telemetry_snapshot), ErrorCode::view_unavailable);
+}
+TEST_F(IpcQuery, TelemetryRequiresRunningRuntimeAndMatchingEpoch) {
+    create_lab_keypair(keys, "connector");
+    auto options = server_options();
+    options.peers.push_back({keys / "connector.public", "connector", false, true});
+    TelemetrySnapshot sample{};
+    sample.capture = {{{uuid(7)}, 1}, 1, Steady::now(), 2s, 500ms};
+    std::atomic<std::shared_ptr<const TelemetrySnapshot>> current;
+    current.store(std::make_shared<const TelemetrySnapshot>(sample));
+    options.runtime.telemetry = [&] { return current.load(); };
+    QueryServer server(std::move(options));
+    server.start();
+    auto consumer = client_options("connector");
+    consumer.require_telemetry = true;
+    QueryClient connector(std::move(consumer));
+    const auto unavailable = [&] {
+        const auto response = query(connector, Query::telemetry_snapshot);
+        ASSERT_TRUE(response.successful());
+        const auto* error = std::get_if<ErrorPayload>(&response.message->payload);
+        ASSERT_NE(error, nullptr);
+        EXPECT_EQ(error->code, ErrorCode::view_unavailable);
+    };
+    unavailable();
+    ASSERT_TRUE(runtime.start(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) /
+        "configs/lab/lab-2rs485-2eth.hardware.json").successful());
+    ASSERT_EQ(runtime.lifecycle(), domain::RuntimeLifecycle::degraded);
+    unavailable();
+    sample.capture.scope.runtime_epoch = runtime.view()->registry().version().epoch;
+    current.store(std::make_shared<const TelemetrySnapshot>(sample));
+    const auto response = query(connector, Query::telemetry_snapshot);
+    ASSERT_TRUE(response.successful());
+    ASSERT_TRUE(std::holds_alternative<TelemetrySnapshot>(response.message->payload));
+    ASSERT_TRUE(runtime.stop());
+    unavailable();
+}
 TEST(IpcByteBudget, CapacityAndControlReserveBeforeAllocation) {
     ByteBudget b; ASSERT_TRUE(b.reserve(limits::reply_bytes));
     for (unsigned i = 0; i < 6; ++i) { EXPECT_TRUE(b.reserve(limits::reply_bytes)); }
@@ -75,12 +160,65 @@ TEST(IpcByteBudget, CapacityAndControlReserveBeforeAllocation) {
     EXPECT_LE(b.peak(), encoded_budget_bytes); EXPECT_FALSE(b.reserve(encoded_budget_bytes));
     b.release(7 * limits::reply_bytes + control_reserve_bytes); EXPECT_EQ(b.used(), 0);
 }
+TEST(IpcByteBudget, SentMessageKeepsByteCreditUntilLastLibzmqReferenceCloses) {
+    zmq::context_t context(1);
+    zmq::socket_t sender(context, zmq::socket_type::push), receiver(context, zmq::socket_type::pull);
+    sender.set(zmq::sockopt::linger, 0); receiver.set(zmq::sockopt::linger, 0);
+    sender.set(zmq::sockopt::sndhwm, 16); receiver.set(zmq::sockopt::rcvhwm, 16);
+    sender.bind("inproc://sbk-budgeted-message-lifetime");
+    receiver.connect("inproc://sbk-budgeted-message-lifetime");
+
+    ByteBudget budget;
+    const std::vector<char> frame(limits::reply_bytes, 'q');
+    std::size_t sent{};
+    while (auto message = transport::make_budgeted_message_copy(budget, {frame.data(), frame.size()})) {
+        ASSERT_TRUE(sender.send(std::move(*message), zmq::send_flags::dontwait));
+        ++sent;
+    }
+    ASSERT_EQ(sent, 7U);
+    EXPECT_EQ(budget.used(), sent * frame.size());
+    EXPECT_LE(budget.peak(), encoded_budget_bytes - control_reserve_bytes);
+
+    for (std::size_t i = 0; i < sent; ++i) {
+        {
+            zmq::message_t received;
+            ASSERT_TRUE(receiver.recv(received, zmq::recv_flags::dontwait));
+            EXPECT_EQ(received.size(), frame.size());
+            EXPECT_EQ(budget.used(), (sent - i) * frame.size());
+        }
+        EXPECT_EQ(budget.used(), (sent - i - 1) * frame.size());
+    }
+    EXPECT_EQ(budget.used(), 0U);
+}
 TEST(IpcByteBudget, EncodeIntoAgreesAndDoesNotWriteShortOutput) {
     auto message = snapshot_reply(); const auto bytes = encode(message, Channel::rpc_reply); ASSERT_TRUE(bytes.successful());
     const auto count = encoded_size(message, Channel::rpc_reply); ASSERT_TRUE(count.successful()); EXPECT_EQ(*count.value, bytes.value->size());
     std::string out(*count.value, 'x'); ASSERT_TRUE(encode_into(message, Channel::rpc_reply, out).successful()); EXPECT_EQ(out, *bytes.value);
     std::string short_buffer(*count.value - 1, 'x'); EXPECT_FALSE(encode_into(message, Channel::rpc_reply, short_buffer).successful());
     EXPECT_EQ(short_buffer, std::string(*count.value - 1, 'x'));
+}
+TEST(IpcByteBudget, BorrowedSnapshotEncodingKeepsPerReplyHeaderAndReleasesCredit) {
+    const auto cached = snapshot_reply();
+    auto header = cached.header;
+    header.request_id = uuid(12);
+    ByteBudget ledger;
+    FrameLimits frame_limits;
+    frame_limits.reply_bytes = low_memory::regular_reply_bytes;
+    {
+        transport::Buffer frame(ledger, header, cached.payload, Channel::rpc_reply, frame_limits);
+        ASSERT_TRUE(frame.data);
+        EXPECT_EQ(ledger.used(), frame.size);
+        const auto reply = decode({frame.data.get(), frame.size}, Channel::rpc_reply, frame_limits);
+        ASSERT_TRUE(reply.successful());
+        EXPECT_EQ(reply.value->header, header);
+        EXPECT_EQ(reply.value->payload, cached.payload);
+        EXPECT_NE(reply.value->header.request_id, cached.header.request_id);
+    }
+    EXPECT_EQ(ledger.used(), 0U);
+    frame_limits.reply_bytes = 1;
+    transport::Buffer too_small(ledger, header, cached.payload, Channel::rpc_reply, frame_limits);
+    EXPECT_FALSE(too_small.data);
+    EXPECT_EQ(ledger.used(), 0U);
 }
 TEST(IpcClockAdapter, TrustedClockAndLatchedFaults) {
     using Failure = transport::ClockFailure;
@@ -146,6 +284,42 @@ TEST_F(IpcQuery, ClientBeforeServerWithinAbsoluteDeadline) {
     QueryClient client(client_options()); auto answer = std::async(std::launch::async, [&] { return query(client); });
     std::this_thread::sleep_for(120ms); QueryServer server(server_options()); server.start();
     const auto result = answer.get(); ASSERT_TRUE(result.successful()); EXPECT_TRUE(std::holds_alternative<ServiceStatus>(result.message->payload));
+}
+TEST_F(IpcQuery, SlowSnapshotCaptureRetriesAtNextCadence) {
+    std::atomic<bool> capture_enabled{false};
+    unsigned calls = 0;
+    auto options = server_options();
+    options.status_enabled = false;
+    options.runtime.view = [&] {
+        if (capture_enabled.load() && ++calls == 1) { std::this_thread::sleep_for(8ms); }
+        return runtime.view();
+    };
+    QueryServer server(std::move(options)); server.start(); start_runtime(); QueryClient client(client_options());
+    capture_enabled.store(true);
+    const auto result = query(client, Query::snapshot);
+    ASSERT_TRUE(result.successful());
+    EXPECT_TRUE(std::holds_alternative<Snapshot>(result.message->payload));
+    EXPECT_EQ(result.message->header.sequence, 2U);
+    server.stop();
+    EXPECT_EQ(calls, 2U);
+    EXPECT_FALSE(server.metrics().clock_failed);
+}
+TEST_F(IpcQuery, SlowSnapshotCaptureWithShortDeadlineReturnsBusy) {
+    auto options = server_options();
+    options.status_enabled = false;
+    options.runtime.view = [&] {
+        std::this_thread::sleep_for(8ms);
+        return runtime.view();
+    };
+    QueryServer server(std::move(options)); server.start(); start_runtime(); QueryClient client(client_options());
+    ASSERT_TRUE(query(client).successful());
+    const auto result = client.query(Query::snapshot, Steady::now() + 120ms);
+    ASSERT_TRUE(result.successful());
+    const auto* error = std::get_if<ErrorPayload>(&result.message->payload);
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->code, ErrorCode::busy);
+    server.stop();
+    EXPECT_FALSE(server.metrics().clock_failed);
 }
 TEST_F(IpcQuery, UnknownKeyAndWrongPinCannotReceiveData) {
     QueryServer server(server_options()); server.start();
@@ -233,7 +407,67 @@ TEST_F(IpcQuery, PublicBaselineFeaturesNegotiateWithNativeServer) {
     for (const auto& feature : baseline_features()) { hello.supported_features.emplace_back(feature.id); hello.required_features.emplace_back(feature.id); }
     const auto selected = exchange(hello, {}); ASSERT_TRUE(std::holds_alternative<HelloReply>(selected.payload));
     EXPECT_FALSE(validate_selection(hello, std::get<HelloReply>(selected.payload), baseline_features()));
+    EXPECT_EQ(std::get<HelloReply>(selected.payload).frame_limits.reply_bytes, limits::reply_bytes);
     const auto status = exchange(GetServiceStatus{}, selected.header.server_instance); EXPECT_TRUE(std::holds_alternative<ServiceStatus>(status.payload));
+}
+TEST_F(IpcQuery, LowMemoryProfileNegotiatesSmallerReplyAndLimitsSessions) {
+    auto options = server_options();
+    options.resource_profile = ResourceProfile::low_memory_256_mib;
+    auto host_clock = std::make_shared<MutableClock>();
+    options.clock = host_clock;
+    QueryServer server(std::move(options));
+    server.start();
+
+    auto context = transport::shared_context();
+    zmq::socket_t raw(*context, zmq::socket_type::dealer);
+    transport::configure(raw, limits::reply_bytes);
+    transport::client_keys(raw, client_options());
+    raw.set(zmq::sockopt::immediate, 1);
+    raw.connect(platform::linux::query_endpoint_uri(endpoint));
+    transport::Clock clock(host_clock);
+    const auto now = clock.check();
+    ASSERT_TRUE(now);
+    Header h;
+    h.request_id = transport::uuid(); h.client_instance = transport::uuid();
+    h.host_boot = clock.boot(); h.clock = clock.identity();
+    h.sampled_ns = *now; h.deadline_ns = *now + 2'000'000'000;
+    auto request = encode({h, transport::offer()}, Channel::rpc_request);
+    ASSERT_TRUE(request.successful());
+    ASSERT_TRUE(until([&] { return raw.send(zmq::buffer(*request.value), zmq::send_flags::dontwait).has_value(); }));
+    zmq::message_t reply;
+    ASSERT_TRUE(until([&] { return raw.recv(reply, zmq::recv_flags::dontwait).has_value(); }));
+    const auto selected = decode({static_cast<const char*>(reply.data()), reply.size()}, Channel::rpc_reply);
+    ASSERT_TRUE(selected.successful());
+    ASSERT_TRUE(std::holds_alternative<HelloReply>(selected.value->payload));
+    EXPECT_EQ(std::get<HelloReply>(selected.value->payload).frame_limits.reply_bytes, low_memory::regular_reply_bytes);
+
+    QueryClient contender(client_options());
+    const auto denied = query(contender);
+    ASSERT_TRUE(denied.successful());
+    ASSERT_TRUE(std::holds_alternative<ErrorPayload>(denied.message->payload));
+    EXPECT_EQ(std::get<ErrorPayload>(denied.message->payload).code, ErrorCode::busy);
+    contender.stop();
+    raw.close();
+
+    // A fresh pipe with the same identity may reconnect after the idle window.
+    host_clock->advance_ns = limits::max_ttl_ns;
+    zmq::socket_t replacement(*context, zmq::socket_type::dealer);
+    transport::configure(replacement, limits::reply_bytes);
+    transport::client_keys(replacement, client_options());
+    replacement.set(zmq::sockopt::immediate, 1);
+    replacement.connect(platform::linux::query_endpoint_uri(endpoint));
+    const auto later = clock.check();
+    ASSERT_TRUE(later);
+    h.request_id = transport::uuid(); h.client_instance = transport::uuid();
+    h.sampled_ns = *later;
+    h.deadline_ns = *later + 2'000'000'000;
+    request = encode({h, transport::offer()}, Channel::rpc_request);
+    ASSERT_TRUE(request.successful());
+    ASSERT_TRUE(until([&] { return replacement.send(zmq::buffer(*request.value), zmq::send_flags::dontwait).has_value(); }));
+    ASSERT_TRUE(until([&] { return replacement.recv(reply, zmq::recv_flags::dontwait).has_value(); }));
+    const auto reconnected = decode({static_cast<const char*>(reply.data()), reply.size()}, Channel::rpc_reply);
+    ASSERT_TRUE(reconnected.successful());
+    EXPECT_TRUE(std::holds_alternative<HelloReply>(reconnected.value->payload));
 }
 TEST_F(IpcQuery, ProjectionExceptionUnwindsAuthAndReportsCleanup) {
     std::atomic<bool> fault{false}; auto options = server_options();

@@ -101,13 +101,15 @@ void run_dhcp_firewall_checkpoint(const domain::HardwareProfile& profile, na::Li
 
 void run(const std::filesystem::path& directory, const std::filesystem::path& keys, const domain::HardwareProfile& profile,
          na::NetworkBackend& backend, const std::atomic<unsigned>& writes, const std::function<bool()>& baseline,
-         std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr, bool pause_reapply = false) {
+         std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr, bool pause_reapply = false,
+         bool trace_direct_rpc = false) {
     mc::Client client({directory, keys / "network.secret", keys / "network.public", keys / "server.public",
                        {}, {std::string(mc::features[3])}, backend.ipsec_lifecycle() != nullptr});
     std::exception_ptr failure;
     std::jthread worker([&](std::stop_token stop) {
         try {
             unsigned applied_receipts{};
+            unsigned trace_lines{};
             na::run_network_participant(profile, backend,
                 [&](mc::Payload request, auto deadline, bool liveness) -> ipc::Result<mc::Message> {
                     const auto* receipt = std::get_if<mc::SubmitReceipt>(&request);
@@ -120,7 +122,22 @@ void run(const std::filesystem::path& directory, const std::filesystem::path& ke
                         }
                         return {{}, ipc::CodecError::deadline_expired};
                     }
-                    return client.call(std::move(request), deadline, liveness);
+                    if (!trace_direct_rpc || trace_lines == 16) {
+                        return client.call(std::move(request), deadline, liveness);
+                    }
+                    const bool applied = receipt && receipt->outcome == mc::Outcome::applied;
+                    const auto request_kind = request.index();
+                    const auto began = na::Clock::now();
+                    auto response = client.call(std::move(request), deadline, liveness);
+                    const auto* rejected = response.value ? std::get_if<mc::Error>(&response.value->payload) : nullptr;
+                    if (applied || !response.successful() || rejected) {
+                        ++trace_lines;
+                        std::cerr << Json{{"event", "direct_ipc_rpc"}, {"request_kind", request_kind}, {"applied_receipt", applied},
+                            {"elapsed_ms", std::chrono::duration_cast<std::chrono::milliseconds>(na::Clock::now() - began).count()},
+                            {"codec_error", response.error ? static_cast<int>(*response.error) : -1},
+                            {"error", rejected ? static_cast<int>(rejected->code) : -1}}.dump() << '\n' << std::flush;
+                    }
+                    return response;
                 }, stop, [&](const na::ParticipantEvent& event) {
                     Json message{{"event", name(event.kind)}, {"writes", writes.load()},
                                  {"restore", name(event.restore)}};
@@ -157,8 +174,11 @@ int main(int argc, char** argv) {
     }
     if (argc != 5 && argc != 10 && argc != 15) { return 2; }
     const std::string_view mode = argv[4];
+    const bool direct = mode == "dhcp-virtio";
     try {
-        const auto loaded = config::HardwareConfigLoader{}.load_profile_file(argv[3]);
+        const auto capacity = direct ? config::HardwareCapacityProfile::low_memory_256_mib
+                                     : config::HardwareCapacityProfile::standard;
+        const auto loaded = config::HardwareConfigLoader{capacity}.load_profile_file(argv[3]);
         if (!loaded.valid() || loaded.profile->inventory().environment != domain::Environment::lab) {
             throw std::runtime_error("lab hardware profile invalid");
         }
@@ -202,7 +222,7 @@ int main(int argc, char** argv) {
             na::LinuxNetworkBackend backend({{std::stoull(argv[5]), std::stoull(argv[6])},
                 {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9]}, std::move(hooks), {}, std::move(firewall));
             run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release, &snapshots);
-        } else if (argc == 15 && (mode == "dhcp" || mode == "dhcp-dns-fail" || mode == "dhcp-dns-interrupt" ||
+        } else if (argc == 15 && (direct || mode == "dhcp" || mode == "dhcp-dns-fail" || mode == "dhcp-dns-interrupt" ||
                                  mode == "dhcp-dns-pause-second" || mode == "dhcp-dns-fail-second" ||
                                  mode == "dhcp-wan-ack-fail" ||
                                  mode == "dhcp-no-reap" || mode == "dhcp-cleanup-retry" ||
@@ -213,8 +233,9 @@ int main(int argc, char** argv) {
             unsigned dns_writes{};
             bool cleanup_blocked{};
             bool fail_followup{};
+            const auto link_mode = direct ? na::LabLinkMode::qemu_virtio : na::LabLinkMode::veth;
             na::LinuxNetworkBackend backend({{std::stoull(argv[5]), std::stoull(argv[6])},
-                {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9]}, {
+                {std::stoull(argv[7]), std::stoull(argv[8])}, argv[9], link_mode}, {
                 [](auto reason) { emit({{"event", "preflight"}, {"reason", reason}}); },
                 [&](const na::OperationWindow& window) {
                     const auto count = ++writes;
@@ -251,7 +272,8 @@ int main(int argc, char** argv) {
             if (mode == "dhcp-admission-loss" || mode == "dhcp-shutdown-read-retry") {
                 run_dhcp_firewall_checkpoint(*loaded.profile, backend, writes, mode == "dhcp-admission-loss", fail_followup);
             } else {
-                run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release, nullptr, mode == "dhcp-renew-during-reapply");
+                run(argv[1], argv[2], *loaded.profile, backend, writes, {}, release, nullptr,
+                    mode == "dhcp-renew-during-reapply", direct);
             }
         } else { return 2; }
         return 0;

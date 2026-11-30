@@ -62,6 +62,7 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             }
             if (field->is_repeated()) {
                 const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources :
+                    field->full_name() == "sbk.edge.ipc.runtime_read.v1.TelemetrySnapshot.fields" ? northbound::evn_metric_count :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ? 64U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2.protected_destinations" ? 16U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ? 4U : limits::features;
@@ -92,7 +93,8 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             if (field && field->type() == Field::TYPE_MESSAGE) {
                 if (const auto error = scan_wire(block, *field->message_type(), depth + 1, budget, strict)) { return error; }
             } else if (field) {
-                const auto cap = field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.description" ? 512U :
+                const auto cap = field->full_name() == "sbk.edge.ipc.manager_config.v1.PollingConfig.document" ? 16U * 1024U :
+                    field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.description" ? 512U :
                     (field->full_name() == "sbk.edge.ipc.manager_config.v1.IpsecConfig.local_identity" ||
                      field->full_name() == "sbk.edge.ipc.manager_config.v1.IpsecConfig.remote_identity") ? 253U :
                     field->name() == "reason" || field->full_name() == "sbk.edge.ipc.manager_config.v1.Site.display_name" ? 128U : limits::text_id;

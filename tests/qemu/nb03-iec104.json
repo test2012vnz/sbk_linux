@@ -1,0 +1,17 @@
+{
+  "address": "198.51.100.2",
+  "port": 1502,
+  "legacy_unit": 101,
+  "current_unit": 102,
+  "live_replies": 9,
+  "missing_replies": 2,
+  "iec104": {
+    "port": 2404,
+    "common_address": 4660,
+    "profile": "evn.2026-v1",
+    "utc_offset_minutes": 420,
+    "simulated_utc_at_start_ms": 1788393600000,
+    "period_ms": 200,
+    "max_clients": 2
+  }
+}

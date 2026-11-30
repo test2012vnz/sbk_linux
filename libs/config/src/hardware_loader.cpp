@@ -205,13 +205,27 @@ domain::HardwareInventory make_inventory(const Json& document) {
 }  // namespace
 
 struct HardwareConfigLoader::Impl {
+    const HardwareCapacityProfile capacity;
     nlohmann::json_schema::json_validator validator;
-    Impl() {
+    explicit Impl(HardwareCapacityProfile profile) : capacity(profile) {
         validator.set_root_schema(Json::parse(detail::hardware_schema));
     }
 };
 
-HardwareConfigLoader::HardwareConfigLoader() : impl_(std::make_unique<Impl>()) {}
+std::optional<domain::Diagnostic> check_hardware_capacity(const domain::HardwareInventory& inventory,
+                                                           HardwareCapacityProfile profile) {
+    constexpr std::size_t max_low_memory_ethernet_ports = 2;
+    const auto count = inventory.ethernet_ports.size();
+    if (profile != HardwareCapacityProfile::low_memory_256_mib || count <= max_low_memory_ethernet_ports) {
+        return std::nullopt;
+    }
+    return domain::Diagnostic{DiagnosticCode::hardware_capacity_exceeded, "/ethernet_ports",
+        "Profile 256 MiB supports at most " + std::to_string(max_low_memory_ethernet_ports) +
+        " Ethernet ports; hardware config declares " + std::to_string(count) + "."};
+}
+
+HardwareConfigLoader::HardwareConfigLoader() : HardwareConfigLoader(HardwareCapacityProfile::standard) {}
+HardwareConfigLoader::HardwareConfigLoader(HardwareCapacityProfile profile) : impl_(std::make_unique<Impl>(profile)) {}
 HardwareConfigLoader::~HardwareConfigLoader() = default;
 
 ValidationResult HardwareConfigLoader::validate_text(std::string_view text) const {
@@ -270,7 +284,12 @@ ValidationResult HardwareConfigLoader::validate_text(std::string_view text) cons
     }
     validate_semantics(document, result);
     if (result.diagnostics.empty()) {
-        result.inventory = make_inventory(document);
+        auto inventory = make_inventory(document);
+        if (auto diagnostic = check_hardware_capacity(inventory, impl_->capacity)) {
+            result.diagnostics.push_back(std::move(*diagnostic));
+        } else {
+            result.inventory = std::move(inventory);
+        }
     }
     return result;
 }

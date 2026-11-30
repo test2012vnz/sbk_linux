@@ -8,6 +8,15 @@
 #include <stdexcept>
 
 namespace sbk::edge::ipc::manager_config {
+Result<ProfileHash> polling_document_digest(std::string_view bytes) noexcept {
+    ProfileHash hash{};
+    unsigned length{};
+    if (bytes.empty() || bytes.size() > 16U * 1024U ||
+        EVP_Digest(bytes.data(), bytes.size(), hash.data(), &length, EVP_sha256(), nullptr) != 1 || length != hash.size()) {
+        return {{}, CodecError::invalid_message};
+    }
+    return {hash, {}};
+}
 namespace {
 using Json = nlohmann::json;
 void check(bool condition) {
@@ -167,6 +176,9 @@ const Network* ethernet(const Projection& p) noexcept {
     return std::get_if<Network>(&p.payload);
 }
 std::string_view required_reply_feature(const Payload& payload) noexcept {
+    if (std::holds_alternative<PollingConfig>(payload) || std::holds_alternative<PollingReceiptAck>(payload)) { return polling_v1; }
+    if (std::holds_alternative<CredentialBundleReply>(payload)) { return credential_delivery_v1; }
+    if (std::holds_alternative<CredentialBundleAckReply>(payload)) { return credential_delivery_v1; }
     if (const auto* read = std::get_if<Desired>(&payload);
         read && std::holds_alternative<NetworkV2>(read->projection.payload)) { return desired_network_v2; }
     if (const auto* apply = std::get_if<ApplyDelivery>(&payload);

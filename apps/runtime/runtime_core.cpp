@@ -107,6 +107,11 @@ public:
             }
             auto loaded = load();
             if (loaded.internal_error) { return abort_start({RuntimeError::internal_error, {}, {}}); }
+            if (loaded.valid()) {
+                if (auto diagnostic = config::check_hardware_capacity(loaded.profile->inventory(), policy_.hardware_capacity)) {
+                    loaded.diagnostics.push_back(std::move(*diagnostic));
+                }
+            }
             if (!loaded.valid()) {
                 { std::lock_guard lock(state_mutex_); state_.profile_errors = std::move(loaded.diagnostics); }
                 return abort_start({RuntimeError::profile_failed, {}, {}});

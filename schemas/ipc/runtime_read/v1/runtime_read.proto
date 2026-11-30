@@ -30,6 +30,25 @@ message ViewIdentity {
 }
 message GetSnapshot { optional ViewIdentity expected_view = 1; }
 message GetServiceStatus {}
+message GetTelemetrySnapshot {}
+message EvnTelemetryField {
+  optional uint32 quality = 1; // PointQuality numeric contract.
+  optional uint32 float32_bits = 2; // IEEE-754 bits, present only for GOOD.
+  optional uint64 oldest_sample_ns = 3;
+  optional uint64 newest_sample_ns = 4;
+}
+message TelemetrySnapshot {
+  optional bytes runtime_epoch = 1;
+  optional uint64 site_revision = 2;
+  optional uint64 sequence = 3;
+  optional uint64 captured_ns = 4;
+  optional uint64 max_age_ns = 5;
+  optional uint64 max_skew_ns = 6;
+  repeated EvnTelemetryField fields = 7; // Exactly 12, in EVN IOA order.
+  optional EvnTelemetryField limit = 8;
+  optional bool enable_applied = 9;
+  optional bool device_status_fault = 10;
+}
 enum ResourceKind {
   RESOURCE_KIND_UNSPECIFIED = 0;
   RS485 = 1;
@@ -169,5 +188,7 @@ message Envelope {
     ServiceStatus service_status = 21;
     ViewUnavailable view_unavailable = 22;
     sbk.edge.ipc.common.v1.Error error = 23;
+    GetTelemetrySnapshot get_telemetry_snapshot = 24;
+    TelemetrySnapshot telemetry_snapshot = 25;
   }
 }

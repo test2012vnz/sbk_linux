@@ -37,7 +37,7 @@ target_link_libraries(sbk_edge_ipc_wire PUBLIC sbk_edge_ipc_common_wire)
 
 add_library(sbk_edge_ipc_clock STATIC src/time.cpp)
 target_include_directories(sbk_edge_ipc_clock PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(sbk_edge_ipc_clock PRIVATE sbk_edge_build_options PUBLIC sbk::edge::domain)
+target_link_libraries(sbk_edge_ipc_clock PRIVATE sbk_edge_build_options PUBLIC sbk::edge::domain sbk::edge::northbound)
 add_library(sbk_edge_ipc STATIC src/codec.cpp src/validation.cpp src/compatibility.cpp src/projection.cpp)
 target_link_libraries(sbk_edge_ipc PUBLIC sbk_edge_ipc_clock)
 add_library(sbk::edge::ipc ALIAS sbk_edge_ipc)
@@ -71,11 +71,12 @@ foreach(ipc_wire_target IN ITEMS sbk_edge_ipc_common_wire sbk_edge_ipc_wire sbk_
     target_compile_options(${ipc_wire_target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
   endif()
 endforeach()
-add_library(sbk_edge_manager_config STATIC manager_config/codec.cpp manager_config/projection.cpp)
+add_library(sbk_edge_manager_config STATIC manager_config/codec.cpp manager_config/projection.cpp
+  manager_config/credential_bundle.cpp)
 add_library(sbk::edge::manager_config ALIAS sbk_edge_manager_config)
 target_include_directories(sbk_edge_manager_config PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(sbk_edge_manager_config SYSTEM PRIVATE "${protobuf_SOURCE_DIR}/src"
   "${protobuf_SOURCE_DIR}/third_party/utf8_range")
-target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain sbk::edge::config PRIVATE sbk_edge_build_options
+target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain sbk::edge::config sbk::edge::northbound PRIVATE sbk_edge_build_options
   sbk_edge_manager_config_wire nlohmann_json::nlohmann_json OpenSSL::Crypto)
 add_subdirectory(transport)

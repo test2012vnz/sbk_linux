@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "runtime_ipc": {
+    "endpoint_directory": "/run/sbk-edge/runtime",
+    "secret_key_file": "/etc/sbk-edge/keys/connector.secret",
+    "public_key_file": "/etc/sbk-edge/keys/connector.public",
+    "server_key_file": "/etc/sbk-edge/keys/runtime.public"
+  },
+  "iec104": {
+    "address": "198.51.100.2",
+    "lan_interface": "eth1",
+    "port": 2404,
+    "common_address": 4660,
+    "profile": "evn.2026-v1",
+    "utc_offset_minutes": 420,
+    "period_ms": 1000,
+    "max_clients": 2,
+    "archive": {
+      "path": "/archive/evn.db",
+      "identity": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "replay_address": "198.51.100.3",
+      "max_records": 30000,
+      "max_db_pages": 2048,
+      "retention_ms": 864000000
+    }
+  }
+}

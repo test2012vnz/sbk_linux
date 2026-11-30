@@ -23,7 +23,7 @@ public:
                 Zap zap(*context, peers, true); ReadListeners listeners(*context, path, options); Clock clock({});
                 if (!clock.check()) { throw std::runtime_error("fixture_clock"); }
                 const auto server = transport::uuid(), other_server = transport::uuid();
-                Message cached; ByteBudget budget; Buffer event_bytes; std::int64_t captured = -1; std::uint64_t sequence = 0;
+                Message cached; ByteBudget budget; std::int64_t captured = -1; std::uint64_t sequence = 0;
                 signal.set_value(); signaled = true;
                 while (!stop.stop_requested()) {
                     const auto now = clock.check(); if (!now) { throw std::runtime_error("fixture_clock"); }
@@ -32,7 +32,7 @@ public:
                         h.kind = MessageKind::status_event; h.host_boot = clock.boot(); h.clock = clock.identity(); h.server_instance = server;
                         h.sampled_ns = captured; h.sequence = sequence;
                         auto value = test::snapshot(); value.status_revision = sequence; cached = {h, std::move(value)};
-                        event_bytes.reset(); event_bytes = Buffer(budget, cached, Channel::status_feed);
+                        const Buffer event_bytes(budget, cached, Channel::status_feed);
                         if (!event_bytes.data) { throw std::runtime_error("fixture_encode"); }
                         if (publishing) { (void)listeners.status()->send(zmq::buffer(event_bytes.data.get(), event_bytes.size), zmq::send_flags::dontwait); }
                     }

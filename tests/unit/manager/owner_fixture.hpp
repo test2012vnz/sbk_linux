@@ -86,9 +86,10 @@ private:
 class Harness {
 public:
     explicit Harness(std::filesystem::path external = {}, std::filesystem::path fixtures =
-        std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site")
+        std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site",
+        config::HardwareCapacityProfile capacity = config::HardwareCapacityProfile::standard)
         : root(external.empty() ? scratch.path : std::move(external)) {
-        auto loaded = config::HardwareConfigLoader{}.load_profile_text(file_test::get(fixtures / "lab-2eth.hardware.json"));
+        auto loaded = config::HardwareConfigLoader{capacity}.load_profile_text(file_test::get(fixtures / "lab-2eth.hardware.json"));
         if (!loaded.valid()) { throw std::runtime_error("hardware fixture failed"); }
         hardware = std::move(loaded.profile);
         site = Json::parse(file_test::get(fixtures / "site.json"));

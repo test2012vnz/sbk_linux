@@ -9,9 +9,12 @@
 
 namespace sbk::edge::net_agent {
 
+enum class LabLinkMode { veth, qemu_virtio };
+
 struct LabNamespace {
     platform::linux_net::NamespaceId target, supervisor;
     std::string tag;
+    LabLinkMode link_mode{LabLinkMode::veth};
 };
 
 struct LinuxLabHooks {

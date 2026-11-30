@@ -1,5 +1,6 @@
 #include <sbk_edge/ipc/time.hpp>
 #include "internal.hpp"
+#include <cmath>
 
 namespace sbk::edge::ipc {
 namespace detail {
@@ -87,16 +88,15 @@ const char* error_reason(const ErrorPayload& error) noexcept {
     }
     return "unknown_error";
 }
-std::optional<CodecError> validate_message(const Message& message, Channel channel) noexcept {
+std::optional<CodecError> detail::validate_payload(const Header& h, const Payload& payload, Channel channel) noexcept {
     if (channel != Channel::rpc_request && channel != Channel::rpc_reply && channel != Channel::status_feed) {
         return CodecError::invalid_message;
     }
-    const auto& h = message.header;
     const bool request = channel == Channel::rpc_request, event = channel == Channel::status_feed;
     const auto kind = request ? MessageKind::request : event ? MessageKind::status_event : MessageKind::reply;
-    const bool hello = std::holds_alternative<HelloRequest>(message.payload) || std::holds_alternative<HelloReply>(message.payload);
-    const bool snapshot = std::holds_alternative<Snapshot>(message.payload);
-    const auto* error = std::get_if<ErrorPayload>(&message.payload);
+    const bool hello = std::holds_alternative<HelloRequest>(payload) || std::holds_alternative<HelloReply>(payload);
+    const bool snapshot = std::holds_alternative<Snapshot>(payload);
+    const auto* error = std::get_if<ErrorPayload>(&payload);
     if (h.major != 1 || (hello && h.minor != 0) || (event && h.minor != 0)) { return CodecError::unsupported_version; }
     if (h.kind != kind || h.sampled_ns < 0 || !detail::nonzero(h.host_boot) || !detail::clock_valid(h.clock)) {
         return CodecError::invalid_message;
@@ -106,7 +106,7 @@ std::optional<CodecError> validate_message(const Message& message, Channel chann
     }
     if (event) {
         if (h.request_id || h.client_instance || h.expected_server || h.deadline_ns || !h.server_instance ||
-            !h.sequence || *h.sequence == 0 || (!snapshot && !std::holds_alternative<ViewUnavailable>(message.payload))) {
+            !h.sequence || *h.sequence == 0 || (!snapshot && !std::holds_alternative<ViewUnavailable>(payload))) {
             return CodecError::invalid_message;
         }
     } else {
@@ -118,24 +118,32 @@ std::optional<CodecError> validate_message(const Message& message, Channel chann
             return CodecError::invalid_message;
         }
     }
-    if (const auto* body = std::get_if<HelloRequest>(&message.payload)) {
+    if (const auto* body = std::get_if<HelloRequest>(&payload)) {
         if (!request) { return CodecError::invalid_message; } return validate_offer(*body);
     }
-    if (const auto* body = std::get_if<HelloReply>(&message.payload)) {
+    if (const auto* body = std::get_if<HelloReply>(&payload)) {
         if (request || event) { return CodecError::invalid_message; } return validate_hello_reply(*body);
     }
-    if (const auto* body = std::get_if<GetSnapshot>(&message.payload)) {
+    if (const auto* body = std::get_if<GetSnapshot>(&payload)) {
         if (!request || (body->expected_view && !detail::view_valid(*body->expected_view))) { return CodecError::invalid_message; }
         return std::nullopt;
     }
-    if (std::holds_alternative<GetServiceStatus>(message.payload)) { return request ? std::nullopt : std::optional{CodecError::invalid_message}; }
-    if (const auto* body = std::get_if<Snapshot>(&message.payload)) {
+    if (std::holds_alternative<GetServiceStatus>(payload)) { return request ? std::nullopt : std::optional{CodecError::invalid_message}; }
+    if (std::holds_alternative<GetTelemetrySnapshot>(payload)) {
+        return request && h.minor >= 1 ? std::nullopt : std::optional{CodecError::invalid_message};
+    }
+    if (const auto* body = std::get_if<TelemetrySnapshot>(&payload)) {
+        return !request && !event && h.minor >= 1 &&
+            telemetry_fresh_at(*body, domain::MonotonicTime{std::chrono::nanoseconds{h.sampled_ns}})
+            ? std::nullopt : std::optional{CodecError::invalid_message};
+    }
+    if (const auto* body = std::get_if<Snapshot>(&payload)) {
         return !request && detail::snapshot_valid(*body) ? std::nullopt : std::optional{CodecError::invalid_message};
     }
-    if (const auto* body = std::get_if<ServiceStatus>(&message.payload)) {
+    if (const auto* body = std::get_if<ServiceStatus>(&payload)) {
         return !request && !event && detail::service_valid(*body) ? std::nullopt : std::optional{CodecError::invalid_message};
     }
-    if (const auto* body = std::get_if<ViewUnavailable>(&message.payload)) {
+    if (const auto* body = std::get_if<ViewUnavailable>(&payload)) {
         const bool known = body->reason == ErrorCode::view_unavailable || body->reason == ErrorCode::resource_limit ||
             body->reason == ErrorCode::internal || body->reason == ErrorCode::shutting_down || body->reason == ErrorCode::clock_domain_mismatch;
         return event && known ? std::nullopt : std::optional{CodecError::invalid_message};
@@ -148,6 +156,26 @@ std::optional<CodecError> validate_message(const Message& message, Channel chann
     }
     return CodecError::invalid_message;
 }
+std::optional<CodecError> validate_message(const Message& message, Channel channel) noexcept {
+    return detail::validate_payload(message.header, message.payload, channel);
+}
+
+bool telemetry_fresh_at(const TelemetrySnapshot& snapshot, domain::MonotonicTime now) noexcept {
+    using namespace std::chrono_literals;
+    const auto& c = snapshot.capture;
+    if (!c.scope.runtime_epoch.valid() || !c.scope.site_revision || !c.sequence || c.captured_at < domain::MonotonicTime{} ||
+        c.max_age <= 0ns || c.max_age > 5s || c.max_skew < 0ns || c.max_skew > 5s ||
+        c.captured_at > now || now - c.captured_at >= c.max_age) { return false; }
+    const auto valid_field = [&](const northbound::EvnField& field) {
+        const auto q = static_cast<unsigned>(field.quality);
+        if (q == 8 || q > 9 || (q == 1) != field.value.has_value() ||
+            (field.value && (!std::isfinite(*field.value) || !field.oldest_sample_at)) ||
+            field.oldest_sample_at.has_value() != field.newest_sample_at.has_value()) { return false; }
+        return !field.oldest_sample_at || (*field.oldest_sample_at >= domain::MonotonicTime{} &&
+            *field.oldest_sample_at <= *field.newest_sample_at && *field.newest_sample_at <= c.captured_at);
+    };
+    return std::all_of(snapshot.fields.begin(), snapshot.fields.end(), valid_field) && valid_field(snapshot.limit_applied_kw);
+}
 Result<ReceiveAssessment> assess_received(const Message& message, Channel channel, const ReceiveContext& context) noexcept {
     if (const auto error = validate_message(message, channel)) { return detail::fail<ReceiveAssessment>(*error); }
     const auto& h = message.header;
@@ -158,14 +186,15 @@ Result<ReceiveAssessment> assess_received(const Message& message, Channel channe
             h.deadline_ns != context.pending->deadline_ns) { return detail::fail<ReceiveAssessment>(CodecError::correlation_mismatch); }
         if (context.now_ns >= context.pending->deadline_ns) { return detail::fail<ReceiveAssessment>(CodecError::deadline_expired); }
         const auto query = context.pending->operation;
-        if (query != Query::hello && query != Query::snapshot && query != Query::service_status) {
+        if (query != Query::hello && query != Query::snapshot && query != Query::service_status && query != Query::telemetry_snapshot) {
             return detail::fail<ReceiveAssessment>(CodecError::correlation_mismatch);
         }
         if (query == Query::hello && h.minor != 0) { return detail::fail<ReceiveAssessment>(CodecError::unsupported_version); }
         if (!std::holds_alternative<ErrorPayload>(message.payload) &&
             !((query == Query::hello && std::holds_alternative<HelloReply>(message.payload)) ||
               (query == Query::snapshot && std::holds_alternative<Snapshot>(message.payload)) ||
-              (query == Query::service_status && std::holds_alternative<ServiceStatus>(message.payload)))) {
+              (query == Query::service_status && std::holds_alternative<ServiceStatus>(message.payload)) ||
+              (query == Query::telemetry_snapshot && std::holds_alternative<TelemetrySnapshot>(message.payload)))) {
             return detail::fail<ReceiveAssessment>(CodecError::correlation_mismatch);
         }
     }
@@ -195,6 +224,10 @@ Result<ReceiveAssessment> assess_received(const Message& message, Channel channe
         }
     }
     ReceiveAssessment assessment;
+    if (const auto* telemetry = std::get_if<TelemetrySnapshot>(&message.payload);
+        telemetry && !telemetry_fresh_at(*telemetry, domain::MonotonicTime{std::chrono::nanoseconds{context.now_ns}})) {
+        return detail::fail<ReceiveAssessment>(CodecError::deadline_expired);
+    }
     if (const auto* snapshot = std::get_if<Snapshot>(&message.payload)) {
         if (context.expected_view && snapshot->view != *context.expected_view) { return detail::fail<ReceiveAssessment>(CodecError::view_changed); }
         const auto age = effective_age(snapshot->snapshot_age_ns, h.sampled_ns, context.now_ns);

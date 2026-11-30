@@ -15,7 +15,8 @@ enum class Channel { rpc_request, rpc_reply, status_feed };
 [[nodiscard]] Result<std::size_t> encode_into(const Message&, Channel, std::span<char>, const FrameLimits& = {}) noexcept;
 [[nodiscard]] std::optional<CodecError> validate_message(const Message& message, Channel channel) noexcept;
 [[nodiscard]] const char* error_reason(const ErrorPayload& error) noexcept;
-enum class Query { hello, snapshot, service_status };
+enum class Query { hello, snapshot, service_status, telemetry_snapshot };
+[[nodiscard]] bool telemetry_fresh_at(const TelemetrySnapshot&, domain::MonotonicTime now) noexcept;
 struct PendingQuery {
     Uuid request_id{}, client_instance{};
     std::int64_t deadline_ns{};

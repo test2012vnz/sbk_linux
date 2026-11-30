@@ -50,6 +50,10 @@ Transport server/client dùng **process ledger chung** 2 MiB, reserve control 16
 
 SUB HWM 2 và bounded batch 16/frame size 256 KiB; RPC dùng cùng ledger, incoming/drain scratch có credit. Decoded DTO/Protobuf, retained view của caller, routing/session metadata, allocator và queue/kernel/crypto libzmq nằm ngoài encoded quota; không nhận hard total RSS bound từ HWM/quota này. CURVE MAXMSGSIZE vẫn plaintext cap +33, codec giữ cap plaintext.
 
+### Status trên profile 256 MiB
+
+Khi Runtime dùng `ResourceProfile::low_memory_256_mib`, server không tạo `status.sock` và không dựng buffer cho event PUB. Hello từ client yêu cầu status stream nhận `unsupported_feature`. Composition của profile này đọc snapshot theo chu kỳ qua RPC, giữ deadline và backoff khi mất kết nối. Caller phải áp freshness và quality của từng snapshot. [Technical Runtime query](ipc-query-transport.md#profile-256-mib).
+
 ## Lab và checkpoint
 
 `sbk-edge-ipc-lab serve` bây giờ có hai endpoint. Consumer tương tác: `watch ENDPOINT_DIR KEY_DIR allowed`; stdin `stats`, `clock-fault`, `quit`. JSONL chỉ có metadata/state/quality/counters. Key vẫn được tạo ở directory tạm ngoài repo bằng `keys KEY_DIR`; credential lab không dùng cho sản phẩm. `query` và CLI `sbk-edge-runtime` cũ được giữ, lab mới không có install production.

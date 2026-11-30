@@ -9,8 +9,10 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <atomic>
+#include <future>
 #include <semaphore>
 #include <thread>
+#include <openssl/crypto.h>
 #include <sys/stat.h>
 
 namespace {
@@ -26,6 +28,38 @@ ipc::Header header(ipc::MessageKind channel) {
     if (channel == ipc::MessageKind::reply) { h.server_instance = id(4); }
     return h;
 }
+struct TestCredentialStorage {
+    std::vector<std::byte> bytes{
+        std::byte{'S'}, std::byte{'B'}, std::byte{'K'}, std::byte{'C'}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{3},
+        std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xA1},
+        std::byte{2}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xB2},
+        std::byte{4}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xC3}};
+    ~TestCredentialStorage() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
+};
+class TestCredentialSource final : public mc::CredentialBundleSource {
+public:
+    explicit TestCredentialSource(bool full_bundle = false) {
+        if (full_bundle) {
+            const auto old_size = storage->bytes.size();
+            const auto length_offset = old_size - 5; // u32 length immediately before the final one-byte entry
+            const auto new_length = mc::credential_bundle_max_bytes - old_size + 1;
+            for (unsigned i = 0; i < 4; ++i) {
+                storage->bytes[length_offset + i] = static_cast<std::byte>((new_length >> ((3U - i) * 8U)) & 0xffU);
+            }
+            storage->bytes.resize(mc::credential_bundle_max_bytes, std::byte{0xC3});
+        }
+    }
+    std::optional<mc::CredentialBundleMaterial> read(const mc::RequestContext&,
+        const mc::CredentialBundleRequest& request) override {
+        ++reads;
+        if (request.generation != 7 || request.credential_ref != "local_key" || request.trust_ref != "remote_ca") { return {}; }
+        return mc::CredentialBundleMaterial{request.generation, request.credential_ref, request.trust_ref,
+            storage->bytes, storage};
+    }
+    std::atomic<unsigned> reads{};
+private:
+    std::shared_ptr<TestCredentialStorage> storage = std::make_shared<TestCredentialStorage>();
+};
 std::string encoded(const mc::Message& message) {
     const auto size = mc::encoded_size(message, message.header.kind);
     if (!size.value) { return {}; }
@@ -68,6 +102,34 @@ TEST(ManagerConfigCodec, ReceiptAndCloseRepliesMustMatchExactRequest) {
     EXPECT_TRUE(mc::correlates({request_header, mc::CloseParticipant{session}}, {reply_header, mc::CloseAck{session}}));
     EXPECT_FALSE(mc::correlates({request_header, mc::CloseParticipant{session}}, {reply_header, mc::CloseAck{{id(5), id(7)}}}));
 }
+TEST(ManagerConfigCodec, PollingIsOptInAndDocumentDigestAndCorrelationAreChecked) {
+    mc::HelloRequest hello;
+    hello.supported.emplace_back(mc::polling_v1); hello.required.emplace_back(mc::polling_v1);
+    EXPECT_FALSE(mc::negotiate(hello, "test"));
+    EXPECT_TRUE(mc::negotiate(hello, "test", {}, false, true));
+    auto request_header = header(ipc::MessageKind::request);
+    auto reply_header = header(ipc::MessageKind::reply);
+    request_header.expected_server = reply_header.server_instance;
+    const std::string document = "{}";
+    const auto digest = mc::polling_document_digest(document); ASSERT_TRUE(digest.value);
+    const mc::DeliveryKey key{{id(5), id(6)}, id(7), {id(1), "polling-v1", id(2), 1, id(3)}, *digest.value, 2000};
+    mc::PollingConfig config{key, {9}, document, mc::ApplyPhase::pending, false};
+    const mc::Message request{request_header, mc::GetPollingConfig{id(6), false}};
+    EXPECT_TRUE(mc::correlates(request, {reply_header, config}));
+    EXPECT_TRUE(mc::decode(encoded({reply_header, config}), ipc::MessageKind::reply).successful());
+    config.confirmed = true;
+    EXPECT_FALSE(mc::correlates(request, {reply_header, config}));
+    config.confirmed = false; config.key.session.epoch = id(8);
+    EXPECT_FALSE(mc::correlates(request, {reply_header, config}));
+    config.key = key; config.document = "{\"modified\":true}";
+    EXPECT_TRUE(encoded({reply_header, config}).empty());
+    config.document.assign(16385, 'x');
+    EXPECT_TRUE(encoded({reply_header, config}).empty());
+    const mc::SubmitReceipt receipt{key, 1, mc::Outcome::accepted};
+    EXPECT_TRUE(mc::correlates({request_header, mc::SubmitPollingReceipt{receipt}}, {reply_header, mc::PollingReceiptAck{receipt}}));
+    auto stale = receipt; ++stale.sequence;
+    EXPECT_FALSE(mc::correlates({request_header, mc::SubmitPollingReceipt{receipt}}, {reply_header, mc::PollingReceiptAck{stale}}));
+}
 TEST(ManagerConfigCodec, DeliveryPayloadRequiresApplyingOwnerPhase) {
     const mc::Version version{id(1), "local", id(2), 1, id(3)};
     const mc::ParticipantSession session{id(4), id(5)};
@@ -100,6 +162,88 @@ TEST(ManagerConfigCodec, RequiredFutureFeatureAndMinorCannotDowngrade) {
     EXPECT_FALSE(mc::negotiate(hello, "test"));
     hello.min_minor = hello.max_minor = 1; hello.required.clear();
     EXPECT_FALSE(mc::negotiate(hello, "test"));
+}
+TEST(ManagerConfigCodec, CredentialFeatureNeedsExplicitRoleAndDedicatedReplyCap) {
+    mc::HelloRequest offer;
+    offer.supported = {std::string(mc::credential_delivery_v1)};
+    offer.required = offer.supported;
+    offer.limits.reply = mc::credential_reply_cap;
+
+    EXPECT_FALSE(mc::negotiate(offer, "test"));
+    offer.required.clear();
+    const auto legacy = mc::negotiate(offer, "test");
+    ASSERT_TRUE(legacy);
+    EXPECT_TRUE(legacy->features.empty());
+    EXPECT_EQ(legacy->limits.reply, mc::legacy_reply_cap);
+
+    const auto credential = mc::negotiate(offer, "test", {}, true);
+    ASSERT_TRUE(credential);
+    ASSERT_EQ(credential->features.size(), 1U);
+    EXPECT_EQ(credential->features.front(), mc::credential_delivery_v1);
+    EXPECT_EQ(credential->limits.reply, mc::credential_reply_cap);
+
+    offer.limits.reply = mc::legacy_reply_cap;
+    const auto too_small = mc::negotiate(offer, "test", {}, true);
+    ASSERT_TRUE(too_small);
+    EXPECT_TRUE(too_small->features.empty());
+    EXPECT_EQ(too_small->limits.reply, mc::legacy_reply_cap);
+    offer.required = {std::string(mc::credential_delivery_v1)};
+    EXPECT_FALSE(mc::negotiate(offer, "test", {}, true));
+}
+TEST(ManagerConfigCodec, CredentialBundleDescriptorIsBoundedAndReplyOnly) {
+    const std::array<std::byte, 29> golden{};
+    const auto descriptor = mc::describe_credential_bundle(golden);
+    ASSERT_TRUE(descriptor);
+    mc::CredentialBundleReply payload{7, "local_key", "remote_ca", *descriptor};
+    const auto reply_header = header(ipc::MessageKind::reply);
+    const auto encoded_reply = encoded({reply_header, payload});
+    ASSERT_FALSE(encoded_reply.empty());
+    const auto decoded = mc::decode(encoded_reply, ipc::MessageKind::reply);
+    ASSERT_TRUE(decoded.successful());
+    const auto* decoded_payload = std::get_if<mc::CredentialBundleReply>(&decoded.value->payload);
+    ASSERT_NE(decoded_payload, nullptr);
+    EXPECT_EQ(decoded_payload->descriptor, payload.descriptor);
+    EXPECT_EQ(mc::required_reply_feature(decoded.value->payload), mc::credential_delivery_v1);
+
+    payload.descriptor.version = 2;
+    EXPECT_FALSE(mc::encoded_size({reply_header, payload}, ipc::MessageKind::reply).successful());
+    payload.descriptor = *descriptor;
+    payload.descriptor.total_bytes = static_cast<std::uint32_t>(mc::credential_bundle_max_bytes + 1U);
+    EXPECT_FALSE(mc::encoded_size({reply_header, payload}, ipc::MessageKind::reply).successful());
+    EXPECT_FALSE(mc::encoded_size({header(ipc::MessageKind::request), *decoded_payload}, ipc::MessageKind::request).successful());
+}
+TEST(ManagerConfigCodec, CredentialRequestAndAckAreBoundToGenerationAndDelivery) {
+    const mc::CredentialBundleRequest request{7, "local_key", "remote_ca"};
+    const mc::CredentialBundleAckRequest ack{id(9), 7};
+    auto request_header = header(ipc::MessageKind::request);
+    request_header.expected_server = id(4);
+    auto reply_header = header(ipc::MessageKind::reply);
+    const std::array<std::byte, 29> bundle{
+        std::byte{'S'}, std::byte{'B'}, std::byte{'K'}, std::byte{'C'}, std::byte{0}, std::byte{1}, std::byte{0}, std::byte{3},
+        std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xA1},
+        std::byte{2}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xB2},
+        std::byte{4}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0xC3}};
+    const auto descriptor = mc::describe_credential_bundle(bundle);
+    ASSERT_TRUE(descriptor);
+    auto reply = mc::CredentialBundleReply{7, "local_key", "remote_ca", *descriptor};
+    const auto request_bytes = encoded({request_header, request});
+    ASSERT_FALSE(request_bytes.empty());
+    EXPECT_TRUE(mc::decode(request_bytes, ipc::MessageKind::request).successful());
+    const auto reply_bytes = encoded({reply_header, reply});
+    ASSERT_FALSE(reply_bytes.empty());
+    EXPECT_TRUE(mc::decode(reply_bytes, ipc::MessageKind::reply).successful());
+    EXPECT_TRUE(mc::correlates({request_header, request}, {reply_header, reply}));
+    reply.generation = 8;
+    EXPECT_FALSE(mc::correlates({request_header, request}, {reply_header, reply}));
+    EXPECT_TRUE(mc::correlates({request_header, ack}, {reply_header, mc::CredentialBundleAckReply{id(9), 7}}));
+    EXPECT_FALSE(mc::correlates({request_header, ack}, {reply_header, mc::CredentialBundleAckReply{id(8), 7}}));
+    const auto ack_bytes = encoded({request_header, ack});
+    ASSERT_FALSE(ack_bytes.empty());
+    EXPECT_TRUE(mc::decode(ack_bytes, ipc::MessageKind::request).successful());
+    EXPECT_FALSE(mc::encoded_size({request_header, mc::CredentialBundleRequest{0, "local_key", "remote_ca"}},
+        ipc::MessageKind::request).successful());
+    EXPECT_FALSE(mc::encoded_size({request_header, mc::CredentialBundleRequest{7, "../key", "remote_ca"}},
+        ipc::MessageKind::request).successful());
 }
 TEST(ManagerConfigCodec, ProjectionCanonicalAcrossOrderAndInventoryBound) {
     for (const unsigned count : {0U, 1U, 2U, 4U, 64U}) {
@@ -136,10 +280,77 @@ TEST(ManagerConfigCodec, CanonicalPresenceAndInvalidStaticGateway) {
     p.payload = mc::Network{{{"wan", mc::EthernetRole::wan, mc::StaticIpv4{"192.168.1.10", 24, "192.168.2.1", {}}}}};
     EXPECT_FALSE(mc::projection_digest(p).successful());
 }
+TEST(ManagerConfigCodec, LowMemoryProfileFitsFullNetworkV2ProjectionAndApply) {
+    const auto wan = std::string(64, 'w');
+    const auto lan = std::string(64, 'l');
+    const std::vector<std::string> dns{"8.8.8.8", "8.8.4.4", "1.1.1.1", "9.9.9.9"};
+    mc::NetworkV2 network;
+    network.ethernet.ports.push_back({wan, mc::EthernetRole::wan,
+        mc::StaticIpv4{"192.0.2.2", 24, "192.0.2.1", dns}});
+    network.ethernet.ports.push_back({lan, mc::EthernetRole::lan,
+        mc::StaticIpv4{"198.51.100.2", 24, {}, dns}});
+    for (unsigned i = 0; i < 62; ++i) {
+        network.ethernet.ports.push_back({std::string(61, 'p') + std::to_string(100 + i), mc::EthernetRole::lan,
+            mc::StaticIpv4{"192.168." + std::to_string(100 + i) + ".20", 24, {}, dns}});
+    }
+    const config::Ipv4Cidr local_subnet{0xc6336400U, 24};
+    const config::Ipv4Cidr remote_subnet{0xcb007180U, 25};
+    network.policy.protected_destinations.push_back(remote_subnet);
+    for (std::uint32_t i = 0; i < 15; ++i) {
+        network.policy.protected_destinations.push_back({0xc6120000U + (i << 8U), 24});
+    }
+    for (std::uint16_t i = 0; i < 32; ++i) {
+        const auto port = static_cast<std::uint16_t>(40000U + i);
+        network.policy.local.push_back({wan, config::LocalFirewallDirection::output,
+            {0xc0000235U, 32}, config::NetworkProtocol::tcp, port});
+        network.policy.forwarding.push_back({lan, wan, local_subnet,
+            {0xcb00710aU, 32}, config::NetworkProtocol::tcp, port, true});
+        network.policy.vpn_acl.push_back({config::VpnDirection::lan_to_peer, local_subnet,
+            remote_subnet, config::NetworkProtocol::tcp, port});
+    }
+    const auto long_identity = [](char tail) {
+        const std::string label(63, 'a');
+        return label + "." + label + "." + label + "." + std::string(61, tail);
+    };
+    network.policy.ipsec = config::IpsecConfig{true, std::string(64, 't'), wan, lan, "192.0.2.1",
+        long_identity('g'), long_identity('h'), std::string(64, 'k'), std::string(64, 'c'),
+        config::IpsecProposalProfile::ikev2_aes256gcm_sha256_ecp256};
+    mc::Projection projection{{9}, {}, std::move(network)};
+    const auto digest = mc::projection_digest(projection);
+    ASSERT_TRUE(digest.successful());
+    projection.digest = *digest.value;
+
+    const mc::Version version{id(1), "local", id(2), 1, id(3)};
+    const mc::OwnerStatus owner{id(4), 2, mc::Lifecycle::running, mc::Readiness::ready,
+        version, mc::ApplyPhase::applying, mc::ResetPhase::idle};
+    const mc::DeliveryKey key{{owner.instance, id(5)}, id(6), version, projection.digest, 1'000};
+    const mc::Limits frame_limits{mc::request_cap, ipc::low_memory::regular_reply_bytes};
+    const auto check = [&](std::string_view label, mc::Payload payload) {
+        const mc::Message message{header(ipc::MessageKind::reply), std::move(payload)};
+        auto bytes = encoded(message);
+        ASSERT_FALSE(bytes.empty());
+        EXPECT_LE(bytes.size(), frame_limits.reply);
+        EXPECT_TRUE(mc::decode(bytes, ipc::MessageKind::reply, frame_limits).successful());
+        RecordProperty(std::string(label), static_cast<int>(bytes.size()));
+    };
+    check("desired_wire_bytes", mc::Desired{owner, projection});
+    check("apply_wire_bytes", mc::ApplyDelivery{owner, mc::Delivery{key, std::move(projection)}});
+}
 class StatusHandler final : public mc::Handler {
 public:
     std::optional<mc::Payload> handle(const mc::RequestContext&, const mc::Payload&) override {
         return mc::Unavailable{mc::UnavailableReason::owner_bootstrapping, {}};
+    }
+    void tick(std::int64_t) override {}
+    void closed() noexcept override {}
+};
+class DescriptorOnlyHandler final : public mc::Handler {
+public:
+    std::optional<mc::Payload> handle(const mc::RequestContext&, const mc::Payload&) override {
+        const std::array<std::byte, 29> frame{};
+        const auto descriptor = mc::describe_credential_bundle(frame);
+        if (!descriptor) { return mc::Error{ipc::ErrorCode::resource_limit}; }
+        return mc::CredentialBundleReply{7, "local_key", "remote_ca", *descriptor};
     }
     void tick(std::int64_t) override {}
     void closed() noexcept override {}
@@ -300,5 +511,162 @@ TEST(ManagerConfigTransport, RuntimeAndManagerShareZapAndKeepDomainPermissionsTh
     const auto status = fresh.call(mc::GetOwnerStatus{}, std::chrono::steady_clock::now() + 500ms);
     ASSERT_TRUE(status.value);
     EXPECT_TRUE(std::holds_alternative<mc::Unavailable>(status.value->payload));
+}
+TEST(ManagerConfigTransport, CredentialFeatureRequiresDedicatedPeerRole) {
+    file_test::TempRoot manager, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    ipc::create_lab_keypair(keys.path, "server");
+    ipc::create_lab_keypair(keys.path, "client");
+
+    auto options = mc::ClientOptions{manager.path, keys.path / "client.secret", keys.path / "client.public",
+        keys.path / "server.public", {}, {std::string(mc::credential_delivery_v1)}};
+    options.offer_credential_delivery = true;
+    const auto probe = [&](unsigned roles) {
+        auto source = std::make_shared<TestCredentialSource>();
+        mc::ServerOptions server_options{manager.path, keys.path / "server.secret",
+            {{keys.path / "client.public", "client", roles}}, std::make_shared<StatusHandler>(), {}, "test"};
+        server_options.credential_source = source;
+        mc::Server server(std::move(server_options));
+        server.start();
+        mc::Client client(options);
+        auto result = client.call(mc::GetOwnerStatus{}, std::chrono::steady_clock::now() + 1s);
+        client.stop();
+        server.stop();
+        return result;
+    };
+    const auto network_only = probe(static_cast<unsigned>(mc::Role::status_reader) |
+                                    static_cast<unsigned>(mc::Role::network_owner));
+    ASSERT_TRUE(network_only.value);
+    ASSERT_TRUE(std::holds_alternative<mc::Error>(network_only.value->payload));
+    EXPECT_EQ(std::get<mc::Error>(network_only.value->payload).code, ipc::ErrorCode::unsupported_feature);
+
+    const auto credential_consumer = probe(static_cast<unsigned>(mc::Role::status_reader) |
+                                           static_cast<unsigned>(mc::Role::credential_consumer));
+    ASSERT_TRUE(credential_consumer.value);
+    EXPECT_TRUE(std::holds_alternative<mc::Unavailable>(credential_consumer.value->payload));
+}
+TEST(ManagerConfigTransport, PollingFeatureRequiresRuntimeRoleAndServerOptIn) {
+    file_test::TempRoot directory, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    ipc::create_lab_keypair(keys.path, "server"); ipc::create_lab_keypair(keys.path, "client");
+    const auto probe = [&](unsigned roles, bool enabled) {
+        mc::ServerOptions options{directory.path, keys.path / "server.secret",
+            {{keys.path / "client.public", "runtime", roles}}, std::make_shared<StatusHandler>(), {}, "test"};
+        options.enable_polling = enabled;
+        mc::Server server(std::move(options)); server.start();
+        mc::ClientOptions connection{directory.path, keys.path / "client.secret", keys.path / "client.public", keys.path / "server.public", {}, {std::string(mc::polling_v1)}};
+        connection.offer_polling = true;
+        mc::Client client(std::move(connection));
+        return client.call(mc::GetOwnerStatus{}, std::chrono::steady_clock::now() + 1s);
+    };
+    const auto reader = static_cast<unsigned>(mc::Role::status_reader);
+    const auto runtime = reader | static_cast<unsigned>(mc::Role::runtime_owner);
+    for (const auto& result : {probe(reader, true), probe(runtime, false)}) {
+        ASSERT_TRUE(result.value); ASSERT_TRUE(std::holds_alternative<mc::Error>(result.value->payload));
+        EXPECT_EQ(std::get<mc::Error>(result.value->payload).code, ipc::ErrorCode::unsupported_feature);
+    }
+    const auto admitted = probe(runtime, true);
+    ASSERT_TRUE(admitted.value); EXPECT_TRUE(std::holds_alternative<mc::Unavailable>(admitted.value->payload));
+}
+void check_global_credential_slot(ipc::ResourceProfile profile) {
+    file_test::TempRoot manager, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    ipc::create_lab_keypair(keys.path, "server");
+    const auto role = static_cast<unsigned>(mc::Role::credential_consumer);
+    const bool full_bundle = profile == ipc::ResourceProfile::low_memory_256_mib;
+    auto source = std::make_shared<TestCredentialSource>(full_bundle);
+    std::vector<mc::Peer> peers;
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto name = "client-" + std::to_string(i);
+        ipc::create_lab_keypair(keys.path, name);
+        peers.push_back({keys.path / (name + ".public"), "client_" + std::to_string(i), role});
+    }
+    mc::ServerOptions server_options{manager.path, keys.path / "server.secret", std::move(peers),
+        std::make_shared<StatusHandler>(), {}, "test"};
+    server_options.credential_source = source;
+    server_options.resource_profile = profile;
+    mc::Server server(std::move(server_options));
+    server.start();
+    const auto client_options = [&](std::string_view name) {
+        mc::ClientOptions options{manager.path, keys.path / (std::string(name) + ".secret"),
+            keys.path / (std::string(name) + ".public"), keys.path / "server.public", {},
+            {std::string(mc::credential_delivery_v1)}};
+        options.offer_credential_delivery = true;
+        return options;
+    };
+    std::vector<std::unique_ptr<mc::Client>> clients;
+    for (unsigned i = 0; i < 8; ++i) { clients.push_back(std::make_unique<mc::Client>(client_options("client-" + std::to_string(i)))); }
+    const mc::CredentialBundleRequest request{7, "local_key", "remote_ca"};
+    auto delivery = clients.front()->get_credential_bundle(request, std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(delivery.successful()) << (delivery.codec_error ? static_cast<int>(*delivery.codec_error) : -1);
+    ASSERT_TRUE(delivery.delivery->bundle);
+    EXPECT_EQ(delivery.delivery->bundle->bytes().size(), full_bundle ? mc::credential_bundle_max_bytes : 29U);
+    EXPECT_TRUE(delivery.delivery->bundle->parse().successful());
+
+    std::vector<std::future<mc::CredentialBundleCall>> busy_calls;
+    for (auto& peer : std::span(clients).subspan(1)) {
+        auto* client = peer.get();
+        busy_calls.push_back(std::async(std::launch::async, [client, request] {
+            return client->get_credential_bundle(request, std::chrono::steady_clock::now() + 1s);
+        }));
+    }
+    for (auto& call : busy_calls) {
+        const auto busy = call.get();
+        ASSERT_TRUE(busy.response_error);
+        EXPECT_EQ(busy.response_error->code, ipc::ErrorCode::busy);
+    }
+    EXPECT_EQ(source->reads.load(), 1U);
+
+    auto acknowledged = clients.front()->acknowledge_credential_bundle(*delivery.delivery,
+        std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(acknowledged.value);
+    ASSERT_TRUE(std::holds_alternative<mc::CredentialBundleAckReply>(acknowledged.value->payload));
+    EXPECT_EQ(std::get<mc::CredentialBundleAckReply>(acknowledged.value->payload).generation, 7U);
+    auto repeated_ack = clients.front()->acknowledge_credential_bundle(*delivery.delivery,
+        std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(repeated_ack.value);
+    EXPECT_TRUE(std::holds_alternative<mc::CredentialBundleAckReply>(repeated_ack.value->payload));
+
+    auto next = clients[1]->get_credential_bundle(request, std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(next.successful());
+    EXPECT_EQ(source->reads.load(), 2U);
+    auto final_ack = clients[1]->acknowledge_credential_bundle(*next.delivery,
+        std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(final_ack.value);
+    for (auto& peer : clients) { peer->stop(); }
+    server.stop();
+}
+TEST(ManagerConfigTransport, CredentialDeliveryHasOneGlobalOutstandingBundleAcrossPeers) {
+    check_global_credential_slot(ipc::ResourceProfile::standard);
+}
+TEST(ManagerConfigTransport, LowMemoryProfilePreservesGlobalCredentialSlotAndAck) {
+    check_global_credential_slot(ipc::ResourceProfile::low_memory_256_mib);
+}
+TEST(ManagerConfigTransport, ServerNeverSendsDescriptorWithoutSecretMultipartFrame) {
+    file_test::TempRoot manager, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    ipc::create_lab_keypair(keys.path, "server");
+    ipc::create_lab_keypair(keys.path, "client");
+    const auto roles = static_cast<unsigned>(mc::Role::status_reader) |
+                       static_cast<unsigned>(mc::Role::credential_consumer);
+    mc::ServerOptions server_options{manager.path, keys.path / "server.secret",
+        {{keys.path / "client.public", "client", roles}}, std::make_shared<DescriptorOnlyHandler>(), {}, "test"};
+    server_options.credential_source = std::make_shared<TestCredentialSource>();
+    mc::Server server(std::move(server_options));
+    server.start();
+    auto options = mc::ClientOptions{manager.path, keys.path / "client.secret", keys.path / "client.public",
+        keys.path / "server.public", {}, {}};
+    options.offer_credential_delivery = true;
+    mc::Client client(options);
+    const auto result = client.call(mc::GetOwnerStatus{}, std::chrono::steady_clock::now() + 1s);
+    ASSERT_TRUE(result.value);
+    ASSERT_TRUE(std::holds_alternative<mc::Error>(result.value->payload));
+    EXPECT_EQ(std::get<mc::Error>(result.value->payload).code, ipc::ErrorCode::unsupported_feature);
+    client.stop();
+    server.stop();
 }
 }

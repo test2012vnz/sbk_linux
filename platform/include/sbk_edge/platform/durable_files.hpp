@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,7 @@ struct FileResult {
     [[nodiscard]] bool ok() const noexcept { return error == FileError::none; }
 };
 struct FileBytes : FileResult { std::string bytes; };
+struct FileRead : FileResult { std::size_t bytes{}; };
 struct FileEntry { std::string name; bool directory{}; std::uint64_t bytes{}; };
 struct FileEntries : FileResult { std::vector<FileEntry> entries; };
 struct FileSpace : FileResult { std::uint64_t available_bytes{}; };
@@ -28,6 +30,11 @@ public:
     // Exclusive regular-file create, full write, file sync and checked close.
     [[nodiscard]] virtual FileResult write_new(std::string_view path, std::string_view bytes) = 0;
     [[nodiscard]] virtual FileBytes read(std::string_view path, std::size_t max_bytes) = 0;
+    // No intermediate byte buffer. On error returns zero bytes, but output may
+    // contain partial data. The caller owns cleanup of the entire buffer.
+    [[nodiscard]] virtual FileRead read_into(std::string_view, std::span<char>) {
+        return {{FileError::unsupported}, 0};
+    }
     [[nodiscard]] virtual FileResult sync_directory(std::string_view path) = 0;
     [[nodiscard]] virtual FileResult publish_directory(std::string_view from, std::string_view to) = 0;
     // Atomic name replacement only: caller must sync the containing directory.

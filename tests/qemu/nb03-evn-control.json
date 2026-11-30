@@ -1,0 +1,10 @@
+{
+  "address": "198.51.100.2",
+  "port": 1502,
+  "legacy_unit": 101,
+  "current_unit": 102,
+  "live_replies": 9,
+  "missing_replies": 2,
+  "writer_address": "198.51.100.3",
+  "unprivileged_peer": "198.51.100.4"
+}

@@ -1,10 +1,15 @@
 #include <sbk_edge/ipc/manager_config/consumer.hpp>
 #include <sbk_edge/ipc/manager_config/codec.hpp>
 #include <sbk_edge/manager/config_ipc_adapter.hpp>
+#include <sbk_edge/manager/polling_owner.hpp>
 #include <sbk_edge/ipc/query.hpp>
+#include <sbk_edge/platform/linux/process_support.hpp>
 #include "manager/owner_fixture.hpp"
+#include "development_reset.hpp"
 #include <iostream>
 #include <sys/stat.h>
+#include <poll.h>
+#include <unistd.h>
 
 namespace {
 using namespace owner_test;
@@ -39,20 +44,46 @@ template<class T> T await(mc::Client& client, mc::Payload request) {
     } while (Clock::now() < end);
     throw std::runtime_error("manager_lab_rpc_deadline");
 }
+struct PollingPaths { std::filesystem::path store, catalog, factory; };
+class PollingRouter final : public mc::Handler {
+public:
+    explicit PollingRouter(std::shared_ptr<mc::Handler> original) : original_(std::move(original)) {}
+    void set(std::shared_ptr<PollingConfigOwner> owner) { polling_.store(std::move(owner)); }
+    std::optional<mc::Payload> handle(const mc::RequestContext& context, const mc::Payload& value) override {
+        if (std::holds_alternative<mc::GetPollingConfig>(value) || std::holds_alternative<mc::SubmitPollingReceipt>(value)) {
+            const auto owner = polling_.load();
+            return owner ? owner->handle(context, value) : std::optional<mc::Payload>{mc::Error{ipc::ErrorCode::view_unavailable}};
+        }
+        return original_->handle(context, value);
+    }
+    void tick(std::int64_t now) override { original_->tick(now); if (const auto owner = polling_.load()) { owner->tick(now); } }
+    void closed() noexcept override { original_->closed(); if (const auto owner = polling_.load()) { owner->closed(); } }
+private:
+    std::shared_ptr<mc::Handler> original_;
+    std::atomic<std::shared_ptr<PollingConfigOwner>> polling_;
+};
 void serve(const std::filesystem::path& directory, const std::filesystem::path& keys, const std::filesystem::path& root,
-           const std::filesystem::path& network_fixture = {}, const std::filesystem::path& v2_fixtures = {}) {
-    const bool v2 = !v2_fixtures.empty();
-    auto h = v2 ? std::make_shared<Harness>(root, v2_fixtures) : std::make_shared<Harness>(root);
+           const std::filesystem::path& network_fixture = {}, const std::filesystem::path& fixtures = {},
+           bool v2 = false, ipc::ResourceProfile profile = ipc::ResourceProfile::standard,
+           std::optional<PollingPaths> polling_paths = {}, bool foreground = false, const std::filesystem::path& maintenance_file = {}) {
+    std::unique_ptr<platform::linux::ProcessSignalBridge> signals;
+    if (foreground) { signals = std::make_unique<platform::linux::ProcessSignalBridge>(); }
+    const auto capacity = profile == ipc::ResourceProfile::low_memory_256_mib
+        ? config::HardwareCapacityProfile::low_memory_256_mib : config::HardwareCapacityProfile::standard;
+    auto h = fixtures.empty() ? std::make_shared<Harness>(root) : std::make_shared<Harness>(root, fixtures, capacity);
     if (!network_fixture.empty()) { h->network = Json::parse(file_test::get(network_fixture)); }
     if (v2) {
-        h->network = Json::parse(file_test::get(v2_fixtures / "network-enabled.json"));
+        h->network = Json::parse(file_test::get(fixtures / "network-enabled.json"));
         h->allow_network_v2_lab = true;
         h->authority->network_v2_compatible.store(true);
         h->authority->network_recovery_allowed.store(true);
         h->authority->confirm_allowed.store(true);
     }
-    h->real_identities = true; h->make_owner();
-    auto adapter = make_config_ipc_adapter({[h] { return std::shared_ptr<ConfigOwner>(h, h->owner.get()); }, h->hardware,
+    h->real_identities = true;
+    const auto owner_ready = std::make_shared<std::atomic_bool>(false);
+    auto adapter = make_config_ipc_adapter({[h, owner_ready] {
+        return owner_ready->load() ? std::shared_ptr<ConfigOwner>(h, h->owner.get()) : std::shared_ptr<ConfigOwner>{};
+    }, h->hardware,
         [](std::string_view principal, OwnerAction action) -> std::optional<AuthContext> {
             if (action == OwnerAction::read_view && (principal == "observer" || principal == "network")) { return admin(); }
             if (principal != "network") { return {}; }
@@ -60,13 +91,51 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
             if (action == OwnerAction::take_apply || action == OwnerAction::receive_receipt) { return peer(Participant::network); }
             return {};
         }});
-    mc::Server server({directory, keys / "server.secret", {{keys / "observer.public", "observer", status_reader | site_reader},
-        {keys / "network.public", "network", status_reader | network_owner}}, adapter, {}, "manager-lab"});
+    std::shared_ptr<PollingConfigOwner> polling;
+    std::shared_ptr<PollingRouter> router;
+    std::shared_ptr<development::GatewayResetEnvironment> reset_environment;
+    mc::ServerOptions server_options{directory, keys / "server.secret", {{keys / "observer.public", "observer", status_reader | site_reader},
+        {keys / "network.public", "network", status_reader | network_owner}}, adapter, {}, "manager-lab", {}, profile};
+    if (polling_paths) {
+        router = std::make_shared<PollingRouter>(adapter);
+        server_options.handler = router;
+        server_options.enable_polling = true;
+        server_options.peers.push_back({keys / "runtime.public", "runtime", static_cast<unsigned>(mc::Role::runtime_owner)});
+    }
+    mc::Server server(std::move(server_options));
     {
-        // Bind the private socket before the store worker can create directories.
+        // Complete the socket-only umask window before starting store workers.
         struct RestoreMask { mode_t original; ~RestoreMask() { ::umask(original); } } mask{::umask(0177)};
         server.start();
     }
+    if (polling_paths) {
+        auto opened = platform::linux::open_durable_files(polling_paths->store);
+        if (!opened.ok()) { throw std::runtime_error("manager_polling_store"); }
+        storage::StoreLimits limits;
+        limits.document_bytes = config::polling_document_max_bytes;
+        limits.generation_bytes = 32 * 1024;
+        limits.quota_bytes = 2 * 1024 * 1024;
+        limits.free_space_floor_bytes = 64 * 1024;
+        limits.retained_generations = 4;
+        limits.operation_records = 32;
+        std::optional<std::string> factory;
+        if (!polling_paths->factory.empty()) { factory = file_test::get(polling_paths->factory); }
+        polling = std::make_shared<PollingConfigOwner>(std::make_unique<storage::FileConfigStore>(std::move(opened.files), limits),
+            h->hardware, std::make_shared<const config::PollingProfileCatalog>(polling_paths->catalog), std::move(factory),
+            !maintenance_file.empty() && std::filesystem::exists(maintenance_file));
+        router->set(polling);
+        if (!maintenance_file.empty()) {
+            auto site = h->site; site["site_id"] = nullptr;
+            const auto site_text = site.dump(), network_text = h->network.dump();
+            const std::array inputs{config::SiteConfigInput{"site.json", site_text}, config::SiteConfigInput{"network.json", network_text}};
+            const auto defaults = config::SiteConfigLoader{}.load(inputs, h->hardware);
+            if (!defaults.valid()) { throw std::runtime_error("manager_reset_defaults"); }
+            reset_environment = std::make_shared<development::GatewayResetEnvironment>(polling, defaults.bundle, maintenance_file);
+            h->reset_environment = reset_environment;
+        }
+    }
+    h->make_owner();
+    owner_ready->store(true);
     h->start();
     const auto startup_deadline = Clock::now() + 2s;
     auto initial = h->view();
@@ -80,15 +149,89 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
     if (readiness == ConfigReadiness::uninitialized && h->provision().outcome != OwnerOutcome::saved) {
         throw std::runtime_error("manager_lab_provision");
     }
+    if (reset_environment && h->status().reset.phase != ResetRunPhase::idle && h->status().reset.phase != ResetRunPhase::completed) {
+        const auto until = Clock::now() + 15s;
+        while (h->status().reset.phase != ResetRunPhase::completed && Clock::now() < until) { std::this_thread::sleep_for(10ms); }
+        if (h->status().reset.phase != ResetRunPhase::completed) { throw std::runtime_error("manager_reset_pending"); }
+    }
+    if (reset_environment && reset_environment->refresh()) {
+        const auto status = h->status().reset;
+        const bool completed = reset_environment->completed_for(status);
+        const bool aborted = reset_environment->aborted_for(status);
+        if (completed || aborted) {
+            polling->finish_attempt(completed ? ResetDisposition::completed : ResetDisposition::aborted_before_intent);
+            const auto until = Clock::now() + 2s;
+            while (!polling->current() && Clock::now() < until) { std::this_thread::sleep_for(1ms); }
+            if (!polling->current()) { throw std::runtime_error("manager_polling_reset_publication"); }
+            const auto current = polling->current();
+            emit({{"event", "factory_reset"}, {"outcome", completed ? "completed" : "aborted"}, {"token", reset_environment->token()},
+                {"site_epoch", h->version().config_epoch}, {"polling_epoch", current->version.config_epoch},
+                {"polling_revision", current->version.revision}});
+        }
+    }
     const ParticipantSession local_site{Participant::site, id(700)};
     auto register_site = h->request(OwnerAction::register_session, 702); register_site.session = &local_site;
     if (h->call(register_site).outcome != OwnerOutcome::accepted) { throw std::runtime_error("manager_lab_site_session"); }
     emit({{"event", "listening"}});
     std::string command;
+    bool input_closed = false;
     unsigned next_operation = v2 ? 800U + static_cast<unsigned>(h->version().revision % 1000U) * 1000U : 800U;
-    while (std::getline(std::cin, command)) {
+    for (;;) {
+        if (foreground) {
+            if (signals->cancellation().stop_requested()) { break; }
+            pollfd input{input_closed ? -1 : STDIN_FILENO, POLLIN, 0};
+            const auto ready = ::poll(&input, 1, 100);
+            if (ready <= 0) { continue; }
+            if ((input.revents & POLLIN) == 0) { input_closed = true; continue; }
+        }
+        if (!std::getline(std::cin, command)) {
+            if (foreground) { input_closed = true; continue; }
+            break;
+        }
         if (command == "quit") { break; }
-        if (command == "apply") {
+        if (polling && command.starts_with("save-polling ")) {
+            const auto request = Json::parse(command.substr(13));
+            const auto current = polling->current();
+            auto expected = current ? std::optional(current->version) : std::nullopt;
+            if (expected && expected->revision != request.at("expected_revision").get<std::uint64_t>()) { --expected->revision; }
+            const auto candidate = file_test::get(request.at("path").get<std::string>());
+            const auto result = polling->save(candidate, expected).get();
+            const auto updated = polling->current();
+            emit({{"event", "polling_saved"}, {"saved", result.outcome == storage::StoreOutcome::saved || result.outcome == storage::StoreOutcome::no_change},
+                {"conflict", result.outcome == storage::StoreOutcome::conflict}, {"revision", updated ? updated->version.revision : 0}});
+        } else if (reset_environment && command == "factory-reset") {
+            if (!reset_environment->refresh() || !reset_environment->reset_permitted()) { emit({{"event", "factory_reset"}, {"outcome", "denied"}}); continue; }
+            const auto active = h->view();
+            if (!active.lease || !active.lease.view().version()) {
+                emit({{"event", "factory_reset"}, {"outcome", "pending"}, {"token", reset_environment->token()}}); continue;
+            }
+            const auto expected = *active.lease.view().version();
+            const auto operation = *parse_owner_id(reset_environment->token());
+            auto submitted = h->owner->factory_reset({admin(), operation, operation, &expected, Clock::now() + 10s});
+            if (submitted.outcome != OwnerOutcome::accepted || !submitted.handle.wait_until(Clock::now() + 12s)) {
+                emit({{"event", "factory_reset"}, {"outcome", "pending"}, {"token", reset_environment->token()}}); continue;
+            }
+            const auto result = *submitted.handle.result();
+            if (result.outcome == OwnerOutcome::reset_completed) {
+                const auto registered = h->call(register_site);
+                if (registered.outcome != OwnerOutcome::accepted) { throw std::runtime_error("manager_reset_site_register"); }
+                const auto until = Clock::now() + 2s;
+                while (!polling->current() && Clock::now() < until) { std::this_thread::sleep_for(1ms); }
+                if (!polling->current()) { throw std::runtime_error("manager_polling_reset_publication"); }
+            }
+            const auto current = polling->current();
+            const auto view = h->view();
+            emit({{"event", "factory_reset"}, {"outcome", result.outcome == OwnerOutcome::reset_completed ? "completed" :
+                result.reset.phase == ResetRunPhase::idle ? "aborted" : "pending"}, {"token", reset_environment->token()},
+                {"owner_outcome", static_cast<unsigned>(result.outcome)}, {"reason", static_cast<unsigned>(result.reset.reason)},
+                {"persisted", static_cast<unsigned>(result.reset.persisted)}, {"purged", result.reset.purged},
+                {"site_epoch", view.lease && view.lease.view().version() ? view.lease.view().version()->config_epoch : std::string{}}, {"polling_epoch", current ? current->version.config_epoch : std::string{}},
+                {"polling_revision", current ? current->version.revision : 0}});
+        } else if (polling && command == "polling-status") {
+            const auto current = polling->current();
+            emit({{"event", "polling_status"}, {"revision", current ? current->version.revision : 0},
+                {"epoch", current ? current->version.config_epoch : std::string{}}, {"phase", static_cast<unsigned>(polling->phase())}});
+        } else if (command == "apply") {
             const auto started = h->apply_start(next_operation++);
             if (started.outcome == OwnerOutcome::accepted) {
                 const auto lease = h->owner->take_apply(peer(Participant::site), local_site);
@@ -132,7 +275,7 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
             emit({{"event", command}, {"saved", result.outcome == OwnerOutcome::saved}, {"revision", h->version().revision}});
         } else if (v2 && (command == "save-disabled" || command == "save-candidate" || command == "save-expanded")) {
             const auto fixture = command == "save-candidate" ? "network-enabled.json" : "network-disabled.json";
-            h->network = Json::parse(file_test::get(v2_fixtures / fixture));
+            h->network = Json::parse(file_test::get(fixtures / fixture));
             if (command == "save-candidate") { h->network["ipsec"]["trust_ref"] = "unprovisioned_ca"; }
             if (command == "save-expanded") { h->network["firewall"]["protected_destinations"].push_back("203.0.113.64/26"); }
             const auto result = h->wait(h->save_async("VP02 current site", h->version(), next_operation++));
@@ -220,9 +363,30 @@ int main(int argc, char** argv) {
             for (const auto name : {"server", "observer", "network", "unknown"}) { ipc::create_lab_keypair(argv[2], name); }
             return 0;
         }
+        if (argc == 3 && mode == "runtime-key") { ipc::create_lab_keypair(argv[2], "runtime"); return 0; }
+        if (argc == 10 && mode == "serve-256mib-polling") {
+            serve(argv[2], argv[3], argv[4], argv[5], argv[6], false, ipc::ResourceProfile::low_memory_256_mib,
+                PollingPaths{argv[7], argv[8], argv[9]});
+            return 0;
+        }
+        if (argc == 3 && mode == "run-config") {
+            const auto config = Json::parse(file_test::get(argv[2]));
+            if (config.at("schema_version") != 1) { return 2; }
+            serve(config.at("endpoint").get<std::string>(), config.at("keys").get<std::string>(), config.at("store").get<std::string>(),
+                config.at("network").get<std::string>(), config.at("fixtures").get<std::string>(), false,
+                ipc::ResourceProfile::low_memory_256_mib,
+                PollingPaths{config.at("polling_store").get<std::string>(), config.at("catalog").get<std::string>(),
+                    config.value("polling_factory", std::string{})}, true, config.value("maintenance_file", std::string{}));
+            return 0;
+        }
         if (argc == 5 && mode == "serve") { serve(argv[2], argv[3], argv[4]); return 0; }
         if (argc == 6 && mode == "serve") { serve(argv[2], argv[3], argv[4], argv[5]); return 0; }
-        if (argc == 6 && mode == "serve-v2") { serve(argv[2], argv[3], argv[4], {}, argv[5]); return 0; }
+        if (argc == 6 && mode == "serve-v2") { serve(argv[2], argv[3], argv[4], {}, argv[5], true); return 0; }
+        if (argc == 7 && mode == "serve-256mib") {
+            if (!*argv[6]) { throw std::runtime_error("manager_lab_fixture_directory_required"); }
+            serve(argv[2], argv[3], argv[4], argv[5], argv[6], false, ipc::ResourceProfile::low_memory_256_mib);
+            return 0;
+        }
         if (argc == 4 && mode == "observe") { observe(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "network") { network(argv[2], argv[3]); return 0; }
         if (argc == 4 && mode == "unknown") {

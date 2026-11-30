@@ -35,6 +35,30 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+  gateway-startup-reset:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install gateway lab build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build python3 libssl-dev autoconf automake libtool
+      - name: Prepare pinned libmodbus
+        run: bash tools/ci/prepare-gateway-dependencies.sh "$RUNNER_TEMP/sbk-gateway-deps"
+      - name: Configure gateway integration
+        run: >-
+          cmake --preset linux-debug -DSBK_EDGE_ENABLE_RTU_LAB=ON -DSBK_EDGE_ENABLE_TCP_LAB=ON
+          -DSBK_EDGE_ENABLE_IEC104_LAB=ON -DSBK_EDGE_ENABLE_IEC104_ARCHIVE_LAB=ON
+          -DSBK_EDGE_RTU_LAB_DEPENDENCY_ROOT="$RUNNER_TEMP/sbk-gateway-deps/root"
+      - name: Build gateway integration
+        run: >-
+          cmake --build --preset linux-debug --target sbk-edge-polling-owner-tests
+          sbk-edge-manager-config-lab sbk-edge-runtime-service sbk-edge-ipc-lab
+          sbk-edge-connector sbk-edge-dv01-rtu-lab sbk-edge-dv02-tcp-lab
+      - name: Test polling owner, startup and factory reset
+        run: ctest --preset linux-debug -L '^manager_polling$' --no-tests=error
   ipsec-lab:
     runs-on: ubuntu-24.04
     steps:
@@ -74,3 +98,7 @@ jobs:
         run: cmake --build --preset linux-tsan
       - name: Test concurrency
         run: ctest --preset linux-tsan
+      - name: Test reset worker and supervisor
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build/linux-tsan -L '^manager_polling$' --output-on-failure --no-tests=error

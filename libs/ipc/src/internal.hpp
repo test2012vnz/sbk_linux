@@ -72,4 +72,5 @@ inline bool key_valid(const domain::ResourceKey& key) {
 inline bool reason_valid(const std::optional<domain::ResourceErrorCode>& value) { return !value || to_wire(*value).has_value(); }
 [[nodiscard]] bool snapshot_valid(const Snapshot& snapshot);
 [[nodiscard]] bool service_valid(const ServiceStatus& status);
+[[nodiscard]] std::optional<CodecError> validate_payload(const Header&, const Payload&, Channel) noexcept;
 }  // namespace sbk::edge::ipc::detail

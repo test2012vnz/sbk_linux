@@ -25,3 +25,9 @@ target_link_libraries(sbk_edge_config
   PUBLIC sbk::edge::domain
   PRIVATE sbk_edge_build_options sbk::edge::platform nlohmann_json::nlohmann_json
           nlohmann_json_schema_validator::validator OpenSSL::Crypto)
+
+add_library(sbk_edge_polling_config STATIC src/polling_config.cpp)
+add_library(sbk::edge::polling_config ALIAS sbk_edge_polling_config)
+target_include_directories(sbk_edge_polling_config PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_polling_config PUBLIC sbk::edge::domain sbk::edge::profiles
+  PRIVATE sbk_edge_build_options sbk::edge::platform sbk::edge::northbound nlohmann_json::nlohmann_json)

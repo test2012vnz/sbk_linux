@@ -137,6 +137,24 @@ N3.0–N3.3 đạt CP2 native WSL ngày 26/11/2026. N1–N3 hoàn thành phạm 
 
 Các kịch bản kiểm DNS, renew khi Manager còn hoạt động và khi Manager vắng mặt, idempotence, chuyển static ↔ DHCP, disable, timeout, xung đột subnet, peer sai, client chết và restart Manager trước ACK cuối. Lượt đầu gặp BusyBox ghi đè descriptor dành cho signal và fixture WAN bị xóa đua với upstream teardown. Bản cuối tách descriptor và xóa veth trước khi nhả namespace upstream. Lượt lease 120 giây tách deadline của net-agent khỏi deconfig sớm của BusyBox. Snapshot mạng và resolver ngoài namespace khớp trước/sau.
 
+## Checkpoint WAN/LAN QEMU 256 MiB
+
+Guest x86_64 boot từ rootfs Release C1 và chạy preflight profile 256 MiB trước khi tạo store của Manager. QEMU cấp đúng hai NIC virtio trên hai segment user-mode cách ly, không có bridge hoặc chuyển tiếp cổng host. Fixture đối chiếu MAC của NIC nhận diện được với ID `eth_1` (WAN) và `eth_2` (LAN) trong file JSON.
+
+Runtime, Manager và net-agent chạy đồng thời trong guest. Net-agent giữ guard N3 và làm việc với hai cặp `veth` có danh tính được pin. WAN lab nhận DHCP/DNS từ dnsmasq ở namespace upstream. LAN lab dùng `198.51.100.2/24`. Bài kiểm dừng dnsmasq và kết thúc đúng DHCP child để kích hoạt `lease_lost`. Nó kiểm WAN mất địa chỉ, default route và file DNS. Sau khi dnsmasq lên lại, Manager giao apply mới cho cùng revision và kiểm lại lease, DNS và default route. LAN trả lời ARP qua veth ở ba thời điểm trước mất lease, đang mất lease và sau apply lại.
+
+Tải IPC yêu cầu đủ 40 snapshot Runtime và 40 lần đọc `GetOwnerStatus` từ Manager, với client hoạt động qua cả hai chuyển trạng thái. Trình đo dùng principal `observer`, dành phiên principal `network` cho net-agent theo giới hạn của profile 256 MiB. Sampler ghi `MemAvailable` thấp nhất và PSS cao nhất của từng dịch vụ theo ba giai đoạn. Điều kiện đạt là còn ít nhất 25% `MemTotal` khả dụng trong mỗi mẫu, swap bằng 0, không có OOM và ba dịch vụ dừng sạch. Bài kiểm chạy chế độ DHCP, không khởi động daemon IPsec. Điều khiển trực tiếp NIC virtio và tích hợp trên board thuộc checkpoint adapter sau. [Runner](../../tools/qemu/README.md#wanlan-trên-qemu-x86_64-256-mib).
+
+Checkpoint x86_64 đạt **1/1**. Ghi nhận 100 mẫu tải với `MemAvailable` thấp nhất **123.656 KiB**. Runtime, Manager và net-agent duy trì phản hồi trong chu kỳ mất lease và apply lại. Trình đo kiểm lifecycle Runtime giữ trạng thái `degraded` của mẫu C1 trong cả 40 snapshot. [Bảng RAM và evidence](board-256mib-ethernet-ipsec-capacity-plan.md#kết-quả-cp2-x86_64-ngày-29112026).
+
+Image ARM64 gọi `serve-256mib` cho Runtime và Manager đã cross-build. Chế độ này bật profile IPC giới hạn RAM và giới hạn Ethernet khi nạp phần cứng. Manager nhận thư mục fixture tường minh. Cùng kịch bản kiểm hai vai trò theo MAC, DHCP và ARP trên topology N3. `dnsmasq` chọn đường dẫn thư viện theo kiến trúc guest. Sampler đọc `MemAvailable` mỗi 100 ms và PSS khi vào từng giai đoạn rồi mỗi giây trong giai đoạn. Đồng hồ ảo của QEMU ARM64 phục vụ đánh giá hành vi và bộ nhớ trong lab.
+
+## Net-agent lab điều khiển NIC virtio
+
+Chế độ `dhcp-virtio` dùng cùng executor, transaction, readback, DHCP child, file resolver và cleanup của backend Linux. Agent yêu cầu namespace đã pin, MAC từ hardware JSON, bus và thiết bị cha `virtio` do rtnetlink trả về, alias fixture, IPv6 bị tắt và NIC không có master hoặc peer ngoài namespace. Số link trong namespace phải tương ứng với toàn bộ inventory Ethernet tối đa hai cổng cộng loopback. Mỗi lần đọc trước write hoặc cleanup đối chiếu lại identity của link. N3 vẫn dùng kiểm peer veth và namespace upstream.
+
+Runner direct tạo hai TAP trong một namespace host tạm, mỗi TAP nối đúng một NIC guest. DHCP/DNS peer chỉ listen trên TAP WAN. TAP LAN có địa chỉ `198.51.100.3/24`. Trong guest, supervisor chuyển hai NIC đã đối chiếu bus/MAC vào namespace DUT riêng. Kịch bản ping peer qua chính NIC LAN trước, trong và sau mất lease WAN. WAN nhận lease từ peer qua virtio, dọn địa chỉ, route và DNS khi DHCP child dừng, rồi lấy lease mới sau apply. Khi agent dừng, fixture đối chiếu snapshot mạng DUT với baseline. [Kế hoạch và evidence](qemu-direct-virtio-plan.md).
+
 ## NT03 F1 policy firewall v1 cho lab
 
 `FirewallPolicy::parse()` nhận byte JSON và ghi SHA-256 của đúng đầu vào. Root có đúng bốn trường `schema_version`, `local`, `forwarding` và `protected_destinations`. Version hiện có là số nguyên `1`. File tối đa 16 KiB, JSON có depth tối đa 5 và 2.048 sự kiện parse. Key trùng, trường lạ, kiểu không phù hợp và dữ liệu quá giới hạn trả mã lỗi hữu hạn. Hai fixture nằm ở [policy rỗng](../../tests/fixtures/config/net-agent/nt03-firewall-deny-v1.json) và [ví dụ WAN/LAN](../../tests/fixtures/config/net-agent/nt03-firewall-v1.json).

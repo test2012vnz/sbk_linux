@@ -5,10 +5,10 @@ export LC_ALL=C
 
 mode=${1:-smoke}
 auth_case=${2:-}
-if (( $# > 2 )) || [[ $mode != smoke && $mode != packet && $mode != vici && $mode != davici && $mode != backend && $mode != recovery && $mode != dhcp && $mode != reboot && $mode != auth ]] ||
+if (( $# > 2 )) || [[ $mode != smoke && $mode != packet && $mode != vici && $mode != davici && $mode != backend && $mode != recovery && $mode != dhcp && $mode != reboot && $mode != auth && $mode != credentials ]] ||
     [[ $mode == auth && $auth_case != wrong-ca && $auth_case != expired && $auth_case != offline ]] ||
     [[ $mode != auth && $# -gt 1 ]]; then
-    printf 'Usage: %s [smoke|packet|vici|davici|backend|recovery|dhcp|reboot|auth {wrong-ca|expired|offline}]\n' "$0" >&2
+    printf 'Usage: %s [smoke|packet|vici|davici|backend|recovery|dhcp|reboot|credentials|auth {wrong-ca|expired|offline}]\n' "$0" >&2
     exit 2
 fi
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -24,7 +24,7 @@ has_davici=0
 has_pcap=0
 case $mode in recovery|dhcp|reboot|auth) has_manager=1 ;; esac
 if [[ $mode == backend || $has_manager == 1 ]]; then has_backend=1; fi
-if [[ $mode == davici || $has_backend == 1 ]]; then has_davici=1; fi
+if [[ $mode == davici || $mode == credentials || $has_backend == 1 ]]; then has_davici=1; fi
 if [[ $mode == packet || $has_manager == 1 ]]; then has_pcap=1; fi
 if [[ $mode == vici ]]; then
     evidence="$repo/build/evidence/vp02-vici/$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -41,7 +41,14 @@ if (( has_davici )); then
     davici_build="$vp02_build/platform/linux"
     davici_binary="$davici_build/sbk-edge-vici-version"
     davici_library="$davici_build/libdavici.so.0"
-    [[ -x $davici_binary && -f $davici_library ]] || { printf '%s\n' 'Build sbk-edge-vici-version first' >&2; exit 1; }
+    if [[ $mode == credentials ]]; then
+        evidence="$repo/build/evidence/vp03.3b2/guest-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+        fixtures+=("$repo/tests/integration/ipsec_vp03_credentials.sh")
+        vp03_probe="$vp02_build/tests/sbk-edge-vp03-vici-credential-probe"
+        [[ -x $vp03_probe && -f $davici_library ]] || { printf '%s\n' 'Build sbk-edge-vp03-vici-credential-probe first' >&2; exit 1; }
+    else
+        [[ -x $davici_binary && -f $davici_library ]] || { printf '%s\n' 'Build sbk-edge-vici-version first' >&2; exit 1; }
+    fi
 fi
 if (( has_backend )); then
     fixtures+=("$repo/tests/integration/ipsec_vp02_guest_links.sh")
@@ -82,7 +89,7 @@ expected=$(awk -v name="$image_name" '$2 == name || $2 == "*" name { print $1 }'
 [[ $expected =~ ^[[:xdigit:]]{64}$ ]]
 base_image=$image
 guest_cpus=2
-if [[ $mode == auth || $mode == dhcp || $mode == recovery ]]; then
+if [[ $mode == auth || $mode == dhcp || $mode == recovery || $mode == credentials ]]; then
     # Keep guest image I/O on the Linux filesystem for the timed IPsec fixtures.
     base_image="$scratch/base.qcow2"
     cp --sparse=always -- "$image" "$base_image"
@@ -119,7 +126,7 @@ if [[ $mode != reboot || ${1:-} != resume ]]; then
     apt_settings=(-q -o Dpkg::Use-Pty=0 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::Retries=2 -o DPkg::Lock::Timeout=60)
     if (( has_davici )); then apt_settings+=(-o Acquire::Languages=none); fi
     packages=(strongswan-charon strongswan-swanctl libstrongswan-standard-plugins nftables iputils-ping openssl)
-    if (( has_pcap )); then packages+=(tcpdump); fi
+    if (( has_pcap )) || [[ $mode == credentials ]]; then packages+=(tcpdump); fi
     if [[ $mode == dhcp ]]; then packages+=(dnsmasq-base); fi
     printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
     chmod 755 /usr/sbin/policy-rc.d
@@ -141,6 +148,10 @@ if [[ $mode == dhcp ]]; then
     dpkg-query -W dnsmasq-base tcpdump
 fi
 if [[ $mode == auth ]]; then export SBK_VP02_AUTH=1 SBK_VP02_AUTH_CASE="$auth_case"; fi
+if [[ $mode == credentials ]]; then
+    ulimit -c 0
+    export SBK_VP03_CREDENTIAL_LAB=1 SBK_VP02_AUTH=1
+fi
 bash -s <<'VP01_FIXTURE'
 BOOTSTRAP
 for fixture in "${fixtures[@]}"; do
@@ -148,7 +159,13 @@ for fixture in "${fixtures[@]}"; do
     printf '\n' >>"$scratch/bootstrap.sh"
 done
 if (( has_davici )); then
-    sha256sum "$davici_binary" "$davici_library" "$repo/dependencies.lock.json" >>"$evidence/inputs.sha256"
+    if [[ $mode == credentials ]]; then
+        strip -o "$scratch/vp03-probe" "$vp03_probe"
+        sha256sum "$vp03_probe" "$davici_library" "$repo/dependencies.lock.json" >>"$evidence/inputs.sha256"
+        sha256sum "$scratch/vp03-probe" | awk '{ print $1 "  vp03-probe" }' >"$evidence/guest-probe.sha256"
+    else
+        sha256sum "$davici_binary" "$davici_library" "$repo/dependencies.lock.json" >>"$evidence/inputs.sha256"
+    fi
 fi
 if [[ $mode == davici ]]; then
     cat >>"$scratch/bootstrap.sh" <<'DAVICI'
@@ -176,6 +193,14 @@ if [[ $mode == davici ]]; then
     permissions: '0700'
     encoding: gz+b64
     content: $(gzip -cn "$davici_binary" | base64 -w0)
+EOF
+fi
+if [[ $mode == credentials ]]; then
+    cat >>"$scratch/user-data" <<EOF
+  - path: /var/tmp/sbk-vp02/vp03-probe
+    permissions: '0700'
+    encoding: gz+b64
+    content: $(gzip -cn "$scratch/vp03-probe" | base64 -w0)
 EOF
 fi
 if (( has_davici )); then
@@ -296,5 +321,23 @@ if [[ $mode == vici ]]; then
 fi
 if [[ $mode == davici ]]; then
     grep -Fx 'VP02 davici version verified' "$evidence/guest.log"
+fi
+if [[ $mode == credentials ]]; then
+    if ! awk '
+        {
+            marker = $0
+            sub(/^<[0-9]+>[A-Za-z]+ +[0-9]+ [0-9:]+ cloud-init: /, "", marker)
+            sub(/\r$/, "", marker)
+            if (marker ~ /^-----BEGIN SSH HOST KEY (FINGERPRINTS|KEYS)-----$/) { next }
+        }
+        /-----BEGIN |-----END .*PRIVATE KEY|[Cc]ore dumped/ { unsafe = 1 }
+        END { exit unsafe }
+    ' "$evidence/guest.log" "$evidence/serial.log"; then
+        printf '%s\n' 'VP03 guest log failed redaction check' >&2
+        exit 1
+    fi
+    grep -F 'VP03 strict case=' "$evidence/guest.log" >"$evidence/crl-summary.log"
+    [[ $(wc -l <"$evidence/crl-summary.log") == 4 ]]
+    grep -Fx 'VP03 credential and strict CRL checkpoint verified' "$evidence/guest.log"
 fi
 grep -Fx 'VP01 guest supervisor network unchanged' "$evidence/guest.log"

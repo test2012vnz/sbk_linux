@@ -17,6 +17,8 @@ Bỏ --duration-ms để chạy tới khi SIGINT/SIGTERM hoặc runtime required
 
 --validate-hardware giữ JSON configuration-only, --help/--version vẫn là text. Khi stdout hoạt động, các exit code cũ giữ nguyên; T1 bổ sung exit 8 cho lỗi stdout ở mọi nhánh ngoài lab. Validation và run-lab loại trừ nhau; duplicate mode/path/duration, thiếu tham số hoặc duration đi cùng validation là usage error. Help/version được xử lý tại vị trí parser gặp chúng, không khởi động engine. Không hỗ trợ dạng --duration-ms=N trong P2.
 
+Có thể thêm `--profile-256-mib` vào cả validation và run-lab. Cả hai chế độ trả exit 4 khi inventory có trên hai cổng Ethernet. Diagnostic là `hardware_capacity_exceeded` tại `/ethernet_ports`. Run-lab ghi lỗi trong `profile_errors` của dòng `failed` và registry là `null`. Chỉ cho phép khai báo flag một lần.
+
 Chỉ development target định nghĩa SBK_EDGE_ENABLE_LAB_CLI, compile lab_process.cpp và link LabRuntime. Nếu main được compile không có define này, lab handler/help bị loại và --run-lab bị từ chối. Validation-only test executable dùng đúng main nhưng không có lab dependency, không được install và không phải production app. Root production configure vẫn bị chặn bởi gate P1 vì chưa có real backend/bootstrap.
 
 ## 2 Flow process
