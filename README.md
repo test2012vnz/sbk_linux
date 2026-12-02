@@ -45,3 +45,9 @@ ctest --preset linux-debug
 ```
 
 Kết quả validation valid chỉ xác nhận cấu hình khai báo. Run-lab chạy adapter mô phỏng, không mở field device hoặc đổi mạng. Cả hai mode đều giữ resources_verified=false và ready_for_control=false.
+
+OTA development: [installed catalog technical](docs/development/ota-installed-catalog.md)
+và [checkpoint native C4D5](docs/development/ota-installed-catalog-checkpoint.md)
+đã kiểm signed current/candidate/fallback, running files/startup và actual storage
+reader floors. Target/boot/install authority còn thiếu, chưa là production OTA
+hoặc QEMU256MiB/board pass. Mốc CI lịch sử ở trên không nghiệm thu worktree mới.

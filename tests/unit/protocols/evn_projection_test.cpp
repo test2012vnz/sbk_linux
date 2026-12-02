@@ -1,5 +1,6 @@
 #include <sbk_edge/modbus/evn_registers.hpp>
 #include <sbk_edge/modbus/evn_read_tcp.hpp>
+#include <sbk_edge/northbound/telemetry_health.hpp>
 
 #include <gtest/gtest.h>
 
@@ -27,6 +28,43 @@ constexpr EvnScope scope{{{1}}, 4};
 constexpr DeviceSnapshot::TimePoint now{10s};
 constexpr EvnCapture capture{scope, 17, now, 2s, 1s};
 constexpr auto day = 2026y / September / 2;
+
+TEST(TelemetryHealth, RejectsStaleInvalidFutureAndOldPointDespiteNewCapture) {
+    EvnProjection sample;
+    sample.capture = capture;
+    auto& power = sample.fields[static_cast<std::size_t>(EvnMetric::active_out_kw)];
+    power = {PointQuality::good, 2.5F, now - 100ms, now - 100ms};
+    EXPECT_FALSE(telemetry_health(nullptr, now).good);
+    EXPECT_TRUE(telemetry_health(&sample, now).good);
+    EXPECT_FALSE(telemetry_health(&sample, now + 3s).fresh);
+    EXPECT_FALSE(telemetry_health(&sample, now - 1ms).good);
+    power.quality = PointQuality::communication_error;
+    EXPECT_TRUE(telemetry_health(&sample, now).fresh);
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+    power.quality = PointQuality::good; power.oldest_sample_at = now - 3s;
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+    power.oldest_sample_at = now; power.newest_sample_at = now + 1ms;
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+    power.newest_sample_at = now; power.value = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+    power.value = 2.5F; sample.device_status_fault = true;
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+    sample.capture.captured_at = DeviceSnapshot::TimePoint::min();
+    EXPECT_FALSE(telemetry_health(&sample, DeviceSnapshot::TimePoint::max()).good);
+    sample.capture = capture; sample.device_status_fault = false;
+    power.oldest_sample_at = DeviceSnapshot::TimePoint::min();
+    EXPECT_FALSE(telemetry_health(&sample, now).good);
+}
+TEST(TelemetryHealth, ExplicitRequiredMetricsCannotBeSilentlyIgnored) {
+    EvnProjection sample; sample.capture = capture;
+    sample.fields[0] = {PointQuality::good, 2.5F, now, now};
+    constexpr std::array required{EvnMetric::active_out_kw, EvnMetric::production_kw};
+    EXPECT_FALSE(telemetry_health(&sample, now, required).good);
+    sample.fields[1] = {PointQuality::good, 1.5F, now, now};
+    EXPECT_TRUE(telemetry_health(&sample, now, required).good);
+    constexpr std::array unknown{static_cast<EvnMetric>(999)};
+    EXPECT_FALSE(telemetry_health(&sample, now, unknown).good);
+}
 
 DeviceSnapshotBinding binding(std::uint32_t id) { return {scope.runtime_epoch, id, 4, 1}; }
 

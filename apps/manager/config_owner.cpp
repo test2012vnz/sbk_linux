@@ -133,6 +133,7 @@ struct ConfigOwner::Impl {
         std::optional<ApplyReceipt> receipt;
         Clock::time_point deadline{}; Clock::time_point apply_deadline{};
         std::size_t bytes{}; bool is_mutation{};
+        bool storage_inventory{};
         std::shared_ptr<OperationHandle::State> completion;
         bool deferred{};
     };
@@ -171,6 +172,8 @@ struct ConfigOwner::Impl {
     std::shared_ptr<const config::ValidatedSiteBundle> bundle;
     std::shared_ptr<const storage::StoreRetentionView> retained;
     OwnerStatus status;
+    std::uint64_t catalog_sequence{}; // Worker-owned; reads do not increment store/status revision.
+    ConfigCatalogPool catalog_pool;
     detail::ApplyState apply;
     mutable std::mutex outbound_mutex;
     std::array<std::shared_ptr<const ApplyEnvelope>, 2> outbound;
@@ -733,6 +736,45 @@ struct ConfigOwner::Impl {
             output.outcome = job.is_mutation ? OwnerOutcome::cancelled : OwnerOutcome::busy; return;
         }
         if (job.is_mutation && apply.phase == ApplyPhase::applying) { output.outcome = OwnerOutcome::busy; return; }
+        if (job.action == OwnerAction::inspect_storage) {
+            try {
+                if (store->state() != storage::StoreState::ready || status.readiness != ConfigReadiness::ready || !snapshot || !retained || !bundle ||
+                    snapshot->version != retained->active || snapshot->hardware_profile_digest != hardware->sha256()) { output.outcome = OwnerOutcome::unavailable; return; }
+                if (job.expected && *job.expected != snapshot->version) { output.outcome = OwnerOutcome::conflict; return; }
+                if (catalog_sequence == UINT64_MAX) { output.outcome = OwnerOutcome::revision_exhausted; return; }
+                auto sampled = Clock::now();
+                std::optional<storage::ConfigInventorySummary> inventory;
+                if (job.storage_inventory) {
+                    struct Guard { const Impl& owner; const AdmissionLease& lease; } guard{*this, *grant->lease};
+                    const auto actual = store->inspect_storage(snapshot->version, {job.deadline, cancellation.get_token(), [](const void* pointer) noexcept {
+                        const auto& check = *static_cast<const Guard*>(pointer);
+                        return !check.owner.stop.load() && !check.owner.reset_blocked() && check.lease.valid();
+                    }, &guard});
+                    if (!actual.inventory) {
+                        if (store->state() != storage::StoreState::ready) {
+                            accept_store({actual.outcome, actual.file_error, {}, store->current()}, output);
+                            publish(std::shared_ptr<OwnerView>(new OwnerView));
+                        } else { output.outcome = outcome(actual.outcome); }
+                        return;
+                    }
+                    inventory = storage::summarize_config_inventory(*actual.inventory);
+                    if (!inventory) { output.outcome = OwnerOutcome::unsupported; return; }
+                    sampled = inventory->sampled_at;
+                }
+                auto metadata = storage::describe_config_snapshot(*snapshot, retained->metadata_format);
+                if (!metadata) { output.outcome = OwnerOutcome::unavailable; return; }
+                auto sample = catalog_pool.make(status.instance, catalog_sequence + 1, sampled, std::move(*metadata), std::move(inventory));
+                if (!sample) { output.outcome = OwnerOutcome::busy; return; }
+                auto version = snapshot->version;
+                if (stop.load() || Clock::now() >= job.deadline) { output.outcome = OwnerOutcome::cancelled; return; }
+                const auto final_grant = authorize(job);
+                if (!grant->lease->valid() || !final_grant) { output.outcome = OwnerOutcome::denied; return; }
+                if (stop.load() || Clock::now() >= job.deadline) { output.outcome = OwnerOutcome::cancelled; return; }
+                if (reset_blocked()) { output.outcome = OwnerOutcome::busy; return; }
+                if (sample->inventory && Clock::now() >= sample->inventory->valid_until) { output.outcome = OwnerOutcome::cancelled; return; }
+                ++catalog_sequence; output.catalog = std::move(sample); output.version = std::move(version); output.outcome = OwnerOutcome::loaded; return;
+            } catch (const std::bad_alloc&) { output.catalog.reset(); output.outcome = OwnerOutcome::capacity; return; }
+        }
         if (job.action == OwnerAction::factory_reset) {
             if (start_reset_work(&job, output)) { publish(std::move(view)); }
             return;
@@ -1052,6 +1094,7 @@ Submission ConfigOwner::factory_reset(const FactoryResetContext& context) {
 }
 Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_entry) {
     auto& p = *impl_;
+    if (request.storage_inventory && request.action != OwnerAction::inspect_storage) { return {OwnerOutcome::invalid, {}}; }
     const auto submitted_at = Clock::now();
     std::size_t reserved_bytes = 0; bool reserved = false; bool completion_credit = false;
     const bool is_mutation = mutation(request.action);
@@ -1088,7 +1131,7 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             !valid_owner_id(request.receipt->manager_instance) || !valid_owner_id(request.receipt->apply_id) || !valid_owner_id(request.receipt->session_epoch) ||
             !version_valid(request.receipt->version))) { return {OwnerOutcome::invalid, {}}; }
         if (request.action == OwnerAction::read_view || request.action == OwnerAction::take_apply ||
-            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::recover_network)) { return {OwnerOutcome::invalid, {}}; }
+            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::inspect_storage)) { return {OwnerOutcome::invalid, {}}; }
         if (reset_entry) { reserved_bytes = reset_candidate_bytes; }
         AuthorizationScope scope{request.action, request.expected, request.apply_id, {}};
         scope.recovery_source = request.recovery_source;
@@ -1113,6 +1156,7 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             reserved = false; p.changed.notify_all(); return {OwnerOutcome::denied, {}};
         }
         Impl::Job job; job.action = request.action; job.auth = request.auth; job.operation = request.operation_id; job.trace = request.trace_id;
+        job.storage_inventory = request.storage_inventory;
         job.actor = *parse_owner_id(grant->actor_id); job.source = grant->source; job.apply_id = request.apply_id;
         if (request.expected) { job.expected = *request.expected; }
         if (request.recovery_source) { job.recovery_source = *request.recovery_source; }

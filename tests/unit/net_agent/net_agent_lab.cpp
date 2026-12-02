@@ -166,6 +166,11 @@ void run(const std::filesystem::path& directory, const std::filesystem::path& ke
 
 int main(int argc, char** argv) {
     ::umask(0077);
+    int init_namespace_fd = -1;
+    if (argc >= 3 && std::string_view(argv[argc - 2]) == "--init-netns-fd") {
+        try { init_namespace_fd = std::stoi(argv[argc - 1]); } catch (...) { return 2; }
+        argc -= 2;
+    }
     std::optional<na::FirewallLabConfig> firewall;
     if (argc == 14 || argc == 19) {
         if (std::string_view(argv[argc - 4]) != "--firewall") { return 2; }
@@ -176,6 +181,10 @@ int main(int argc, char** argv) {
     const std::string_view mode = argv[4];
     const bool direct = mode == "dhcp-virtio";
     try {
+        if (init_namespace_fd >= 0 && (!direct || argc != 15 ||
+            !platform::linux_net::pin_lab_init_namespace(init_namespace_fd, {std::stoull(argv[7]), std::stoull(argv[8])}))) {
+            throw std::runtime_error("init_namespace_proof");
+        }
         const auto capacity = direct ? config::HardwareCapacityProfile::low_memory_256_mib
                                      : config::HardwareCapacityProfile::standard;
         const auto loaded = config::HardwareConfigLoader{capacity}.load_profile_file(argv[3]);

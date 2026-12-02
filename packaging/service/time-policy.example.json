@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "backend": "linux",
+  "chronyc": "/usr/bin/chronyc",
+  "monitor_port": 323,
+  "policy": {
+    "source_max_age_ms": 300000,
+    "holdover_ms": 300000,
+    "stable_ms": 2000,
+    "jump_ms": 250,
+    "suspend_ms": 5,
+    "max_error_ms": 1000,
+    "rtc_tolerance_ms": 2000,
+    "rtc_boot_valid_ms": 300000,
+    "trust_rtc": false
+  }
+}

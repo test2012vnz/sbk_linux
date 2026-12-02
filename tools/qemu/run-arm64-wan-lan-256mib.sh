@@ -27,6 +27,10 @@ nb03_iec104_connector=0
 runtime_polling=0
 manager_polling=0
 startup_reset=0
+service_permissions=0
+service_health=0
+time_service=0
+ota_confirmation=0
 archive_crash=0
 while (( $# )); do
     case "$1" in
@@ -48,7 +52,7 @@ while (( $# )); do
         --ct03) dv01=1; dv02=1; dv03=1; dv04=1; sg33cx=1; dv05=1; ct01=1; ct02=1; ct03=1 ;;
         --ct04) dv01=1; dv02=1; dv03=1; dv04=1; sg33cx=1; dv05=1; ct01=1; ct02=1; ct03=1; ct04=1 ;;
         --nb03) dv01=1; dv02=1; dv03=1; dv04=1; sg33cx=1; dv05=1; ct01=1; ct02=1; ct03=1; ct04=1; nb03=1 ;;
-        --nb03-iec104|--nb03-iec104-control|--nb03-iec104-archive|--nb03-iec104-connector|--nb03-runtime-polling|--manager-runtime-polling|--startup-polling-reset)
+        --nb03-iec104|--nb03-iec104-control|--nb03-iec104-archive|--nb03-iec104-connector|--nb03-runtime-polling|--manager-runtime-polling|--startup-polling-reset|--service-permissions|--service-health|--time-service|--ota-confirmation)
             dv01=1; dv02=1; dv03=1; dv04=1; sg33cx=1; dv05=1; ct01=1; ct02=1; ct03=1; ct04=1; nb03=1; nb03_iec104=1
             if [[ "$1" == --nb03-iec104-control ]]; then nb03_iec104_control=1; fi
             if [[ "$1" == --nb03-iec104-archive ]]; then nb03_iec104_archive=1; fi
@@ -56,6 +60,10 @@ while (( $# )); do
             if [[ "$1" == --nb03-runtime-polling ]]; then runtime_polling=1; nb03_iec104_connector=1; fi
             if [[ "$1" == --manager-runtime-polling ]]; then manager_polling=1; nb03_iec104_connector=1; fi
             if [[ "$1" == --startup-polling-reset ]]; then startup_reset=1; manager_polling=1; nb03_iec104_connector=1; fi
+            if [[ "$1" == --service-permissions ]]; then service_permissions=1; startup_reset=1; manager_polling=1; nb03_iec104_connector=1; fi
+            if [[ "$1" == --service-health ]]; then service_health=1; service_permissions=1; startup_reset=1; manager_polling=1; nb03_iec104_connector=1; fi
+            if [[ "$1" == --time-service ]]; then time_service=1; service_health=1; service_permissions=1; startup_reset=1; manager_polling=1; nb03_iec104_connector=1; fi
+            if [[ "$1" == --ota-confirmation ]]; then ota_confirmation=1; time_service=1; service_health=1; service_permissions=1; startup_reset=1; manager_polling=1; nb03_iec104_connector=1; fi
             ;;
         --nb03-control|--nb03-solarbk)
             dv01=1; dv02=1; dv03=1; dv04=1; sg33cx=1; dv05=1; ct01=1; ct02=1; ct03=1; ct04=1; nb03=1; nb03_control=1
@@ -237,20 +245,48 @@ if (( nb03_iec104_connector )); then
     if (( manager_polling )); then
         touch "$stage/checkpoint/manager-polling"
         if (( startup_reset )); then touch "$stage/checkpoint/startup-reset"; fi
+        if (( service_permissions )); then touch "$stage/checkpoint/service-permissions"; fi
+        if (( service_health )); then touch "$stage/checkpoint/service-health"; fi
+        if (( time_service )); then touch "$stage/checkpoint/time-service"; fi
+        if (( ota_confirmation )); then touch "$stage/checkpoint/ota-confirmation"; fi
         service_stage="$scratch/service-package"
         for component in RuntimeService GatewayDevelopment; do
             env "LD_LIBRARY_PATH=$cross/usr/lib/x86_64-linux-gnu" cmake --install "$build" --prefix "$service_stage" \
                 --strip --component "$component" >> "$evidence/service-install.log"
         done
+        if (( ota_confirmation )); then
+            env "LD_LIBRARY_PATH=$cross/usr/lib/x86_64-linux-gnu" cmake --install "$build" --prefix "$service_stage" \
+                --strip --component UpdateDevelopment >> "$evidence/service-install.log"
+            install -m 0755 "$service_stage/bin/sbk-edge-update-lab" "$stage/bin/sbk-edge-update-lab"
+            apps+=("$stage/bin/sbk-edge-update-lab")
+        fi
         tar -C "$service_stage" -czf "$evidence/gateway-development-arm64.tar.gz" bin libexec share
         (cd "$evidence" && sha256sum gateway-development-arm64.tar.gz > gateway-development-arm64.tar.gz.sha256)
         install -m 0755 "$service_stage/bin/sbk-edge-runtime-service" "$stage/bin/sbk-edge-runtime-service"
         install -m 0755 "$service_stage/bin/sbk-edge-manager-config-lab" "$stage/bin/manager-lab"
         apps+=("$stage/bin/sbk-edge-runtime-service")
         install -m 0644 "$service_stage/libexec/sbk-edge/sbk-edge-supervisor.py" "$stage/checkpoint/sbk-edge-supervisor.py"
-        for helper in runtime_polling_test.py manager_polling_test.py gateway_boot_test.py; do
+        install -m 0644 "$service_stage/libexec/sbk-edge/sbk-edge-provision.py" "$stage/checkpoint/sbk-edge-provision.py"
+        for helper in runtime_polling_test.py manager_polling_test.py gateway_boot_test.py gateway_permissions.py gateway_health.py gateway_time.py; do
             install -m 0644 "tests/integration/$helper" "$stage/tests/integration/$helper"
         done
+        if (( ota_confirmation )); then
+            install -m 0644 tests/integration/gateway_update.py "$stage/tests/integration/gateway_update.py"
+            install -m 0644 tests/integration/gateway_catalog.py "$stage/tests/integration/gateway_catalog.py"
+            install -m 0644 tests/integration/gateway_ota_health.py "$stage/tests/integration/gateway_ota_health.py"
+            python3 -B - "$stage/tests/integration" > "$evidence/ota-helper-import.log" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import gateway_update
+import gateway_catalog
+import gateway_ota_health
+for module in (gateway_update, gateway_catalog, gateway_ota_health):
+    assert Path(module.__file__).resolve().parent == Path(sys.argv[1]).resolve()
+assert callable(gateway_update.config_context_values)
+print('OTA_HELPER_IMPORT_OK')
+PY
+        fi
     fi
 fi
 if (( ct03 )); then
@@ -414,7 +450,7 @@ if (( direct )); then
     if (( nb03 )); then
         qemu=(env "SBK_NB03_CONFIG=$repo/$nb03_config" "SBK_NB03_SERIAL=$scratch/evn-serial.log" \
             "SBK_NB03_CONTROL=$((nb03_control || nb03_iec104_control || nb03_iec104_archive))" \
-            SBK_NB03_ARCHIVE_BOOT=1 "SBK_RUNTIME_POLLING=$runtime_polling" "SBK_MANAGER_POLLING=$manager_polling" "SBK_STARTUP_RESET=$startup_reset" "${qemu[@]}")
+            SBK_NB03_ARCHIVE_BOOT=1 "SBK_RUNTIME_POLLING=$runtime_polling" "SBK_MANAGER_POLLING=$manager_polling" "SBK_STARTUP_RESET=$startup_reset" "SBK_SERVICE_HEALTH=$service_health" "SBK_TIME_SERVICE=$time_service" "${qemu[@]}")
     fi
     wan_net='tap,id=wan,ifname=qemu_wan,script=no,downscript=no'
     lan_net='tap,id=lan,ifname=qemu_lan,script=no,downscript=no'
@@ -434,6 +470,28 @@ if (( manager_polling )); then
     sha256sum "$evidence/gateway-development-arm64.tar.gz" packaging/service/*.json schemas/polling-v1.schema.json \
         >> "$evidence/inputs.sha256"
     sha256sum apps/manager/development_reset.hpp apps/manager/config_ipc_lab.cpp >> "$evidence/inputs.sha256"
+    sha256sum packaging/service/sbk-edge-provision.py tests/integration/gateway_permissions.py \
+        platform/linux/src/ipc_host.cpp platform/linux/include/sbk_edge/platform/linux/ipc_host.hpp >> "$evidence/inputs.sha256"
+    sha256sum platform/linux/src/netlink_ipv4.cpp platform/linux/include/sbk_edge/platform/linux/netlink_ipv4.hpp \
+        tests/unit/net_agent/net_agent_lab.cpp tests/integration/gateway_health.py \
+        libs/protocols/northbound/include/sbk_edge/northbound/telemetry_health.hpp \
+        libs/ipc/include/sbk_edge/ipc/development/health_report.hpp apps/runtime/polling_apply.cpp apps/runtime/managed_main.cpp >> "$evidence/inputs.sha256"
+fi
+if (( time_service )); then
+    sha256sum libs/time/{src/time_service.cpp,include/sbk_edge/time/time_service.hpp,CMakeLists.txt} \
+        platform/linux/{src/time_source.cpp,include/sbk_edge/platform/linux/time_source.hpp} \
+        apps/{manager/time_owner.hpp,connector/time_client.hpp} tests/integration/gateway_time.py >> "$evidence/inputs.sha256"
+fi
+if (( ota_confirmation )); then
+    sha256sum libs/update/{CMakeLists.txt,src/*.cpp,src/*.hpp,include/sbk_edge/update/*.hpp,include/sbk_edge/update/development/*.hpp} \
+        apps/update-agent/{CMakeLists.txt,lab_main.cpp} tests/integration/gateway_update.py \
+        tests/integration/gateway_boot_test.py tests/integration/gateway_ota_health.py CMakeLists.txt >> "$evidence/inputs.sha256"
+    sha256sum apps/update-agent/{manager_catalog.cpp,catalog_main.cpp,catalog_main.hpp,include/sbk_edge/update/development/manager_catalog.hpp} \
+        apps/manager/{config_catalog.cpp,config_catalog_ipc.cpp,config_owner.cpp,polling_owner.cpp,CMakeLists.txt} \
+        libs/storage/{src/config_catalog.cpp,include/sbk_edge/storage/config_catalog.hpp} \
+        schemas/ipc/manager_config/v1/manager_config.proto tests/integration/gateway_catalog.py \
+        apps/connector/archive_publisher.hpp apps/manager/{archive_catalog_ipc.cpp,include/sbk_edge/manager/archive_catalog_ipc.hpp} \
+        libs/protocols/iec104/{src/evn_archive_catalog.cpp,include/sbk_edge/iec104/evn_archive_catalog.hpp} >> "$evidence/inputs.sha256"
 fi
 timing=(-accel tcg,thread=single)
 if (( ! wall_clock )); then timing+=(-icount shift=0,sleep=off); fi
@@ -457,6 +515,11 @@ log="$evidence/serial.log"
 host_timeout=120s
 if (( nb03_iec104_control || nb03_iec104_archive || runtime_polling )); then host_timeout=180s; fi
 if (( manager_polling )); then host_timeout=300s; fi
+if (( time_service )); then host_timeout=360s; fi
+# OTA adds live catalog faults and confirmation after the time-service phases.
+# Keep this outer host budget below the peer's 600s DHCP lease; guest deadlines
+# and original catalog validity remain unchanged.
+if (( ota_confirmation )); then host_timeout=540s; fi
 if (( carrier_probe )); then
     # The observer tails a live file. Keep concurrent reads/writes on Linux fs.
     carrier_serial="$scratch/carrier-serial.log"
@@ -535,7 +598,7 @@ if (( manager_polling )); then
     reboot_evidence="$evidence/reboot"
     mkdir -- "$reboot_evidence"
     reboot_live="$scratch/evn-serial-reboot.log"
-    reboot=(env "SBK_NB03_CONFIG=$repo/$nb03_config" "SBK_NB03_SERIAL=$reboot_live" SBK_MANAGER_POLLING=1 SBK_MANAGER_BOOT=2 "SBK_STARTUP_RESET=$startup_reset"
+    reboot=(env "SBK_NB03_CONFIG=$repo/$nb03_config" "SBK_NB03_SERIAL=$reboot_live" SBK_MANAGER_POLLING=1 SBK_MANAGER_BOOT=2 "SBK_STARTUP_RESET=$startup_reset" "SBK_SERVICE_HEALTH=$service_health" "SBK_TIME_SERVICE=$time_service"
         unshare --net -- bash "$repo/tools/qemu/direct-virtio-peer.sh" "$supervisor" "$n3" "$reboot_evidence" "${qemu_binary[@]}")
     qemu_args[-1]+=' sbk_manager_boot=2'
     printf '%q ' "${reboot[@]}" "${qemu_args[@]}" > "$reboot_evidence/qemu-command.txt"
@@ -547,7 +610,7 @@ if (( manager_polling )); then
     grep '^WAN_LAN_RESULT ' "$reboot_live" | tr -d '\r' > "$reboot_evidence/result.txt"
     test -s "$reboot_evidence/evn-lan-master.json"
     sha256sum "$store_disk" > "$evidence/store-after-second-boot.sha256"
-    python3 - "$evidence" "$startup_reset" <<'PY'
+    python3 - "$evidence" "$startup_reset" "$service_permissions" "$service_health" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -558,6 +621,8 @@ def outcome(root):
 
 first, second = outcome(evidence), outcome(evidence / 'reboot')
 assert first['boot_id'] != second['boot_id']
+assert first['archive_lineage']['lineage'] == second['archive_lineage']['lineage']
+assert first['archive_lineage']['observations']['final']['last_sequence'] <= second['archive_lineage']['observations']['boot_live']['last_sequence']
 assert first['revision'] == second['initial_revision'] == second['revision'] == (1 if sys.argv[2] == '1' else 4)
 if sys.argv[2] == '1':
     assert first['factory_reset']['outcome'] == 'completed'
@@ -566,6 +631,41 @@ if sys.argv[2] == '1':
     assert first['services']['connector']['restarts'] == first['injected_connector_restarts'] == 1
     assert second['services']['connector']['restarts'] == second['injected_connector_restarts'] == 0
     assert first['lan_gate_closed'] and second['lan_gate_closed']
+if sys.argv[3] == '1':
+    for report in (first, second):
+        assert report['provisioning']['idempotent'] and report['provisioning']['denied_operations'] == 4
+        assert report['provisioning']['uids'] == {'manager': 21001, 'runtime': 21002, 'connector': 21003}
+        assert report['network_identity_verified']
+    assert first['provisioning']['identity_sha256'] == second['provisioning']['identity_sha256']
+if sys.argv[4] == '1':
+    assert all(first['health_faults'].values())
+    for report in (first, second):
+        for phase, health in report['health_observations'].items():
+            if phase.startswith('rollback'):
+                assert health['state'] == 'degraded' and not health['trial_candidate']
+            else:
+                assert health['state'] == 'healthy' and health['trial_candidate']
+if first.get('ota_confirmation'):
+    for report in (first, second):
+        catalog = report['ota_confirmation']['manager_catalog']
+        assert not catalog['config_owners_only'] and not catalog['install_authority']
+        assert catalog['uid'] == 21005 and catalog['denied_operations'] == 7
+        assert catalog['requires_time_policy'] and catalog['time_policy_verified']
+        assert catalog['time_policy']['version']['binding'] == 'time-policy-v1'
+        assert catalog['time_policy']['generation_metadata_format'] == 2
+        assert catalog['time_policy']['documents'] == [{'name': 'time.json', 'schema_id': 'sbk.config.time', 'schema_version': '1'}]
+        assert set(catalog['owners']) == {'primary', 'polling'}
+        assert catalog['archive']['branch'] == report['archive_lineage']['lineage']['branch']
+    assert first['ota_confirmation']['manager_catalog']['archive_stall_blocked']
+    assert first['ota_confirmation']['manager_catalog']['archive']['branch'] == second['ota_confirmation']['manager_catalog']['archive']['branch']
+    assert first['ota_confirmation']['manager_catalog']['archive']['producer'] != second['ota_confirmation']['manager_catalog']['archive']['producer']
+    assert first['ota_confirmation']['manager_catalog']['stall_blocked']
+    assert second['ota_confirmation']['manager_catalog']['reboot_pair_preserved']
+    assert first['ota_confirmation']['manager_catalog']['owners'] == second['ota_confirmation']['manager_catalog']['owners']
+    a, b = (report['ota_confirmation']['manager_catalog']['time_policy'] for report in (first, second))
+    for field in ('version', 'hardware_sha256', 'content_sha256', 'generation_metadata_format', 'store_metadata_format', 'documents'):
+        assert a[field] == b[field]
+    assert a['producer'] != b['producer']
 PY
 fi
 cat "$evidence/result.txt"

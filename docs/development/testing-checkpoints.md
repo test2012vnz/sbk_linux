@@ -2,13 +2,45 @@
 
 Áp dụng từ ngày 23/11/2026 theo yêu cầu giảm thời gian kiểm thử ở các bước phát triển nhỏ. Chạy test theo phần thay đổi và chốt ma trận đầy đủ ở checkpoint; không chạy lại toàn bộ sau mỗi lần sửa file hoặc cập nhật tài liệu.
 
+## Gom triển khai theo đợt trước build và test
+
+Bổ sung ngày01/12/2026 theo yêu cầu người dùng: ưu tiên viết phần lớn luồng chức
+năng của một đợt đã lập kế hoạch, nối các component liên quan rồi mới build/test
+tại checkpoint. Không dùng mỗi file, API, schema hoặc component con vừa viết xong
+làm lý do chạy một vòng Debug/ASan/ARM riêng. Các checkpoint được chọn theo luồng
+có đầu ra kiểm được; không chia nhỏ chỉ để tạo thêm lượt nghiệm thu.
+
+1. Trước triển khai ghi phạm vi, các bước được gom và mốc build/test trong kế
+   hoạch. Trong lúc viết source/test/technical docs, review tĩnh và giữ scope
+   tập trung; chưa chạy sanitizer, cross-build hoặc full CTest cho từng bước con.
+2. Tới mốc kiểm nhanh CP0/CP1, gọi incremental build **một lượt cho nhóm target
+   bị ảnh hưởng**, rồi chạy test trực tiếp của nhóm và boundary cần thiết. Nếu lỗi
+   compile/test phải sửa và build lại phần bị ảnh hưởng; không cam kết chỉ một
+   lần gọi build kể cả khi có lỗi. Không clean/reconfigure toàn bộ khi không cần.
+3. Chốt đợt tích hợp CP2 mới gom một full Debug cùng Release build/smoke và
+   ARM64/QEMU khi luồng đã nối ổn định. ASan/UBSan chọn các parser/memory/lifetime
+   boundary của cả đợt; TSan chọn concurrency/stop/queue của cả đợt. Không chạy
+   matrix này lại cho từng component con. CP3 milestone/release giữ các gate
+   đầy đủ theo phạm vi và dùng lại kết quả CP2 còn hợp lệ.
+4. Có thể kiểm sớm hơn khi một lỗi compile/test đang chặn phát triển hoặc cần
+   regression để chứng minh lỗi cụ thể. Memory/race đang tái hiện hoặc boundary
+   quan trọng chưa thể xác minh bằng review có thể cần sanitizer ngay; ghi lý do
+   nâng mức, không lấy nguy cơ giả định làm mặc định chạy lại mọi variant.
+
+Giữ Debug/native, sanitizer, ARM user-mode và guest/QEMU/board evidence riêng.
+Một đợt chưa build/test phải ghi rõ đang triển khai, không nhận là đã pass. Giữ
+nguyên kiểm đúng version/ABI, RAM256MiB và tối đa hai Ethernet WAN/LAN ở mốc QEMU;
+việc giảm tần suất kiểm không bỏ các điều kiện nghiệm thu cuối. Các job đã chạy
+trước khi đổi chính sách được thu kết quả và tái sử dụng nếu inputs liên quan còn
+khớp, không hủy/restart chỉ để đổi tên checkpoint.
+
 ## Các mức kiểm thử
 
 | Mức | Khi chạy | Kiểm tra cần làm | Điều kiện qua mốc |
 | --- | --- | --- | --- |
-| CP0 Vòng sửa nhỏ | Sau một thay đổi code có ý nghĩa | Incremental build target bị ảnh hưởng, regression trực tiếp và test lân cận liên quan trên Debug | Build thành công; hành vi vừa sửa có bằng chứng; không còn lỗi đã biết trong phạm vi |
-| CP1 Xong một component | Khi hoàn tất một nhóm bước trong cùng component | Debug test của component và smoke một boundary phụ thuộc; dùng lại CP0 nếu source không đổi | Contract/component pass, technical docs được cập nhật; chưa tự ghi full-suite pass |
-| CP2 Tích hợp | Khi nối component, đổi contract/public API/schema/ownership hoặc chuẩn bị chốt một đợt | Full Debug một lần; Release build và smoke liên quan. ASan subset khi đổi memory/lifetime/parser; TSan subset khi đổi concurrency/stop/queue | Luồng tích hợp và regression pass; lỗi chặn được xử lý trước khi chuyển bước |
+| CP0 Vòng kiểm nhanh | Tới mốc đã đặt cho một nhóm sửa hoặc cần chứng minh/chẩn đoán lỗi cụ thể | Incremental build nhóm target bị ảnh hưởng, regression trực tiếp và test lân cận liên quan trên Debug | Build thành công; hành vi vừa sửa có bằng chứng; không còn lỗi đã biết trong phạm vi |
+| CP1 Xong nhóm component | Khi hoàn tất nhóm bước/component cùng một luồng trong đợt | Debug test của nhóm và smoke boundary phụ thuộc; dùng lại CP0 nếu source không đổi; không mặc định ASan/ARM từng component con | Contract/nhóm component pass, technical docs được cập nhật; chưa tự ghi full-suite pass |
+| CP2 Chốt đợt tích hợp | Khi luồng tích hợp có thay đổi contract/public API/schema/ownership đã nối xong và chuẩn bị chốt đợt | Full Debug một lần; Release build/smoke và ARM/QEMU theo phạm vi. Gom ASan subset memory/lifetime/parser và TSan subset concurrency/stop/queue cho cả đợt | Luồng tích hợp và regression pass; lỗi chặn được xử lý trước khi chuyển bước |
 | CP3 Chốt milestone hoặc release candidate | Kết thúc G0.x, thay dependency/toolchain diện rộng, trước phát hành | Full Debug/Release/ASan và TSan concurrency; nonroot/staging/ABI theo phạm vi milestone | Snapshot source ổn định, evidence gắn đúng commit/config/toolchain; kiểm target riêng nếu milestone yêu cầu |
 
 Thời gian CP0 hướng tới vài giây đến khoảng 15 giây sau incremental build; đây là mục tiêu, không phải timeout buộc bỏ test. CP1 chỉ chạy nhóm cần thiết, không tự chạy ba build variant. CP2/CP3 là điểm gom kiểm thử, không biến mỗi commit nhỏ thành một milestone.

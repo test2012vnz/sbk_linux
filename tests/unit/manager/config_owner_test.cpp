@@ -6,6 +6,88 @@
 namespace {
 using namespace owner_test;
 class OwnerTest : public testing::Test, public Harness {};
+TEST_F(OwnerTest, ActualInventoryUsesWorkerAndKeepsLegacyCatalogMetadataOnly) {
+    ready(); const auto before = version(); const auto revision = status().revision; const auto mutations = faults->mutations;
+    auto read = request(OwnerAction::inspect_storage, 660); read.storage_inventory = true;
+    const auto result = call(read); ASSERT_EQ(result.outcome, OwnerOutcome::loaded); ASSERT_TRUE(result.catalog); ASSERT_TRUE(result.catalog->inventory);
+    EXPECT_EQ(result.catalog->inventory->generation_count, 1U); EXPECT_EQ(result.catalog->metadata.version, before);
+    EXPECT_EQ(status().revision, revision); EXPECT_EQ(faults->mutations, mutations);
+    const auto legacy = call(request(OwnerAction::inspect_storage, 661)); ASSERT_TRUE(legacy.catalog); EXPECT_FALSE(legacy.catalog->inventory);
+    read.action = OwnerAction::read_view; EXPECT_EQ(owner->submit(read).outcome, OwnerOutcome::invalid);
+}
+TEST_F(OwnerTest, ActualInventoryCannotReturnHealthyCachedMetadataAfterDiskLoss) {
+    ready(); const auto before = version(); file_test::put(root / "generations" / before.generation_id / "site.json", "{}\n");
+    auto read = request(OwnerAction::inspect_storage, 662); read.storage_inventory = true;
+    const auto result = call(read); EXPECT_FALSE(result.catalog); EXPECT_EQ(status().readiness, ConfigReadiness::recovery_required);
+}
+TEST_F(OwnerTest, ActualAndLegacyCatalogSamplesShareTheSameEightCredits) {
+    ready(); std::vector<std::shared_ptr<const ConfigCatalogSample>> held;
+    for (unsigned n = 0; n < 8; ++n) {
+        auto read = request(OwnerAction::inspect_storage, 670 + n); read.storage_inventory = (n % 2 == 0);
+        auto captured = call(read); ASSERT_TRUE(captured.catalog); held.push_back(std::move(captured.catalog));
+    }
+    auto read = request(OwnerAction::inspect_storage, 678); read.storage_inventory = true;
+    EXPECT_EQ(call(read).outcome, OwnerOutcome::busy); held.clear(); EXPECT_TRUE(call(read).catalog);
+}
+TEST_F(OwnerTest, CatalogCaptureHasWorkerProgressAndDoesNotPublishOrMutateConfig) {
+    ready(); const auto current = version(); const auto revision = status().revision; const auto begin = Clock::now();
+    auto first = call(request(OwnerAction::inspect_storage, 620));
+    ASSERT_EQ(first.outcome, OwnerOutcome::loaded); ASSERT_TRUE(first.catalog);
+    EXPECT_EQ(first.catalog->instance, status().instance); EXPECT_EQ(first.catalog->metadata.version, current);
+    EXPECT_GE(first.catalog->sampled_at, begin); EXPECT_LE(first.catalog->sampled_at, Clock::now());
+    EXPECT_EQ(first.catalog->metadata.documents.size(), 2U); EXPECT_EQ(status().revision, revision); EXPECT_EQ(version(), current);
+    auto second = call(request(OwnerAction::inspect_storage, 621)); ASSERT_TRUE(second.catalog);
+    EXPECT_GT(second.catalog->sequence, first.catalog->sequence); EXPECT_GE(second.catalog->sampled_at, first.catalog->sampled_at);
+    stop(); EXPECT_EQ(first.catalog->metadata.version, current);
+    start(); auto restarted = call(request(OwnerAction::inspect_storage, 622)); ASSERT_TRUE(restarted.catalog);
+    EXPECT_NE(restarted.catalog->instance, first.catalog->instance); EXPECT_EQ(restarted.catalog->metadata.version, current);
+}
+TEST_F(OwnerTest, CatalogCaptureChecksPermissionCasAndExpiry) {
+    ready(); auto denied = owner->submit(request(OwnerAction::inspect_storage, 623, factory())); EXPECT_EQ(denied.outcome, OwnerOutcome::denied);
+    auto stale = version(); ++stale.revision;
+    auto read = request(OwnerAction::inspect_storage, 624); read.expected = &stale;
+    auto conflict = call(read); EXPECT_EQ(conflict.outcome, OwnerOutcome::conflict); EXPECT_FALSE(conflict.catalog);
+    read = request(OwnerAction::inspect_storage, 625); read.deadline = Clock::now() - 1ms;
+    auto expired = call(read); EXPECT_EQ(expired.outcome, OwnerOutcome::cancelled); EXPECT_FALSE(expired.catalog);
+}
+TEST_F(OwnerTest, CatalogDistinguishesGenerationAndStoreFormatsAfterUpgrade) {
+    auto candidate = validated_candidate();
+    { storage::FileConfigStore old(file_test::files(root)); ASSERT_EQ(old.initialize("local", file_test::identifier(1), file_test::identifier(2), candidate, file_test::identifier(3)).outcome, storage::StoreOutcome::saved); }
+    start(); const auto original = version();
+    auto unavailable = call(request(OwnerAction::inspect_storage, 626)); EXPECT_EQ(unavailable.outcome, OwnerOutcome::unavailable); EXPECT_FALSE(unavailable.catalog);
+    auto upgrade = request(OwnerAction::upgrade_metadata, 627); upgrade.expected = &original;
+    ASSERT_EQ(call(upgrade).outcome, OwnerOutcome::saved);
+    auto captured = call(request(OwnerAction::inspect_storage, 628)); ASSERT_TRUE(captured.catalog);
+    EXPECT_EQ(captured.catalog->metadata.version, original); EXPECT_EQ(captured.catalog->metadata.generation_metadata_format, 1U);
+    EXPECT_EQ(captured.catalog->metadata.store_metadata_format, 2U);
+}
+TEST_F(OwnerTest, RetainedCatalogSamplesHaveIndependentBoundedCredits) {
+    ready(); std::vector<std::shared_ptr<const ConfigCatalogSample>> held;
+    for (unsigned n = 0; n < 8; ++n) {
+        auto result = call(request(OwnerAction::inspect_storage, 630 + n)); ASSERT_TRUE(result.catalog); held.push_back(std::move(result.catalog));
+    }
+    auto blocked = call(request(OwnerAction::inspect_storage, 640)); EXPECT_EQ(blocked.outcome, OwnerOutcome::busy); EXPECT_FALSE(blocked.catalog);
+    held.erase(held.begin()); EXPECT_TRUE(call(request(OwnerAction::inspect_storage, 641)).catalog);
+    stop(); held.clear(); // No destructor reaches into the stopped owner.
+}
+TEST_F(OwnerTest, StalledWorkerCannotReturnCachedCatalogOrRenewExpiredRead) {
+    ready(); const auto current = version(); Gate gate; BoundaryStop cleanup{*this, gate};
+    faults->observe = [&](auto method, auto, bool after) { if (method == "write" && !after) { gate.block(); } };
+    auto saved = save_async("blocked writer", current, 650); gate.wait();
+    auto read = request(OwnerAction::inspect_storage, 651); read.deadline = Clock::now() + 50ms;
+    auto pending = owner->submit(read); ASSERT_EQ(pending.outcome, OwnerOutcome::accepted);
+    EXPECT_FALSE(pending.handle.wait_until(Clock::now() + 75ms));
+    gate.release(); EXPECT_EQ(wait(std::move(saved)).outcome, OwnerOutcome::saved);
+    const auto expired = wait(std::move(pending)); EXPECT_EQ(expired.outcome, OwnerOutcome::cancelled); EXPECT_FALSE(expired.catalog);
+}
+TEST_F(OwnerTest, LateFinalAuthorizationCannotReturnPostDeadlineCatalog) {
+    ready(); Gate gate; BoundaryStop cleanup{*this, gate}; std::atomic<unsigned> checks{};
+    authority->observe = [&](const AuthorizationScope& scope) { if (scope.action == OwnerAction::inspect_storage && ++checks == 3) { gate.block(); } };
+    auto read = request(OwnerAction::inspect_storage, 652); read.deadline = Clock::now() + 200ms;
+    auto pending = owner->submit(read); ASSERT_EQ(pending.outcome, OwnerOutcome::accepted); gate.wait();
+    EXPECT_FALSE(pending.handle.wait_until(Clock::now() + 250ms)); gate.release();
+    auto result = wait(std::move(pending)); EXPECT_EQ(result.outcome, OwnerOutcome::cancelled); EXPECT_FALSE(result.catalog);
+}
 TEST_F(OwnerTest, NetworkV2SaveRequiresGateAndReopensWithoutDowngrading) {
     allow_network_v2_lab = true;
     ready();

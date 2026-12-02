@@ -9,6 +9,7 @@
 #include <linux/if_arp.h>
 #include <linux/ipv6.h>
 #include <linux/net_namespace.h>
+#include <linux/nsfs.h>
 #include <linux/rtnetlink.h>
 #include <linux/xfrm.h>
 #include <arpa/inet.h>
@@ -16,6 +17,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/ioctl.h>
+#include <fcntl.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -28,6 +32,11 @@
 namespace sbk::edge::platform::linux_net {
 namespace {
 using Bytes = std::span<const std::byte>;
+struct InitNamespacePin {
+    int descriptor{-1};
+    ~InitNamespacePin() { if (descriptor >= 0) { ::close(descriptor); } }
+};
+InitNamespacePin init_pin; // Set once by the single-threaded trusted lab bootstrap.
 constexpr std::uint32_t sequence = 1;  // A fresh socket per request.
 constexpr std::size_t max_datagram = 64 * 1024;
 constexpr std::size_t max_dump = 1024 * 1024;
@@ -363,11 +372,26 @@ detail::Receive detail::receive(Bytes bytes, std::uint32_t port, std::uint32_t s
 }
 
 std::optional<NamespaceId> current_namespace() { return namespace_id("/proc/thread-self/ns/net"); }
-std::optional<NamespaceId> init_namespace() { return namespace_id("/proc/1/ns/net"); }
+std::optional<NamespaceId> init_namespace() {
+    const auto observed = namespace_id("/proc/1/ns/net");
+    if (init_pin.descriptor < 0) { return observed; }
+    const auto pinned = namespace_of_fd(init_pin.descriptor);
+    if (observed && observed != pinned) { return {}; }
+    return pinned;
+}
 std::optional<NamespaceId> namespace_of_fd(int fd) {
     struct stat value{};
     if (::fstat(fd, &value) != 0) { return {}; }
     return NamespaceId{value.st_dev, value.st_ino};
+}
+bool pin_lab_init_namespace(int descriptor, NamespaceId expected) {
+    if (init_pin.descriptor >= 0 || descriptor < 0 || ::ioctl(descriptor, NS_GET_NSTYPE) != CLONE_NEWNET ||
+        expected.device == 0 || expected.inode == 0 || namespace_of_fd(descriptor) != expected || current_namespace() == expected) { return false; }
+    if (const auto observed = namespace_id("/proc/1/ns/net"); observed && *observed != expected) { return false; }
+    const int copy = ::fcntl(descriptor, F_DUPFD_CLOEXEC, 3);
+    if (copy < 0) { return false; }
+    init_pin.descriptor = copy;
+    return true;
 }
 
 bool has_net_admin() {

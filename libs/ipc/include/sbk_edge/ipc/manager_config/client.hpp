@@ -16,6 +16,11 @@ struct ClientOptions {
     // server still requires the peer's credential_consumer role.
     bool offer_credential_delivery{};
     bool offer_polling{};
+    bool offer_time{};
+    bool offer_config_catalog{};
+    bool offer_archive_catalog{};
+    bool offer_time_policy_catalog{};
+    bool offer_storage_inventory{};
 };
 class Client final {
 public:

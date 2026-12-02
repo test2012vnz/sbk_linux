@@ -89,6 +89,55 @@ TEST(ManagerConfigCodec, GoldenHelloDoesNotDispatchOnRuntimeRead) {
     ASSERT_TRUE(runtime.value);
     EXPECT_FALSE(mc::decode(*runtime.value, ipc::MessageKind::request).successful());
 }
+TEST(ManagerConfigCodec, TimeFeatureIsAdditiveAndRequiresOptIn) {
+    mc::HelloRequest hello;
+    hello.supported = {std::string(mc::time_read_v1)}; hello.required = hello.supported;
+    EXPECT_FALSE(mc::negotiate(hello, "test", {}));
+    ASSERT_TRUE(mc::negotiate(hello, "test", {}, false, false, true));
+    auto request = header(ipc::MessageKind::request); request.expected_server = id(4);
+    const mc::Message query{request, mc::GetTimeStatus{}};
+    ASSERT_TRUE(mc::decode(encoded(query), ipc::MessageKind::request).successful());
+    time::Snapshot snapshot{"123456789abcdef0123456789abcdef0", 2, 3, time::State::synchronized, 10000, 11500, 1788393600000LL, true, false, false, true};
+    const mc::Message reply{header(ipc::MessageKind::reply), mc::TimeStatus{snapshot}};
+    ASSERT_TRUE(mc::decode(encoded(reply), ipc::MessageKind::reply).successful());
+    EXPECT_TRUE(mc::correlates(query, reply));
+    snapshot.valid_until_ms = 20000;
+    EXPECT_TRUE(encoded({header(ipc::MessageKind::reply), mc::TimeStatus{snapshot}}).empty());
+}
+class TimeHandler final : public mc::Handler {
+public:
+    void tick(std::int64_t) override {}
+    void closed() noexcept override {}
+    std::optional<mc::Payload> handle(const mc::RequestContext&, const mc::Payload&) override {
+        ++reads;
+        return mc::TimeStatus{{"123456789abcdef0123456789abcdef0", 2, 3, time::State::unsynchronized, 10000, 10000, {}, false, false, false, false}};
+    }
+    std::atomic<unsigned> reads{};
+};
+TEST(ManagerConfigTransport, TimeReaderRoleCannotReadSiteAndOtherRolesCannotReadTime) {
+    file_test::TempRoot manager, keys;
+    const auto previous = ::umask(0177);
+    struct Restore { mode_t old; ~Restore() { ::umask(old); } } restore{previous};
+    for (const auto* key : {"server", "time", "other"}) { ipc::create_lab_keypair(keys.path, key); }
+    auto handler = std::make_shared<TimeHandler>();
+    mc::ServerOptions settings{manager.path, keys.path / "server.secret",
+        {{keys.path / "time.public", "time", static_cast<unsigned>(mc::Role::time_reader)},
+         {keys.path / "other.public", "other", static_cast<unsigned>(mc::Role::status_reader)}}, handler, {}, "test"};
+    settings.enable_time = true;
+    mc::Server server(settings); server.start();
+    mc::ClientOptions options{manager.path, keys.path / "time.secret", keys.path / "time.public", keys.path / "server.public", {}, {}};
+    options.offer_time = true;
+    mc::Client client(options);
+    auto reply = client.call(mc::GetTimeStatus{}, std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(reply.value); EXPECT_TRUE(std::holds_alternative<mc::TimeStatus>(reply.value->payload));
+    reply = client.call(mc::GetOwnerStatus{}, std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(reply.value); EXPECT_TRUE(std::holds_alternative<mc::Error>(reply.value->payload));
+    options.secret_key = keys.path / "other.secret"; options.public_key = keys.path / "other.public";
+    mc::Client other(options);
+    reply = other.call(mc::GetTimeStatus{}, std::chrono::steady_clock::now() + 2s);
+    ASSERT_TRUE(reply.value); EXPECT_TRUE(std::holds_alternative<mc::Error>(reply.value->payload));
+    EXPECT_EQ(handler->reads.load(), 1U);
+}
 TEST(ManagerConfigCodec, ReceiptAndCloseRepliesMustMatchExactRequest) {
     auto request_header = header(ipc::MessageKind::request);
     auto reply_header = header(ipc::MessageKind::reply);

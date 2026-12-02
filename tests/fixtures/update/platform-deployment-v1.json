@@ -1,0 +1,21 @@
+{
+  "format": "sbk.edge.update-platform",
+  "format_version": 1,
+  "revision": "1",
+  "platform": {
+    "compatible": "sbk.edge.qemu.ab-model",
+    "abi": "aarch64-linux-gnu",
+    "libc": "glibc-2.39",
+    "instruction": "armv8-a",
+    "bootloader_profile": "uboot-model",
+    "resource_profile": "low-memory-256-mib",
+    "layout_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "kernel_capabilities": ["linux.boottime", "linux.dm-verity"],
+    "update_capabilities": ["ota.signed-verity", "ota.inactive-slot", "ota.trial-fallback"]
+  },
+  "security_floor": 1,
+  "minimum_memtotal_kib": 196608,
+  "required_components": ["manager", "runtime", "connector", "update-agent"],
+  "required_data_owners": ["manager.site", "manager.polling", "manager.time-policy", "connector.archive", "update.state"],
+  "required_health_services": ["manager", "runtime", "connector"]
+}

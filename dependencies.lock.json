@@ -10,6 +10,115 @@
     }
   },
   "dependencies": {
+    "qemu_gateway_python": {
+      "version": "3.12.3-1ubuntu0.17",
+      "architecture": "arm64",
+      "lab_only": true,
+      "license": "Python-2.0 and Ubuntu runtime dependency notices",
+      "version_policy": "Exact cached Ubuntu runtime packages, private extraction only; never replace base RAUC libc/crypto.",
+      "packages": [
+        {"name":"python3.12-minimal_3.12.3-1ubuntu0.17_arm64.deb","bytes":2253306,"sha256":"be39fa8380f1e65fc02701cdbc8652acd924d8576b4ba1bd772141040a22b15f"},
+        {"name":"libpython3.12-minimal_3.12.3-1ubuntu0.17_arm64.deb","bytes":835130,"sha256":"11790e3fc5deb4867c7fb762aa5f4f710093501f62b60ef16dd427ea2495bcc6"},
+        {"name":"libpython3.12-stdlib_3.12.3-1ubuntu0.17_arm64.deb","bytes":2038562,"sha256":"b9462bf2f55bfffaf304a597c7964354e0d49ab20eed028f55f7183f2210581e"},
+        {"name":"libbz2-1.0_1.0.8-5.1ubuntu0.1_arm64.deb","bytes":35936,"sha256":"1a92811105f89bf948a629de99715ef23941ef93c901e0942883029069db3f94"},
+        {"name":"libexpat1_2.6.1-2ubuntu0.7_arm64.deb","bytes":93896,"sha256":"5b3b84ad285767ef98b0c74f6cd06d04a0c9d068e1ee633fdb9b3b2b38c9beb8"},
+        {"name":"libffi8_3.4.6-1build1_arm64.deb","bytes":22716,"sha256":"a4d4607144bc599328a913d7312761fd8f4a650d67c7d5058f1f3667d771d37c"},
+        {"name":"libdb5.3t64_5.3.28+dfsg2-7_arm64.deb","bytes":732284,"sha256":"b04d246b871e2e745538fa71ce2d1a127dfd65e7b1438bc6b8e2bb86538f519e"},
+        {"name":"liblzma5_5.6.1+really5.4.5-1ubuntu0.4_arm64.deb","bytes":126254,"sha256":"a1b42103a0fcf3264c3a124cf20ed89d593b8e27dfb6e05e71a0fe7504da827b"},
+        {"name":"libreadline8t64_8.2-4build1_arm64.deb","bytes":153046,"sha256":"7f46b2f3ca588cd2f05d2cfb6844017309760b4201105cdfda4b339f9e6c69da"},
+        {"name":"libtinfo6_6.4+20240113-1ubuntu2.2_arm64.deb","bytes":104652,"sha256":"00570dce13bd89b31e4f433001fb0a55436e57a76370afbae6c5ac491b3dd3e9"},
+        {"name":"libncursesw6_6.4+20240113-1ubuntu2.2_arm64.deb","bytes":145566,"sha256":"70c7edddf49520a7d0e620ad7d82da8e4b8c2ba7bd8caf156d5666ea19836e94"},
+        {"name":"libsqlite3-0_3.45.1-1ubuntu2.11_arm64.deb","bytes":705218,"sha256":"b4e9afc83e7d4faca82e8099e940fd8ae7222fe56c8610a22630de388eb36a52"},
+        {"name":"libuuid1_2.39.3-9ubuntu6.6_arm64.deb","bytes":36754,"sha256":"5b567480e96bd683e3d03609d9129ba57ece4b486ce67b81a06aee28e4a87146"},
+        {"name":"libcrypt1_1%3a4.4.36-4build1_arm64.deb","bytes":85888,"sha256":"5cd73ba112507dabd8e43b528ca9f530719a370e014b8e3e797770e6e940cccf"},
+        {"name":"zlib1g_1%3a1.3.dfsg-3.1ubuntu2.3_arm64.deb","bytes":62084,"sha256":"84536bcf440cf0f988899b24b6c7df32cb9ff9f0dfa97d5e7efcc2dc088d15dc"}
+      ]
+    },
+    "qemu_modbus_runtime": {
+      "name": "libmodbus5_3.1.10-1ubuntu1_arm64.deb",
+      "version": "3.1.10-1ubuntu1",
+      "architecture": "arm64",
+      "bytes": 35712,
+      "sha256": "697565441ba216982e94d1513494ef59b67d70e7c13f31f69baa07239bbebf1d",
+      "lab_only": true,
+      "license": "LGPL-2.1-or-later",
+      "version_policy": "Existing exact Ubuntu ARM64 runtime package already pinned in QEMU package evidence; private extraction only."
+    },
+    "qemu_linux_install_lab": {
+      "lab_only": true,
+      "kernel_release": "6.8.0-151-generic",
+      "architecture": "arm64",
+      "packages": [
+        {"name": "linux-modules-6.8.0-151-generic_6.8.0-151.151_arm64.deb", "bytes": 87306432, "sha256": "2db61f222c9b00c13fb32740e872cd59739e720cb82672628db63d4f3e5707a3"},
+        {"name": "linux-modules-extra-6.8.0-151-generic_6.8.0-151.151_arm64.deb", "bytes": 123054272, "sha256": "4abe76cb05a8c2ce72bb732bc4368c8fb0b9c734003072d14e470c6ecc2638ba"}
+      ],
+      "required_modules": ["dm_verity", "rtc_pl031"],
+      "license": "GPL-2.0 and kernel module notices",
+      "version_policy": "LAB closure for the pinned QEMU kernel; extract files only, never load host modules."
+    },
+    "rauc_qemu_service": {
+      "source_dependency": "rauc",
+      "lab_only": true,
+      "abi": "aarch64-linux-gnu",
+      "role": "readonly-service",
+      "dependencies_manifest": "packaging/ota/qemu-rauc-dependencies.json",
+      "dependencies_sha256": "4c7160d7495c9758d9ef43de9464cce7e4df5672f3941257cfd3032b0ce127c4",
+      "features": {"service": true, "create": false, "network": false, "streaming": false, "json": "enabled", "gpt": "disabled", "composefs": "disabled", "pkcs11_engine": false},
+      "version_policy": "Explicit QEMU target role reuses the RAUC source pin; historical host verifier metadata remains unchanged. No production install authority."
+    },
+    "qemu_linux_mtd_lab": {
+      "lab_only": true,
+      "kernel_release": "6.8.0-151-generic",
+      "version": "6.8.0-151.151",
+      "architecture": "arm64",
+      "name": "linux-modules-extra-6.8.0-151-generic_6.8.0-151.151_arm64.deb",
+      "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/linux/linux-modules-extra-6.8.0-151-generic_6.8.0-151.151_arm64.deb",
+      "bytes": 123054272,
+      "sha256": "4abe76cb05a8c2ce72bb732bc4368c8fb0b9c734003072d14e470c6ecc2638ba",
+      "required_modules": ["cfi_cmdset_0001", "cfi_probe", "ofpart", "physmap"],
+      "license": "GPL-2.0 and kernel module notices",
+      "version_policy": "Exact Ubuntu signed archive metadata for the existing QEMU kernel; extract only, never install modules on host."
+    },
+    "u_boot_source_lab": {
+      "version": "2025.10-0ubuntu0.24.04.4",
+      "lab_only": true,
+      "build_variant": "qemu-arm64-cfi-word-write-env16k-noop",
+      "lab_patches": [
+        {"path": "packaging/ota/qemu-uboot-cfi-noop.patch", "bytes": 1184, "sha256": "80f0554270d308f14ab1ace643a4cf2f48b349d7f35ac17937266f988203260b"}
+      ],
+      "license": "GPL-2.0-or-later and upstream/distro file-level notices",
+      "archives": [
+        {"name": "u-boot_2025.10.orig.tar.bz2", "url": "https://security.ubuntu.com/ubuntu/pool/main/u/u-boot/u-boot_2025.10.orig.tar.bz2", "bytes": 33803092, "sha256": "b4f032848e56cc8f213ad59f9132c084dbbb632bc29176d024e58220e0efdf4a"},
+        {"name": "u-boot_2025.10-0ubuntu0.24.04.4.debian.tar.xz", "url": "https://security.ubuntu.com/ubuntu/pool/main/u/u-boot/u-boot_2025.10-0ubuntu0.24.04.4.debian.tar.xz", "bytes": 222252, "sha256": "e1cd6ae30620d4690f0c2969255b8957ed8ab0cb5c6957352e44b0e8413f14cc"}
+      ],
+      "host_tools": [
+        {"name": "bison_3.8.2+dfsg-1ubuntu0.24.04.1_amd64.deb", "url": "https://security.ubuntu.com/ubuntu/pool/main/b/bison/bison_3.8.2+dfsg-1ubuntu0.24.04.1_amd64.deb", "bytes": 748794, "sha256": "9d75084d1293f68f3c1a2ee677dea5baa4e010bac2d4c455d8e23177e97aa353"},
+        {"name": "flex_2.6.4-8.2build1_amd64.deb", "url": "https://security.ubuntu.com/ubuntu/pool/main/f/flex/flex_2.6.4-8.2build1_amd64.deb", "bytes": 300754, "sha256": "c5604f55827b50e3f568b4731b7799f86b147454c867be02bc141d9d8ce561ff"},
+        {"name": "libgnutls28-dev_3.8.3-1.1ubuntu3.6_amd64.deb", "url": "https://security.ubuntu.com/ubuntu/pool/main/g/gnutls28/libgnutls28-dev_3.8.3-1.1ubuntu3.6_amd64.deb", "bytes": 1058086, "sha256": "b13e52a43f18e8fdb49e37150cd20c14ec79b42aead1facc5006cb217122a777"}
+      ]
+    },
+    "u_boot_qemu_lab": {
+      "version": "2025.10-0ubuntu0.24.04.4",
+      "architecture": "all",
+      "url": "https://security.ubuntu.com/ubuntu/pool/main/u/u-boot/u-boot-qemu_2025.10-0ubuntu0.24.04.4_all.deb",
+      "sha256": "997cd55ca82e64163595249d1b8117732e6ad4c22a67634e605286cc61508c27",
+      "bytes": 2791708,
+      "license": "GPL-2.0-or-later and file-level notices in package copyright",
+      "lab_only": true,
+      "payload": "usr/lib/u-boot/qemu_arm64/u-boot.bin",
+      "firmware_bytes": 1533992,
+      "firmware_sha256": "c06841c0f6566f27dac0e71182011216883a30158a2de31614937f73b10ec04c",
+      "version_policy": "Pinned Ubuntu QEMU firmware for isolated ARM64 boot pipeline spike only; not product or physical-board firmware."
+    },
+    "rauc": {
+      "version": "1.15.2",
+      "commit": "4fb7c798d6ae412344fb8f8d310d773046af3441",
+      "url": "https://codeload.github.com/rauc/rauc/tar.gz/4fb7c798d6ae412344fb8f8d310d773046af3441",
+      "sha256": "db9c9c60f3518683724184e1f32ad8f4b08463942f13907a83c14617fd699e90",
+      "license": "LGPL-2.1-or-later",
+      "host_tool_only": true,
+      "version_policy": "Pinned bundle verification spike; target daemon and production backend are not enabled."
+    },
     "nlohmann_json": {
       "version": "3.12.0",
       "url": "https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0",

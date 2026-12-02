@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sbk-edge.invalid/schemas/release-manifest-v1.schema.json",
+  "title": "sbk-edge release manifest v1 (metadata, not a verified bundle)",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "mode", "version", "release_id", "build_id", "release_version", "security_version", "sbom_sha256", "platform", "hardware", "components", "data_owners", "allowed_sources", "recovery", "trial", "extensions"],
+  "properties": {
+    "format": {"const": "sbk.edge.release"},
+    "mode": {"const": "system_ab"},
+    "version": {"type": "object", "additionalProperties": false, "required": ["major", "minor", "minimum_reader_minor"], "properties": {
+      "major": {"const": 1, "type": "integer"}, "minor": {"$ref": "#/definitions/minor"}, "minimum_reader_minor": {"$ref": "#/definitions/minor"}}},
+    "release_id": {"$ref": "#/definitions/id"}, "build_id": {"$ref": "#/definitions/id"}, "release_version": {"$ref": "#/definitions/version"},
+    "security_version": {"$ref": "#/definitions/u32"}, "sbom_sha256": {"$ref": "#/definitions/digest"},
+    "platform": {"type": "object", "additionalProperties": false,
+      "required": ["compatible", "abi", "libc", "instruction", "bootloader_profile", "resource_profile", "layout_sha256", "kernel_capabilities", "update_capabilities"],
+      "properties": {"compatible": {"$ref": "#/definitions/id"}, "abi": {"$ref": "#/definitions/id"}, "libc": {"$ref": "#/definitions/id"}, "instruction": {"$ref": "#/definitions/id"},
+        "bootloader_profile": {"$ref": "#/definitions/id"}, "resource_profile": {"$ref": "#/definitions/id"}, "layout_sha256": {"$ref": "#/definitions/digest"},
+        "kernel_capabilities": {"$ref": "#/definitions/ids"}, "update_capabilities": {"allOf": [{"$ref": "#/definitions/ids"}, {"minItems": 1}]}}},
+    "hardware": {"type": "object", "additionalProperties": false, "required": ["profile_schema", "required_capabilities"],
+      "properties": {"profile_schema": {"$ref": "#/definitions/range"}, "required_capabilities": {"$ref": "#/definitions/ids"}}},
+    "components": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/definitions/component"}},
+    "data_owners": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/definitions/owner"}},
+    "allowed_sources": {"allOf": [{"$ref": "#/definitions/ids"}, {"minItems": 1}]},
+    "recovery": {"type": "object", "additionalProperties": false, "required": ["mode", "allowed_fallbacks"], "properties": {
+      "mode": {"const": "compatible_fallback"}, "allowed_fallbacks": {"allOf": [{"$ref": "#/definitions/ids"}, {"minItems": 1}]}}},
+    "trial": {"type": "object", "additionalProperties": false, "required": ["policy", "required_services"], "properties": {
+      "policy": {"$ref": "#/definitions/policy"}, "required_services": {"allOf": [{"$ref": "#/definitions/ids"}, {"minItems": 1}]}}},
+    "extensions": {"type": "object", "additionalProperties": false, "required": ["required", "optional"], "properties": {"required": {"$ref": "#/definitions/ids"}, "optional": {"$ref": "#/definitions/ids"}}},
+    "storage_support": {"$ref": "#/definitions/storage_support"}
+  },
+  "allOf": [{"if": {"required": ["storage_support"]}, "then": {"properties": {"version": {"properties": {
+    "minor": {"minimum": 1}, "minimum_reader_minor": {"minimum": 1}}}}}}],
+  "definitions": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+    "ids": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/definitions/id"}},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "not": {"const": "0000000000000000000000000000000000000000000000000000000000000000"}},
+    "u32": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "minor": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "schema": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "range": {"type": "object", "additionalProperties": false, "required": ["min", "max"], "properties": {"min": {"$ref": "#/definitions/schema"}, "max": {"$ref": "#/definitions/schema"}}},
+    "version": {"type": "object", "additionalProperties": false, "required": ["major", "minor", "patch"], "properties": {"major": {"$ref": "#/definitions/u32"}, "minor": {"$ref": "#/definitions/u32"}, "patch": {"$ref": "#/definitions/u32"}}},
+    "feature": {"type": "object", "additionalProperties": false, "required": ["id", "min_minor"], "properties": {"id": {"$ref": "#/definitions/id"}, "min_minor": {"$ref": "#/definitions/minor"}}},
+    "provided": {"type": "object", "additionalProperties": false, "required": ["id", "major", "min_minor", "max_minor", "features"], "properties": {
+      "id": {"$ref": "#/definitions/id"}, "major": {"$ref": "#/definitions/schema"}, "min_minor": {"$ref": "#/definitions/minor"}, "max_minor": {"$ref": "#/definitions/minor"},
+      "features": {"type": "array", "maxItems": 32, "items": {"$ref": "#/definitions/feature"}}}},
+    "required": {"type": "object", "additionalProperties": false, "required": ["provider", "id", "major", "min_minor", "max_minor", "features"], "properties": {
+      "provider": {"$ref": "#/definitions/id"}, "id": {"$ref": "#/definitions/id"}, "major": {"$ref": "#/definitions/schema"}, "min_minor": {"$ref": "#/definitions/minor"}, "max_minor": {"$ref": "#/definitions/minor"}, "features": {"$ref": "#/definitions/ids"}}},
+    "component": {"type": "object", "additionalProperties": false, "required": ["id", "version", "sha256", "activation_group", "provides", "requires"], "properties": {
+      "id": {"$ref": "#/definitions/id"}, "version": {"$ref": "#/definitions/version"}, "sha256": {"$ref": "#/definitions/digest"}, "activation_group": {"$ref": "#/definitions/id"},
+      "provides": {"type": "array", "maxItems": 16, "items": {"$ref": "#/definitions/provided"}}, "requires": {"type": "array", "maxItems": 16, "items": {"$ref": "#/definitions/required"}}}},
+    "migration": {"type": "object", "additionalProperties": false, "required": ["id", "from_schemas"], "properties": {
+      "id": {"$ref": "#/definitions/id"}, "from_schemas": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/definitions/schema"}}}},
+    "owner": {"type": "object", "additionalProperties": false, "required": ["id", "schema_id", "read", "write_schema", "rollback_mode", "migration"], "properties": {
+      "id": {"$ref": "#/definitions/id"}, "schema_id": {"$ref": "#/definitions/id"}, "read": {"$ref": "#/definitions/range"}, "write_schema": {"$ref": "#/definitions/schema"},
+      "rollback_mode": {"enum": ["shared_compatible", "copy_on_write"]}, "migration": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/migration"}]}},
+      "allOf": [{"if": {"properties": {"rollback_mode": {"const": "shared_compatible"}}}, "then": {"properties": {"migration": {"type": "null"}}}, "else": {"properties": {"migration": {"$ref": "#/definitions/migration"}}}}]},
+    "storage_format": {"type": "object", "additionalProperties": false, "required": ["id", "read", "write"], "properties": {
+      "id": {"$ref": "#/definitions/id"}, "read": {"$ref": "#/definitions/range"}, "write": {"$ref": "#/definitions/range"}}},
+    "storage_owner": {"type": "object", "additionalProperties": false, "required": ["owner", "component", "formats"], "properties": {
+      "owner": {"$ref": "#/definitions/id"}, "component": {"$ref": "#/definitions/id"},
+      "formats": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/definitions/storage_format"}}}},
+    "startup_reader": {"type": "object", "additionalProperties": false, "required": ["component", "schema_id", "read"], "properties": {
+      "component": {"$ref": "#/definitions/id"}, "schema_id": {"$ref": "#/definitions/id"}, "read": {"$ref": "#/definitions/range"}}},
+    "storage_support": {"type": "object", "additionalProperties": false, "required": ["version", "owners", "startup"], "properties": {
+      "version": {"const": 1, "type": "integer"},
+      "owners": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/definitions/storage_owner"}},
+      "startup": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/definitions/startup_reader"}}}},
+    "policy": {"type": "object", "additionalProperties": false, "required": ["probation_ms", "deadline_ms", "max_age_ms", "max_gap_ms", "suspend_ms", "require_time"], "properties": {
+      "probation_ms": {"type": "integer", "minimum": 250, "maximum": 60000}, "deadline_ms": {"type": "integer", "minimum": 1000, "maximum": 86400000},
+      "max_age_ms": {"type": "integer", "minimum": 100, "maximum": 30000}, "max_gap_ms": {"type": "integer", "minimum": 100, "maximum": 30000},
+      "suspend_ms": {"type": "integer", "minimum": 1, "maximum": 1000}, "require_time": {"type": "boolean"}}}
+  }
+}

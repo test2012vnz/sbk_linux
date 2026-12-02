@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sbk_edge/iec104/evn_archive_store.hpp>
+#include <sbk_edge/iec104/evn_archive_catalog.hpp>
 #include <sbk_edge/iec104/evn_listener_ports.hpp>
 
 #include <algorithm>
@@ -27,20 +28,46 @@ public:
         bool record_live{true};
         std::chrono::milliseconds capture_interval{std::chrono::seconds(30)};
         std::chrono::milliseconds flush_interval{std::chrono::minutes(2)};
+        std::shared_ptr<ArchiveLineageSource> lineage_source{};
+        ArchiveLineageId catalog_producer{}; // zero disables owner catalog capture.
     };
     struct Report {
         iec104::ArchiveState state;
         unsigned faults{};
         bool quota_observed{};
+        std::optional<ArchiveLineage> lineage{};
     };
 
-    explicit EvnArchiveWorker(Config config) : config_(std::move(config)) {
+    explicit EvnArchiveWorker(Config config) : config_(std::move(config)), catalog_(config_.catalog_producer) {
         if (!config_.utc_now || !config_.retention_ms || config_.capture_interval.count() <= 0 ||
-            config_.flush_interval.count() <= 0 || store_.open(config_.file, config_.station, config_.limits) != Error::none ||
+            config_.flush_interval.count() <= 0) { ++faults_; return; }
+        const auto opened = config_.lineage_source ? store_.open(config_.file, config_.station, config_.limits, *config_.lineage_source) :
+            store_.open(config_.file, config_.station, config_.limits);
+        if (opened != Error::none || store_.lineage(lineage_) != Error::none ||
             !update_state()) { ++faults_; return; }
         if (const auto before = cutoff(); before && !maintain({}, *before)) { return; }
         refresh_head();
-        worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
+        catalog_.start();
+        running_.store(true);
+        worker_ = std::jthread([this](std::stop_token stop) {
+            try { run(stop); }
+            catch (...) { ++faults_; }
+            running_.store(false);
+            catalog_.close();
+        });
+    }
+
+    ~EvnArchiveWorker() override { stop(); }
+    // Controller-thread lifecycle; may race with inspect_catalog, not with
+    // another stop/destruction. Never call from the archive worker itself.
+    void stop() noexcept {
+        running_.store(false);
+        catalog_.close();
+        worker_.request_stop();
+        if (worker_.joinable()) { worker_.join(); }
+    }
+    [[nodiscard]] ArchiveCatalogSubmission inspect_catalog(ArchiveCatalogRequest request) {
+        return catalog_.submit(std::move(request));
     }
 
     [[nodiscard]] EvnArchiveStation station() const noexcept override { return config_.station; }
@@ -53,7 +80,9 @@ public:
     }
 
     [[nodiscard]] bool capture_due(Clock::time_point now) const noexcept override {
-        return config_.record_live && worker_.joinable() && now >= capture_due_;
+        // One producer honors this gate. Keep its previous sample until the
+        // worker consumes it, including after a worker stall/process suspend.
+        return config_.record_live && running_.load() && now >= capture_due_ && !capture_.load();
     }
 
     void capture(const northbound::EvnProjection& snapshot, Clock::time_point now) override {
@@ -69,7 +98,7 @@ public:
 
     [[nodiscard]] Report report() const {
         const auto view = state_.load();
-        return {view ? *view : iec104::ArchiveState{}, faults_.load(), quota_observed_.load()};
+        return {view ? *view : iec104::ArchiveState{}, faults_.load(), quota_observed_.load(), lineage_};
     }
 
 private:
@@ -137,6 +166,7 @@ private:
                 }
                 flush_due = now + config_.flush_interval;
             }
+            catalog_.service(store_, config_.station);
             std::this_thread::sleep_for(10ms);
         }
         if (const auto sequence = pending_receipt ? pending_receipt : receipt_.exchange(0)) {
@@ -148,6 +178,10 @@ private:
     }
 
     const Config config_;
+    ArchiveCatalogSampler catalog_;
+    // Immutable after construction. Diagnostic metadata, not worker progress,
+    // a maintenance grant or a physical generation pin.
+    std::optional<ArchiveLineage> lineage_;
     const Clock::time_point start_{Clock::now()};
     Clock::time_point capture_due_{start_ + config_.capture_interval};
     iec104::EvnArchiveStore store_;
@@ -157,6 +191,7 @@ private:
     std::atomic<std::uint64_t> receipt_{};
     std::atomic<unsigned> faults_{};
     std::atomic_bool quota_observed_{};
+    std::atomic_bool running_{};
     std::jthread worker_;
 };
 

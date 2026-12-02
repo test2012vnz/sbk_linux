@@ -58,7 +58,8 @@ public:
         if (deadline <= now || deadline > now + 5s) { return fail_call(CodecError::deadline_expired, credential); }
         const auto index = payload.index();
         const bool regular = (index < 14 && index % 2 == 0) || std::holds_alternative<GetPollingConfig>(payload) ||
-            std::holds_alternative<SubmitPollingReceipt>(payload);
+            std::holds_alternative<SubmitPollingReceipt>(payload) || std::holds_alternative<GetTimeStatus>(payload) ||
+            std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ArchiveCatalogQuery>(payload);
         const bool credential_ack = std::holds_alternative<CredentialBundleAckRequest>(payload);
         const bool credential_request = std::holds_alternative<CredentialBundleRequest>(payload);
         if ((!regular && !credential_ack && !credential_request) || credential != credential_request) {
@@ -205,6 +206,7 @@ private:
                 }
                 if (!job) { continue; }
                 auto result = fail(CodecError::deadline_expired);
+                bool local_feature_rejected = false;
                 std::optional<CredentialBundleDelivery> credential_delivery;
                 try {
                     if (Steady::now() < job->deadline && Steady::now() >= reconnect) {
@@ -231,6 +233,11 @@ private:
                                 offer.supported.emplace_back(credential_delivery_v1);
                             }
                             if (options.offer_polling) { offer.supported.emplace_back(polling_v1); }
+                            if (options.offer_time) { offer.supported.emplace_back(time_read_v1); }
+                            if (options.offer_archive_catalog) { offer.supported.emplace_back(archive_catalog_v1); }
+                            if (options.offer_config_catalog) { offer.supported.emplace_back(config_catalog_read_v1); }
+                            if (options.offer_time_policy_catalog) { offer.supported.emplace_back(time_policy_catalog_v1); }
+                            if (options.offer_storage_inventory) { offer.supported.emplace_back(storage_inventory_v1); }
                             offer.limits.reply = requested_reply_cap;
                             offer.required = options.required_features;
                             result = exchange(*socket, offer, job->deadline, client, {}, effective, stop);
@@ -248,8 +255,16 @@ private:
                             }
                         }
                         if (negotiated) {
-                            result = exchange(*socket, std::move(job->payload), job->deadline, client, server,
-                                effective, stop, job->credential ? &credential_delivery : nullptr);
+                            const auto* catalog = std::get_if<GetConfigCatalog>(&job->payload);
+                            if (catalog && ((catalog->owner == CatalogOwner::time_policy &&
+                                std::find(negotiated_features.begin(), negotiated_features.end(), time_policy_catalog_v1) == negotiated_features.end()) ||
+                                (catalog->storage_inventory && std::find(negotiated_features.begin(), negotiated_features.end(), storage_inventory_v1) == negotiated_features.end()))) {
+                                local_feature_rejected = true;
+                                result = fail(CodecError::unsupported_feature);
+                            } else {
+                                result = exchange(*socket, std::move(job->payload), job->deadline, client, server,
+                                    effective, stop, job->credential ? &credential_delivery : nullptr);
+                            }
                         }
                         if (result.successful()) {
                             const auto required = required_reply_feature(result.value->payload);
@@ -262,7 +277,7 @@ private:
                         else if (result.successful()) { timeouts = 0; }
                         // Deadline after send is ambiguous. Retain the session for exact application retries.
                         if (!server || timeouts >= 2 || (error && error->code == ErrorCode::server_changed) ||
-                            (result.error && result.error != CodecError::deadline_expired && result.error != CodecError::resource_limit)) {
+                            (!local_feature_rejected && result.error && result.error != CodecError::deadline_expired && result.error != CodecError::resource_limit)) {
                             reset();
                         }
                     }

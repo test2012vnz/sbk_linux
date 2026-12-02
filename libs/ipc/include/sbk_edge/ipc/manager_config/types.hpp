@@ -2,6 +2,7 @@
 #include <sbk_edge/config/site_config.hpp>
 #include <sbk_edge/ipc/manager_config/credential_bundle.hpp>
 #include <sbk_edge/ipc/types.hpp>
+#include <sbk_edge/time/time_service.hpp>
 #include <memory>
 #include <string>
 
@@ -13,6 +14,13 @@ inline constexpr std::uint32_t credential_reply_cap = 160U * 1024U;
 inline constexpr std::uint32_t reply_cap = credential_reply_cap;
 inline constexpr std::string_view credential_delivery_v1 = "manager.credentials.delivery.v1";
 inline constexpr std::string_view polling_v1 = "manager.polling.v1";
+inline constexpr std::string_view time_read_v1 = "manager.time.read.v1";
+inline constexpr std::string_view config_catalog_read_v1 = "manager.config.catalog.read.v1";
+inline constexpr std::string_view time_policy_catalog_v1 = "manager.config.time-catalog.v1";
+inline constexpr std::string_view storage_inventory_v1 = "manager.config.storage-inventory.v1";
+inline constexpr std::uint32_t config_catalog_message_cap = 4096;
+inline constexpr std::string_view archive_catalog_v1 = "manager.archive.catalog.v1";
+inline constexpr std::uint32_t archive_catalog_message_cap = 2048;
 inline constexpr std::array<std::string_view, 4> features{
     "manager.status.v1", "manager.desired.site.v1", "manager.desired.network.v1", "manager.apply.network.v1"};
 inline constexpr std::string_view desired_network_v2 = "manager.desired.network.v2";
@@ -153,13 +161,86 @@ struct PollingConfig {
 };
 struct SubmitPollingReceipt { SubmitReceipt receipt; };
 struct PollingReceiptAck { SubmitReceipt receipt; };
+struct GetTimeStatus {};
+struct TimeStatus { time::Snapshot snapshot; };
+enum class CatalogOwner { primary = 1, polling, time_policy };
+struct GetConfigCatalog { CatalogOwner owner{}; std::optional<Version> expected; bool storage_inventory{}; };
+struct ConfigStorageRange {
+    std::uint32_t minimum{}, maximum{};
+    bool operator==(const ConfigStorageRange&) const = default;
+};
+struct ConfigStorageFormat {
+    std::string id;
+    std::optional<ConfigStorageRange> observed;
+    bool operator==(const ConfigStorageFormat&) const = default;
+};
+struct ConfigStorageInventory {
+    ProfileHash digest{};
+    std::uint32_t binding_count{}, generation_count{};
+    std::int64_t began_ns{}, valid_until_ns{};
+    std::vector<ConfigStorageFormat> formats;
+    bool operator==(const ConfigStorageInventory&) const = default;
+};
+struct CatalogDocumentSchema {
+    std::string name, schema_id, schema_version;
+    bool operator==(const CatalogDocumentSchema&) const = default;
+};
+// Original producer progress, never a socket-thread refresh or install grant.
+struct ConfigCatalog {
+    CatalogOwner owner{};
+    Uuid producer{};
+    std::uint64_t sequence{};
+    std::int64_t sampled_ns{};
+    Version current;
+    ProfileHash hardware{}, content{};
+    std::uint32_t generation_metadata_format{}, store_metadata_format{};
+    std::vector<CatalogDocumentSchema> documents;
+    std::optional<ConfigStorageInventory> inventory{};
+    bool operator==(const ConfigCatalog&) const = default;
+};
+enum class ArchiveOrigin { created = 1, adopted };
+struct ArchiveLineageMetadata {
+    std::uint32_t format{};
+    Uuid branch{};
+    ArchiveOrigin origin{};
+    std::optional<Uuid> operation;
+    bool operator==(const ArchiveLineageMetadata&) const = default;
+};
+struct ArchiveCatalogData {
+    Uuid producer{};
+    std::uint64_t sequence{};
+    std::int64_t sampled_ns{}, valid_until_ns{};
+    ProfileHash hardware{};
+    Uuid station{};
+    std::uint32_t common_address{}, data_schema{};
+    std::optional<ArchiveLineageMetadata> lineage; // Explicit legacy when absent.
+    bool operator==(const ArchiveCatalogData&) const = default;
+};
+struct GetArchiveCatalog {
+    std::optional<Uuid> expected_producer, expected_branch;
+    bool operator==(const GetArchiveCatalog&) const = default;
+};
+struct ArchiveCatalogQuery {
+    std::variant<ArchiveCatalogData, GetArchiveCatalog> action;
+    bool operator==(const ArchiveCatalogQuery&) const = default;
+};
+struct ArchiveCatalogAck {
+    Uuid producer{};
+    std::uint64_t sequence{};
+    bool operator==(const ArchiveCatalogAck&) const = default;
+};
+struct ArchiveCatalogReply {
+    std::variant<ArchiveCatalogAck, ArchiveCatalogData> result;
+    bool operator==(const ArchiveCatalogReply&) const = default;
+};
 enum class Reason { none, receipt_stale, receipt_conflict };
 struct Error { ErrorCode code; Reason reason{Reason::none}; };
 using Payload = std::variant<HelloRequest, HelloReply, GetOwnerStatus, OwnerStatus, GetDesired, Desired,
     OpenParticipant, ParticipantSession, GetApply, ApplyDelivery, SubmitReceipt, ReceiptAck,
     CloseParticipant, CloseAck, Unavailable, Error, CredentialBundleReply,
     CredentialBundleRequest, CredentialBundleAckRequest, CredentialBundleAckReply,
-    GetPollingConfig, PollingConfig, SubmitPollingReceipt, PollingReceiptAck>;
+    GetPollingConfig, PollingConfig, SubmitPollingReceipt, PollingReceiptAck, GetTimeStatus, TimeStatus,
+    GetConfigCatalog, ConfigCatalog, ArchiveCatalogQuery, ArchiveCatalogReply>;
 struct Message { Header header; Payload payload; };
 struct CredentialBundleCall {
     std::optional<CredentialBundleDelivery> delivery;

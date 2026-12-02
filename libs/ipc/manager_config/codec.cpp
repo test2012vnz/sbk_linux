@@ -36,6 +36,117 @@ Version read(const wire::Version& in) {
     need(in.has_generation()); out.generation = bytes_value<16>(in.generation());
     return out;
 }
+void write(const ArchiveCatalogData& in, wire::ArchiveCatalogData& out) {
+    out.set_producer_instance(bytes_string(in.producer)); out.set_sequence(in.sequence);
+    out.set_sampled_mono_ns(static_cast<std::uint64_t>(in.sampled_ns));
+    out.set_valid_until_mono_ns(static_cast<std::uint64_t>(in.valid_until_ns));
+    out.set_hardware_sha256(bytes_string(in.hardware)); out.set_station_identity(bytes_string(in.station));
+    out.set_common_address(in.common_address); out.set_data_schema(in.data_schema);
+    if (!in.lineage) { out.mutable_legacy(); }
+    else {
+        auto& row = *out.mutable_lineage(); row.set_format(in.lineage->format); row.set_branch(bytes_string(in.lineage->branch));
+        row.set_origin(static_cast<wire::ArchiveOrigin>(in.lineage->origin));
+        if (in.lineage->operation) { row.set_operation(bytes_string(*in.lineage->operation)); }
+    }
+}
+ArchiveCatalogData read(const wire::ArchiveCatalogData& in) {
+    need(in.has_producer_instance() && in.has_sequence() && in.has_sampled_mono_ns() && in.has_valid_until_mono_ns() &&
+        in.has_hardware_sha256() && in.has_station_identity() && in.has_common_address() && in.has_data_schema());
+    ArchiveCatalogData out{bytes_value<16>(in.producer_instance()), in.sequence(), time_value(in.sampled_mono_ns()),
+        time_value(in.valid_until_mono_ns()), bytes_value<32>(in.hardware_sha256()), bytes_value<16>(in.station_identity()),
+        in.common_address(), in.data_schema(), {}};
+    if (in.lineage_state_case() == wire::ArchiveCatalogData::kLineage) {
+        const auto& row = in.lineage(); need(row.has_format() && row.has_branch() && row.has_origin());
+        out.lineage = ArchiveLineageMetadata{row.format(), bytes_value<16>(row.branch()), enumeration<ArchiveOrigin>(row.origin(), 2), {}};
+        if (row.has_operation()) { out.lineage->operation = bytes_value<16>(row.operation()); }
+    } else { need(in.lineage_state_case() == wire::ArchiveCatalogData::kLegacy); }
+    return out;
+}
+void write(const ArchiveCatalogQuery& in, wire::ArchiveCatalogQuery& out) {
+    if (const auto* data = std::get_if<ArchiveCatalogData>(&in.action)) { write(*data, *out.mutable_publish()); }
+    else {
+        const auto& read = std::get<GetArchiveCatalog>(in.action); auto& query = *out.mutable_read();
+        if (read.expected_producer) { query.set_expected_producer(bytes_string(*read.expected_producer)); }
+        if (read.expected_branch) { query.set_expected_branch(bytes_string(*read.expected_branch)); }
+    }
+}
+ArchiveCatalogQuery read(const wire::ArchiveCatalogQuery& in) {
+    if (in.action_case() == wire::ArchiveCatalogQuery::kPublish) { return {read(in.publish())}; }
+    need(in.action_case() == wire::ArchiveCatalogQuery::kRead);
+    GetArchiveCatalog query;
+    if (in.read().has_expected_producer()) { query.expected_producer = bytes_value<16>(in.read().expected_producer()); }
+    if (in.read().has_expected_branch()) { query.expected_branch = bytes_value<16>(in.read().expected_branch()); }
+    return {query};
+}
+void write(const ArchiveCatalogReply& in, wire::ArchiveCatalogReply& out) {
+    if (const auto* ack = std::get_if<ArchiveCatalogAck>(&in.result)) {
+        out.mutable_ack()->set_producer_instance(bytes_string(ack->producer)); out.mutable_ack()->set_sequence(ack->sequence);
+    } else { write(std::get<ArchiveCatalogData>(in.result), *out.mutable_sample()); }
+}
+ArchiveCatalogReply read(const wire::ArchiveCatalogReply& in) {
+    if (in.result_case() == wire::ArchiveCatalogReply::kSample) { return {read(in.sample())}; }
+    need(in.result_case() == wire::ArchiveCatalogReply::kAck && in.ack().has_producer_instance() && in.ack().has_sequence());
+    return {ArchiveCatalogAck{bytes_value<16>(in.ack().producer_instance()), in.ack().sequence()}};
+}
+void write(const GetConfigCatalog& in, wire::GetConfigCatalog& out) {
+    out.set_owner(static_cast<wire::CatalogOwner>(in.owner));
+    if (in.expected) { write(*in.expected, *out.mutable_expected()); }
+    if (in.storage_inventory) { out.set_storage_inventory(true); }
+}
+GetConfigCatalog read(const wire::GetConfigCatalog& in) {
+    need(in.has_owner());
+    GetConfigCatalog out{enumeration<CatalogOwner>(in.owner(), 3), {}};
+    if (in.has_expected()) { out.expected = read(in.expected()); }
+    out.storage_inventory = in.storage_inventory();
+    return out;
+}
+void write(const ConfigStorageInventory& in, wire::ConfigStorageInventory& out) {
+    out.set_inventory_sha256(bytes_string(in.digest)); out.set_binding_count(in.binding_count); out.set_generation_count(in.generation_count);
+    out.set_began_mono_ns(static_cast<std::uint64_t>(in.began_ns)); out.set_valid_until_mono_ns(static_cast<std::uint64_t>(in.valid_until_ns));
+    for (const auto& format : in.formats) {
+        auto& row = *out.add_formats(); row.set_id(format.id); row.set_present(format.observed.has_value());
+        if (format.observed) { row.set_minimum(format.observed->minimum); row.set_maximum(format.observed->maximum); }
+    }
+}
+ConfigStorageInventory read(const wire::ConfigStorageInventory& in) {
+    need(in.has_inventory_sha256() && in.has_binding_count() && in.has_generation_count() && in.has_began_mono_ns() && in.has_valid_until_mono_ns());
+    ConfigStorageInventory result{bytes_value<32>(in.inventory_sha256()), in.binding_count(), in.generation_count(),
+        time_value(in.began_mono_ns()), time_value(in.valid_until_mono_ns()), {}};
+    for (const auto& row : in.formats()) {
+        need(row.has_id() && row.has_present());
+        ConfigStorageFormat value{row.id(), {}};
+        if (row.present()) { need(row.has_minimum() && row.has_maximum()); value.observed = ConfigStorageRange{row.minimum(), row.maximum()}; }
+        else { need(!row.has_minimum() && !row.has_maximum()); }
+        result.formats.push_back(std::move(value));
+    }
+    return result;
+}
+void write(const ConfigCatalog& in, wire::ConfigCatalog& out) {
+    out.set_owner(static_cast<wire::CatalogOwner>(in.owner));
+    out.set_producer_instance(bytes_string(in.producer)); out.set_sequence(in.sequence);
+    out.set_sampled_mono_ns(static_cast<std::uint64_t>(in.sampled_ns));
+    write(in.current, *out.mutable_current());
+    out.set_hardware_sha256(bytes_string(in.hardware)); out.set_content_sha256(bytes_string(in.content));
+    out.set_generation_metadata_format(in.generation_metadata_format); out.set_store_metadata_format(in.store_metadata_format);
+    for (const auto& document : in.documents) {
+        auto& row = *out.add_documents(); row.set_name(document.name); row.set_schema_id(document.schema_id); row.set_schema_version(document.schema_version);
+    }
+    if (in.inventory) { write(*in.inventory, *out.mutable_inventory()); }
+}
+ConfigCatalog read(const wire::ConfigCatalog& in) {
+    need(in.has_owner() && in.has_producer_instance() && in.has_sequence() && in.has_sampled_mono_ns() &&
+        in.has_current() && in.has_hardware_sha256() && in.has_content_sha256() && in.has_generation_metadata_format() && in.has_store_metadata_format());
+    ConfigCatalog out{enumeration<CatalogOwner>(in.owner(), 3), bytes_value<16>(in.producer_instance()), in.sequence(),
+        time_value(in.sampled_mono_ns()), read(in.current()), bytes_value<32>(in.hardware_sha256()), bytes_value<32>(in.content_sha256()),
+        in.generation_metadata_format(), in.store_metadata_format(), {}};
+    out.documents.reserve(static_cast<std::size_t>(in.documents_size()));
+    for (const auto& row : in.documents()) {
+        need(row.has_name() && row.has_schema_id() && row.has_schema_version());
+        out.documents.push_back({row.name(), row.schema_id(), row.schema_version()});
+    }
+    if (in.has_inventory()) { out.inventory = read(in.inventory()); }
+    return out;
+}
 void write(const ParticipantSession& in, wire::ParticipantSession& out) {
     out.set_owner(bytes_string(in.owner));
     out.set_epoch(bytes_string(in.epoch));
@@ -438,6 +549,18 @@ wire::Envelope write(const Message& m) {
             write(value.receipt, *out.mutable_submit_polling_receipt());
         } else if constexpr (std::is_same_v<T, PollingReceiptAck>) {
             write(value.receipt, *out.mutable_polling_receipt_ack()->mutable_receipt());
+        } else if constexpr (std::is_same_v<T, GetTimeStatus>) {
+            out.mutable_get_time_status();
+        } else if constexpr (std::is_same_v<T, TimeStatus>) {
+            out.mutable_time_status()->set_document(time::encode_snapshot(value.snapshot));
+        } else if constexpr (std::is_same_v<T, GetConfigCatalog>) {
+            write(value, *out.mutable_get_config_catalog());
+        } else if constexpr (std::is_same_v<T, ConfigCatalog>) {
+            write(value, *out.mutable_config_catalog());
+        } else if constexpr (std::is_same_v<T, ArchiveCatalogQuery>) {
+            write(value, *out.mutable_archive_catalog_query());
+        } else if constexpr (std::is_same_v<T, ArchiveCatalogReply>) {
+            write(value, *out.mutable_archive_catalog_reply());
         }
     }, m.payload);
     return out;
@@ -489,6 +612,16 @@ Payload read_payload(const wire::Envelope& in) {
     case 55:
         need(in.polling_receipt_ack().has_receipt());
         return PollingReceiptAck{read(in.polling_receipt_ack().receipt())};
+    case 56: return GetTimeStatus{};
+    case 57: {
+        need(in.time_status().has_document());
+        const auto parsed = time::decode_snapshot(in.time_status().document());
+        need(parsed.has_value()); return TimeStatus{*parsed};
+    }
+    case 58: return read(in.get_config_catalog());
+    case 59: return read(in.config_catalog());
+    case 60: return read(in.archive_catalog_query());
+    case 61: return read(in.archive_catalog_reply());
     default: throw Invalid{};
     }
 }
@@ -505,9 +638,33 @@ bool credential_reference(std::string_view value) {
     return !value.empty() && value.size() <= 64 && lower(value.front()) &&
         std::all_of(value.begin(), value.end(), [&](char c) { return lower(c) || digit(c) || c == '_' || c == '-'; });
 }
+bool schema_token(std::string_view s) {
+    return !s.empty() && s.size() <= 128 && std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+    });
+}
+bool document_name(std::string_view s) {
+    return ascii(s) && s.ends_with(".json") && s.size() > 5 && s.front() != '.' && s.find("..") == s.npos;
+}
+bool catalog_payload(const Payload& payload) {
+    return std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ConfigCatalog>(payload);
+}
+bool archive_payload(const Payload& payload) {
+    return std::holds_alternative<ArchiveCatalogQuery>(payload) || std::holds_alternative<ArchiveCatalogReply>(payload);
+}
 bool valid(Limits x) { return x.request >= 512 && x.request <= request_cap && x.reply >= 512 && x.reply <= reply_cap; }
 void validate(const Version& v) { need(nonzero(v.store) && nonzero(v.epoch) && nonzero(v.generation) && v.revision && ascii(v.binding, true)); }
 template<class E> bool known(E e, int max) { return static_cast<int>(e) >= 1 && static_cast<int>(e) <= max; }
+void validate(const ArchiveCatalogData& x, const Header& h) {
+    need(nonzero(x.producer) && x.sequence && x.sampled_ns >= 0 && x.sampled_ns <= h.sampled_ns &&
+        x.valid_until_ns > h.sampled_ns && x.valid_until_ns - x.sampled_ns <= 500'000'000 && nonzero(x.hardware) &&
+        nonzero(x.station) && x.common_address > 0 && x.common_address < 65535 && x.data_schema == 1);
+    if (x.lineage) {
+        const auto& row = *x.lineage;
+        need(row.format == 1 && nonzero(row.branch) && known(row.origin, 2));
+        need(row.origin == ArchiveOrigin::created ? !row.operation : present(row.operation));
+    }
+}
 void validate(const OwnerStatus& s) {
     need(nonzero(s.instance) && s.revision && known(s.lifecycle, 6) && known(s.readiness, 8) && known(s.apply, 6) && known(s.reset, 5));
     if (s.current) { need(s.lifecycle == Lifecycle::running && s.readiness == Readiness::ready); validate(*s.current); }
@@ -537,13 +694,54 @@ void validate(const Message& m, MessageKind channel) {
     const auto index = m.payload.index();
     const bool request = channel == MessageKind::request;
     if (request) {
-        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22) && !h.server_instance);
+        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22 || index == 24 || index == 26 || index == 28) && !h.server_instance);
         need(index == 0 ? !h.expected_server : present(h.expected_server));
     } else { need((index % 2 == 1 || index == 14 || index == 16 || index == 19) &&
                   !h.expected_server && present(h.server_instance)); }
-    std::visit([](const auto& x) {
+    std::visit([&h](const auto& x) {
         using T = std::decay_t<decltype(x)>;
-        if constexpr (std::is_same_v<T, GetPollingConfig>) {
+        if constexpr (std::is_same_v<T, ArchiveCatalogQuery>) {
+            if (const auto* data = std::get_if<ArchiveCatalogData>(&x.action)) { validate(*data, h); }
+            else {
+                const auto& query = std::get<GetArchiveCatalog>(x.action);
+                need((!query.expected_producer || present(query.expected_producer)) && (!query.expected_branch || present(query.expected_branch)));
+            }
+        } else if constexpr (std::is_same_v<T, ArchiveCatalogReply>) {
+            if (const auto* data = std::get_if<ArchiveCatalogData>(&x.result)) { validate(*data, h); }
+            else { const auto& ack = std::get<ArchiveCatalogAck>(x.result); need(nonzero(ack.producer) && ack.sequence); }
+        } else if constexpr (std::is_same_v<T, GetConfigCatalog>) {
+            need(known(x.owner, 3));
+            if (x.expected) { validate(*x.expected); need(x.owner != CatalogOwner::time_policy || x.expected->binding == "time-policy-v1"); }
+        } else if constexpr (std::is_same_v<T, ConfigCatalog>) {
+            need(known(x.owner, 3) && nonzero(x.producer) && x.sequence && x.sampled_ns >= 0 && x.sampled_ns <= h.sampled_ns &&
+                nonzero(x.hardware) && nonzero(x.content) && x.generation_metadata_format >= 1 && x.generation_metadata_format <= 2 &&
+                x.store_metadata_format >= x.generation_metadata_format && x.store_metadata_format <= 3 && !x.documents.empty() && x.documents.size() <= 8);
+            validate(x.current);
+            std::string_view previous;
+            for (const auto& row : x.documents) {
+                need(document_name(row.name) && schema_token(row.schema_id) && schema_token(row.schema_version) && (previous.empty() || previous < row.name));
+                previous = row.name;
+            }
+            if (x.owner == CatalogOwner::time_policy) {
+                need(x.current.binding == "time-policy-v1" && x.generation_metadata_format == 2 && x.store_metadata_format >= 2 &&
+                    x.documents.size() == 1 && x.documents[0] == CatalogDocumentSchema{"time.json", "sbk.config.time", "1"});
+            }
+            if (x.inventory) {
+                const auto& inventory = *x.inventory;
+                need(nonzero(inventory.digest) && inventory.binding_count >= 1 && inventory.binding_count <= 8 &&
+                    inventory.generation_count >= 1 && inventory.generation_count <= 8 && inventory.began_ns >= 0 &&
+                    inventory.began_ns <= x.sampled_ns && inventory.valid_until_ns > h.sampled_ns &&
+                    inventory.valid_until_ns - inventory.began_ns <= 500'000'000 && inventory.valid_until_ns <= *h.deadline_ns &&
+                    inventory.formats.size() >= 6 && inventory.formats.size() <= 16);
+                std::string_view prior;
+                for (const auto& format : inventory.formats) {
+                    need(schema_token(format.id) && format.id.size() <= 64 && (prior.empty() || prior < format.id)); prior = format.id;
+                    if (format.observed) { need(format.observed->minimum > 0 && format.observed->minimum <= format.observed->maximum && format.observed->maximum <= 65535); }
+                }
+            }
+        } else if constexpr (std::is_same_v<T, TimeStatus>) {
+            need(time::decode_snapshot(time::encode_snapshot(x.snapshot)).has_value());
+        } else if constexpr (std::is_same_v<T, GetPollingConfig>) {
             need(nonzero(x.runtime));
         } else if constexpr (std::is_same_v<T, PollingConfig>) {
             validate(x.key);
@@ -609,6 +807,8 @@ Result<Message> decode(std::string_view bytes, MessageKind channel, Limits limit
         if (bytes.empty() || bytes.size() > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
         detail::WireBudget budget;
         if (const auto error = detail::scan_wire(bytes, *wire::Envelope::descriptor(), 0, budget)) { throw Invalid{*error}; }
+        if (budget.manager_config_catalog && bytes.size() > config_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
+        if (budget.manager_archive_catalog && bytes.size() > archive_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
         wire::Envelope in;
         need(in.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) && in.has_header() && in.has_family_marker() && in.family_marker() == marker);
         Message out{detail::read_header(in.header()), read_payload(in)};
@@ -620,7 +820,8 @@ Result<std::size_t> encoded_size(const Message& m, MessageKind channel, Limits l
     return checked<std::size_t>([&] {
         validate(m, channel);
         const auto size = write(m).ByteSizeLong();
-        if (size > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
+        if (size > cap(channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
+            (archive_payload(m.payload) && size > archive_catalog_message_cap)) { throw Invalid{CodecError::resource_limit}; }
         return size;
     });
 }
@@ -635,7 +836,8 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
         validate(m, channel);
         const auto wire = write(m);
         const auto size = wire.ByteSizeLong();
-        if (size > cap(channel, limits)) { throw Invalid{CodecError::resource_limit}; }
+        if (size > cap(channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
+            (archive_payload(m.payload) && size > archive_catalog_message_cap)) { throw Invalid{CodecError::resource_limit}; }
         const auto buffer = allocate(context, size);
         if (size > buffer.size()) { throw Invalid{CodecError::resource_limit}; }
         need(wire.SerializeToArray(buffer.data(), static_cast<int>(size)));
@@ -643,7 +845,7 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
     });
 }
 std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner,
-                                   bool credential_consumer, bool polling) {
+                                   bool credential_consumer, bool polling, bool time_read, bool config_catalog_read, bool archive_catalog, bool time_policy_catalog, bool storage_inventory) {
     if (in.min_minor != 0 || !valid(in.limits) || !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
     HelloReply out{{}, in.limits, std::string(build), owner};
     out.limits.reply = std::min(in.limits.reply, legacy_reply_cap);
@@ -660,6 +862,21 @@ std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view bui
     }
     if (polling && std::find(in.supported.begin(), in.supported.end(), polling_v1) != in.supported.end()) {
         out.features.emplace_back(polling_v1);
+    }
+    if (time_read && std::find(in.supported.begin(), in.supported.end(), time_read_v1) != in.supported.end()) {
+        out.features.emplace_back(time_read_v1);
+    }
+    if (config_catalog_read && std::find(in.supported.begin(), in.supported.end(), config_catalog_read_v1) != in.supported.end()) {
+        out.features.emplace_back(config_catalog_read_v1);
+    }
+    if (archive_catalog && std::find(in.supported.begin(), in.supported.end(), archive_catalog_v1) != in.supported.end()) {
+        out.features.emplace_back(archive_catalog_v1);
+    }
+    if (time_policy_catalog && config_catalog_read && std::find(in.supported.begin(), in.supported.end(), time_policy_catalog_v1) != in.supported.end()) {
+        out.features.emplace_back(time_policy_catalog_v1);
+    }
+    if (storage_inventory && config_catalog_read && std::find(in.supported.begin(), in.supported.end(), storage_inventory_v1) != in.supported.end()) {
+        out.features.emplace_back(storage_inventory_v1);
     }
     for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }
     return out;
@@ -682,6 +899,26 @@ bool correlates(const Message& request, const Message& reply) noexcept {
         return response && ack->delivery_id == response->delivery_id && ack->generation == response->generation;
     }
     if (reply.payload.index() != request.payload.index() + 1) { return false; }
+    if (const auto* query = std::get_if<ArchiveCatalogQuery>(&request.payload)) {
+        const auto& response = std::get<ArchiveCatalogReply>(reply.payload);
+        if (const auto* published = std::get_if<ArchiveCatalogData>(&query->action)) {
+            const auto* ack = std::get_if<ArchiveCatalogAck>(&response.result);
+            return ack && ack->producer == published->producer && ack->sequence == published->sequence;
+        }
+        const auto* data = std::get_if<ArchiveCatalogData>(&response.result);
+        const auto& read = std::get<GetArchiveCatalog>(query->action);
+        return data && (!read.expected_producer || *read.expected_producer == data->producer) &&
+            (!read.expected_branch || (data->lineage && *read.expected_branch == data->lineage->branch)) &&
+            data->sampled_ns <= b.sampled_ns && data->valid_until_ns > b.sampled_ns;
+    }
+    if (const auto* catalog = std::get_if<GetConfigCatalog>(&request.payload)) {
+        const auto& response = std::get<ConfigCatalog>(reply.payload);
+        return catalog->owner == response.owner && (!catalog->expected || catalog->expected == response.current) &&
+            response.sampled_ns >= a.sampled_ns && response.sampled_ns <= b.sampled_ns &&
+            catalog->storage_inventory == response.inventory.has_value() && (!response.inventory ||
+            (a.deadline_ns && response.inventory->began_ns >= a.sampled_ns && response.inventory->valid_until_ns > b.sampled_ns &&
+             response.inventory->valid_until_ns <= *a.deadline_ns));
+    }
     if (const auto* polling = std::get_if<GetPollingConfig>(&request.payload)) {
         const auto& response = std::get<PollingConfig>(reply.payload);
         return response.key.session.epoch == polling->runtime && response.confirmed == polling->confirmed;
@@ -706,5 +943,9 @@ bool correlates(const Message& request, const Message& reply) noexcept {
         return close->session == std::get<CloseAck>(reply.payload).session;
     }
     return true;
+}
+bool valid_archive_catalog(const ArchiveCatalogData& data, std::int64_t observed_ns) noexcept {
+    const auto checked_value = checked<bool>([&] { Header h; h.sampled_ns = observed_ns; validate(data, h); return true; });
+    return checked_value.value.value_or(false);
 }
 }

@@ -1,0 +1,601 @@
+{
+  "format": "sbk.edge.release",
+  "mode": "system_ab",
+  "version": {
+    "major": 1,
+    "minor": 1,
+    "minimum_reader_minor": 1
+  },
+  "release_id": "sbk-edge-linux.storage-fixture-r2",
+  "build_id": "c4a-storage-model-not-an-image",
+  "release_version": {
+    "major": 0,
+    "minor": 2,
+    "patch": 0
+  },
+  "security_version": 2,
+  "sbom_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "platform": {
+    "compatible": "sbk.edge.qemu.ab-model",
+    "abi": "aarch64-linux-gnu",
+    "libc": "glibc-2.39",
+    "instruction": "armv8-a",
+    "bootloader_profile": "uboot-model",
+    "resource_profile": "low-memory-256-mib",
+    "layout_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "kernel_capabilities": [
+      "linux.boottime",
+      "linux.dm-verity"
+    ],
+    "update_capabilities": [
+      "ota.signed-verity",
+      "ota.inactive-slot",
+      "ota.trial-fallback"
+    ]
+  },
+  "hardware": {
+    "profile_schema": {
+      "min": 1,
+      "max": 1
+    },
+    "required_capabilities": [
+      "io.rs485",
+      "net.ethernet"
+    ]
+  },
+  "components": [
+    {
+      "id": "manager",
+      "version": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0
+      },
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "activation_group": "system",
+      "provides": [
+        {
+          "id": "manager.config",
+          "major": 1,
+          "min_minor": 0,
+          "max_minor": 1,
+          "features": [
+            {
+              "id": "config.polling",
+              "min_minor": 0
+            },
+            {
+              "id": "time.read",
+              "min_minor": 1
+            }
+          ]
+        }
+      ],
+      "requires": []
+    },
+    {
+      "id": "runtime",
+      "version": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0
+      },
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "activation_group": "system",
+      "provides": [
+        {
+          "id": "runtime.telemetry",
+          "major": 1,
+          "min_minor": 1,
+          "max_minor": 1,
+          "features": [
+            {
+              "id": "telemetry.evn",
+              "min_minor": 1
+            }
+          ]
+        }
+      ],
+      "requires": [
+        {
+          "provider": "manager",
+          "id": "manager.config",
+          "major": 1,
+          "min_minor": 0,
+          "max_minor": 1,
+          "features": [
+            "config.polling"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "connector",
+      "version": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0
+      },
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "activation_group": "system",
+      "provides": [],
+      "requires": [
+        {
+          "provider": "runtime",
+          "id": "runtime.telemetry",
+          "major": 1,
+          "min_minor": 1,
+          "max_minor": 1,
+          "features": [
+            "telemetry.evn"
+          ]
+        },
+        {
+          "provider": "manager",
+          "id": "manager.config",
+          "major": 1,
+          "min_minor": 1,
+          "max_minor": 1,
+          "features": [
+            "time.read"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "update-agent",
+      "version": {
+        "major": 0,
+        "minor": 2,
+        "patch": 0
+      },
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "activation_group": "system",
+      "provides": [],
+      "requires": []
+    }
+  ],
+  "data_owners": [
+    {
+      "id": "manager.site",
+      "schema_id": "sbk.edge.site",
+      "read": {
+        "min": 1,
+        "max": 1
+      },
+      "write_schema": 1,
+      "rollback_mode": "shared_compatible",
+      "migration": null
+    },
+    {
+      "id": "manager.polling",
+      "schema_id": "sbk.edge.polling",
+      "read": {
+        "min": 1,
+        "max": 1
+      },
+      "write_schema": 1,
+      "rollback_mode": "shared_compatible",
+      "migration": null
+    },
+    {
+      "id": "connector.archive",
+      "schema_id": "sbk.edge.iec104-archive",
+      "read": {
+        "min": 1,
+        "max": 1
+      },
+      "write_schema": 1,
+      "rollback_mode": "shared_compatible",
+      "migration": null
+    },
+    {
+      "id": "manager.time-policy",
+      "schema_id": "sbk.config.time",
+      "read": {
+        "min": 1,
+        "max": 1
+      },
+      "write_schema": 1,
+      "rollback_mode": "shared_compatible",
+      "migration": null
+    },
+    {
+      "id": "update.state",
+      "schema_id": "sbk.edge.update-state",
+      "read": {
+        "min": 1,
+        "max": 1
+      },
+      "write_schema": 1,
+      "rollback_mode": "shared_compatible",
+      "migration": null
+    }
+  ],
+  "allowed_sources": [
+    "sbk-edge-linux.fixture-r1"
+  ],
+  "recovery": {
+    "mode": "compatible_fallback",
+    "allowed_fallbacks": [
+      "sbk-edge-linux.fixture-r1"
+    ]
+  },
+  "trial": {
+    "policy": {
+      "probation_ms": 5000,
+      "deadline_ms": 120000,
+      "max_age_ms": 2000,
+      "max_gap_ms": 1500,
+      "suspend_ms": 5,
+      "require_time": true
+    },
+    "required_services": [
+      "manager",
+      "runtime",
+      "connector"
+    ]
+  },
+  "extensions": {
+    "required": [],
+    "optional": [
+      "ui.release-notes.v1"
+    ]
+  },
+  "storage_support": {
+    "version": 1,
+    "owners": [
+      {
+        "owner": "manager.site",
+        "component": "manager",
+        "formats": [
+          {
+            "id": "sbk.config.generation",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.store",
+            "read": {
+              "min": 1,
+              "max": 3
+            },
+            "write": {
+              "min": 1,
+              "max": 3
+            }
+          },
+          {
+            "id": "sbk.config.binding",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.operations",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.reset",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          },
+          {
+            "id": "sbk.config.reset-protocol",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.site",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.network",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          }
+        ]
+      },
+      {
+        "owner": "manager.polling",
+        "component": "manager",
+        "formats": [
+          {
+            "id": "sbk.config.generation",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.store",
+            "read": {
+              "min": 1,
+              "max": 3
+            },
+            "write": {
+              "min": 1,
+              "max": 3
+            }
+          },
+          {
+            "id": "sbk.config.binding",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.operations",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.reset",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          },
+          {
+            "id": "sbk.config.reset-protocol",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.polling",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          }
+        ]
+      },
+      {
+        "owner": "connector.archive",
+        "component": "connector",
+        "formats": [
+          {
+            "id": "sbk.edge.iec104-archive",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.edge.iec104-lineage",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          }
+        ]
+      },
+      {
+        "owner": "manager.time-policy",
+        "component": "manager",
+        "formats": [
+          {
+            "id": "sbk.config.generation",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.store",
+            "read": {
+              "min": 1,
+              "max": 3
+            },
+            "write": {
+              "min": 1,
+              "max": 3
+            }
+          },
+          {
+            "id": "sbk.config.binding",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.operations",
+            "read": {
+              "min": 1,
+              "max": 2
+            },
+            "write": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "id": "sbk.config.reset",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          },
+          {
+            "id": "sbk.config.reset-protocol",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.config.time",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          }
+        ]
+      },
+      {
+        "owner": "update.state",
+        "component": "update-agent",
+        "formats": [
+          {
+            "id": "sbk.edge.ota-trial",
+            "read": {
+              "min": 1,
+              "max": 1
+            },
+            "write": {
+              "min": 1,
+              "max": 1
+            }
+          },
+          {
+            "id": "sbk.edge.file-backend",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          },
+          {
+            "id": "sbk.edge.file-backend-admission",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          },
+          {
+            "id": "sbk.edge.staged-artifact",
+            "read": {"min": 1, "max": 1},
+            "write": {"min": 1, "max": 1}
+          }
+        ]
+      }
+    ],
+    "startup": [
+      {
+        "component": "manager",
+        "schema_id": "sbk.manager.run-config",
+        "read": {
+          "min": 1,
+          "max": 2
+        }
+      },
+      {
+        "component": "runtime",
+        "schema_id": "sbk.runtime.run-config",
+        "read": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "component": "connector",
+        "schema_id": "sbk.connector.run-config",
+        "read": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "component": "update-agent",
+        "schema_id": "sbk.update-platform",
+        "read": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "component": "update-agent",
+        "schema_id": "sbk.update.catalog-config",
+        "read": {"min": 1, "max": 3}
+      },
+      {
+        "component": "update-agent",
+        "schema_id": "sbk.edge.file-backend-admission",
+        "read": {"min": 1, "max": 1}
+      },
+      {
+        "component": "update-agent",
+        "schema_id": "sbk.edge.installed-trust",
+        "read": {"min": 1, "max": 1}
+      }
+    ]
+  }
+}

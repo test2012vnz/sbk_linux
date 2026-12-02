@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace sbk::edge::ipc::manager_config {
-enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16 };
+enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16, time_reader = 32, catalog_reader = 64, archive_publisher = 128 };
 struct Peer { std::filesystem::path public_key; std::string principal; unsigned roles{}; };
 struct RequestContext {
     std::string_view principal;
@@ -49,6 +49,11 @@ struct ServerOptions {
     std::shared_ptr<CredentialBundleSource> credential_source{};
     ResourceProfile resource_profile{ResourceProfile::standard};
     bool enable_polling{};
+    bool enable_time{};
+    bool enable_config_catalog{};
+    bool enable_archive_catalog{};
+    bool enable_time_policy_catalog{};
+    bool enable_storage_inventory{};
 };
 class Server final {
 public:

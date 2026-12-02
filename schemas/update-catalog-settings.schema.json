@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sbk-edge.local/schemas/update-catalog-settings.schema.json",
+  "title": "Updater development catalog settings v1/v2/v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "hardware", "endpoint", "keys"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1, 2, 3]},
+    "hardware": {"$ref": "#/definitions/absolute"},
+    "endpoint": {"$ref": "#/definitions/absolute"},
+    "keys": {"$ref": "#/definitions/absolute"},
+    "startup": {
+      "type": "object", "additionalProperties": false, "required": ["root", "files"],
+      "properties": {
+        "root": {"$ref": "#/definitions/absolute"},
+        "supervisor": {
+          "type": "object", "additionalProperties": false, "required": ["root", "path"],
+          "properties": {"root": {"$ref": "#/definitions/absolute"}, "path": {"$ref": "#/definitions/relative"}}
+        },
+        "files": {
+          "type": "object", "additionalProperties": false, "required": ["manager", "runtime", "connector"],
+          "properties": {
+            "manager": {"$ref": "#/definitions/relative"},
+            "runtime": {"$ref": "#/definitions/relative"},
+            "connector": {"$ref": "#/definitions/relative"}
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"schema_version": {"const": 1}}}, "then": {"not": {"required": ["startup"]}}, "else": {"required": ["startup"]}},
+    {"if": {"properties": {"schema_version": {"const": 3}}}, "then": {"properties": {"startup": {"required": ["supervisor"]}}},
+     "else": {"properties": {"startup": {"not": {"required": ["supervisor"]}}}}}
+  ],
+  "definitions": {
+    "absolute": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^/"},
+    "relative": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$"}
+  }
+}

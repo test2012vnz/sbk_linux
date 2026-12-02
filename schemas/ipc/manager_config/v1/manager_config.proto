@@ -299,5 +299,100 @@ message Envelope {
     PollingConfig polling_config = 53;
     Receipt submit_polling_receipt = 54;
     ReceiptAck polling_receipt_ack = 55;
+    Empty get_time_status = 56;
+    TimeStatus time_status = 57;
+    GetConfigCatalog get_config_catalog = 58;
+    ConfigCatalog config_catalog = 59;
+    ArchiveCatalogQuery archive_catalog_query = 60;
+    ArchiveCatalogReply archive_catalog_reply = 61;
+  }
+}
+message TimeStatus { optional string document = 1; }
+enum CatalogOwner {
+  CATALOG_OWNER_UNSPECIFIED = 0;
+  PRIMARY_CONFIG = 1;
+  POLLING_CONFIG = 2;
+  TIME_POLICY_CONFIG = 3;
+}
+message GetConfigCatalog {
+  optional CatalogOwner owner = 1;
+  optional Version expected = 2;
+  optional bool storage_inventory = 3;
+}
+message CatalogDocumentSchema {
+  optional string name = 1;
+  optional string schema_id = 2;
+  optional string schema_version = 3;
+}
+message ConfigCatalog {
+  optional CatalogOwner owner = 1;
+  optional bytes producer_instance = 2;
+  optional uint64 sequence = 3;
+  optional uint64 sampled_mono_ns = 4;
+  optional Version current = 5;
+  optional bytes hardware_sha256 = 6;
+  optional bytes content_sha256 = 7;
+  optional uint32 generation_metadata_format = 8;
+  optional uint32 store_metadata_format = 9;
+  repeated CatalogDocumentSchema documents = 10;
+  optional ConfigStorageInventory inventory = 11;
+}
+message ConfigStorageFormat {
+  optional string id = 1;
+  optional bool present = 2;
+  optional uint32 minimum = 3;
+  optional uint32 maximum = 4;
+}
+message ConfigStorageInventory {
+  optional bytes inventory_sha256 = 1;
+  optional uint32 binding_count = 2;
+  optional uint32 generation_count = 3;
+  optional uint64 began_mono_ns = 4;
+  optional uint64 valid_until_mono_ns = 5;
+  repeated ConfigStorageFormat formats = 6;
+}
+enum ArchiveOrigin {
+  ARCHIVE_ORIGIN_UNSPECIFIED = 0;
+  ARCHIVE_CREATED = 1;
+  ARCHIVE_ADOPTED = 2;
+}
+message ArchiveLineageMetadata {
+  optional uint32 format = 1;
+  optional bytes branch = 2;
+  optional ArchiveOrigin origin = 3;
+  optional bytes operation = 4;
+}
+message ArchiveCatalogData {
+  optional bytes producer_instance = 1;
+  optional uint64 sequence = 2;
+  optional uint64 sampled_mono_ns = 3;
+  optional uint64 valid_until_mono_ns = 4;
+  optional bytes hardware_sha256 = 5;
+  optional bytes station_identity = 6;
+  optional uint32 common_address = 7;
+  optional uint32 data_schema = 8;
+  oneof lineage_state {
+    Empty legacy = 9;
+    ArchiveLineageMetadata lineage = 10;
+  }
+}
+message GetArchiveCatalog {
+  optional bytes expected_producer = 1;
+  optional bytes expected_branch = 2;
+}
+message ArchiveCatalogQuery {
+  oneof action {
+    ArchiveCatalogData publish = 1;
+    GetArchiveCatalog read = 2;
+  }
+}
+message ArchiveCatalogAck {
+  optional bytes producer_instance = 1;
+  optional uint64 sequence = 2;
+}
+message ArchiveCatalogReply {
+  oneof result {
+    ArchiveCatalogAck ack = 1;
+    ArchiveCatalogData sample = 2;
   }
 }

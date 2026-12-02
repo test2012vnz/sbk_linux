@@ -2,6 +2,8 @@
 
 `sbk-edge-connector` sở hữu phiên IEC104 và DB lịch sử. Listener nhận `EvnProjection`, giữ quality và tuổi dữ liệu. Worker SQLite độc quyền giữ quota, retention và cursor. SQLite schema v1 của kho đã có được mở lại theo identity trạm và CA hiện hành.
 
+DB mới do Connector tạo có branch metadata format1 bền qua append/replay/reboot, độc lập ID trạm/cursor. DB legacy vẫn đọc được và `iec104_archive_stats.lineage` trả null; không tự adopt. Metadata sai/phiên bản tương lai chặn archive startup, không fallback sang legacy. User_version1 và payload giữ nguyên; [format, adoption và compatibility test](../../docs/development/ota-archive-lineage.md). Metadata hiện là diagnostic, chưa cấp quyền OTA hoặc chứng minh fallback software/data.
+
 ## Build và chạy
 
 ```sh
@@ -24,3 +26,5 @@ Khi có `runtime_ipc`, Connector mở QueryClient ZeroMQ CURVE, yêu cầu `tele
 Runtime restart trên cùng endpoint và khóa đã provision được phục hồi tự động qua QueryClient. Sequence có thể bắt đầu lại từ 1 ở epoch mới, với capture timestamp tăng. Diagnostic fixture `iec104_stats` có `ipc_epoch_changes` đếm số lần Connector nhận epoch khác sau snapshot đầu tiên. Server yêu cầu Runtime `running` hoặc `degraded`, cùng epoch với snapshot và quality còn hiệu lực ở từng điểm. [Kế hoạch và regression phục hồi](../../docs/development/nb03-connector-runtime-recovery-plan.md).
 
 Checkpoint `--nb03-runtime-polling` dùng Runtime trực tiếp đọc register từ simulator RTU/TCP, dựng canonical snapshot và telemetry. Connector tiếp tục dùng cùng contract ZeroMQ/config v1. Archive ghi các điểm được giải mã từ polling, với quality và timestamp từ Runtime. [Luồng polling](../../docs/development/runtime-device-polling.md).
+
+Optional `archive_catalog:{"hardware":"/absolute/hardware.json"}` cùng `time_ipc` bật publisher metadata kho cho Manager trên chính connection đọc giờ. Cần key Connector riêng với quyền publisher, Manager bật binding cùng file Connector; key chỉ đọc giờ không được nâng quyền tự động. Capture serial-worker có deadline500ms, một future, original expiry và producer mới mỗi worker; không đọc diagnostic cache thay progress hoặc mở SQLite từ thread IPC. [Cấu hình, lifetime và kiểm thử](../../docs/development/ota-archive-catalog-ipc.md#c3b3-executable-và-typed-reader). Metadata này chưa cấp install authority.

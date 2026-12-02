@@ -100,6 +100,9 @@ def main(binary, runtime_binary=None, hardware=None):
             while True:
                 status = send({"mode": "iec104_archive_stats"}, "iec104_archive_stats")
                 assert status["faults"] == 0 and status["cursor"] == 0, status
+                lineage = status["lineage"]
+                assert lineage["format"] == 1 and lineage["origin"] == "created" and lineage["operation"] is None
+                assert len(lineage["branch"]) == 32 and int(lineage["branch"], 16) != 0
                 if status["last_sequence"] > 0:
                     break
                 assert time.monotonic() < deadline, status
@@ -144,6 +147,7 @@ def main(binary, runtime_binary=None, hardware=None):
         finally:
             stop_child(child)
         with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT sbk_lineage_id FROM station").fetchone()[0].hex() == lineage["branch"]
             sequence, bitmap, payload = db.execute("SELECT seq,valid,payload FROM sample ORDER BY seq LIMIT 1").fetchone()
             assert sequence == 1 and bitmap == 1 and struct.unpack_from("<f", payload)[0] == 2.5
         if runtime:

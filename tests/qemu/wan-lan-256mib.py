@@ -102,7 +102,9 @@ def run_direct_guest(command, supervisor):
                 subprocess.run([n3.IP, "link", "set", "dev", name, "netns", str(child.pid)], check=True, timeout=4)
             child.stdin.write(b"start\n")
             child.stdin.close()
-            return child.wait(timeout=90 if Path("/checkpoint/manager-polling").is_file() else 55)
+            return child.wait(timeout=230 if Path("/checkpoint/time-service").is_file() else 170 if Path("/checkpoint/service-health").is_file() else
+                              120 if Path("/checkpoint/service-permissions").is_file() else
+                              90 if Path("/checkpoint/manager-polling").is_file() else 55)
         except BaseException:
             n3.stop(child)
             raise
@@ -211,7 +213,8 @@ def run_dut(supervisor):
             self.assertEqual((route["dev"], route["gateway"], route["protocol"]), (wan, "192.0.2.1", "dhcp"))
             addresses = n3.ip_json("-4", "addr", "show", "dev", wan)[0]["addr_info"]
             self.assertEqual([(addr["local"], addr["prefixlen"]) for addr in addresses], [(WAN_ADDRESS, 24)])
-            self.assertTrue(0 < addresses[0]["valid_life_time"] <= 120, addresses)
+            lease_limit = 600 if Path("/checkpoint/time-service").is_file() else 120
+            self.assertTrue(0 < addresses[0]["valid_life_time"] <= lease_limit, addresses)
             self.assertEqual(n3.dns_lookup(self.resolver), "192.0.2.53")
 
         def assert_lan(self):
@@ -759,13 +762,42 @@ def run_dut(supervisor):
                 busybox, _ = n3.tools(Path("/n3"))
                 hook = self.base / "dhcp-event"
                 shutil.copyfile(n3.FIXTURES / "dhcp_event.py", hook)
-                hook.chmod(0o500)
+                hook.chmod(0o555 if "network_credentials" in info else 0o500)
+                if "network_credentials" in info:
+                    self.base.chmod(0o755)
+                    os.chown(dns, info["network_credentials"]["uid"], info["network_credentials"]["gid"])
+                    dns.chmod(0o700)
                 args = (AGENT, info["paths"]["manager-rpc"], info["paths"]["manager-keys"], HARDWARE,
                         "dhcp-virtio", *dut, *supervisor, tag, -1, 0, busybox, hook, dns)
                 def launch_agent():
-                    child = self.start(*args)
+                    if "network_credentials" in info:
+                        init_namespace = os.open("/proc/1/ns/net", os.O_RDONLY | os.O_CLOEXEC)
+                        try:
+                            child = subprocess.Popen([str(argument) for argument in (*args, "--init-netns-fd", init_namespace)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, pass_fds=(init_namespace,),
+                                preexec_fn=lambda: info["credential_module"].enter_credentials(info["network_credentials"]))
+                        finally:
+                            os.close(init_namespace)
+                        self.addCleanup(self.cleanup_child, child)
+                    else:
+                        child = self.start(*args)
                     self.addCleanup(self.cleanup_agent, child)
-                    self.event(child, "registered")
+                    try:
+                        self.event(child, "registered")
+                    except AssertionError:
+                        os.set_blocking(child.stderr.fileno(), False)
+                        try:
+                            diagnostic = os.read(child.stderr.fileno(), 4096).decode(errors="replace")
+                        except BlockingIOError:
+                            diagnostic = "no_stderr"
+                        print("NET_AGENT_START_DIAGNOSTIC " + json.dumps({"pid": child.pid, "exit": child.poll(), "stderr": diagnostic}), flush=True)
+                        raise
+                    if "network_credentials" in info:
+                        status = Path(f"/proc/{child.pid}/status").read_text()
+                        self.assertIn("Uid:\t21004\t21004\t21004\t21004", status)
+                        self.assertIn("NoNewPrivs:\t1", status)
+                        self.assertIn("CapEff:\t0000000000003400", status)
+                        info["network_identity_verified"] = True
                     return child
 
                 agent = launch_agent()
@@ -840,7 +872,10 @@ def run_dut(supervisor):
             result = exercise(MANAGER, "/bin/sbk-edge-runtime-service", RUNTIME, "/bin/sbk-edge-connector",
                 "/bin/dv01-rtu-lab", "/bin/dv02-tcp-lab", HARDWARE, root,
                 bootstrap=lambda info, start: boot(info, start, "/checkpoint/sbk-edge-supervisor.py", network_ready, observe, reboot,
-                    reset=Path("/checkpoint/startup-reset").is_file()),
+                    reset=Path("/checkpoint/startup-reset").is_file(),
+                    provision_script="/checkpoint/sbk-edge-provision.py" if Path("/checkpoint/service-permissions").is_file() else None,
+                    health_reporting=Path("/checkpoint/service-health").is_file(), time_service=Path("/checkpoint/time-service").is_file(),
+                    update_lab="/bin/sbk-edge-update-lab" if Path("/checkpoint/ota-confirmation").is_file() else None),
                 profiles_override=(METER_PROFILE, INVERTER_PROFILE, PCS_PROFILE), site_fixture=FIXTURES / "site.json",
                 tcp_port=15021, interface=lan, address=LAN_ADDRESS)
             self.assertEqual(n3.snapshot(), baseline)

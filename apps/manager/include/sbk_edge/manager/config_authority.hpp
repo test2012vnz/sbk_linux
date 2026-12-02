@@ -9,7 +9,7 @@
 namespace sbk::edge::manager {
 enum class OwnerAction { read_view, take_apply, save, provision, upgrade_metadata, reconcile, query_operation,
                          register_session, revoke_session, start_apply, receive_receipt, confirm, factory_reset, query_reset,
-                         recover_network };
+                         recover_network, inspect_storage };
 // Opaque in-memory session handle, never persisted or echoed in results.
 struct AuthContext { OwnerId session{}; };
 class AdmissionLease {

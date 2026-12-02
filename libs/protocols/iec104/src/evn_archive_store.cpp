@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <bit>
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -12,7 +13,7 @@ namespace sbk::edge::iec104 {
 namespace {
 
 constexpr sqlite3_int64 application_id = 0x53424945;  // SBIE
-constexpr sqlite3_int64 schema_version = 1;
+constexpr sqlite3_int64 schema_version = EvnArchiveStore::data_schema_version;
 constexpr auto max_sequence = static_cast<std::uint64_t>(std::numeric_limits<sqlite3_int64>::max());
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 using Payload = std::array<std::uint8_t, 4 * northbound::evn_metric_count>;
@@ -94,7 +95,83 @@ ArchiveError read_state(sqlite3* db, ArchiveState& output) noexcept {
     return ArchiveError::none;
 }
 
-ArchiveError initialize(sqlite3* db, EvnArchiveStation station) noexcept {
+bool valid_id(const ArchiveLineageId& id) noexcept { return std::any_of(id.begin(), id.end(), [](auto c) { return c != 0; }); }
+bool same_state(const ArchiveState& a, const ArchiveState& b) noexcept {
+    return a.cursor == b.cursor && a.last_sequence == b.last_sequence && a.records == b.records && a.expired == b.expired;
+}
+ArchiveError read_lineage(sqlite3* db, std::optional<ArchiveLineage>& output) noexcept {
+    output.reset();
+    constexpr std::array names{"sbk_lineage_format", "sbk_lineage_id", "sbk_lineage_origin", "sbk_lineage_operation"};
+    std::array<bool, 4> present{};
+    // table_info omits generated/hidden fields; reserved future metadata must
+    // not become an apparently unannotated legacy database.
+    Statement columns{db, "PRAGMA table_xinfo(station)"};
+    unsigned count{};
+    for (;;) {
+        const auto result = columns.step();
+        if (result == SQLITE_DONE) { break; }
+        if (result != SQLITE_ROW) { return sqlite_error(result); }
+        if (++count > 32) { return ArchiveError::incompatible; }
+        const auto name = reinterpret_cast<const char*>(sqlite3_column_text(columns.handle, 1));
+        const auto length = sqlite3_column_bytes(columns.handle, 1);
+        if (!name || length < 1 || length > 64 || std::string_view(name, static_cast<std::size_t>(length)).find('\0') != std::string_view::npos) { return ArchiveError::corrupt; }
+        bool recognized{};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (sqlite3_stricmp(name, names[i]) == 0) { present[i] = true; recognized = true; break; }
+        }
+        if (!recognized && sqlite3_strnicmp(name, "sbk_lineage_", 12) == 0) { return ArchiveError::incompatible; }
+    }
+    const auto fields = std::count(present.begin(), present.end(), true);
+    if (!fields) { return ArchiveError::none; } // Explicit legacy-unverified.
+    if (fields != 4) { return ArchiveError::corrupt; }
+    Statement query{db, "SELECT sbk_lineage_format,sbk_lineage_id,sbk_lineage_origin,sbk_lineage_operation FROM station WHERE id=1"};
+    const auto result = query.step();
+    if (result != SQLITE_ROW) { return result == SQLITE_DONE ? ArchiveError::corrupt : sqlite_error(result); }
+    if (sqlite3_column_type(query.handle, 0) != SQLITE_INTEGER || query.integer(0) < 1 ||
+        sqlite3_column_type(query.handle, 2) != SQLITE_INTEGER) { return ArchiveError::corrupt; }
+    if (query.integer(0) != EvnArchiveStore::lineage_metadata_version || query.integer(2) < 1 || query.integer(2) > 2) { return ArchiveError::incompatible; }
+    const auto read_id = [&](int index, ArchiveLineageId& id) {
+        if (sqlite3_column_type(query.handle, index) != SQLITE_BLOB || sqlite3_column_bytes(query.handle, index) != static_cast<int>(id.size())) { return false; }
+        const auto bytes = sqlite3_column_blob(query.handle, index);
+        if (!bytes) { return false; } std::memcpy(id.data(), bytes, id.size()); return valid_id(id);
+    };
+    ArchiveLineage value;
+    if (!read_id(1, value.branch)) { return ArchiveError::corrupt; }
+    value.origin = static_cast<ArchiveLineageOrigin>(query.integer(2));
+    if (value.origin == ArchiveLineageOrigin::adopted) { if (!read_id(3, value.operation)) { return ArchiveError::corrupt; } }
+    else if (sqlite3_column_type(query.handle, 3) != SQLITE_NULL) { return ArchiveError::corrupt; }
+    if (query.step() != SQLITE_DONE) { return ArchiveError::corrupt; }
+    output = value; return ArchiveError::none;
+}
+ArchiveError add_lineage(sqlite3* db, const ArchiveLineage& value) noexcept {
+    const auto altered = exec(db,
+        "ALTER TABLE station ADD COLUMN sbk_lineage_format INTEGER;"
+        "ALTER TABLE station ADD COLUMN sbk_lineage_id BLOB;"
+        "ALTER TABLE station ADD COLUMN sbk_lineage_origin INTEGER;"
+        "ALTER TABLE station ADD COLUMN sbk_lineage_operation BLOB;");
+    if (altered != SQLITE_OK) { return sqlite_error(altered); }
+    Statement update{db, "UPDATE station SET sbk_lineage_format=1,sbk_lineage_id=?1,sbk_lineage_origin=?2,sbk_lineage_operation=?3 WHERE id=1"};
+    int result = update.status;
+    if (result == SQLITE_OK) { result = sqlite3_bind_blob(update.handle, 1, value.branch.data(), static_cast<int>(value.branch.size()), SQLITE_STATIC); }
+    if (result == SQLITE_OK) { result = sqlite3_bind_int(update.handle, 2, static_cast<int>(value.origin)); }
+    if (result == SQLITE_OK && value.origin == ArchiveLineageOrigin::adopted) { result = sqlite3_bind_blob(update.handle, 3, value.operation.data(), static_cast<int>(value.operation.size()), SQLITE_STATIC); }
+    else if (result == SQLITE_OK) { result = sqlite3_bind_null(update.handle, 3); }
+    if (result == SQLITE_OK) { result = update.step(); }
+    return result == SQLITE_DONE && sqlite3_changes(db) == 1 ? ArchiveError::none : sqlite_error(result == SQLITE_DONE ? SQLITE_CORRUPT : result);
+}
+class AdoptionProgress final {
+public:
+    AdoptionProgress(sqlite3* db, const ArchiveLineageAdoption& request) : db_(db), request_(request) {
+        sqlite3_progress_handler(db_, 64, [](void* self) { return static_cast<AdoptionProgress*>(self)->live() ? 0 : 1; }, this);
+    }
+    ~AdoptionProgress() { sqlite3_progress_handler(db_, 0, nullptr, nullptr); }
+    bool live() const noexcept { return !request_.cancellation.stop_requested() && std::chrono::steady_clock::now() < request_.deadline; }
+private:
+    sqlite3* db_;
+    const ArchiveLineageAdoption& request_;
+};
+
+ArchiveError initialize(sqlite3* db, EvnArchiveStation station, const std::optional<ArchiveLineageId>& new_branch) noexcept {
     Transaction transaction{db};
     if (transaction.status() != SQLITE_OK) { return sqlite_error(transaction.status()); }
     sqlite3_int64 app{}, version{};
@@ -123,6 +200,10 @@ ArchiveError initialize(sqlite3* db, EvnArchiveStation station) noexcept {
         if (ca != SQLITE_OK) { return sqlite_error(ca); }
         const int inserted = insert.step();
         if (inserted != SQLITE_DONE) { return sqlite_error(inserted); }
+        if (new_branch) {
+            const auto added = add_lineage(db, {EvnArchiveStore::lineage_metadata_version, *new_branch, {}, ArchiveLineageOrigin::created});
+            if (added != ArchiveError::none) { return added; }
+        }
     } else if (app != application_id || version != schema_version) {
         return ArchiveError::incompatible;
     } else {
@@ -163,6 +244,12 @@ void EvnArchiveStore::Close::operator()(sqlite3* db) const noexcept { sqlite3_cl
 EvnArchiveStore::~EvnArchiveStore() = default;
 
 ArchiveError EvnArchiveStore::open(const std::filesystem::path& path, EvnArchiveStation station, ArchiveLimits limits) {
+    return open_impl(path, station, limits, nullptr);
+}
+ArchiveError EvnArchiveStore::open(const std::filesystem::path& path, EvnArchiveStation station, ArchiveLimits limits, ArchiveLineageSource& source) {
+    return open_impl(path, station, limits, &source);
+}
+ArchiveError EvnArchiveStore::open_impl(const std::filesystem::path& path, EvnArchiveStation station, ArchiveLimits limits, ArchiveLineageSource* source) {
     if (db_ || !path.is_absolute() || !valid_evn_archive_station(station) ||
         limits.max_records == 0 || limits.max_records > 1'000'000 || limits.max_db_pages < 16 || limits.max_db_pages > 65'536) {
         return ArchiveError::invalid;
@@ -182,8 +269,23 @@ ArchiveError EvnArchiveStore::open(const std::filesystem::path& path, EvnArchive
     result = scalar(handle, cap.c_str(), pages);
     if (result != ArchiveError::none) { return result; }
     if (pages != limits.max_db_pages) { return ArchiveError::quota; }
-    result = initialize(handle, station);
+    std::optional<ArchiveLineageId> new_branch;
+    if (source) {
+        sqlite3_int64 app{}, version{}, tables{};
+        result = scalar(handle, "PRAGMA application_id", app); if (result != ArchiveError::none) { return result; }
+        result = scalar(handle, "PRAGMA user_version", version); if (result != ArchiveError::none) { return result; }
+        if (!app && !version) {
+            result = scalar(handle, "SELECT count(*) FROM sqlite_schema", tables); if (result != ArchiveError::none) { return result; }
+            if (!tables) {
+                try { new_branch = source->create(); } catch (...) { return ArchiveError::io; }
+                if (!new_branch || !valid_id(*new_branch)) { return ArchiveError::io; }
+            }
+        }
+    }
+    result = initialize(handle, station, new_branch);
     if (result != ArchiveError::none) { return result; }
+    std::optional<ArchiveLineage> observed;
+    result = read_lineage(handle, observed); if (result != ArchiveError::none) { return result; }
     {
         Statement wal{handle, "PRAGMA journal_mode=WAL"};
         const int row = wal.step();
@@ -197,6 +299,43 @@ ArchiveError EvnArchiveStore::open(const std::filesystem::path& path, EvnArchive
     limits_ = limits;
     db_ = std::move(candidate);
     return ArchiveError::none;
+}
+
+ArchiveError EvnArchiveStore::lineage(std::optional<ArchiveLineage>& output) {
+    output.reset(); return db_ ? read_lineage(db_.get(), output) : ArchiveError::invalid;
+}
+ArchiveError EvnArchiveStore::adopt_lineage(const ArchiveLineageAdoption& request, ArchiveLineageSource& source) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!db_ || !valid_id(request.operation) || request.expected_station != station_ || request.deadline > now + std::chrono::seconds(5)) { return ArchiveError::invalid; }
+    const auto live = [&] { return !request.cancellation.stop_requested() && std::chrono::steady_clock::now() < request.deadline; };
+    if (!live()) { return ArchiveError::expired; }
+    std::optional<ArchiveLineage> known;
+    auto result = read_lineage(db_.get(), known); if (result != ArchiveError::none) { return result; }
+    if (known) {
+        return known->origin == ArchiveLineageOrigin::adopted && known->operation == request.operation ? ArchiveError::none : ArchiveError::conflict;
+    }
+    ArchiveState before;
+    result = read_state(db_.get(), before); if (result != ArchiveError::none) { return result; }
+    if (!same_state(before, request.expected)) { return ArchiveError::conflict; }
+    std::optional<ArchiveLineageId> branch;
+    try { branch = source.create(); } catch (...) { return ArchiveError::io; }
+    if (!branch || !valid_id(*branch)) { return ArchiveError::io; }
+    if (!live()) { return ArchiveError::expired; }
+    Transaction transaction{db_.get()};
+    if (transaction.status() != SQLITE_OK) { return live() ? sqlite_error(transaction.status()) : ArchiveError::expired; }
+    // Clear the interrupt callback before rollback; cancellation must never
+    // interrupt cleanup of our own transaction.
+    AdoptionProgress progress{db_.get(), request};
+    result = read_lineage(db_.get(), known); if (result != ArchiveError::none) { return live() ? result : ArchiveError::expired; }
+    result = read_state(db_.get(), before); if (result != ArchiveError::none) { return live() ? result : ArchiveError::expired; }
+    if (known || !same_state(before, request.expected)) { return ArchiveError::conflict; }
+    result = add_lineage(db_.get(), {lineage_metadata_version, *branch, request.operation, ArchiveLineageOrigin::adopted});
+    if (result != ArchiveError::none) { return live() ? result : ArchiveError::expired; }
+    if (!live()) { return ArchiveError::expired; }
+    result = transaction.commit();
+    // Kernel I/O is not a hard real-time boundary. An expired/uncertain commit
+    // must be inspected or retried with this SAME operation, never a new ID.
+    return live() ? result : ArchiveError::expired;
 }
 
 ArchiveError EvnArchiveStore::append(std::span<const EvnArchiveSample> samples, std::uint64_t cutoff) {

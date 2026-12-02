@@ -1,10 +1,33 @@
-add_library(sbk_edge_platform_linux STATIC src/runtime_identity.cpp src/process_support.cpp src/ipc_host.cpp src/durable_files.cpp)
+add_library(sbk_edge_platform_linux STATIC src/runtime_identity.cpp src/process_support.cpp src/ipc_host.cpp src/durable_files.cpp src/time_source.cpp)
 if(BUILD_TESTING)
   target_sources(sbk_edge_platform_linux PRIVATE src/netlink_ipv4.cpp)
 endif()
 add_library(sbk::edge::platform_linux ALIAS sbk_edge_platform_linux)
+add_library(sbk_edge_update_staging STATIC src/ota_staging.cpp)
+add_library(sbk::edge::update_staging ALIAS sbk_edge_update_staging)
+target_link_libraries(sbk_edge_update_staging PUBLIC sbk::edge::platform_linux sbk::edge::update_state
+  PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
+add_library(sbk_edge_update_verifier STATIC src/release_verifier.cpp)
+add_library(sbk::edge::update_verifier ALIAS sbk_edge_update_verifier)
+target_link_libraries(sbk_edge_update_verifier PUBLIC sbk::edge::update_staging sbk::edge::update_release
+  PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
+add_library(sbk_edge_release_files STATIC src/release_files.cpp src/runtime_sources.cpp)
+add_library(sbk::edge::release_files ALIAS sbk_edge_release_files)
+target_link_libraries(sbk_edge_release_files PUBLIC sbk::edge::update_verifier
+  PRIVATE sbk_edge_build_options OpenSSL::Crypto)
+
+add_library(sbk_edge_linux_boot STATIC src/boot_source.cpp)
+add_library(sbk::edge::linux_boot ALIAS sbk_edge_linux_boot)
+target_link_libraries(sbk_edge_linux_boot PUBLIC sbk::edge::release_files PRIVATE sbk_edge_build_options OpenSSL::Crypto)
 target_include_directories(sbk_edge_platform_linux PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(sbk_edge_platform_linux PUBLIC sbk::edge::platform PRIVATE sbk_edge_build_options)
+target_link_libraries(sbk_edge_platform_linux PUBLIC sbk::edge::platform sbk::edge::time PRIVATE sbk_edge_build_options)
+
+if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")
+  add_library(sbk_edge_confirmation_backend STATIC src/confirmation_backend.cpp)
+  add_library(sbk::edge::confirmation_backend ALIAS sbk_edge_confirmation_backend)
+  target_link_libraries(sbk_edge_confirmation_backend PUBLIC sbk::edge::platform_linux sbk::edge::update_confirmation_channel
+    PRIVATE sbk_edge_build_options)
+endif()
 
 if(SBK_EDGE_ENABLE_IPSEC_LAB)
   sbk_edge_fetch_dependency(davici)

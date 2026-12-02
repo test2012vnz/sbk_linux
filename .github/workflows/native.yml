@@ -56,9 +56,13 @@ jobs:
         run: >-
           cmake --build --preset linux-debug --target sbk-edge-polling-owner-tests
           sbk-edge-manager-config-lab sbk-edge-runtime-service sbk-edge-ipc-lab
-          sbk-edge-connector sbk-edge-dv01-rtu-lab sbk-edge-dv02-tcp-lab
+          sbk-edge-connector sbk-edge-dv01-rtu-lab sbk-edge-dv02-tcp-lab sbk-edge-update-lab
       - name: Test polling owner, startup and factory reset
         run: ctest --preset linux-debug -L '^manager_polling$' --no-tests=error
+      - name: Test provisioning and distinct service UIDs
+        run: sudo ctest --test-dir build/linux-debug -L '^service_permissions$' --output-on-failure --no-tests=error
+      - name: Test time and OTA file model with distinct service UIDs
+        run: sudo ctest --test-dir build/linux-debug -R '^(gateway-time-service-process|gateway-update-process)$' --output-on-failure --no-tests=error
   ipsec-lab:
     runs-on: ubuntu-24.04
     steps:

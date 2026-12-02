@@ -3,7 +3,9 @@
 #include <sbk_edge/ipc/manager_config/codec.hpp>
 #include "support/durable_test_support.hpp"
 #include "development_reset.hpp"
+#include "owner_fixture.hpp"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <nlohmann/json.hpp>
 #include <thread>
 #include <semaphore>
@@ -76,6 +78,49 @@ TEST(PollingOwner, InvalidInputKeepsAuthorityCasAndExclusiveOwnerSurviveReopen) 
     const auto saved = owner->current()->version;
     owner.reset(); owner = in.owner(store.path, false);
     EXPECT_EQ(owner->current()->version, saved);
+}
+TEST(PollingCatalog, WorkerCaptureCasStableSampleAndIndependentCredits) {
+    Inputs in; file_test::TempRoot root; auto owner = in.owner(root.path); const auto current = owner->current()->version;
+    const auto begin = std::chrono::steady_clock::now();
+    auto result = owner->inspect_storage(begin + 2s, current).get(); ASSERT_EQ(result.outcome, manager::OwnerOutcome::loaded); ASSERT_TRUE(result.catalog);
+    EXPECT_EQ(result.catalog->instance, owner->session_epoch()); EXPECT_EQ(result.catalog->metadata.version, current);
+    EXPECT_GE(result.catalog->sampled_at, begin); EXPECT_EQ(result.catalog->metadata.documents.front().name, "devices.json");
+    auto stale = current; ++stale.revision; auto conflict = owner->inspect_storage(begin + 2s, stale).get();
+    EXPECT_EQ(conflict.outcome, manager::OwnerOutcome::conflict); EXPECT_FALSE(conflict.catalog);
+    std::vector<std::shared_ptr<const manager::ConfigCatalogSample>> held{result.catalog}; result.catalog.reset();
+    for (unsigned n = 1; n < 8; ++n) { auto sample = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get(); ASSERT_TRUE(sample.catalog); held.push_back(std::move(sample.catalog)); }
+    EXPECT_EQ(owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get().outcome, manager::OwnerOutcome::busy);
+    held.erase(held.begin()); EXPECT_TRUE(owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get().catalog);
+    const auto producer = owner->session_epoch(); owner.reset(); EXPECT_EQ(held.back()->metadata.version, current); held.clear();
+    owner = in.owner(root.path, false); auto reopened = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get();
+    ASSERT_TRUE(reopened.catalog); EXPECT_NE(reopened.catalog->instance, producer); EXPECT_EQ(reopened.catalog->metadata.version, current);
+}
+TEST(PollingCatalog, ActualInventoryIsOptionalAndIncludesKnownAbsentResetContracts) {
+    Inputs in; file_test::TempRoot root; auto owner = in.owner(root.path);
+    const auto actual = owner->inspect_storage(std::chrono::steady_clock::now() + 2s, {}, true).get();
+    ASSERT_EQ(actual.outcome, manager::OwnerOutcome::loaded); ASSERT_TRUE(actual.catalog); ASSERT_TRUE(actual.catalog->inventory);
+    const auto& formats = actual.catalog->inventory->formats;
+    const auto reset = std::find_if(formats.begin(), formats.end(), [](const auto& row) { return row.id == "sbk.config.reset"; });
+    ASSERT_NE(reset, formats.end()); EXPECT_FALSE(reset->observed);
+    const auto legacy = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get(); ASSERT_TRUE(legacy.catalog); EXPECT_FALSE(legacy.catalog->inventory);
+}
+TEST(PollingCatalog, StalledStorageOwnerDoesNotAnswerFromCacheAndQueueStaysBounded) {
+    Inputs in; file_test::TempRoot root; owner_test::Gate gate;
+    auto faults = std::make_shared<file_test::FaultControl>();
+    auto files = std::make_unique<file_test::FaultFiles>(file_test::files(root.path), faults);
+    auto owner = std::make_unique<manager::PollingConfigOwner>(std::make_unique<storage::FileConfigStore>(std::move(files)), in.hardware, in.catalog, in.logical.dump());
+    struct Release { owner_test::Gate& gate; ~Release() { gate.release(); } } release{gate};
+    faults->observe = [&](auto method, auto, bool after) { if (method == "write" && !after) { gate.block(); } };
+    auto changed = in.logical; changed["poll_interval_ms"] = 250;
+    auto save = owner->save(changed.dump(), owner->current()->version); gate.wait();
+    const auto deadline = std::chrono::steady_clock::now() + 50ms;
+    auto pending = owner->inspect_storage(deadline); EXPECT_EQ(pending.wait_for(75ms), std::future_status::timeout);
+    std::vector<std::future<manager::OwnerResult>> queued;
+    for (unsigned n = 0; n < 3; ++n) { queued.push_back(owner->inspect_storage(std::chrono::steady_clock::now() + 2s)); }
+    EXPECT_EQ(owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get().outcome, manager::OwnerOutcome::busy);
+    gate.release(); EXPECT_EQ(save.get().outcome, storage::StoreOutcome::saved);
+    auto expired = pending.get(); EXPECT_EQ(expired.outcome, manager::OwnerOutcome::cancelled); EXPECT_FALSE(expired.catalog);
+    for (auto& request : queued) { auto result = request.get(); EXPECT_EQ(result.outcome, manager::OwnerOutcome::loaded); EXPECT_TRUE(result.catalog); }
 }
 TEST(PollingOwner, ReceiptsBindPrincipalRuntimeSessionVersionAndConfirmedRecovery) {
     Inputs in; file_test::TempRoot store;
@@ -150,6 +195,8 @@ TEST(PollingReset, FencePurgeVerifyRotateEpochAndRejectOldCasAndReceipt) {
         "polling_store", owner->session_epoch(), manager::ResetStep::quiesce, reset_id(85), reset_id(86)};
     ASSERT_EQ(reset_step(*owner, request).outcome, manager::ResetStepOutcome::done);
     EXPECT_FALSE(owner->current());
+    const auto captured = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get();
+    EXPECT_EQ(captured.outcome, manager::OwnerOutcome::unavailable); EXPECT_FALSE(captured.catalog);
     EXPECT_EQ(owner->save(changed.dump(), saved).get().outcome, storage::StoreOutcome::maintenance);
     EXPECT_TRUE(std::holds_alternative<mc::Error>(*owner->handle(context, mc::GetPollingConfig{id(3), false})));
     request.step = manager::ResetStep::purge;
@@ -162,6 +209,10 @@ TEST(PollingReset, FencePurgeVerifyRotateEpochAndRejectOldCasAndReceipt) {
     ASSERT_TRUE(owner->current());
     EXPECT_EQ(owner->current()->version.config_epoch, request.new_epoch);
     EXPECT_EQ(owner->current()->version.revision, 1);
+    const auto catalog_after_reset = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get();
+    ASSERT_EQ(catalog_after_reset.outcome, manager::OwnerOutcome::loaded); ASSERT_TRUE(catalog_after_reset.catalog);
+    EXPECT_EQ(catalog_after_reset.catalog->metadata.store_metadata_format, 3U);
+    EXPECT_EQ(catalog_after_reset.catalog->metadata.generation_metadata_format, 2U);
     owner->tick(now + 3'000'000'000LL);
     EXPECT_EQ(owner->phase(), mc::ApplyPhase::unavailable);
     EXPECT_EQ(Json::parse(owner->current()->files[0].bytes)["poll_interval_ms"], 200);
@@ -173,6 +224,8 @@ TEST(PollingReset, FencePurgeVerifyRotateEpochAndRejectOldCasAndReceipt) {
     }
     owner.reset(); owner = in.owner(root.path);
     EXPECT_EQ(owner->current()->version.config_epoch, request.new_epoch);
+    const auto catalog_after_reopen = owner->inspect_storage(std::chrono::steady_clock::now() + 2s).get();
+    ASSERT_TRUE(catalog_after_reopen.catalog); EXPECT_EQ(catalog_after_reopen.catalog->metadata.store_metadata_format, 3U);
 }
 TEST(PollingReset, InterruptedSecondaryJournalReopensFencedAndResumesSameParentOperation) {
     Inputs in; file_test::TempRoot root;

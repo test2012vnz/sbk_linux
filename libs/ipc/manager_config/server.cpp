@@ -34,8 +34,17 @@ struct CompletedCredentialAck {
     std::uint64_t generation{};
 };
 bool has(const Peer& p, Role role) { return (p.roles & static_cast<unsigned>(role)) != 0; }
-struct Access { bool allowed; std::string_view feature; };
+struct Access { bool allowed; std::string_view feature; std::string_view additional_feature{}; };
 Access access(const Peer& p, const Payload& body) {
+    if (const auto* query = std::get_if<ArchiveCatalogQuery>(&body)) {
+        return {has(p, std::holds_alternative<ArchiveCatalogData>(query->action) ? Role::archive_publisher : Role::catalog_reader), archive_catalog_v1};
+    }
+    if (const auto* catalog = std::get_if<GetConfigCatalog>(&body)) {
+        return {has(p, Role::catalog_reader), catalog->storage_inventory ? storage_inventory_v1 :
+            (catalog->owner == CatalogOwner::time_policy ? time_policy_catalog_v1 : config_catalog_read_v1),
+            catalog->storage_inventory && catalog->owner == CatalogOwner::time_policy ? time_policy_catalog_v1 : std::string_view{}};
+    }
+    if (std::holds_alternative<GetTimeStatus>(body)) { return {has(p, Role::time_reader), time_read_v1}; }
     if (std::holds_alternative<GetPollingConfig>(body) || std::holds_alternative<SubmitPollingReceipt>(body)) {
         return {has(p, Role::runtime_owner), polling_v1};
     }
@@ -193,7 +202,11 @@ private:
         if (const auto* hello = std::get_if<HelloRequest>(&req.payload)) {
             auto choice = negotiate(*hello, options.build_id, {},
                 has(*who, Role::credential_consumer) && static_cast<bool>(options.credential_source),
-                options.enable_polling && has(*who, Role::runtime_owner));
+                options.enable_polling && has(*who, Role::runtime_owner), options.enable_time && has(*who, Role::time_reader),
+                options.enable_config_catalog && has(*who, Role::catalog_reader),
+                options.enable_archive_catalog && (has(*who, Role::archive_publisher) || has(*who, Role::catalog_reader)),
+                options.enable_time_policy_catalog && has(*who, Role::catalog_reader),
+                options.enable_storage_inventory && has(*who, Role::catalog_reader));
             if (!choice) { send(socket, address, req, Error{ErrorCode::unsupported_feature}, {}); return; }
             if (low_memory_profile && !selected(*choice, credential_delivery_v1)) {
                 choice->limits.reply = std::min(choice->limits.reply, low_memory::regular_reply_bytes);
@@ -221,7 +234,8 @@ private:
         }
         const auto permission = access(*who, req.payload);
         if (!permission.allowed) { send(socket, address, req, Error{ErrorCode::forbidden}, session->hello.limits); return; }
-        if (!selected(session->hello, permission.feature)) {
+        if (!selected(session->hello, permission.feature) ||
+            (!permission.additional_feature.empty() && !selected(session->hello, permission.additional_feature))) {
             send(socket, address, req, Error{ErrorCode::unsupported_feature}, session->hello.limits); return;
         }
         if (body.size() > session->hello.limits.request) {
@@ -260,7 +274,8 @@ private:
             if (options.peers.size() > 8) { throw std::invalid_argument("manager_ipc_peers"); }
             constexpr auto known_roles = static_cast<unsigned>(Role::status_reader) |
                 static_cast<unsigned>(Role::site_reader) | static_cast<unsigned>(Role::network_owner) |
-                static_cast<unsigned>(Role::credential_consumer) | static_cast<unsigned>(Role::runtime_owner);
+                static_cast<unsigned>(Role::credential_consumer) | static_cast<unsigned>(Role::runtime_owner) |
+                static_cast<unsigned>(Role::time_reader) | static_cast<unsigned>(Role::catalog_reader) | static_cast<unsigned>(Role::archive_publisher);
             for (const auto& p : options.peers) {
                 if (!p.roles || (p.roles & ~known_roles)) { throw std::invalid_argument("manager_ipc_role"); }
                 keys.push_back({p.public_key, p.principal, true});
@@ -333,7 +348,10 @@ private:
                     auto reply = options.handler->handle(request_context, it->request.payload);
                     if (!reply) { ++it; continue; }
                     const auto feature = required_reply_feature(*reply);
-                    if (!feature.empty() && !selected(session->hello, feature)) {
+                    const auto* catalog = std::get_if<ConfigCatalog>(&*reply);
+                    const bool missing_time_feature = catalog && catalog->inventory && catalog->owner == CatalogOwner::time_policy &&
+                        !selected(session->hello, time_policy_catalog_v1);
+                    if ((!feature.empty() && !selected(session->hello, feature)) || missing_time_feature) {
                         *reply = Error{ErrorCode::unsupported_feature};
                     }
                     (void)send(socket, session->route, it->request, std::move(*reply), session->hello.limits);

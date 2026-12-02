@@ -142,6 +142,23 @@ Manager dùng profile qua `ServerOptions::resource_profile`. Tối đa 8 princip
 
 ## 8 Kiến trúc tích hợp và chốt native
 
+C4C2 thêm opt-in `manager.config.storage-inventory.v1`, cùng role catalog_reader64
+và tags58/59: request flag nested3, reply inventory nested11. [Contract actual inventory](../development/ota-inventory-ipc.md)
+giữ byte cũ khi extension absent, original worker begin/sample/expiry, hash/count/
+actual format ranges và known absence; không payload/secret. Envelope4096bytes,
+queue/credits/HWM/session caps giữ. Time-policy inventory cần cả time-catalog và
+storage-inventory features, server kiểm độc lập query/reply kể cả raw peer; không
+dựa vào client preflight. Đây là storage contributor, không complete target hoặc
+quyền install OTA. Checkpoint lịch sử bên dưới giữ phạm vi từng mốc.
+
+C3B4 T3A thêm opt-in `manager.config.time-catalog.v1`, owner3 của cùng tag58/59,
+role64 và cap4096 như [contract time-policy](../development/ota-time-policy-catalog-ipc.md).
+Client pre-send gate/Server role-feature-reply gates độc lập; primary/polling bytes
+giữ nguyên. Đây mới wire boundary, chưa advertise từ Manager executable hoặc reader
+required-time/capture active owner, không là catalog completeness/install authority.
+
+U3C2C2A bổ sung feature opt-in `manager.config.catalog.read.v1`, role riêng64 và typed request/reply tag58/59 theo [contract metadata OTA](../development/ota-config-catalog-ipc.md). Chỉ đọc metadata, giữ original worker progress, trần4096byte; chưa nối owner adapter/admission ở checkpoint wire. Giữ tags/features cũ và không link IPC ngược Manager/storage.
+
 Mở rộng ngày 30/11/2026 thêm capability opt-in `manager.polling.v1`, role Runtime và protobuf tag 52–55. [Contract polling](../development/manager-runtime-polling.md#ipc-apply-và-recovery) quy định version/attempt/deadline, confirmed recovery và epoch khi restart. Owner nằm trong apps/manager; libs/ipc giữ ranh giới với storage. Nội dung D4 bên dưới ghi phạm vi checkpoint lịch sử.
 
 Graph đề xuất: ipc-common (pure clock/wire helpers) → manager-config codec/wire; transport-common (context/ZAP/domain/budget/socket helpers) → Runtime transport cũ +Manager transport mới. Apps Manager bridge link ConfigOwner +Manager IPC; **libs/ipc không link ngược apps/manager/storage**. ConfigOwner không nhận protobuf/ZeroMQ dependency. Runtime core không link Manager/store hoặc có config applier mặc định; lab dùng generic consumer ở process riêng.

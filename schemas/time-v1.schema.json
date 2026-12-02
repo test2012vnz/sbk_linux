@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sbk-edge time policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "backend", "policy"],
+  "properties": {
+    "schema_version": {"const": 1, "type": "integer"},
+    "backend": {"enum": ["linux", "fixture"]},
+    "chronyc": {"type": "string", "pattern": "^/[^\\u0000]+$"},
+    "monitor_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "fixture_utc_ms": {"type": "integer", "minimum": 946684800000, "maximum": 4102358399999},
+    "policy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "source_max_age_ms": {"type": "integer", "minimum": 1000, "maximum": 86400000},
+        "holdover_ms": {"type": "integer", "minimum": 0, "maximum": 86400000},
+        "stable_ms": {"type": "integer", "minimum": 100, "maximum": 60000},
+        "jump_ms": {"type": "integer", "minimum": 10, "maximum": 60000},
+        "suspend_ms": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "max_error_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+        "rtc_tolerance_ms": {"type": "integer", "minimum": 1000, "maximum": 60000},
+        "rtc_boot_valid_ms": {"type": "integer", "minimum": 0, "maximum": 86400000},
+        "trust_rtc": {"type": "boolean"}
+      }
+    }
+  },
+  "allOf": [{"if": {"properties": {"backend": {"const": "linux"}}}, "then": {"not": {"required": ["fixture_utc_ms"]}}}]
+}

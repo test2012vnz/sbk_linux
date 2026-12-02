@@ -9,6 +9,7 @@ import select
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -55,6 +56,9 @@ class Gateway:
     def maintenance(self):
         return json.loads(self.state.read_text()).get("maintenance") if self.state.exists() else None
 
+    def health(self):
+        return json.loads(self.state.read_text()).get("health", {}) if self.state.exists() else {}
+
     def command(self, service, line, event):
         self.events.clear()
         self.send(service, line)
@@ -67,12 +71,30 @@ class Gateway:
             assert time.monotonic() < deadline, (service, line, self.snapshot(), list(self.events)[-20:])
 
 
-def boot(info, start, supervisor_script, network_ready=None, observe=None, reboot=False, reset=False):
+def launch(info, start, supervisor_script, network_ready=None, reset=False, provision_script=None,
+           health_reporting=False, time_service=False, update_lab=None, failure_observer=None):
+    """Launch the shared composition without running any fault/test scenario."""
     root = info["root"]
     info["injected_connector_restarts"] = 0
     manager_file, state_file, deployment = (root / name for name in ("manager.json", "services-status.json", "services.json"))
     maintenance_file = root / "maintenance.json"
     manager_settings = dict(info["manager_settings"])
+    if update_lab is not None:
+        if provision_script is None:
+            raise ValueError("catalog gateway requires explicit service provisioning")
+        from gateway_catalog import prepare_catalog
+        prepare_catalog(info, manager_settings)
+    if time_service:
+        from gateway_time import prepare_time
+        prepare_time(info, manager_settings)
+        if update_lab is not None:
+            from gateway_catalog import prepare_archive_catalog
+            prepare_archive_catalog(info, manager_settings)
+    if health_reporting:
+        manager_settings["health_reporting"] = True
+        for path in (info["runtime_settings"], info["connector_settings"]):
+            settings = json.loads(path.read_text()); settings["health_reporting"] = True
+            path.write_text(json.dumps(settings))
     if reset:
         manager_settings["maintenance_file"] = str(maintenance_file)
     manager_file.write_text(json.dumps(manager_settings))
@@ -84,19 +106,76 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
          "command": [info["connector"], str(info["connector_settings"]), "--fixture-stdin"]}]}
     if reset:
         deployment_config["maintenance_file"] = str(maintenance_file)
+    if provision_script is not None:
+        from gateway_permissions import prepare
+        prepare(info, deployment_config, provision_script, supervisor_script)
+    if health_reporting:
+        deployment_config["health"] = {"stable_ms": 500}
+        for service in deployment_config["services"]:
+            service["health"] = {"component": service["id"], "timeout_ms": 3000}
     deployment.write_text(json.dumps(deployment_config))
     state_file.unlink(missing_ok=True)
     child = start(sys.executable, "-B", supervisor_script, deployment)
     gateway = Gateway(child, state_file)
-    gateway.wait(lambda state: state.get("manager", {}).get("ready"))
-    network = network_ready(gateway, info) if network_ready else None
+    try:
+        gateway.wait(lambda state: state.get("manager", {}).get("ready"))
+        network = network_ready(gateway, info) if network_ready else None
+    except BaseException:
+        try:
+            if failure_observer is not None: failure_observer(gateway)
+        finally:
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+                try: child.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    child.kill(); child.wait(timeout=3)
+        raise
+    return gateway, network
+
+
+def boot(info, start, supervisor_script, network_ready=None, observe=None, reboot=False, reset=False, provision_script=None, health_reporting=False, time_service=False, ota_health_probe=None, update_lab=None):
+    info["ota_health_probe"] = ota_health_probe
+    root = info["root"]
+    gateway, network = launch(info, start, supervisor_script, network_ready, reset, provision_script,
+                              health_reporting, time_service, update_lab)
+    child = gateway.child
 
     def active(revision, recoveries=0, applied=1):
         return gateway.wait(lambda state: state.get("runtime", {}).get("status", {}).get("active_revision") == revision
             and state["runtime"]["status"]["recoveries"] >= recoveries and state["runtime"]["status"]["applied"] >= applied
             and state.get("connector", {}).get("ready"))
 
+    lineage_reference = root / "archive-lineage-reference.json"
+    archive_lineage = {"observations": {}}
+    if reboot:
+        archive_lineage["lineage"] = json.loads(lineage_reference.read_text())
+
+    def record_archive(phase):
+        observed = gateway.command("connector", '{"mode":"iec104_archive_stats"}', "iec104_archive_stats")
+        lineage = observed["lineage"]
+        assert observed["faults"] == 0 and lineage is not None, (phase, observed)
+        assert lineage["format"] == 1 and lineage["origin"] == "created" and lineage["operation"] is None
+        assert len(lineage["branch"]) == 32 and int(lineage["branch"], 16) != 0
+        if "lineage" not in archive_lineage:
+            archive_lineage["lineage"] = lineage
+            # Test-only reference, never used for admission or service input.
+            assert not lineage_reference.exists()
+            lineage_reference.write_text(json.dumps(lineage))
+        assert lineage == archive_lineage["lineage"], (phase, observed, archive_lineage)
+        archive_lineage["observations"][phase] = {name: observed[name] for name in ("cursor", "last_sequence", "records", "expired")}
+
     def power(phase):
+        if health_reporting:
+            if phase.startswith("rollback"):
+                gateway.wait(lambda state: state["runtime"].get("health", {}).get("checks", {}).get("config_current") is False
+                             and not gateway.health().get("trial_candidate"), timeout=10)
+            else:
+                gateway.wait(lambda state: gateway.health().get("trial_candidate"), timeout=12)
+            info.setdefault("health_observations", {})[phase] = dict(gateway.health())
+        if ota_health_probe is not None:
+            from gateway_ota_health import probe_health
+            probe_health(gateway, info, phase, not phase.startswith("rollback"))
+        record_archive(phase)
         if observe:
             observe(gateway, phase)
             return
@@ -116,6 +195,21 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
     initial = (1 if reset else 4) if reboot else 1
     stable = initial if reboot else 4
     active(initial)
+    if time_service:
+        from gateway_time import exercise_time, time_status
+        info["initial_time_epoch"] = time_status(gateway)["epoch"]
+        if info.get("time_policy_store"):
+            policy = gateway.command("manager", "time-policy-status", "time_policy_status")
+            assert policy["phase"] == "ready" and policy["persisted"] == policy["applied"], policy
+            info["initial_time_policy"] = {key: policy[key] for key in ("persisted", "applied", "active_sha256")}
+        if not reboot:
+            info["time_faults"] = exercise_time(gateway, info)
+    if health_reporting and not reboot:
+        from gateway_health import exercise_health
+        info["health_faults"] = exercise_health(gateway, info)
+    if provision_script is not None:
+        from gateway_permissions import verify
+        info["provisioning_check"] = verify(info, gateway.snapshot())
     initial_epoch = gateway.command("manager", "polling-status", "polling_status")["epoch"]
     assert gateway.snapshot()["connector"]["restarts"] == 0
     power("boot_live")
@@ -126,6 +220,8 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
 
         def save(document, expected):
             candidate.write_text(json.dumps(document))
+            if provision_script is not None:
+                candidate.chmod(0o644)
             return gateway.command("manager", "save-polling " + json.dumps({"path": str(candidate), "expected_revision": expected}), "polling_saved")
 
         invalid = copy.deepcopy(info["logical"])
@@ -159,6 +255,11 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
     gateway.wait(lambda state: state.get("manager", {}).get("ready") and state["manager"]["pid"] != before["manager"]["pid"])
     active(stable, applied=2)
     power("manager_restarted")
+    if time_service:
+        assert time_status(gateway)["epoch"] != info["initial_time_epoch"], "time epoch survived Manager restart"
+        if info.get("initial_time_policy"):
+            policy = gateway.command("manager", "time-policy-status", "time_policy_status")
+            assert policy["phase"] == "ready" and all(policy[key] == value for key, value in info["initial_time_policy"].items()), policy
     before = gateway.snapshot()
     os.kill(before["runtime"]["pid"], signal.SIGKILL)
     gateway.wait(lambda state: state.get("runtime", {}).get("pid") not in (None, before["runtime"]["pid"]))
@@ -167,6 +268,8 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
     if network:
         network(gateway, power)
     protected = [path for name in ("manager-keys", "runtime-keys") for path in info["paths"][name].iterdir() if path.is_file()]
+    if info.get("time_policy_store"):
+        protected.extend(path for path in info["time_policy_store"].rglob("*") if path.is_file())
     protected_bytes = {path: path.read_bytes() for path in protected}
     reset_result = None
     if reset and not reboot:
@@ -175,6 +278,8 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
         gateway.control({"action": "maintenance", "enabled": True, "services": ["runtime", "connector"]})
         gateway.wait(lambda state: gateway.maintenance() and gateway.maintenance()["phase"] == "quiesced"
             and all(state[name]["pid"] is None and state[name]["paused"] for name in ("runtime", "connector")))
+        if health_reporting:
+            assert gateway.health()["state"] == "maintenance" and not gateway.health()["trial_candidate"]
         if network_ready is None:
             polling_path = info["paths"]["polling-store"]
             quarantined = polling_path.with_name(polling_path.name + "-review-fault")
@@ -209,6 +314,8 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
         power("factory_reset")
         first_reset_epoch = reset_result["polling_epoch"]
         candidate.write_text(json.dumps(info["logical"] | {"poll_interval_ms": 350}))
+        if provision_script is not None:
+            candidate.chmod(0o644)
         commissioned = gateway.command("manager", "save-polling " + json.dumps({"path": str(candidate), "expected_revision": 1}), "polling_saved")
         assert commissioned["saved"] and commissioned["revision"] == 2
         if network:
@@ -229,9 +336,27 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
         active(1)
         power("factory_reset_again")
         assert all(path.read_bytes() == value for path, value in protected_bytes.items())
+        if info.get("initial_time_policy"):
+            policy = gateway.command("manager", "time-policy-status", "time_policy_status")
+            assert policy["phase"] == "ready" and all(policy[key] == value for key, value in info["initial_time_policy"].items()), policy
+    update_result = None
+    if update_lab is not None:
+        if reboot and network_ready is not None:
+            # The WAN/LAN fault callback deliberately stopped its agent after
+            # lan_restored. Restore an owned LAN before this additional phase;
+            # do not verify a Connector PID from before the network gate closed.
+            gateway.wait(lambda state: state["connector"]["pid"] is None, timeout=12)
+            network = network_ready(gateway, info)
+            active(stable)
+            gateway.wait(lambda _: gateway.health().get("trial_candidate"), timeout=12)
+        from gateway_update import exercise_update
+        update_result = exercise_update(gateway, info, update_lab, supervisor_script, reboot)
     final = gateway.snapshot()
+    record_archive("final")
+    if provision_script is not None:
+        info["provisioning_check"] = verify(info, final)
     epoch = gateway.command("manager", "polling-status", "polling_status")["epoch"]
-    if network and reset and not reboot:
+    if network and ((reset and not reboot) or update_lab is not None):
         network.close()
     child.send_signal(signal.SIGTERM)
     assert child.wait(timeout=12) == 0
@@ -241,13 +366,44 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
             "injected_connector_restarts": info["injected_connector_restarts"],
             "lan_gate_closed": info.get("lan_gate_closed", False),
             "factory_reset": reset_result, "services": final, "reboot": reboot,
+            "provisioning": info.get("provisioning_check"),
+            "network_identity_verified": info.get("network_identity_verified", False),
+            "health_faults": info.get("health_faults"), "health_observations": info.get("health_observations"),
+            "time_faults": info.get("time_faults"), "initial_time_epoch": info.get("initial_time_epoch"),
+            "time_policy": info.get("initial_time_policy"),
+            "ota_health_observations": info.get("ota_health_observations"),
+            "ota_confirmation": update_result,
+            "archive_lineage": archive_lineage,
             "telemetry_kw": 2.5, "manager_reopened": True, "runtime_restarted": True}
 
 
 if __name__ == "__main__":
+    update_lab = None
+    if "--update" in sys.argv:
+        index = sys.argv.index("--update")
+        update_lab = sys.argv[index + 1]
+        del sys.argv[index:index + 2]
+    ota_health_probe = None
+    if "--ota-health" in sys.argv:
+        index = sys.argv.index("--ota-health")
+        ota_health_probe = sys.argv[index + 1]
+        del sys.argv[index:index + 2]
+    time_service = sys.argv[-1] == "--time"
+    if time_service:
+        sys.argv.pop()
+    health = sys.argv[-1] == "--health"
+    if health:
+        sys.argv.pop()
+    provision = sys.argv[-1] == "--provision"
+    if provision:
+        sys.argv.pop()
+        if os.geteuid() != 0:
+            sys.exit(77)
     reset = sys.argv[-1] == "--reset"
     if reset:
         sys.argv.pop()
     supervisor = Path(__file__).resolve().parents[2] / "packaging/service/sbk-edge-supervisor.py"
     with tempfile.TemporaryDirectory(prefix="sbk-gateway-boot-") as directory:
-        print(json.dumps(exercise(*sys.argv[1:], Path(directory), bootstrap=lambda info, start: boot(info, start, supervisor, reset=reset))))
+        print(json.dumps(exercise(*sys.argv[1:], Path(directory), bootstrap=lambda info, start: boot(info, start, supervisor, reset=reset,
+            provision_script=supervisor.with_name("sbk-edge-provision.py") if provision else None, health_reporting=health, time_service=time_service,
+            ota_health_probe=ota_health_probe, update_lab=update_lab))))

@@ -1,11 +1,18 @@
 #include <sbk_edge/ipc/manager_config/consumer.hpp>
 #include <sbk_edge/ipc/manager_config/codec.hpp>
 #include <sbk_edge/manager/config_ipc_adapter.hpp>
+#include <sbk_edge/manager/config_catalog_ipc.hpp>
+#include <sbk_edge/manager/archive_catalog_ipc.hpp>
 #include <sbk_edge/manager/polling_owner.hpp>
 #include <sbk_edge/ipc/query.hpp>
+#include <sbk_edge/ipc/development/health_report.hpp>
 #include <sbk_edge/platform/linux/process_support.hpp>
+#include <sbk_edge/platform/file_input.hpp>
 #include "manager/owner_fixture.hpp"
 #include "development_reset.hpp"
+#include "time_owner.hpp"
+#include <sbk_edge/config/startup_metadata.hpp>
+#include "time_policy_development.hpp"
 #include <iostream>
 #include <sys/stat.h>
 #include <poll.h>
@@ -49,7 +56,13 @@ class PollingRouter final : public mc::Handler {
 public:
     explicit PollingRouter(std::shared_ptr<mc::Handler> original) : original_(std::move(original)) {}
     void set(std::shared_ptr<PollingConfigOwner> owner) { polling_.store(std::move(owner)); }
+    void set_time(std::shared_ptr<development::TimeOwner> owner) { time_.store(std::move(owner)); }
+    std::shared_ptr<PollingConfigOwner> polling() const { return polling_.load(); }
     std::optional<mc::Payload> handle(const mc::RequestContext& context, const mc::Payload& value) override {
+        if (std::holds_alternative<mc::GetTimeStatus>(value)) {
+            const auto owner = time_.load(); const auto view = owner ? owner->view() : nullptr;
+            return view ? mc::Payload{mc::TimeStatus{*view}} : mc::Payload{mc::Error{ipc::ErrorCode::view_unavailable}};
+        }
         if (std::holds_alternative<mc::GetPollingConfig>(value) || std::holds_alternative<mc::SubmitPollingReceipt>(value)) {
             const auto owner = polling_.load();
             return owner ? owner->handle(context, value) : std::optional<mc::Payload>{mc::Error{ipc::ErrorCode::view_unavailable}};
@@ -61,11 +74,15 @@ public:
 private:
     std::shared_ptr<mc::Handler> original_;
     std::atomic<std::shared_ptr<PollingConfigOwner>> polling_;
+    std::atomic<std::shared_ptr<development::TimeOwner>> time_;
 };
 void serve(const std::filesystem::path& directory, const std::filesystem::path& keys, const std::filesystem::path& root,
            const std::filesystem::path& network_fixture = {}, const std::filesystem::path& fixtures = {},
            bool v2 = false, ipc::ResourceProfile profile = ipc::ResourceProfile::standard,
-           std::optional<PollingPaths> polling_paths = {}, bool foreground = false, const std::filesystem::path& maintenance_file = {}) {
+           std::optional<PollingPaths> polling_paths = {}, bool foreground = false, const std::filesystem::path& maintenance_file = {},
+           bool health_reporting = false, const std::filesystem::path& time_policy = {}, bool catalog_ipc = false,
+           const std::filesystem::path& archive_connector = {}, std::optional<development::time_deployment::Paths> time_paths = {},
+           std::optional<config::StartupMetadata> startup = {}) {
     std::unique_ptr<platform::linux::ProcessSignalBridge> signals;
     if (foreground) { signals = std::make_unique<platform::linux::ProcessSignalBridge>(); }
     const auto capacity = profile == ipc::ResourceProfile::low_memory_256_mib
@@ -94,6 +111,7 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
     std::shared_ptr<PollingConfigOwner> polling;
     std::shared_ptr<PollingRouter> router;
     std::shared_ptr<development::GatewayResetEnvironment> reset_environment;
+    std::shared_ptr<development::TimeOwner> time_owner;
     mc::ServerOptions server_options{directory, keys / "server.secret", {{keys / "observer.public", "observer", status_reader | site_reader},
         {keys / "network.public", "network", status_reader | network_owner}}, adapter, {}, "manager-lab", {}, profile};
     if (polling_paths) {
@@ -102,12 +120,63 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
         server_options.enable_polling = true;
         server_options.peers.push_back({keys / "runtime.public", "runtime", static_cast<unsigned>(mc::Role::runtime_owner)});
     }
+    if (!time_policy.empty() || time_paths) {
+        if (!time_policy.empty() && time_paths) { throw std::invalid_argument("manager_time_input"); }
+        time_owner = time_paths ? development::time_deployment::make_owner(std::move(*time_paths), h->hardware) :
+            std::make_shared<development::TimeOwner>(time_policy, *h->hardware);
+        if (!router) { router = std::make_shared<PollingRouter>(adapter); server_options.handler = router; }
+        router->set_time(time_owner); server_options.enable_time = true;
+        server_options.peers.push_back({keys / "time-reader.public", "time-reader", static_cast<unsigned>(mc::Role::time_reader)});
+    }
+    if (catalog_ipc) {
+        if (!router || !polling_paths) { throw std::runtime_error("manager_catalog_requires_polling"); }
+        ConfigCatalogIpcOptions catalog_options{[h, owner_ready] {
+            return owner_ready->load() ? std::shared_ptr<ConfigOwner>(h, h->owner.get()) : std::shared_ptr<ConfigOwner>{};
+        }, [router] { return router->polling(); },
+            [](std::string_view principal, mc::CatalogOwner) -> std::optional<AuthContext> {
+                return principal == "catalog" ? std::optional(admin()) : std::nullopt; // Explicit LAB authority only.
+            }, h->hardware, server_options.handler};
+        if (time_paths) {
+            catalog_options.time = [time_owner] { return time_owner; };
+            const auto lease = development::time_deployment::admission();
+            catalog_options.authorize_time = [lease](std::string_view principal) -> std::shared_ptr<const AdmissionLease> {
+                return principal == "catalog" ? lease : nullptr; // Trusted LAB composition only.
+            };
+            server_options.enable_time_policy_catalog = true;
+        }
+        server_options.handler = make_config_catalog_ipc_adapter(std::move(catalog_options));
+        server_options.enable_config_catalog = true;
+        server_options.enable_storage_inventory = true;
+        server_options.peers.push_back({keys / "catalog.public", "catalog", static_cast<unsigned>(mc::Role::catalog_reader)});
+    }
+    if (!archive_connector.empty()) {
+        if (!archive_connector.is_absolute() || archive_connector.native().find('\0') != std::string::npos || !catalog_ipc || !time_owner) { throw std::invalid_argument("archive_catalog_binding"); }
+        const auto bytes = platform::read_regular_file(archive_connector, 8192);
+        if (!bytes.successful()) { throw std::invalid_argument("archive_catalog_connector"); }
+        const auto config = Json::parse(bytes.bytes);
+        if (!config.at("schema_version").is_number_integer() || config.at("schema_version") != 1) { throw std::invalid_argument("archive_catalog_schema"); }
+        const auto& listener = config.at("iec104"); const auto& identity = listener.at("archive").at("identity");
+        if (!identity.is_array() || identity.size() != 16 || !listener.at("common_address").is_number_integer() ||
+            listener.at("common_address") < 1 || listener.at("common_address") >= 65535) { throw std::invalid_argument("archive_catalog_station"); }
+        ipc::Uuid station{};
+        for (std::size_t i = 0; i < station.size(); ++i) {
+            if (!identity[i].is_number_integer() || identity[i] < 0 || identity[i] > 255) { throw std::invalid_argument("archive_catalog_station"); }
+            station[i] = identity[i].get<std::uint8_t>();
+        }
+        server_options.handler = make_archive_catalog_ipc_adapter({hardware_digest(*h), station, listener.at("common_address").get<std::uint32_t>(),
+            "connector-catalog", [](std::string_view p) { return p == "connector-catalog"; },
+            [](std::string_view p) { return p == "catalog"; }, {}, server_options.handler});
+        server_options.enable_archive_catalog = true;
+        server_options.peers.push_back({keys / "connector-catalog.public", "connector-catalog",
+            static_cast<unsigned>(mc::Role::time_reader) | static_cast<unsigned>(mc::Role::archive_publisher)});
+    }
     mc::Server server(std::move(server_options));
     {
         // Complete the socket-only umask window before starting store workers.
         struct RestoreMask { mode_t original; ~RestoreMask() { ::umask(original); } } mask{::umask(0177)};
         server.start();
     }
+    if (time_owner) { time_owner->start(); }
     if (polling_paths) {
         auto opened = platform::linux::open_durable_files(polling_paths->store);
         if (!opened.ok()) { throw std::runtime_error("manager_polling_store"); }
@@ -172,23 +241,91 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
     const ParticipantSession local_site{Participant::site, id(700)};
     auto register_site = h->request(OwnerAction::register_session, 702); register_site.session = &local_site;
     if (h->call(register_site).outcome != OwnerOutcome::accepted) { throw std::runtime_error("manager_lab_site_session"); }
-    emit({{"event", "listening"}});
+    Json listening{{"event", "listening"}};
+    if (startup) { listening["startup"] = {{"schema_id", startup->schema_id}, {"schema_version", startup->schema_version}, {"sha256", startup->sha256}}; }
+    emit(std::move(listening));
     std::string command;
+    development::time_deployment::CommandInput input;
     bool input_closed = false;
     unsigned next_operation = v2 ? 800U + static_cast<unsigned>(h->version().revision % 1000U) * 1000U : 800U;
+    auto health_due = Clock::now();
+    std::uint64_t health_sequence{};
     for (;;) {
         if (foreground) {
             if (signals->cancellation().stop_requested()) { break; }
-            pollfd input{input_closed ? -1 : STDIN_FILENO, POLLIN, 0};
-            const auto ready = ::poll(&input, 1, 100);
-            if (ready <= 0) { continue; }
-            if ((input.revents & POLLIN) == 0) { input_closed = true; continue; }
+            if (health_reporting && Clock::now() >= health_due) {
+                bool owner_available{}, reset_idle{};
+                std::string generation = "unavailable";
+                Json site_scope = Json::object();
+                {
+                    const auto view = h->view();
+                    if (view.lease) {
+                        const auto& current = view.lease.view();
+                        const auto& status = current.status();
+                        owner_available = current.authoritative() && status.lifecycle == OwnerLifecycle::running &&
+                            status.readiness == ConfigReadiness::ready && !status.worker_exited;
+                        reset_idle = status.reset.phase == ResetRunPhase::idle || status.reset.phase == ResetRunPhase::completed;
+                        if (current.version()) {
+                            const auto& version = *current.version();
+                            generation = version.config_epoch + ":" + version.generation_id;
+                            site_scope = {{"site_epoch", version.config_epoch}, {"site_generation", version.generation_id},
+                                          {"site_revision", version.revision}};
+                        }
+                    }
+                }
+                const auto current = polling ? polling->current() : nullptr;
+                if (current) { generation += ":" + current->version.config_epoch + ":" + current->version.generation_id; }
+                Json checks{{"owner_available", owner_available}, {"polling_available", current != nullptr}, {"reset_idle", reset_idle}};
+                Json scope = current ? Json{{"config_epoch", current->version.config_epoch}, {"config_generation", current->version.generation_id},
+                                           {"revision", current->version.revision}} : Json::object();
+                scope.update(site_scope);
+                scope["hardware_sha256"] = h->hardware->sha256();
+                if (time_owner) {
+                    const auto policy = time_owner->policy_status();
+                    if (policy->managed) {
+                        checks["time_policy_applied"] = policy->phase == development::TimePolicyPhase::ready && policy->applied_version == policy->persisted_version;
+                        if (policy->applied_version) {
+                            const auto& version = *policy->applied_version;
+                            scope["time_policy_store"] = version.store_id; scope["time_policy_epoch"] = version.config_epoch;
+                            scope["time_policy_generation"] = version.generation_id; scope["time_policy_revision"] = version.revision;
+                        }
+                        if (policy->persisted_version) { generation += ":" + policy->persisted_version->generation_id; }
+                    }
+                    const auto stamp = time_owner->view();
+                    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+                    checks["time_valid"] = stamp && time::project_utc(*stamp, now_ms).has_value();
+                    if (stamp) {
+                        scope["time_epoch"] = stamp->epoch; scope["time_generation"] = stamp->generation;
+                        generation += ":" + stamp->epoch + ":" + std::to_string(stamp->generation);
+                    }
+                }
+                emit(ipc::development::health_report("manager", health_sequence, generation, std::move(checks), std::move(scope)));
+                health_due = Clock::now() + 1s;
+            }
+            if (input_closed) { (void)::poll(nullptr, 0, 100); continue; }
         }
-        if (!std::getline(std::cin, command)) {
+        const auto read = input.next(command, foreground ? 100 : -1);
+        if (read == development::time_deployment::CommandInput::Result::waiting) { continue; }
+        if (read == development::time_deployment::CommandInput::Result::invalid) { throw std::invalid_argument("manager_lab_command"); }
+        if (read == development::time_deployment::CommandInput::Result::eof) {
             if (foreground) { input_closed = true; continue; }
             break;
         }
         if (command == "quit") { break; }
+        if (time_owner) {
+            if (auto response = development::time_deployment::command(*time_owner, command, signals ? signals->cancellation() : std::stop_token{})) {
+                emit(*response); continue;
+            }
+        }
+        if (time_owner && command.starts_with("time-fixture ")) {
+            emit({{"event", "time_fixture"}, {"accepted", time_owner->fixture_command(command.substr(13))}});
+            continue;
+        }
+        if (time_owner && command == "time-status") {
+            const auto view = time_owner->view();
+            emit({{"event", "time_status"}, {"status", view ? Json::parse(time::encode_snapshot(*view)) : Json(nullptr)}});
+            continue;
+        }
         if (polling && command.starts_with("save-polling ")) {
             const auto request = Json::parse(command.substr(13));
             const auto current = polling->current();
@@ -364,19 +501,39 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 3 && mode == "runtime-key") { ipc::create_lab_keypair(argv[2], "runtime"); return 0; }
+        if (argc == 3 && mode == "time-key") { ipc::create_lab_keypair(argv[2], "time-reader"); return 0; }
+        if (argc == 3 && mode == "catalog-key") { ipc::create_lab_keypair(argv[2], "catalog"); return 0; }
+        if (argc == 3 && mode == "archive-key") { ipc::create_lab_keypair(argv[2], "connector-catalog"); return 0; }
         if (argc == 10 && mode == "serve-256mib-polling") {
             serve(argv[2], argv[3], argv[4], argv[5], argv[6], false, ipc::ResourceProfile::low_memory_256_mib,
                 PollingPaths{argv[7], argv[8], argv[9]});
             return 0;
         }
         if (argc == 3 && mode == "run-config") {
-            const auto config = Json::parse(file_test::get(argv[2]));
-            if (config.at("schema_version") != 1) { return 2; }
+            std::optional<config::StartupMetadata> startup;
+            const auto config = [&] {
+                const auto input = platform::read_regular_file(argv[2], sbk::edge::config::startup_document_max_bytes);
+                if (!input.successful()) { throw std::invalid_argument("manager_startup_input"); }
+                auto parsed = development::time_deployment::strict_json(input.bytes);
+                if (!parsed.at("schema_version").is_number_integer()) { throw std::invalid_argument("manager_startup_version"); }
+                startup = sbk::edge::config::describe_startup(input.bytes, "sbk.manager.run-config", parsed.at("schema_version").get<std::uint32_t>());
+                if (!startup) { throw std::invalid_argument("manager_startup_metadata"); }
+                return parsed;
+            }();
+            auto time_paths = development::time_deployment::parse_paths(config);
+            std::filesystem::path archive_connector;
+            if (config.contains("archive_catalog")) {
+                const auto& value = config.at("archive_catalog");
+                if (!value.is_object() || value.size() != 1) { return 2; }
+                archive_connector = value.at("connector_config").get<std::string>();
+                if (archive_connector.empty()) { return 2; }
+            }
             serve(config.at("endpoint").get<std::string>(), config.at("keys").get<std::string>(), config.at("store").get<std::string>(),
                 config.at("network").get<std::string>(), config.at("fixtures").get<std::string>(), false,
                 ipc::ResourceProfile::low_memory_256_mib,
                 PollingPaths{config.at("polling_store").get<std::string>(), config.at("catalog").get<std::string>(),
-                    config.value("polling_factory", std::string{})}, true, config.value("maintenance_file", std::string{}));
+                    config.value("polling_factory", std::string{})}, true, config.value("maintenance_file", std::string{}),
+                config.value("health_reporting", false), config.value("time_policy", std::string{}), config.value("catalog_ipc", false), archive_connector, std::move(time_paths), std::move(startup));
             return 0;
         }
         if (argc == 5 && mode == "serve") { serve(argv[2], argv[3], argv[4]); return 0; }

@@ -1,0 +1,15 @@
+{
+  "format": "sbk.edge.installed-release",
+  "format_version": 1,
+  "revision": "1",
+  "role": "current",
+  "slot": "rootfs-a",
+  "release_id": "sbk-edge-linux.fixture-r2",
+  "manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "bundle_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "components": [
+    {"id": "manager", "path": "usr/bin/sbk-edge-manager"},
+    {"id": "runtime", "path": "usr/bin/sbk-edge-runtime-service"},
+    {"id": "connector", "path": "usr/bin/sbk-edge-connector"}
+  ]
+}

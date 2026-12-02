@@ -1,0 +1,124 @@
+#include <sbk_edge/platform/linux/boot_source.hpp>
+#include <sbk_edge/platform/linux/ipc_host.hpp>
+#include <gtest/gtest.h>
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace sbk::edge::platform::linux {
+namespace {
+const std::array<std::string, 2> slots{"A", "B"};
+std::string seal(std::vector<std::string> entries, std::size_t length = 256) {
+    std::string result(4, '\0');
+    for (const auto& entry : entries) { result += entry; result.push_back('\0'); }
+    result.push_back('\0'); result.resize(length, '\0');
+    std::uint32_t crc = 0xffffffffU;
+    for (std::size_t i = 4; i < result.size(); ++i) {
+        crc ^= static_cast<unsigned char>(result[i]);
+        for (unsigned bit = 0; bit < 8; ++bit) { crc = crc & 1U ? (crc >> 1U) ^ 0xedb88320U : crc >> 1U; }
+    }
+    crc ^= 0xffffffffU;
+    for (unsigned i = 0; i < 4; ++i) { result[i] = static_cast<char>((crc >> (i * 8U)) & 0xffU); }
+    return result;
+}
+std::vector<std::string> entries(std::string order = "B A", std::string a = "3", std::string b = "0") {
+    return {"BOOT_ORDER=" + order, "BOOT_A_LEFT=" + a, "BOOT_B_LEFT=" + b};
+}
+NorBootPolicy policy() { return {"0.flash", 128U * 1024U * 1024U, 256U * 1024U, 16U * 1024U, 3, 64U * 1024U * 1024U, {{"slot-a", "A", "SBKLAB-A"}, {"slot-b", "B", "SBKLAB-B"}}}; }
+TEST(UBootEnvironmentTest, ReadsWhitelistedOrderAndHexAttempts) {
+    auto values = entries("B A", "a"); values.push_back("other=discarded");
+    const auto parsed = parse_uboot_environment(seal(values), slots, 16); ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->order, (std::vector<std::string>{"B", "A"}));
+    ASSERT_EQ(parsed->attempts.size(), 2U); EXPECT_EQ(parsed->attempts[0], (BootAttempt{"A", 10})); EXPECT_EQ(parsed->attempts[1], (BootAttempt{"B", 0}));
+}
+TEST(UBootEnvironmentTest, RejectsCorruptionTruncationAndWrongSize) {
+    auto bytes = seal(entries()); auto broken = bytes; broken[20] ^= 1;
+    for (const auto& value : std::vector<std::string>{broken, bytes.substr(0, bytes.size() - 1), bytes + "0", std::string(262145, '0'), ""}) {
+        EXPECT_FALSE(parse_uboot_environment(value, slots, 3));
+    }
+}
+TEST(UBootEnvironmentTest, RejectsDuplicateKeysMalformedRecordsAndTailData) {
+    for (const auto& extra : std::vector<std::string>{"BOOT_ORDER=B A", "BOOT_A_LEFT=3", "malformed", "=no-key", std::string(65, 'k') + "=v"}) {
+        auto values = entries(); values.push_back(extra); EXPECT_FALSE(parse_uboot_environment(seal(values), slots, 3)) << extra;
+    }
+    auto values = entries(); values.push_back(std::string("early\0\0tail", 11));
+    EXPECT_FALSE(parse_uboot_environment(seal(values), slots, 3));
+}
+TEST(UBootEnvironmentTest, RejectsUnknownDuplicateAndWhitespaceOrders) {
+    for (const auto& order : {"C A", "A A", " B A", "B A ", "B  A"}) {
+        EXPECT_FALSE(parse_uboot_environment(seal(entries(order)), slots, 3)) << order;
+    }
+    auto values = entries(); values.pop_back(); EXPECT_FALSE(parse_uboot_environment(seal(values), slots, 3));
+}
+TEST(UBootEnvironmentTest, DisabledBootnamesKeepTheirCountersWithoutBeingEnabled) {
+    const auto parsed = parse_uboot_environment(seal(entries("A", "2", "3")), slots, 3); ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->order, (std::vector<std::string>{"A"}));
+    EXPECT_EQ(parsed->attempts, (std::vector<BootAttempt>{{"A", 2}, {"B", 3}}));
+    const std::array<std::string, 2> reversed{"B", "A"};
+    const auto other = parse_uboot_environment(seal(entries("A", "2", "3")), reversed, 3); ASSERT_TRUE(other);
+    EXPECT_EQ(other->order, parsed->order); EXPECT_EQ(other->attempts[0], (BootAttempt{"B", 3}));
+}
+TEST(UBootEnvironmentTest, EmptyOrderIsRepresentableButMissingOrderOrCountersIsNot) {
+    const auto empty = parse_uboot_environment(seal(entries("", "0", "0")), slots, 3); ASSERT_TRUE(empty);
+    EXPECT_TRUE(empty->order.empty()); EXPECT_EQ(empty->attempts.size(), 2U);
+    auto missing = entries(); missing.erase(missing.begin()); EXPECT_FALSE(parse_uboot_environment(seal(missing), slots, 3));
+    missing = entries(""); missing.pop_back(); EXPECT_FALSE(parse_uboot_environment(seal(missing), slots, 3));
+}
+TEST(UBootEnvironmentTest, RejectsInvalidOverflowAndOutOfPolicyAttempts) {
+    for (const auto& count : {"-1", "+1", "0x1", "4", "100000000", "", " 1"}) {
+        EXPECT_FALSE(parse_uboot_environment(seal(entries("B A", count)), slots, 3)) << count;
+    }
+    EXPECT_FALSE(parse_uboot_environment(seal(entries()), slots, 0));
+    EXPECT_FALSE(parse_uboot_environment(seal(entries()), slots, 256));
+}
+TEST(UBootEnvironmentTest, RejectsInvalidSlotSetAndTooManyEntries) {
+    for (const auto& ids : std::vector<std::vector<std::string>>{{}, {"A", "A"}, {"a", "B"}, {"../A", "B"}}) {
+        EXPECT_FALSE(parse_uboot_environment(seal(entries()), ids, 3));
+    }
+    auto values = entries(); for (unsigned i = 0; i < 510; ++i) { values.push_back("k" + std::to_string(i) + "=x"); }
+    EXPECT_FALSE(parse_uboot_environment(seal(values, 16384), slots, 3));
+}
+TEST(NorBootPolicyTest, RequiresAlignedBoundedUniqueTopology) {
+    const auto baseline = policy(); ASSERT_TRUE(valid_nor_boot_policy(baseline));
+    for (unsigned fault = 0; fault < 13; ++fault) {
+        auto wrong = baseline;
+        switch (fault) {
+        case 0: wrong.erase_bytes = 0; break;
+        case 1: wrong.environment_bytes = 16385; break;
+        case 2: ++wrong.environment_offset; break;
+        case 3: wrong.environment_offset = wrong.mtd_bytes; break;
+        case 4: ++wrong.mtd_bytes; break;
+        case 5: wrong.slots[1].id = "slot-a"; break;
+        case 6: wrong.slots[1].serial = wrong.slots[0].serial; break;
+        case 7: wrong.mtd_name = "../mtd0"; break;
+        case 8: wrong.slots.clear(); break;
+        case 9: wrong.maximum_attempts = 256; break;
+        case 10: wrong.slots[1].bootname = "A"; break;
+        case 11: wrong.slots[1].id = "A"; break;
+        case 12: wrong.slots[1].bootname = "slot-b"; break;
+        }
+        EXPECT_FALSE(valid_nor_boot_policy(wrong)) << fault;
+    }
+}
+class NativeClock final : public update::UpdateClock {
+public:
+    std::optional<update::ClockPair> now() const noexcept override {
+        const auto host = LinuxHostClock{}.sample(); if (!host) { return {}; }
+        return update::ClockPair{(host->monotonic_before_ns + (host->monotonic_after_ns - host->monotonic_before_ns) / 2) / 1'000'000, host->boottime_ns / 1'000'000};
+    }
+};
+TEST(NorBootCaptureTest, CancelledWindowCannotReachADevice) {
+    NativeClock clock; const auto now = clock.now(); ASSERT_TRUE(now); std::stop_source stop; stop.request_stop();
+    const auto result = capture_linux_nor_boot(policy(), {clock, *now, now->monotonic_ms + 500, 5, stop.get_token()});
+    EXPECT_EQ(result.error, ReleaseFilesError::window_closed); EXPECT_FALSE(result.boot);
+}
+TEST(NorBootCaptureTest, MissingKernelMTDDoesNotBecomeARegularFileModel) {
+    NativeClock clock; const auto now = clock.now(); ASSERT_TRUE(now); auto value = policy(); value.mtd_name = "sbk_missing_nor_device";
+    const auto result = capture_linux_nor_boot(value, {clock, *now, now->monotonic_ms + 500, 5, {}});
+    EXPECT_NE(result.error, ReleaseFilesError::none); EXPECT_FALSE(result.boot);
+}
+}  // namespace
+}  // namespace sbk::edge::platform::linux

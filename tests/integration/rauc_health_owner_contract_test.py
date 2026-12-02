@@ -1,0 +1,59 @@
+"""No owner/device role may execute outside explicit QEMU LAB context."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BINARY = Path(sys.argv.pop(1))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/qemu'))
+from ota_root_readers import measure, note_from_bytes, parse_support
+
+
+class NativeOwnerContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix='sbk-root-reader-contract-')
+        cls.root = Path(cls.temporary.name); cls.root.chmod(0o755)
+        cls.stripped = cls.root / 'owner'; shutil.copyfile(BINARY, cls.stripped); cls.stripped.chmod(0o755)
+        subprocess.run(['strip', '--strip-all', str(cls.stripped)], check=True, timeout=10)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def test_host_rejects_every_role_before_native_device_or_state_access(self):
+        for arguments in ([], ['--serve', '/nonexistent.json'], ['--updater', 'a' * 32, '2', 'enroll'], ['--device=/dev/anything'],
+                          ['--reader-support', '--serve', '/nonexistent.json'], ['--reader-support', '--reader-support'],
+                          ['--reader-support=/nonexistent.json']):
+            result = subprocess.run([str(BINARY), *arguments], capture_output=True, timeout=3)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'RAUC health owner LAB:', result.stderr)
+            self.assertEqual(result.stdout, b'')
+
+    def test_exact_query_runs_without_root_and_matches_note_after_strip(self):
+        credentials = {'user': 65534, 'group': 65534, 'extra_groups': ()} if os.geteuid() == 0 else {}
+        result = subprocess.run([str(self.stripped), '--reader-support'], capture_output=True, timeout=3, **credentials)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b'')
+        raw = note_from_bytes(self.stripped.read_bytes(), 62)
+        self.assertEqual(result.stdout, raw + b'\n')
+        self.assertEqual(parse_support(raw), json.loads(result.stdout))
+        self.assertEqual(note_from_bytes(BINARY.read_bytes(), 62), raw)
+        measured = measure(self.stripped, 62)
+        self.assertEqual(measured['note_sha256'], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(measured['support'], json.loads(result.stdout))
+
+    def test_readelf_finds_pt_note_and_section_in_actual_binary(self):
+        headers = subprocess.check_output(['readelf', '-lW', str(self.stripped)], text=True, timeout=3)
+        notes = subprocess.check_output(['readelf', '-nW', str(self.stripped)], text=True, timeout=3)
+        self.assertIn('NOTE', headers)
+        self.assertIn('.note.sbk.edge.root-readers', headers)
+        self.assertIn('SBKEDGE', notes)
+
+
+if __name__ == '__main__': unittest.main()

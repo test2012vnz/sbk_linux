@@ -1,5 +1,71 @@
 # QEMU lab tools
 
+## U3D5C2A: actual gateway trong signed A/B images
+
+Package helper nhận thêm `--gateway-boot-packages PINNED_USERSPACE_DEBS` để tạo
+explicit LAB package v2 với measured Python/runtime và shared launch fixtures.
+Signed runner dùng `--gateway-package-json META` cùng trial helpers; default clock
+model là wall. `--gateway-clock-model instruction` opt-in là functional icount
+giống gateway lab cũ, không timing/production proof. Data/journal64MiB giữ config
+free-space floor16MiB, hai rootfs256MiB và RAM256MiB/hai NIC; SDK/sysroot reuse.
+
+[Technical/checkpoint](../../docs/development/ota-gateway-startup.md) giữ bảy boot
+actual four-service/telemetry/catalog/persistent owners và independent SQLite/disk
+audit đã đạt. Chưa main admission/fresh RAUC grant/repeated healthy boots, riêng
+swap/OOM gate/physical timing hoặc board support. Không gọi file backend là RAUC.
+
+## U3D5C1: kernel riêng từng slot và gateway files
+
+Signed-install trial nhận thêm explicit `--gateway-package-json` từ
+`prepare-gateway-ota-package.py`. Package chỉ chứa installed stripped ARM ELFs và
+runtime closure có hash; mỗi rootfs256MiB có /boot/Image riêng, boot disk chỉ script.
+Actual confirm/fallback/cold và independent audit đã đạt với RAM256MiB/hai NIC.
+[Technical/checkpoint](../../docs/development/ota-kernel-gateway-image.md) giữ rõ:
+chưa chạy full services/health/admission, chưa production image hoặc board support.
+
+## U3D5B: installed image boot/trial
+
+Signed-install runner nhận `--trial confirm|fallback --trial-lab ARM_ELF
+--guard-launcher ARM_ELF` đồng thời. Mode/init nằm trong candidate trước ký; guest
+actual RAUC cài B rồi Mark-only Root broker kích hoạt. Positive probation LAB2s
+Mark-good/cold B, negative tự hết counter/fallback/cold A; host không setenv sau
+bootstrap hoặc thay disk B. Journal v3 dành riêng actions B, v2/default Mark-A giữ
+contract. [Technical/checkpoint](../../docs/development/ota-installed-boot-trial.md)
+có source/hash/sequences và giới hạn: chưa full gateway/production health/admission
+hoặc kernel pairing. Không coi cold historical no-write là healthy boot policy.
+
+## U3D5A: signed inactive install
+
+`run-ota-signed-install-lab.py` là mode riêng: actual U-Boot boot A, B guest-write/
+disabled, boot/A/payload disks readonly. Dùng pinned RAUC host để tạo verity bundles
+với private LAB signer, target RAUC Install xác minh chữ ký/current RTC UTC và ghi
+B; Root chỉ nhận no-op mark-bad B đã disabled, không activation. Không host mount/
+loop/block write hoặc production provisioning. [Technical/checkpoint](../../docs/development/ota-signed-install.md)
+giữ test/audit đã đạt, lỗi dung lượng WSL trước đó và evidence resume chỉ đọc.
+
+## U3D4B: RAUC Mark qua Root broker
+
+`run-ota-uboot-lab.py` nhận đồng thời ba cờ LAB `--rauc-effect-lab`,
+`--rauc-boot-client`, `--rauc-guard-launcher` trỏ đến ba ARM helper ELF tương ứng.
+Chúng yêu cầu guarded envtool v3 và RAUC target metadata; không tự kích hoạt trong
+production packaging. Runner kiểm bảy denial, hai owner-crash/recovery cases,
+actual Mark/duplicate/expired/foreign-session qua ba boot RAM256MiB/hai NIC.
+Journal ext4 guest16MiB và NOR được guest ghi; slot disks vẫn readonly. Đây chưa
+phải signed inactive install hoặc full updater admission. Xem [technical và
+checkpoint](../../docs/development/ota-rauc-effect.md) để lấy provenance/giới hạn;
+không lấy source v2/journal v1 làm evidence của wire v3/journal v2.
+
+## ARM64 dynamic IPC tests trên host Linux
+
+Các test kiểm descriptor-based filesystem policy cần giữ nguyên root path khi chạy user-mode. Helper dùng dynamic loader của sysroot tường minh và Cortex-A53; không đổi permission hoặc tạo symlink ở root host:
+
+```sh
+bash tools/qemu/run-arm64-user-test.sh "$ARM_BUILD/toolchain" \
+  "$ARM_BUILD/tests/sbk-edge-archive-catalog-ipc-tests"
+```
+
+Manager config tests và archive catalog bridge tests tự dùng helper qua target-specific CTest emulator. Global toolchain/target khác giữ nguyên. Cách `qemu-aarch64 -L sysroot` có thể rewrite open("/") sang prefix rồi làm relative openat đi sai root; không bỏ filesystem security checks để làm test pass. User-mode không tạo kernel guest, hai NIC hoặc RAM256MiB. [Contract và checkpoint](../../docs/development/ota-archive-catalog-ipc.md).
+
 ## Startup LAN và factory reset polling ARM64
 
 Chọn `--startup-polling-reset` cho cả build/run wrapper thay `--manager-runtime-polling`. Binary vẫn lấy từ các component package. Bài kiểm hai boot trên cùng data image yêu cầu Connector restart count bằng 0 khi LAN chưa có IP, reset cả site/network và polling về epoch mới/revision 1, giữ epoch này qua boot sau, LAN đọc được và WAN bị từ chối. [Plan/evidence](../../docs/development/startup-polling-reset-plan.md) · [Contract](../../docs/development/startup-polling-reset.md). RAM 256 MiB/hai NIC, tunnel hoãn; reboot sạch không là power-cut eMMC.
@@ -273,3 +339,73 @@ bash tools/qemu/run-arm64-wan-lan-256mib.sh --direct-virtio --nb03-iec104-connec
 Provisioning dữ liệu mẫu chỉ diễn ra ở boot đầu trong tiến trình fixture ngắn hạn. Boot sau để Connector mở DB trước để kiểm phục hồi WAL. Native CTest `iec104-connector-process` kiểm riêng việc nhận projection mới và ghi mẫu vào SQLite qua entry point đã build.
 
 Sau bài tải IPC, chế độ Connector còn SIGKILL riêng Runtime trong mỗi boot, kiểm listener giữ hoạt động và chuyển INVALID theo deadline cũ. Runtime mới dùng lại endpoint/key, xuất epoch mới với sequence 1. Connector nhận lại telemetry và giữ cursor archive. GI phục hồi được đọc trong guest bằng protocol helper IEC104 dùng chung. `runtime_recovery` trong kết quả lưu PID hai Runtime, PID Connector, epoch counter và cursor. Native `iec104-connector-ipc-process` kiểm cùng đường reconnect qua ZeroMQ. [Phạm vi và evidence](../../docs/development/nb03-connector-runtime-recovery-plan.md).
+
+## OTA U-Boot và Linux NOR lab
+
+Bootloader LAB riêng tại `run-ota-uboot-lab.py` đã kiểm real U-Boot/Linux B→A→A,
+CRC/counters và sector tail qua QEMU process restart,256MiB/hai NIC. Không dùng
+direct-kernel/file model để nhận boot A/B; [recipe và giới hạn](../../docs/development/ota-qemu-uboot.md),
+[checkpoint](../../docs/development/ota-qemu-uboot-checkpoint.md). Chưa signed
+RAUC install/health grant/full applications, không dùng image này cho board thật.
+
+Thêm `--mtd-modules-extra FILE --boot-source-probe ARM_ELF --probe-sysroot ROOT`
+để kiểm native Linux NOR reader cùng dependency closure đúng ABI; dùng đúng kernel
+package đã pin. [Contract/lệnh](../../docs/development/ota-linux-boot-source.md) và
+[checkpoint](../../docs/development/ota-linux-boot-source-checkpoint.md) giữ rõ
+read-only source với install grant/production còn thiếu. RAM256MiB/hai NIC.
+
+`--rauc-target-json FILE --boot-handler ARM_ELF --rauc-launcher ARM_ELF
+--rauc-keyring PUBLIC_PEM` thêm RAUC target/private D-Bus thật trong guest. Cần
+đủ flags cùng native probe và new runtime sysroot đúng metadata. Cả ba boot kiểm
+RPC status/denied Mark, slot mapping, cap0/NNP, socket ACL và unchanged NOR;
+root images readonly, không grant/install. [Contract/build/checkpoint U3D3](../../docs/development/ota-rauc-target.md).
+
+`--guarded-env-json FILE --boot-effect-lab ARM_ELF` cần native probe/envtools và
+thêm journal ext4 file16MiB riêng. Chỉ guest mount/write journal/NOR, giữ boot/root
+readonly/RAM256MiB/hai NIC. U3D4A đã kiểm actual full-sector denial/readback và
+controlled order B A→A B qua cold restart; không nhận thành signed install hoặc
+natural tries-exhaustion proof. [Contract và evidence](../../docs/development/ota-boot-effect-gate.md).
+
+C3A yêu cầu guarded-tool metadata2, pin thêm commit-barrier ABI1. Coordinator
+thêm sáu ca before/after logical commit × deadline/requester/owner death trên B;
+đường thường không truyền optional FD7. Reboot/cold A kiểm các marker vẫn còn.
+Đây là primitive5s, không Main health admission hoặc powercut/redundant NOR.
+[Contract/checkpoint C3A](../../docs/development/ota-writer-commit.md).
+
+C3B2 `--health-no-effect` chỉ cùng native `--health-owner` và `--trial fallback`:
+valid Main500ms grant trên B bị giữ trước commit đến expiry, actual Root/Main
+recovery hai lần không regrant, partial staging và hai bad metadata probes, rồi
+natural fallbackA/coldA và GC2. Runtime trên B không bị SIGSTOP trong mode này.
+Archive budget1024 riêng extended fixture, page/cache/default512 giữ nguyên.
+Runner giữ no-effect-events.json để kiểm verifier offline; raw audit chỉ sau VM
+terminal. [Contract/evidence C3B2](../../docs/development/ota-no-effect-native-checkpoint.md).
+
+## OTA confirmation bằng file model
+
+Native health-owner signed-install runner hiện yêu cầu thêm
+`--limited-reader ARM_LIMITED_ELF --legacy-reader ARM_HISTORICAL_ELF` cùng
+`--health-owner ARM_OWNER_ELF`. Limited helper build từ target
+`sbk-edge-rauc-limited-reader-lab`, chỉ khác actual reader GC1 ceiling. Historical
+helper là artifact LAB đã pin SHA
+`1022599a5addc57fe9ec78510c98eb41015bb283ec45589fadd6fd4e4ab86d88`, không là
+helper mới đổi tên; phải cung cấp artifact đó khi chạy extended fixture, không
+nằm trong source checkout. Native CI không execute/mount binary candidate.
+Policy LAB3 bind bảy full bundle hashes; payload fixture volume≤512MiB, slot và
+RAM vẫn256MiB/hai NIC WAN/LAN. [Candidate reader technical](../../docs/development/ota-root-candidate-readers.md)
+ghi contract và trạng thái kiểm thử; chưa công bố repeated OTA/production support.
+
+`--direct-virtio --ota-confirmation` bao gồm time/health/provisioning/startup-reset và updater từ component UpdateDevelopment, RAM256MiB/hai Ethernet WAN/LAN. First boot cấp admission từ owner metadata thật, SIGSTOP Manager/invalid time chặn confirm, phục hồi probation, exit86 sau durable marker và restart kiểm receipt không lặp effect. Boot sau cùng store giữ admission/operation/revision và đối chiếu boot ID khác; không tự cấp trial mới. `manager_polling.ota_confirmation` lưu model flag/receipt/PSS/MemAvailable trong WAN_LAN_RESULT. [Build/CLI/checkpoint](../../docs/development/ota-file-backend.md). File receipt qua reboot không là boot A/B hoặc mark-good thật; chưa có RAUC/bootloader trong mode này.
+
+C2C2C mở rộng cùng mode để đọc config catalog qua Manager IPC bằng updater UID21005/private role64. Bài thử kiểm primary/polling metadata thật, không trả cached success khi Manager SIGSTOP, phục hồi sequence và giữ ConfigVersion/hardware/content/schema pair qua hai boot với producer mới. `ota_confirmation.manager_catalog` ghi ba permission denial/PSS/provenance/pair; report vẫn config_owners_only/install_authority false. Cần package/runner mới đồng bộ; kết quả U2 cũ không là evidence catalog. [Contract/checkpoint catalog](../../docs/development/ota-config-catalog-ipc.md).
+
+C2C3A bổ sung `manager_polling.archive_lineage`: diagnostic reference đối chiếu branch qua Connector restart, network gate, factory reset config và hai boot. DB mới có metadata; config reset hiện giữ archive. Updater chưa đọc archive qua IPC, reference chỉ phục vụ test và không là authority. [Format và kết quả checkpoint](../../docs/development/ota-archive-lineage.md).
+
+C3B3 nối archive publisher vào cùng mode `--ota-confirmation`: Connector dùng private principal time-reader|archive-publisher, Manager bind hardware/station/CA từ cùng file config, updater required-archive đọc hai config owner và archive trong một deadline≤500ms. Bài thử thêm Connector SIGSTOP vượt source expiry, recovery sequence và branch/producer đối chiếu qua reboot; năm catalog permission denials mỗi boot. Không nhận diagnostic reference hoặc file-model admission là archive authority. Native reader/process/gateway đã đạt, sanitizer/ARM-user đạt riêng; guest C3B3 đang chạy, chưa nghiệm thu. [Executable contract và trạng thái evidence](../../docs/development/ota-archive-catalog-ipc.md#c3b3-executable-và-typed-reader).
+
+Outer host watchdog của riêng `--ota-confirmation` là540s cho các pha bổ sung sau time-service; time-only giữ360s. Giữ dưới peer DHCP lease600s, không nới guest deadlines/source TTL/health gate hoặc đổi icount. R1 C3B3 chạm watchdog cũ trước final report, không được tính là pass; r2 dùng cùng binaries và có runner-only hash audit. Full Debug native1175 đạt/1 optional VPN skip đã thu kết quả riêng, không thay bằng guest pass.
+
+Guest C3B3 r2 đã đạt hai boot/19 pha, archive branch giữ nguyên/producer đổi qua reboot và năm catalog permission denials mỗi boot. Min sampled MemAvailable98588KiB, max Connector PSS8098/catalog4832KiB; số đo không là RAM reservation hoặc board guarantee. [Evidence và giới hạn](../../docs/development/ota-archive-catalog-ipc.md#c3b3-executable-và-typed-reader) phân biệt r1 timeout/r2 pass, native/sanitizer/user-mode/full-system và file model/real A/B.
+
+T3D time-policy mở rộng cùng mode OTA managed: updater required-time cùng primary/polling/archive trong một deadline500ms; harness kiểm applied version/producer và actual persisted metadata, thêm updater time-store read/write denials (tổng catalog bảy/boot). Report giữ config owners2, thêm time_policy/time_policy_verified/requires_time_policy và qua boot kiểm persisted tuple giữ/producer đổi. Không mở quyền file cho updater, tăng RAM hoặc TTL. T3C component/process đã đạt; T3D full native/guest đang kiểm, chưa lấy C3B3 guest làm evidence mới. [Contract và trạng thái T3D](../../docs/development/ota-time-policy-catalog-ipc.md#t3d-composition-native-và-guest).
+
+T3D current source548/CDBD đã đạt full Debug1278pass/1 optional skip và QEMU r4 hai boot/19pha sau sửa worker pending-capture backpressure. R1 thiếu gateway_ota_health trong package đã sửa bằng install/import smoke/checksum; R2 archive health fail chưa đủ counter quy chắc nguyên nhân, R3 logging-only pass giữ riêng. Worker overwrite có deterministic red/durable-first-sample proof; r4 dùng artifacts rebuild, fault0/quota=false, memory tối thiểu khả dụng đo được96284KiB (~94MiB), không là reservation/board guarantee. [Final evidence/limits](../../docs/development/ota-time-policy-catalog-ipc.md#chốt-composition-t3d-sau-backpressure-fix) giữ root source/profile/package hashes, permission probes và phân biệt file-model receipt với real A/B; không HIL/tunnel hoặc CI mới.

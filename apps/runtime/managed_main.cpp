@@ -1,10 +1,16 @@
 #include <sbk_edge/runtime/lab_runtime.hpp>
+#include <sbk_edge/config/startup_metadata.hpp>
 #include <sbk_edge/runtime/polling_apply.hpp>
 #include <sbk_edge/ipc/query.hpp>
+#include <sbk_edge/ipc/development/health_report.hpp>
+#include <sbk_edge/northbound/telemetry_health.hpp>
 #include <sbk_edge/platform/file_input.hpp>
 #include <sbk_edge/platform/linux/process_support.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdio>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
 #include <sys/stat.h>
 
 namespace {
@@ -30,8 +36,18 @@ int main(int argc, char** argv) {
         if (argc != 2) { return 2; }
         platform::linux::ProcessSignalBridge signals;
         platform::linux::BoundedStdout output;
-        const auto settings = read(argv[1]);
-        if (settings.at("schema_version") != 1) { return 2; }
+        std::optional<config::StartupMetadata> startup;
+        const auto settings = [&] {
+            const auto input = platform::read_regular_file(argv[1], config::startup_document_max_bytes);
+            if (!input.successful()) { throw std::runtime_error("runtime_bootstrap_input"); }
+            auto parsed = Json::parse(input.bytes);
+            if (!parsed.at("schema_version").is_number_integer() || parsed.at("schema_version") != 1) { throw std::invalid_argument("runtime_bootstrap_version"); }
+            startup = config::describe_startup(input.bytes, "sbk.runtime.run-config", 1);
+            if (!startup) { throw std::runtime_error("runtime_startup_metadata"); }
+            return parsed;
+        }();
+        const bool health_reporting = settings.value("health_reporting", false);
+        std::uint64_t health_sequence{};
         const auto hardware_file = path(settings, "hardware");
         const auto hardware = config::HardwareConfigLoader{config::HardwareCapacityProfile::low_memory_256_mib}.load_profile_file(hardware_file);
         if (!hardware.valid() || hardware.profile->inventory().environment != domain::Environment::lab) { return 2; }
@@ -58,7 +74,8 @@ int main(int argc, char** argv) {
         ipc::manager_config::ClientOptions connection{path(settings, "manager_endpoint"), manager_keys / "runtime.secret",
             manager_keys / "runtime.public", manager_keys / "server.public", {}, {}};
         runtime::PollingApply apply(hardware.profile, core.view()->registry().version().epoch, catalog, std::move(bindings), std::move(connection));
-        if (!output.write_line(Json{{"event", "runtime_service_ready"}}.dump())) { return 1; }
+        if (!output.write_line(Json{{"event", "runtime_service_ready"}, {"startup", {{"schema_id", startup->schema_id},
+            {"schema_version", startup->schema_version}, {"sha256", startup->sha256}}}}.dump())) { return 1; }
         auto report_due = Clock::now();
         while (!signals.cancellation().stop_requested()) {
             apply.tick(telemetry);
@@ -71,6 +88,20 @@ int main(int argc, char** argv) {
                 if (!output.write_line(Json{{"event", "runtime_config_status"}, {"desired_revision", status.desired_revision},
                     {"active_revision", status.active_revision}, {"applied", status.applied}, {"failures", status.failures},
                     {"recoveries", status.recoveries}}.dump())) { return 1; }
+                if (health_reporting) {
+                    const auto sample = telemetry.read();
+                    const auto health = northbound::telemetry_health(sample.get(), Clock::now());
+                    const auto generation = ipc::development::health_identity(core.view()->registry().version().epoch.bytes) + ":" +
+                        ipc::development::health_identity(status.config_epoch) + ":" + ipc::development::health_identity(status.config_generation) + ":" +
+                        std::to_string(status.desired_revision) + ":" + std::to_string(status.active_revision);
+                    if (!output.write_line(ipc::development::health_report("runtime", health_sequence, generation,
+                        {{"manager_connected", status.manager_connected}, {"config_current", status.config_current},
+                         {"polling_running", status.polling_running}, {"telemetry_fresh", health.fresh}, {"telemetry_good", health.good}},
+                        status.active_revision ? Json{{"runtime_epoch", ipc::development::health_identity(core.view()->registry().version().epoch.bytes)},
+                         {"config_epoch", ipc::development::health_identity(status.config_epoch)},
+                         {"config_generation", ipc::development::health_identity(status.config_generation)},
+                         {"revision", status.active_revision}, {"hardware_sha256", hardware.profile->sha256()}} : Json::object()).dump())) { return 1; }
+                }
                 report_due = Clock::now() + 1s;
             }
             signals.wait_until(Clock::now() + 50ms);

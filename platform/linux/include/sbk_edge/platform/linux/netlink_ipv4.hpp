@@ -17,6 +17,9 @@ struct NamespaceId {
 [[nodiscard]] std::optional<NamespaceId> current_namespace();
 [[nodiscard]] std::optional<NamespaceId> init_namespace();
 [[nodiscard]] std::optional<NamespaceId> namespace_of_fd(int);
+// Trusted lab launcher only: pin inherited init-netns FD before starting threads.
+// Does not enter namespaces or grant capabilities; the caller supplies the root-verified ID.
+[[nodiscard]] bool pin_lab_init_namespace(int descriptor, NamespaceId expected);
 [[nodiscard]] bool has_net_admin();
 
 using Ipv4 = std::array<std::uint8_t, 4>;

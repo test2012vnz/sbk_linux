@@ -1,0 +1,14 @@
+{
+  "format": "sbk.edge.lab-boot-source",
+  "version": 2,
+  "mtd_name": "0.flash",
+  "mtd_bytes": 134217728,
+  "erase_bytes": 262144,
+  "environment_offset": 67108864,
+  "environment_bytes": 16384,
+  "maximum_attempts": 3,
+  "slots": [
+    {"id": "slot-a", "bootname": "A", "serial": "SBKLAB-A"},
+    {"id": "slot-b", "bootname": "B", "serial": "SBKLAB-B"}
+  ]
+}

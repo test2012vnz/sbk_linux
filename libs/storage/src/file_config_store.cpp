@@ -1,5 +1,7 @@
 #include <sbk_edge/storage/file_config_store.hpp>
 #include <sbk_edge/storage/config_reset.hpp>
+#include <sbk_edge/storage/config_catalog.hpp>
+#include <sbk_edge/storage/storage_inventory.hpp>
 #include "config_reset_codec.hpp"
 
 #include <nlohmann/json.hpp>
@@ -11,6 +13,7 @@
 #include <charconv>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -22,8 +25,7 @@ using platform::FileError;
 using platform::FileResult;
 constexpr std::size_t max_entries = 256;
 constexpr std::size_t max_bindings = 8;
-constexpr std::array<std::string_view, 8> catalog{
-    "access.json", "devices.json", "network.json", "schedules.json", "site.json", "storage.json", "time.json", "vpn.json"};
+constexpr auto catalog = file_config_document_names;
 struct Fault { StoreOutcome outcome; FileError error{FileError::none}; };
 [[noreturn]] void invalid(StoreOutcome outcome = StoreOutcome::invalid_input) { throw Fault{outcome}; }
 void io_check(FileResult r) {
@@ -158,7 +160,14 @@ template<class Visit> void visit_additional_refs(const Binding& b, Visit visit) 
         if (pin != b.active && (!b.confirmed || pin != *b.confirmed)) { visit(pin); }
     }
 }
-struct Entry { std::string operation; std::string request; std::string binding; std::optional<Ref> old; Ref next; std::string phase; std::optional<ChangeContext> context{}; };
+struct Entry {
+    std::string operation, request, binding;
+    std::optional<Ref> old;
+    Ref next;
+    std::string phase;
+    std::optional<ChangeContext> context{};
+    bool operator==(const Entry&) const = default;
+};
 }
 
 bool valid_change_context(const ChangeContext& c) noexcept {
@@ -259,9 +268,8 @@ struct FileConfigStore::Impl {
                 {"binding_id", b.name}, {"active", encode(b.active)}, {"confirmed", b.confirmed ? encode(*b.confirmed) : Json(nullptr)}, {"pins", pins}};
     }
     Json encode_binding(const Binding& b) const { return encode_binding_at(b, epoch); }
-    Binding load_binding(std::string_view name) {
+    Binding decode_binding(const Json& j, std::string_view name) const {
         if (!binding_id(name)) { invalid(); }
-        const auto j = read_json("bindings/" + std::string(name) + ".json", limits.record_bytes);
         exact(j, {"format", "format_version", "store_id", "config_epoch", "binding_id", "active", "confirmed", "pins"});
         check_format(j, "sbk.config.binding");
         if (str(j, "store_id") != store_id || str(j, "config_epoch") != epoch || str(j, "binding_id") != name ||
@@ -272,6 +280,9 @@ struct FileConfigStore::Impl {
         for (const auto& p : j.at("pins")) { auto r = ref(p); if (!seen.insert(r.generation).second) { invalid(); } b.pins.push_back(std::move(r)); }
         return b;
     }
+    Binding load_binding(std::string_view name) {
+        return decode_binding(read_json("bindings/" + std::string(name) + ".json", limits.record_bytes), name);
+    }
     Json encode_journal() const {
         Json rows = Json::array();
         for (const auto& e : journal) {
@@ -281,8 +292,8 @@ struct FileConfigStore::Impl {
         }
         return {{"format", "sbk.config.operations"}, {"format_version", std::min(format, 2U)}, {"store_id", store_id}, {"config_epoch", epoch}, {"entries_sha256", digest(dump(rows))}, {"entries", rows}};
     }
-    void load_journal() {
-        const auto j = read_json("operations.json", limits.journal_bytes);
+    struct DecodedJournal { unsigned metadata_format; std::vector<Entry> entries; };
+    DecodedJournal decode_journal(const Json& j) const {
         const auto journal_format = check_format(j, "sbk.config.operations", std::min(format, 2U));
         exact(j, {"format", "format_version", "store_id", "config_epoch", "entries_sha256", "entries"});
         if (str(j, "store_id") != store_id || str(j, "config_epoch") != epoch || !j.at("entries").is_array() ||
@@ -303,7 +314,10 @@ struct FileConfigStore::Impl {
             loaded.push_back(std::move(e));
         }
         if (pending && loaded.back().phase != "intent") { invalid(); }
-        journal = std::move(loaded);
+        return {journal_format, std::move(loaded)};
+    }
+    void load_journal() {
+        journal = decode_journal(read_json("operations.json", limits.journal_bytes)).entries;
     }
     void write_journal(const FileOperation& op = {}) {
         const auto r = atomic("operations.json", encode_journal(), limits.journal_bytes, nullptr, op);
@@ -337,12 +351,14 @@ struct FileConfigStore::Impl {
     struct ManifestIdentity { std::string_view operation, request; };
     std::shared_ptr<const FileConfigSnapshot> load_snapshot(const Ref& r, std::string_view name,
         std::string_view snapshot_epoch = {}, unsigned snapshot_format = 0, bool check_journal = true,
-        std::optional<ManifestIdentity> expected_identity = {}, const FileOperation& op = {}) {
+        std::optional<ManifestIdentity> expected_identity = {}, const FileOperation& op = {},
+        std::optional<std::string_view> supplied_manifest = {}) {
         check_admission(op);
         if (snapshot_epoch.empty()) { snapshot_epoch = epoch; }
         if (!snapshot_format) { snapshot_format = std::min(format, 2U); }
         const auto path = "generations/" + r.generation + '/';
-        const auto bytes = read(path + "manifest.json", limits.manifest_bytes);
+        const auto loaded_bytes = supplied_manifest ? std::string{} : read(path + "manifest.json", limits.manifest_bytes);
+        const auto bytes = supplied_manifest.value_or(loaded_bytes);
         if (digest(bytes) != r.manifest_digest) { invalid(); }
         const auto j = parse(bytes);
         const auto manifest_format = check_format(j, "sbk.config.generation", snapshot_format);
@@ -384,6 +400,172 @@ struct FileConfigStore::Impl {
         if (normalized.content_hash != str(j, "content_digest")) { invalid(); }
         check_admission(op);
         return std::make_shared<const FileConfigSnapshot>(FileConfigSnapshot{{store_id, std::string(name), std::string(snapshot_epoch), r.revision, r.generation}, std::move(normalized.candidate.hardware_profile_digest), std::move(normalized.content_hash), std::move(normalized.candidate.files), manifest_format, std::move(change)});
+    }
+    ConfigStorageInventory inspect_inventory(const FileOperation& op) {
+        struct FileWitness { std::string path, sha256; std::size_t limit; };
+        struct DirectoryWitness { std::string path; std::size_t limit; std::vector<platform::FileEntry> entries; };
+        std::vector<FileWitness> observed_files;
+        std::vector<DirectoryWitness> observed_directories;
+        const auto read_observed = [&](std::string path, std::size_t limit) {
+            check_admission(op);
+            auto bytes = read(path, limit);
+            observed_files.push_back({std::move(path), digest(bytes), limit});
+            check_admission(op);
+            return bytes;
+        };
+        const auto listing = [&](std::string_view path, std::size_t limit) {
+            check_admission(op);
+            auto listed = fs->list(path, limit); io_check(listed);
+            std::sort(listed.entries.begin(), listed.entries.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+            for (std::size_t i = 1; i < listed.entries.size(); ++i) {
+                if (listed.entries[i-1].name == listed.entries[i].name) { invalid(StoreOutcome::recovery_required); }
+            }
+            check_admission(op);
+            return std::move(listed.entries);
+        };
+        const auto list_observed = [&](std::string path, std::size_t limit) {
+            auto listed = listing(path, limit);
+            observed_directories.push_back({std::move(path), limit, listed});
+            return listed;
+        };
+        check_admission(op); io_check(fs->check_root());
+        const auto root = list_observed({}, 8);
+        std::set<std::string> required{"owner.lock", "store.json", "operations.json", "bindings", "generations", "staging"};
+        bool has_reset = false;
+        for (const auto& entry : root) {
+            const bool directory = entry.name == "bindings" || entry.name == "generations" || entry.name == "staging";
+            if (entry.name == "reset-state.json") {
+                if (entry.directory) { invalid(StoreOutcome::recovery_required); }
+                has_reset = true; continue;
+            }
+            if (temp_name(entry.name, "store.json") || temp_name(entry.name, "operations.json") || temp_name(entry.name, "reset-state.json")) {
+                if (entry.directory) { invalid(StoreOutcome::recovery_required); }
+                throw Fault{StoreOutcome::maintenance};
+            }
+            if (!required.erase(entry.name) || entry.directory != directory) { invalid(StoreOutcome::recovery_required); }
+            if (entry.name == "owner.lock" && entry.bytes != 0) { invalid(StoreOutcome::recovery_required); }
+        }
+        if (!required.empty()) { invalid(StoreOutcome::recovery_required); }
+        // Reserved lock paths are deliberately unreadable through DurableFiles.
+        // check_root pins its identity; the before/after listings require size0.
+        if (!list_observed("staging", 1).empty()) { throw Fault{StoreOutcome::maintenance}; }
+
+        ConfigStorageInventory inventory;
+        inventory.active = current->version;
+        const auto control_bytes = read_observed("store.json", limits.record_bytes);
+        const auto control_record = parse(control_bytes);
+        const auto [disk_format, disk_context] = control_format(control_record);
+        if (disk_format != format || disk_context != format_context || control_record != control(format, format_context)) {
+            invalid(StoreOutcome::recovery_required);
+        }
+        inventory.control = {"sbk.config.store", disk_format, digest(control_bytes)};
+        if (has_reset) {
+            const auto reset_bytes = read_observed("reset-state.json", std::min(limits.record_bytes, reset_record_bytes));
+            const auto loaded = reset_detail::decode(reset_bytes);
+            if (loaded.pending) { throw Fault{StoreOutcome::maintenance}; }
+            if (!reset || loaded != *reset) { invalid(StoreOutcome::recovery_required); }
+            inventory.reset = ConfigControlMetadata{"sbk.config.reset", 1, digest(reset_bytes)};
+        } else if (reset) { invalid(StoreOutcome::recovery_required); }
+        reset_linkage(control_record);
+        if (disk_format == 3) { inventory.reset_protocol = 1; }
+
+        const auto journal_bytes = read_observed("operations.json", limits.journal_bytes);
+        const auto decoded = decode_journal(parse(journal_bytes));
+        if (decoded.entries != journal) { invalid(StoreOutcome::recovery_required); }
+        if (!decoded.entries.empty() && decoded.entries.back().phase == "intent") { throw Fault{StoreOutcome::maintenance}; }
+        inventory.operations = {"sbk.config.operations", decoded.metadata_format, digest(journal_bytes)};
+
+        std::map<std::string, Ref> referenced;
+        std::set<std::string> binding_names;
+        Json binding_facts = Json::array();
+        const auto bindings = list_observed("bindings", max_bindings);
+        if (bindings.empty()) { invalid(StoreOutcome::recovery_required); }
+        for (const auto& entry : bindings) {
+            if (entry.directory || !entry.name.ends_with(".json")) {
+                const auto marker = entry.name.find(".json.");
+                if (!entry.directory && marker != entry.name.npos && binding_id(entry.name.substr(0, marker)) &&
+                    temp_name(entry.name, entry.name.substr(0, marker + 5))) { throw Fault{StoreOutcome::maintenance}; }
+                invalid(StoreOutcome::recovery_required);
+            }
+            const auto name = entry.name.substr(0, entry.name.size() - 5);
+            const auto bytes = read_observed("bindings/" + entry.name, limits.record_bytes);
+            const auto loaded = decode_binding(parse(bytes), name);
+            if (name == selected && encode_binding(loaded) != encode_binding(binding)) { invalid(StoreOutcome::recovery_required); }
+            binding_names.insert(name);
+            const auto retain = [&](const Ref& r) {
+                const auto [position, inserted] = referenced.emplace(r.generation, r);
+                if (!inserted && position->second != r) { invalid(StoreOutcome::recovery_required); }
+            };
+            retain(loaded.active); visit_additional_refs(loaded, retain);
+            ConfigBindingMetadata metadata{name, digest(bytes), 1, version(loaded.active, name), {}, {}};
+            if (loaded.confirmed) { metadata.confirmed = version(*loaded.confirmed, name); }
+            for (const auto& pin : loaded.pins) { metadata.pins.push_back(version(pin, name)); }
+            binding_facts.push_back({{"binding_id", name}, {"raw_sha256", metadata.raw_sha256}});
+            inventory.bindings.push_back(std::move(metadata));
+        }
+        if (!binding_names.contains(selected)) { invalid(StoreOutcome::recovery_required); }
+        for (const auto& entry : decoded.entries) {
+            if (!binding_names.contains(entry.binding)) { invalid(StoreOutcome::recovery_required); }
+        }
+
+        const auto generations = list_observed("generations", limits.retained_generations);
+        if (generations.empty()) { invalid(StoreOutcome::recovery_required); }
+        Json generation_facts = Json::array();
+        for (const auto& entry : generations) {
+            if (!entry.directory || !id(entry.name)) { invalid(StoreOutcome::recovery_required); }
+            const auto path = "generations/" + entry.name;
+            (void)list_observed(path, catalog.size() + 1);
+            const auto manifest_bytes = read_observed(path + "/manifest.json", limits.manifest_bytes);
+            const auto manifest = parse(manifest_bytes);
+            const Ref observed{revision(manifest.at("revision")), entry.name, digest(manifest_bytes)};
+            const auto reference = referenced.find(entry.name);
+            if (reference != referenced.end()) {
+                if (reference->second != observed) { invalid(StoreOutcome::recovery_required); }
+                referenced.erase(reference);
+            }
+            // One generation's payload is checked and released at a time. The
+            // supplied manifest is the exact raw object already hashed above.
+            const auto snapshot = load_snapshot(observed, selected, {}, 0, false, {}, op, manifest_bytes);
+            for (const auto& record : decoded.entries) {
+                if (record.next.generation == entry.name && (record.next != observed || record.operation != str(manifest, "operation_id") ||
+                    record.request != str(manifest, "request_digest") || record.context != snapshot->change_context)) { invalid(StoreOutcome::recovery_required); }
+                if (record.old && record.old->generation == entry.name && *record.old != observed) { invalid(StoreOutcome::recovery_required); }
+            }
+            if (entry.name == current->version.generation_id && (snapshot->version != current->version ||
+                snapshot->hardware_profile_digest != current->hardware_profile_digest || snapshot->content_digest != current->content_digest ||
+                snapshot->metadata_format != current->metadata_format || snapshot->change_context != current->change_context || snapshot->files != current->files)) {
+                invalid(StoreOutcome::recovery_required);
+            }
+            ConfigGenerationMetadata metadata{entry.name, observed.revision, snapshot->metadata_format,
+                observed.manifest_digest, snapshot->hardware_profile_digest, snapshot->content_digest, {}};
+            for (const auto& file : snapshot->files) { metadata.documents.push_back({file.name, file.schema_id, file.schema_version}); }
+            // load_snapshot verified these exact document hashes and canonical
+            // bytes. Recheck them before accepting the completed observation.
+            for (const auto& file : manifest.at("files")) {
+                observed_files.push_back({path + '/' + str(file, "name"), str(file, "sha256"), limits.document_bytes});
+            }
+            generation_facts.push_back({{"generation_id", entry.name}, {"manifest_sha256", observed.manifest_digest}});
+            inventory.generations.push_back(std::move(metadata));
+        }
+        if (!referenced.empty()) { invalid(StoreOutcome::recovery_required); }
+
+        const Json identity{{"version", 1}, {"store_id", store_id}, {"config_epoch", epoch}, {"selected_binding", selected},
+            {"store_sha256", inventory.control.raw_sha256}, {"operations_sha256", inventory.operations.raw_sha256},
+            {"reset_sha256", inventory.reset ? Json(inventory.reset->raw_sha256) : Json(nullptr)},
+            {"bindings", std::move(binding_facts)}, {"generations", std::move(generation_facts)}};
+        inventory.inventory_sha256 = digest(dump(identity));
+        for (const auto& observed : observed_files) {
+            check_admission(op);
+            if (digest(read(observed.path, observed.limit)) != observed.sha256) { invalid(StoreOutcome::recovery_required); }
+        }
+        for (const auto& observed : observed_directories) {
+            const auto actual = listing(observed.path, observed.limit);
+            if (actual.size() != observed.entries.size() || !std::equal(actual.begin(), actual.end(), observed.entries.begin(), [](const auto& a, const auto& b) {
+                return a.name == b.name && a.directory == b.directory && a.bytes == b.bytes;
+            })) { invalid(StoreOutcome::recovery_required); }
+        }
+        io_check(fs->check_root()); check_admission(op);
+        return inventory;
     }
     std::uint64_t usage(std::string_view path = {}, unsigned depth = 0) {
         if (depth > 2) { invalid(StoreOutcome::recovery_required); }
@@ -1160,6 +1342,37 @@ ConfirmedConfigRead FileConfigStore::load_confirmed(const ConfigVersion& active,
 StoreResult FileConfigStore::pin(const ConfigVersion& v) { return impl_->retention(v, 1); }
 StoreResult FileConfigStore::unpin(const ConfigVersion& v) { return impl_->retention(v, -1); }
 StoreResult FileConfigStore::collect_garbage() { return impl_->gc(); }
+ConfigInventoryResult FileConfigStore::inspect_storage(const ConfigVersion& expected, FileOperation operation) {
+    auto& p = *impl_;
+    if (p.reset && p.reset->pending) { return {StoreOutcome::maintenance, FileError::none, {}}; }
+    if (p.state != StoreState::ready || !p.current) { return {}; }
+    if (expected != p.current->version) { return {StoreOutcome::conflict, FileError::none, {}}; }
+    const auto began = std::chrono::steady_clock::now();
+    operation.deadline = std::min(operation.deadline, began + config_inventory_max_window);
+    try {
+        auto inventory = p.inspect_inventory(operation);
+        inventory.began_at = began; inventory.valid_until = operation.deadline;
+        inventory.sampled_at = std::chrono::steady_clock::now();
+        check_admission(operation);
+        // The admission callback may itself consume the remaining time or
+        // trigger stop. Do not accept an observation after that final callback.
+        if (operation.stop.stop_requested() || std::chrono::steady_clock::now() >= operation.deadline) {
+            return {StoreOutcome::cancelled, FileError::none, {}};
+        }
+        return {StoreOutcome::loaded, FileError::none, std::move(inventory)};
+    } catch (const std::bad_alloc&) { return {StoreOutcome::capacity, FileError::none, {}}; }
+      catch (const reset_detail::CodecError& e) {
+        p.state = StoreState::recovery_required;
+        return {e.unsupported ? StoreOutcome::unsupported : StoreOutcome::recovery_required, FileError::none, {}};
+    } catch (const Fault& f) {
+        if (f.outcome == StoreOutcome::cancelled || f.outcome == StoreOutcome::maintenance) { return {f.outcome, f.error, {}}; }
+        p.state = StoreState::recovery_required;
+        return {f.outcome == StoreOutcome::unsupported || f.outcome == StoreOutcome::capacity ? f.outcome : StoreOutcome::recovery_required, f.error, {}};
+    } catch (...) {
+        p.state = StoreState::recovery_required;
+        return {StoreOutcome::recovery_required, FileError::io, {}};
+    }
+}
 StoreResult FileConfigStore::operation_status(std::string_view operation) const {
     if (!id(operation)) { return impl_->result(StoreOutcome::invalid_input); }
     if (impl_->reset && impl_->reset->pending) { return {StoreOutcome::maintenance, FileError::none, {}, {}}; }

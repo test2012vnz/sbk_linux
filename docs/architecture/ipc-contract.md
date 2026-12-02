@@ -20,6 +20,8 @@ Trước bind, bootstrap giữ exclusive process lock trong directory do Runtime
 
 Production layout dự kiến: directory Runtime mode 0710, owner service Runtime, group reader được supervisor quản lý; socket mode 0660, peer không có quyền ghi directory. Lab directory/khóa riêng mode 0700/0600 dưới UID thử, không chmod rộng `/run`, `/tmp` hoặc directory của người dùng. Dùng umask an toàn trước bind và xác minh mode trước công bố endpoint. User/root hoặc process cùng UID có thể phá lock/key; đó không phải boundary mà pathname hay CURVE giải quyết được.
 
+Addendum development provisioning 30/11/2026: hỗ trợ filesystem opt-in directory 0750/socket 0660 cho client UID khác, group không có quyền sửa directory. Key vault vẫn 0700/0600 đúng UID từng service; public key copy riêng, không chia private server key. Server giữ ownership/primary GID và lock; client kiểm owner/group/mode trước connect, pin CURVE không đổi. 0750 là policy đã triển khai cho development; thiết kế production 0710 ở trên vẫn cần gate riêng, chưa tự bật. [Contract triển khai](../development/gateway-provisioning-permissions.md).
+
 ## 3 Peer authentication và authorization
 
 Chọn CURVE hai chiều về danh tính khóa: client pin public key server, server dùng ZAP allowlist `(domain, client public key) → principal, roles`. Không dùng routing ID, PID do client khai, actor trong Protobuf hoặc profile hash làm credential. Key service IPC riêng với identity Cloud/VPN và signing key OTA. Hướng này yêu cầu libzmq có CURVE và provider được khóa phiên bản; G0.3.2 phải đánh giá/pin libsodium cùng dependency nếu dùng provider đó.
@@ -246,3 +248,7 @@ Các scenario dưới đây bao gồm codec, integration và target gate. [Báo 
 | I21 | Optional field additive, deprecated/reserved tag, unknown body/enum | Đọc known semantics đúng, không default thành success, không đổi đơn vị/identity | B CP1, release schema review |
 
 A đạt gate auth feasibility, B đạt CP1 schema/codec, G0.3.3–4 đạt CP2 query/bootstrap/feed; G0.3.5/R1–R6/O1–O2 đã chốt CP3 native/lab theo báo cáo. Full matrix chỉ ở checkpoint phù hợp theo [testing checkpoints](../development/testing-checkpoints.md). Production/driver/QEMU/board/HIL không tự mở sau native pass.
+
+## Time snapshot extension
+
+Manager Config family thêm opt-in `manager.time.read.v1`, request tag56/reply57, role time_reader=32 cấp riêng qua peer key. JSON snapshot version1 cap2048 bytes có epoch/generation/sequence, state, UTC optional, TTL monotonic1500ms. Không thay network/polling wire; giữ namespace/boot/auth/correlation/budget. Required thiếu không fallback. RPC chỉ đọc; ownership/validity/lỗi/consumer ở [time service](../development/time-service.md).

@@ -1,5 +1,5 @@
 find_package(Threads REQUIRED)
-add_library(sbk_edge_config_owner STATIC config_owner.cpp config_apply_state.cpp factory_reset.cpp)
+add_library(sbk_edge_config_owner STATIC config_owner.cpp config_apply_state.cpp factory_reset.cpp config_catalog.cpp)
 add_library(sbk::edge::config_owner ALIAS sbk_edge_config_owner)
 target_include_directories(sbk_edge_config_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_config_owner PUBLIC sbk::edge::config sbk::edge::storage
@@ -15,3 +15,25 @@ add_library(sbk::edge::polling_owner ALIAS sbk_edge_polling_owner)
 target_include_directories(sbk_edge_polling_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_polling_owner PUBLIC sbk::edge::polling_config sbk::edge::storage sbk::edge::manager_config_transport sbk::edge::config_owner
   PRIVATE sbk_edge_build_options Threads::Threads OpenSSL::Crypto)
+
+add_library(sbk_edge_config_catalog_ipc STATIC config_catalog_ipc.cpp)
+add_library(sbk::edge::config_catalog_ipc ALIAS sbk_edge_config_catalog_ipc)
+target_link_libraries(sbk_edge_config_catalog_ipc PUBLIC sbk::edge::config_owner sbk::edge::polling_owner sbk::edge::time_owner
+  PRIVATE sbk_edge_build_options)
+
+add_library(sbk_edge_archive_catalog_ipc STATIC archive_catalog_ipc.cpp)
+add_library(sbk::edge::archive_catalog_ipc ALIAS sbk_edge_archive_catalog_ipc)
+target_include_directories(sbk_edge_archive_catalog_ipc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_archive_catalog_ipc PUBLIC sbk::edge::manager_config_transport PRIVATE sbk_edge_build_options)
+
+add_library(sbk_edge_time_policy_store STATIC time_policy_store.cpp)
+add_library(sbk::edge::time_policy_store ALIAS sbk_edge_time_policy_store)
+target_include_directories(sbk_edge_time_policy_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_time_policy_store PUBLIC sbk::edge::time_config sbk::edge::storage
+  PRIVATE sbk_edge_build_options)
+
+add_library(sbk_edge_time_owner STATIC time_owner.cpp)
+add_library(sbk::edge::time_owner ALIAS sbk_edge_time_owner)
+target_include_directories(sbk_edge_time_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_time_owner PUBLIC sbk::edge::time_policy_store sbk::edge::config_owner
+  PRIVATE sbk_edge_build_options sbk::edge::platform_linux Threads::Threads)

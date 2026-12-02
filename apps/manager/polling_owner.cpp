@@ -72,6 +72,8 @@ public:
     };
     const ipc::Uuid instance = identity();
     const OwnerId reset_session = *parse_owner_id(hex(instance));
+    std::uint64_t catalog_sequence{}; // Only storage worker touches this counter.
+    ConfigCatalogPool catalog_pool;
     std::unique_ptr<storage::FileConfigStore> store;
     std::shared_ptr<const domain::HardwareProfile> hardware;
     std::shared_ptr<const config::PollingProfileCatalog> catalog;
@@ -193,6 +195,62 @@ public:
             else if (store->state() != storage::StoreState::ready) { view.store(nullptr); }
             return result;
         });
+    }
+    std::future<OwnerResult> inspect_storage(Clock::time_point requested, std::optional<storage::ConfigVersion> expected, bool storage_inventory) {
+        auto promise = std::make_shared<std::promise<OwnerResult>>(); auto future = promise->get_future();
+        const auto deadline = std::min(requested, Clock::now() + 5s);
+        if (deadline <= Clock::now()) { OwnerResult r; r.action = OwnerAction::inspect_storage; r.outcome = OwnerOutcome::cancelled; promise->set_value(std::move(r)); return future; }
+        {
+            std::lock_guard lock(mutex);
+            if (stopping || jobs.size() >= 4) { OwnerResult r; r.action = OwnerAction::inspect_storage; r.outcome = OwnerOutcome::busy; promise->set_value(std::move(r)); return future; }
+            jobs.emplace_back([this, promise, deadline, expected = std::move(expected), storage_inventory] {
+                OwnerResult result; result.action = OwnerAction::inspect_storage;
+                try {
+                    const auto stopped = [&] { std::lock_guard lock(mutex); return stopping; };
+                    const auto inspect = [&] {
+                        if (stopped() || Clock::now() >= deadline) { result.outcome = OwnerOutcome::cancelled; return; }
+                        const auto published = view.load(); const auto snapshot = store->current(); const auto retained = store->retention_view();
+                        if (reset_fenced.load() || store->state() != storage::StoreState::ready || !published || !snapshot || !retained ||
+                            snapshot != published->desired || retained->active != snapshot->version || snapshot->hardware_profile_digest != hardware->sha256()) { result.outcome = OwnerOutcome::unavailable; return; }
+                        if (expected && *expected != snapshot->version) { result.outcome = OwnerOutcome::conflict; return; }
+                        if (catalog_sequence == UINT64_MAX) { result.outcome = OwnerOutcome::revision_exhausted; return; }
+                        auto sampled = Clock::now();
+                        std::optional<storage::ConfigInventorySummary> inventory;
+                        if (storage_inventory) {
+                            struct Guard { Impl& owner; } guard{*this};
+                            const auto actual = store->inspect_storage(snapshot->version, {deadline, {}, [](const void* pointer) noexcept {
+                                const auto& check = *static_cast<const Guard*>(pointer);
+                                try { std::lock_guard lock(check.owner.mutex); return !check.owner.stopping && !check.owner.reset_fenced.load(); }
+                                catch (...) { return false; }
+                            }, &guard});
+                            if (!actual.inventory) {
+                                result.outcome = actual.outcome == storage::StoreOutcome::cancelled ? OwnerOutcome::cancelled : OwnerOutcome::unavailable;
+                                result.store_outcome = actual.outcome; result.file_error = actual.file_error;
+                                if (store->state() != storage::StoreState::ready) { view.store(nullptr); }
+                                return;
+                            }
+                            inventory = storage::summarize_config_inventory(*actual.inventory);
+                            if (!inventory) { result.outcome = OwnerOutcome::unsupported; return; }
+                            sampled = inventory->sampled_at;
+                        }
+                        auto metadata = storage::describe_config_snapshot(*snapshot, retained->metadata_format);
+                        if (!metadata) { result.outcome = OwnerOutcome::unavailable; return; }
+                        auto sample = catalog_pool.make(reset_session, catalog_sequence + 1, sampled, std::move(*metadata), std::move(inventory));
+                        if (!sample) { result.outcome = OwnerOutcome::busy; return; }
+                        auto version = snapshot->version;
+                        if (stopped() || Clock::now() >= deadline) { result.outcome = OwnerOutcome::cancelled; return; }
+                        if (reset_fenced.load()) { result.outcome = OwnerOutcome::unavailable; return; }
+                        if (sample->inventory && Clock::now() >= sample->inventory->valid_until) { result.outcome = OwnerOutcome::cancelled; return; }
+                        ++catalog_sequence; result.catalog = std::move(sample); result.version = std::move(version);
+                        result.outcome = OwnerOutcome::loaded; result.readiness = ConfigReadiness::ready; result.store_state = store->state();
+                    };
+                    inspect();
+                } catch (const std::bad_alloc&) { result.catalog.reset(); result.outcome = OwnerOutcome::capacity; }
+                catch (...) { result.catalog.reset(); result.outcome = OwnerOutcome::internal_error; }
+                promise->set_value(std::move(result));
+            });
+        }
+        wake.notify_one(); return future;
     }
     std::optional<mc::Payload> handle(const mc::RequestContext& context, const mc::Payload& payload) {
         if (reset_fenced.load()) { return mc::Error{ipc::ErrorCode::view_unavailable}; }
@@ -365,6 +423,9 @@ PollingConfigOwner::PollingConfigOwner(std::unique_ptr<storage::FileConfigStore>
     std::optional<std::string> factory, bool maintenance_fenced)
     : impl_(std::make_unique<Impl>(std::move(store), std::move(hardware), std::move(catalog), std::move(factory), maintenance_fenced)) {}
 PollingConfigOwner::~PollingConfigOwner() = default;
+std::future<OwnerResult> PollingConfigOwner::inspect_storage(Clock::time_point deadline, std::optional<storage::ConfigVersion> expected, bool storage_inventory) {
+    return impl_->inspect_storage(deadline, std::move(expected), storage_inventory);
+}
 std::future<storage::StoreResult> PollingConfigOwner::save(std::string bytes, std::optional<storage::ConfigVersion> expected) {
     return impl_->save(std::move(bytes), std::move(expected));
 }

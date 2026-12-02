@@ -1,6 +1,7 @@
 #pragma once
 #include <sbk_edge/manager/config_authority.hpp>
 #include <sbk_edge/manager/factory_reset.hpp>
+#include <sbk_edge/manager/config_catalog.hpp>
 #include <sbk_edge/config/site_config_loader.hpp>
 
 #include <cstddef>
@@ -25,6 +26,7 @@ struct OwnerResult {
     std::optional<storage::ChangeContext> change_context; // Authorized operation query only.
     OwnerId apply_id{};
     FactoryResetStatus reset;
+    std::shared_ptr<const ConfigCatalogSample> catalog{}; // Only inspect_storage; no raw document bytes.
 };
 struct OwnerStatus {
     OwnerId instance{};
@@ -127,6 +129,7 @@ struct OwnerRequest {
     std::shared_ptr<const detail::ParticipantLifetime> session_lifetime{};
     // Explicit confirmed version for an in-process recover_network operation.
     const storage::ConfigVersion* recovery_source{};
+    bool storage_inventory{}; // inspect_storage only; read actual files on owner worker.
 };
 struct OwnerOptions {
     std::string binding_id{"local"};

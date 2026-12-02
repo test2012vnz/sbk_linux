@@ -83,7 +83,7 @@ Giảm tải cho OTA thường xuyên theo thứ tự: bỏ dependency không c�
 
 ## 8 Manifest tương thích đã ký
 
-Release manifest là input có version của updater/release tooling tương lai; bảng này là yêu cầu metadata, chưa tạo JSON schema hoặc sửa RAUC manifest. Metadata ngoài RAUC chỉ được tin khi được chữ ký bao phủ hoặc digest của nó nằm trong nội dung đã ký. Gateway không giữ signing private key release.
+Release manifest đã có [schema/parser và metadata compatibility U3A](../development/ota-release-manifest.md), cùng [RAUC bundle spike U3B](../development/ota-rauc-bundle-spike.md) ràng buộc product digest trong signed meta. Bảng dưới vẫn là contract tổng; actual owner catalog/VerifiedBundle admission/install chưa triển khai. Metadata ngoài RAUC chỉ được tin khi được chữ ký bao phủ hoặc digest của nó nằm trong nội dung đã ký. Gateway không giữ signing private key release.
 
 | Nhóm | Metadata cần kiểm trước activation |
 | --- | --- |
@@ -162,5 +162,7 @@ Ví dụ thêm northbound connector: giữ Runtime owner và canonical Point map
 B đã tạo common/runtime read schema, DTO/codec/semantic validators và fixture thuần; không tạo OTA job API/updater. CP1 codec/sanitizer và phạm vi coverage ở [report B](../releases/g0.3.2b-codec-native.md); full matrix vẫn ở milestone theo [checkpoint](../development/testing-checkpoints.md). Evidence lượt thiết kế CP0 trước B giữ riêng, không thay evidence code hoặc thử lại spike A.
 
 ## 13 Phần cần chốt theo target
+
+U1 đã có [TrialHealthGate thuần](../development/ota-trial-health.md) gắn job/release/slot/boot attempt/boot/config/data/hardware và proof age/graph generation; đây chỉ là eligibility. U2 có [journal](../development/ota-trial-journal.md), [confirmation owner/Backend contract](../development/ota-confirmation-owner.md), [service proof](../development/ota-service-health.md) và [Backend marker/executable development](../development/ota-file-backend.md). RAUC adapter, signed manifest admission và boot trial thật vẫn ở bước sau. Health candidate không tự gọi production mark-good; file model pass không là boot A/B pass.
 
 Layout A/B/data generation, UpdateBackend/RAUC version và bootloader integration, probation/deadline/retention/storage budget, security counter/key rotation cùng app-only activation cần target descriptor và gate riêng. Không suy ra các thuộc tính đó từ Linux/ARM64 hoặc số RS485/Ethernet. SDK/BSP chưa cần cho schema/codec host; cần trước khi chứng nhận boot chain/OTA thật. Mọi flash/OTA board vẫn theo phạm vi người dùng ủy quyền.

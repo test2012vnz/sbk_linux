@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "format_version", "revision", "platform", "security_floor", "minimum_memtotal_kib", "required_components", "required_data_owners", "required_health_services"],
+  "properties": {
+    "format": {"const": "sbk.edge.update-platform"},
+    "format_version": {"const": 1},
+    "revision": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+    "security_floor": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "minimum_memtotal_kib": {"type": "integer", "minimum": 16384, "maximum": 67108864},
+    "required_components": {"$ref": "#/definitions/required_ids"},
+    "required_data_owners": {"allOf": [{"$ref": "#/definitions/required_ids"}], "maxItems": 16},
+    "required_health_services": {"$ref": "#/definitions/required_ids"},
+    "platform": {
+      "type": "object", "additionalProperties": false,
+      "required": ["compatible", "abi", "libc", "instruction", "bootloader_profile", "resource_profile", "layout_sha256", "kernel_capabilities", "update_capabilities"],
+      "properties": {
+        "compatible": {"$ref": "#/definitions/id"}, "abi": {"$ref": "#/definitions/id"},
+        "libc": {"$ref": "#/definitions/id"}, "instruction": {"$ref": "#/definitions/id"},
+        "bootloader_profile": {"$ref": "#/definitions/id"}, "resource_profile": {"$ref": "#/definitions/id"},
+        "layout_sha256": {"$ref": "#/definitions/digest"},
+        "kernel_capabilities": {"$ref": "#/definitions/ids"}, "update_capabilities": {"$ref": "#/definitions/ids"}
+      }
+    }
+  },
+  "definitions": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+    "ids": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/definitions/id"}},
+    "required_ids": {"allOf": [{"$ref": "#/definitions/ids"}], "minItems": 1},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "not": {"const": "0000000000000000000000000000000000000000000000000000000000000000"}}
+  }
+}

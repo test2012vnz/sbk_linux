@@ -36,8 +36,9 @@ target_compile_features(sbk_edge_iec104 PUBLIC cxx_std_20)
 
 if(SBK_EDGE_ENABLE_IEC104_ARCHIVE_LAB)
   include("${PROJECT_SOURCE_DIR}/cmake/SqliteArchiveDependency.cmake")
-  add_library(sbk_edge_iec104_archive STATIC src/evn_archive_store.cpp)
+  find_package(Threads REQUIRED)
+  add_library(sbk_edge_iec104_archive STATIC src/evn_archive_store.cpp src/evn_archive_catalog.cpp)
   add_library(sbk::edge::iec104_archive ALIAS sbk_edge_iec104_archive)
-  target_link_libraries(sbk_edge_iec104_archive PUBLIC sbk::edge::iec104
+  target_link_libraries(sbk_edge_iec104_archive PUBLIC sbk::edge::iec104 Threads::Threads
     PRIVATE sbk::edge::sqlite_archive sbk_edge_build_options)
 endif()

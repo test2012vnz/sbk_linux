@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "hardware": "/etc/sbk-edge/hardware.json",
+  "endpoint": "/run/sbk-edge/manager",
+  "keys": "/var/lib/sbk-edge/keys/update-catalog",
+  "startup": {
+    "root": "/etc/sbk-edge/services",
+    "files": {"manager": "manager.json", "runtime": "runtime.json", "connector": "connector.json"}
+  }
+}

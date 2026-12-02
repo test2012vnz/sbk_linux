@@ -46,5 +46,6 @@ private:
     struct SocketPath { std::string uri; std::uint64_t device{}, inode{}; };
     std::array<SocketPath, 2> sockets_;
     std::uint64_t device_{}, inode_{};
+    bool group_access_{};
 };
 }  // namespace sbk::edge::platform::linux

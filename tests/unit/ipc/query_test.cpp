@@ -353,6 +353,19 @@ TEST_F(IpcQuery, RefusesLateBaselineAndUnsafeDirectory) {
     start_runtime(); QueryServer late(server_options()); EXPECT_THROW(late.start(), std::runtime_error);
     ASSERT_EQ(::chmod(endpoint.c_str(), 0755), 0); EXPECT_THROW(QueryClient client(client_options()), std::runtime_error);
 }
+TEST_F(IpcQuery, GroupEndpointKeepsPrivateKeysAndRejectsWritableDirectory) {
+    ASSERT_EQ(::chmod(endpoint.c_str(), 0750), 0);
+    QueryServer server(server_options()); server.start();
+    struct stat state{};
+    ASSERT_EQ(::stat((endpoint / "query.sock").c_str(), &state), 0);
+    EXPECT_EQ(state.st_mode & 07777U, 0660U);
+    QueryClient client(client_options()); EXPECT_TRUE(query(client).successful());
+    ASSERT_EQ(::chmod(endpoint.c_str(), 0770), 0);
+    EXPECT_THROW(QueryClient invalid(client_options()), std::runtime_error);
+    ASSERT_EQ(::chmod(endpoint.c_str(), 0750), 0);
+    ASSERT_EQ(::chmod((keys / "allowed.secret").c_str(), 0640), 0);
+    EXPECT_THROW(QueryClient invalid(client_options()), std::runtime_error);
+}
 TEST_F(IpcQuery, StopBeforeStartIsTerminalAndInvalidQueryDoesNotEnqueue) {
     QueryServer server(server_options()); server.stop(); EXPECT_THROW(server.start(), std::runtime_error);
     QueryClient client(client_options());

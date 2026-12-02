@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <vector>
 
 namespace sbk::edge::platform::linux {
 namespace {
@@ -28,6 +29,27 @@ bool directory_matches(int fd, const std::filesystem::path& path, std::uint64_t 
     struct stat a{}, b{};
     return ::fstat(fd, &a) == 0 && ::lstat(path.c_str(), &b) == 0 && S_ISDIR(b.st_mode) &&
         a.st_dev == dev && a.st_ino == ino && b.st_dev == dev && b.st_ino == ino;
+}
+bool member_of(gid_t group) {
+    if (::getegid() == group) { return true; }
+    const auto count = ::getgroups(0, nullptr);
+    if (count < 0 || count > 256) { return false; }
+    std::vector<gid_t> groups(static_cast<std::size_t>(count));
+    if (::getgroups(count, groups.data()) != count) { return false; }
+    return std::find(groups.begin(), groups.end(), group) != groups.end();
+}
+int open_endpoint_directory(const std::filesystem::path& path, bool server) {
+    struct stat before{}, after{};
+    if (::lstat(path.c_str(), &before) || !S_ISDIR(before.st_mode)) { invalid(); }
+    const bool shared = (before.st_mode & 07777U) == 0750;
+    if (shared) {
+        if (!member_of(before.st_gid) || (server && before.st_gid != ::getegid())) { invalid(); }
+    } else if ((before.st_mode & 07777U) != 0700 || before.st_uid != ::geteuid()) { invalid(); }
+    if (server && before.st_uid != ::geteuid()) { invalid(); }
+    Fd directory{open_private_directory(path, before.st_uid, shared ? 0750U : 0700U)};
+    if (::fstat(directory.value, &after) || before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+        before.st_gid != after.st_gid) { invalid(); }
+    const auto result = directory.value; directory.value = -1; return result;
 }
 }
 std::optional<HostClockSample> LinuxHostClock::sample() const noexcept {
@@ -78,9 +100,12 @@ std::array<char, 41> read_curve_key(const std::filesystem::path& path) {
 std::string ipc_endpoint_uri(const std::filesystem::path& directory, IpcChannel channel) {
     const auto name = socket_name(channel);
     if ((directory / name).string().size() > 100) { invalid(); }
-    Fd parent{open_private_directory(directory, ::geteuid(), 0700)}; struct stat st{};
+    Fd parent{open_endpoint_directory(directory, false)}; struct stat st{}, ds{};
+    if (::fstat(parent.value, &ds)) { invalid(); }
+    const bool shared = (ds.st_mode & 07777U) == 0750;
     if (::fstatat(parent.value, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
-        if (!S_ISSOCK(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 07777U) != 0600) { invalid(); }
+        if (!S_ISSOCK(st.st_mode) || st.st_uid != ds.st_uid ||
+            (st.st_mode & 07777U) != (shared ? 0660U : 0600U) || (shared && st.st_gid != ds.st_gid)) { invalid(); }
     } else if (errno != ENOENT) { invalid(); }
     return "ipc://" + (directory / name).string();
 }
@@ -91,12 +116,13 @@ IpcEndpoint::IpcEndpoint(const std::filesystem::path& directory) : path_(directo
         if ((directory / name).string().size() > 100) { invalid(); }
         sockets_[channel_index(channel)].uri = "ipc://" + (directory / name).string();
     }
-    Fd dir{open_private_directory(directory, ::geteuid(), 0700)};
+    Fd dir{open_endpoint_directory(directory, true)};
     Fd lock{::openat(dir.value, ".query.lock", O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0600)};
     struct stat st{}, ds{};
     if (lock.value < 0 || ::fstat(lock.value, &st) || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() ||
         st.st_nlink != 1 || (st.st_mode & 07777U) != 0600 || ::flock(lock.value, LOCK_EX | LOCK_NB) || ::fstat(dir.value, &ds)) { invalid(); }
     device_ = ds.st_dev; inode_ = ds.st_ino;
+    group_access_ = (ds.st_mode & 07777U) == 0750;
     directory_ = dir.value; dir.value = -1; lock_ = lock.value; lock.value = -1;
 }
 const std::string& IpcEndpoint::uri(IpcChannel channel) const { return sockets_[channel_index(channel)].uri; }
@@ -120,6 +146,12 @@ void IpcEndpoint::bound(IpcChannel channel) {
     if (!directory_matches(directory_, path_, device_, inode_) ||
         ::fstatat(directory_, name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISSOCK(st.st_mode) ||
         st.st_uid != ::geteuid() || (st.st_mode & 0777U) != 0600) { invalid(); }
+    if (group_access_) {
+        if (st.st_gid != ::getegid() || ::fchmodat(directory_, name, 0660, 0)) { invalid(); }
+        struct stat updated{};
+        if (::fstatat(directory_, name, &updated, AT_SYMLINK_NOFOLLOW) || updated.st_dev != st.st_dev ||
+            updated.st_ino != st.st_ino || (updated.st_mode & 07777U) != 0660) { invalid(); }
+    }
     socket.device = st.st_dev; socket.inode = st.st_ino;
 }
 IpcEndpoint::~IpcEndpoint() {

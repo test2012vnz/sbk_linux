@@ -1,0 +1,70 @@
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -42,6 +42,7 @@
+ #include <mtd/ubi-user.h>
+ 
+ #include "fw_env.h"
++#include "boot-effect-lab-wire.h"
+ 
+ struct env_opts default_opts = {
+ #ifdef CONFIG_FILE
+@@ -1100,6 +1101,10 @@ static int flash_write_buf(int dev, int fd, void *buf, size_t count)
+ 
+ 		if (DEVTYPE(dev) != MTD_ABSENT) {
+ 			erase.start = blockstart;
++			if (sbk_lab_guard(fd, data + processed, count, blockstart, erasesize)) {
++				if (write_total > count) free(data);
++				return -1;
++			}
+ 			was_locked = ioctl(fd, MEMISLOCKED, &erase);
+ 			/* treat any errors as unlocked flash */
+ 			if (was_locked < 0)
+@@ -1110,6 +1115,11 @@ static int flash_write_buf(int dev, int fd, void *buf, size_t count)
+ 				ioctl(fd, MEMUNLOCK, &erase);
++			if (sbk_lab_guard_start()) {
++				if (was_locked) ioctl(fd, MEMLOCK, &erase);
++				if (write_total > count) free(data);
++				return -1;
++			}
+ 			/* These do not need an explicit erase cycle */
+ 			if (DEVTYPE(dev) != MTD_DATAFLASH)
+ 				if (ioctl(fd, MEMERASE, &erase) != 0) {
+ 					fprintf(stderr,
+ 						"MTD erase error on %s: %s\n",
+@@ -1296,6 +1306,16 @@ static int flash_io_write(int fd_current, void *buf, size_t count)
+ 	int fd_target = -1, rc, dev_target;
+ 	const char *dname, *target_temp = NULL;
+ 
++	/* LAB guard supports one exact non-redundant NOR region only. This gate
++	 * precedes regular-file temp creation, UBI, alternate device and flags. */
++	if (have_redund_env || IS_UBI(dev_current) || DEVTYPE(dev_current) != MTD_NORFLASH ||
++	    DEVOFFSET(dev_current) != SBK_LAB_ENV_OFFSET || CUR_ENVSIZE != SBK_LAB_ENV_BYTES ||
++	    DEVESIZE(dev_current) != SBK_LAB_ERASE_BYTES || ENVSECTORS(dev_current) != 1 ||
++	    count != SBK_LAB_ENV_BYTES) {
++		fprintf(stderr, "SBK guarded NOR: unsupported write target\n");
++		errno = EPERM;
++		return -1;
++	}
+ 	if (have_redund_env) {
+ 		/* switch to next partition for writing */
+ 		dev_target = !dev_current;
+--- a/tools/env/fw_env_main.c
++++ b/tools/env/fw_env_main.c
+@@ -40,6 +40,7 @@
+ #include <version.h>
+ #include "fw_env_private.h"
+ #include "fw_env.h"
++#include "boot-effect-lab-wire.h"
+ 
+ #define CMD_PRINTENV	"fw_printenv"
+ #define CMD_SETENV	"fw_setenv"
+@@ -305,6 +306,9 @@ int main(int argc, char *argv[])
+ 	int retval = EXIT_SUCCESS;
+ 	char *_cmdname;
+ 
++	if (sbk_lab_guard_init())
++		return EXIT_FAILURE;
++
+ 	_cmdname = *argv;
+ 	if (strrchr(_cmdname, '/') != NULL)
+ 		_cmdname = strrchr(_cmdname, '/') + 1;

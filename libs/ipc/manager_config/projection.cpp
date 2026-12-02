@@ -176,6 +176,12 @@ const Network* ethernet(const Projection& p) noexcept {
     return std::get_if<Network>(&p.payload);
 }
 std::string_view required_reply_feature(const Payload& payload) noexcept {
+    if (std::holds_alternative<ArchiveCatalogReply>(payload)) { return archive_catalog_v1; }
+    if (const auto* catalog = std::get_if<ConfigCatalog>(&payload)) {
+        if (catalog->inventory) { return storage_inventory_v1; }
+        return catalog->owner == CatalogOwner::time_policy ? time_policy_catalog_v1 : config_catalog_read_v1;
+    }
+    if (std::holds_alternative<TimeStatus>(payload)) { return time_read_v1; }
     if (std::holds_alternative<PollingConfig>(payload) || std::holds_alternative<PollingReceiptAck>(payload)) { return polling_v1; }
     if (std::holds_alternative<CredentialBundleReply>(payload)) { return credential_delivery_v1; }
     if (std::holds_alternative<CredentialBundleAckReply>(payload)) { return credential_delivery_v1; }

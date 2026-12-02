@@ -105,6 +105,7 @@ struct ConfigResetPlan;
 struct ConfigResetReceipt;
 struct ConfigResetState;
 struct ConfigResetResult;
+struct ConfigInventoryResult;
 class GenerationIdSource {
 public:
     virtual ~GenerationIdSource() = default;
@@ -159,6 +160,9 @@ public:
     [[nodiscard]] std::shared_ptr<const ConfigResetState> verified_reset_state() const noexcept;
     // Trusted owner recovery only: reads the recorded factory target, never old site payload.
     [[nodiscard]] StoreResult load_reset_defaults();
+    // Include storage_inventory.hpp for the owned result. Same serial owner;
+    // reads/checks actual files without recovery, cleanup, sync or migration.
+    [[nodiscard]] ConfigInventoryResult inspect_storage(const ConfigVersion& expected, FileOperation operation = {});
     [[nodiscard]] StoreState state() const noexcept;
     [[nodiscard]] std::shared_ptr<const FileConfigSnapshot> current() const noexcept;
 private:

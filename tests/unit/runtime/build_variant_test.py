@@ -69,7 +69,7 @@ class BuildVariantTest(unittest.TestCase):
     def test_actual_modules_exclude_lab_mock_and_executable_in_production_graph(self):
         with tempfile.TemporaryDirectory(dir=TEMP_ROOT, prefix="graph-") as temporary:
             harness = Path(temporary)
-            # Only the domain/config/build-option targets are stubs. Import the
+            # Core/config/time/update/crypto/build dependencies are stubs. Import the
             # actual platform/runtime modules to inspect their production branch.
             # This harness cannot create a production executable or release.
             (harness / "CMakeLists.txt").write_text('''
@@ -82,6 +82,16 @@ add_library(graph_domain INTERFACE)
 add_library(sbk::edge::domain ALIAS graph_domain)
 add_library(graph_config INTERFACE)
 add_library(sbk::edge::config ALIAS graph_config)
+add_library(graph_time INTERFACE)
+add_library(sbk::edge::time ALIAS graph_time)
+add_library(graph_update_state INTERFACE)
+add_library(sbk::edge::update_state ALIAS graph_update_state)
+add_library(graph_update_release INTERFACE)
+add_library(sbk::edge::update_release ALIAS graph_update_release)
+add_library(graph_crypto INTERFACE)
+add_library(OpenSSL::Crypto ALIAS graph_crypto)
+add_library(graph_json INTERFACE)
+add_library(nlohmann_json::nlohmann_json ALIAS graph_json)
 add_subdirectory("${SBK_EDGE_TEST_SOURCE}/platform" platform)
 add_subdirectory("${SBK_EDGE_TEST_SOURCE}/apps/runtime" runtime)
 foreach(forbidden sbk_edge_platform_mock sbk::edge::platform_mock sbk_edge_lab_runtime sbk::edge::lab_runtime sbk-edge-runtime)

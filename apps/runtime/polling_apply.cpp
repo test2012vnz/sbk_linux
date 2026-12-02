@@ -29,11 +29,14 @@ public:
     mc::Client client;
     std::unique_ptr<DevicePolling> polling;
     std::optional<mc::Version> active;
+    std::optional<mc::Version> desired;
     std::optional<mc::DeliveryKey> handled;
     std::optional<mc::PollingConfig> target;
     std::optional<mc::SubmitReceipt> receipt;
     Clock::time_point due{};
     Report state;
+    Clock::time_point last_response{}, last_config{};
+    bool authority_current{}, acknowledged{};
 
     Impl(std::shared_ptr<const domain::HardwareProfile> hw, domain::RuntimeEpoch instance,
         std::shared_ptr<const config::PollingProfileCatalog> profiles, std::vector<config::PollingPortBinding> ports,
@@ -48,6 +51,8 @@ public:
         polling = std::make_unique<DevicePolling>(*hardware, epoch, std::string_view(resolved), *catalog);
         active = config.key.version;
         state.active_revision = active->revision;
+        state.config_epoch = active->epoch;
+        state.config_generation = active->generation;
     }
     bool apply(EvnTelemetrySlot& slot) {
         if (active == target->key.version && polling && !polling->report().failed) { return true; }
@@ -56,6 +61,7 @@ public:
             ++state.failures;
             if (!polling) {
                 const auto result = client.call(mc::GetPollingConfig{epoch.bytes, true}, Clock::now() + 500ms);
+                if (result.value) { last_response = Clock::now(); }
                 if (result.value) {
                     if (const auto* confirmed = std::get_if<mc::PollingConfig>(&result.value->payload)) {
                         try { open(*confirmed, slot); ++state.recoveries; }
@@ -82,6 +88,7 @@ public:
         if (receipt) {
             if (retire_expired(slot)) { return; }
             const auto result = client.call(mc::SubmitPollingReceipt{*receipt}, Clock::now() + 500ms);
+            if (result.value) { last_response = Clock::now(); }
             if (retire_expired(slot)) { return; }
             if (!result.value) { return; }
             if (const auto* ack = std::get_if<mc::PollingReceiptAck>(&result.value->payload)) {
@@ -91,22 +98,37 @@ public:
                     receipt = mc::SubmitReceipt{target->key, 2, success ? mc::Outcome::applied : mc::Outcome::failed};
                 } else {
                     handled = target->key;
-                    if (receipt->outcome == mc::Outcome::applied) { ++state.applied; }
+                    acknowledged = receipt->outcome == mc::Outcome::applied;
+                    if (acknowledged) { ++state.applied; }
                     receipt.reset(); target.reset();
                 }
             } else { receipt.reset(); target.reset(); }
             return;
         }
         const auto result = client.call(mc::GetPollingConfig{epoch.bytes, false}, Clock::now() + 500ms);
+        authority_current = false;
         if (!result.value) { return; }
+        last_response = Clock::now();
         const auto* config = std::get_if<mc::PollingConfig>(&result.value->payload);
-        if (!config || (handled && *handled == config->key)) { return; }
+        if (!config) { return; }
+        desired = config->key.version; last_config = Clock::now(); authority_current = true;
         state.desired_revision = config->key.version.revision;
+        if (handled && *handled == config->key) { return; }
+        acknowledged = false;
         if (active && *active != config->key.version) {
             slot.clear(); polling.reset(); state.restart_required = true; return;
         }
         target = *config;
         receipt = mc::SubmitReceipt{config->key, 1, mc::Outcome::accepted};
+    }
+    Report report() const noexcept {
+        auto result = state;
+        const auto now = Clock::now();
+        result.manager_connected = last_response != Clock::time_point{} && now - last_response <= 2s;
+        result.polling_running = polling && !state.worker_failed && !state.restart_required;
+        result.config_current = result.manager_connected && result.polling_running && acknowledged && authority_current &&
+            now - last_config <= 2s && active && desired && *active == *desired && !receipt;
+        return result;
     }
 };
 PollingApply::PollingApply(std::shared_ptr<const domain::HardwareProfile> hardware, domain::RuntimeEpoch epoch,
@@ -116,5 +138,5 @@ PollingApply::PollingApply(std::shared_ptr<const domain::HardwareProfile> hardwa
 PollingApply::~PollingApply() = default;
 void PollingApply::tick(EvnTelemetrySlot& slot) { impl_->tick(slot); }
 void PollingApply::stop(EvnTelemetrySlot& slot) noexcept { slot.clear(); impl_->polling.reset(); impl_->client.stop(); }
-PollingApply::Report PollingApply::report() const noexcept { return impl_->state; }
+PollingApply::Report PollingApply::report() const noexcept { return impl_->report(); }
 }  // namespace sbk::edge::runtime

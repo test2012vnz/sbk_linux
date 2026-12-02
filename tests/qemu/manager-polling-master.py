@@ -24,7 +24,10 @@ def main(config_path, serial):
             phases.extend(["factory_reset", "factory_reset_again"])
     results = {}
     for phase in phases:
-        deadline = time.monotonic() + 90
+        # Health probes deliberately stall two services before the first live
+        # phase; TCG host time can exceed the guest's monotonic probe duration.
+        startup_wait = 240 if phase == "boot_live" and os.environ.get("SBK_TIME_SERVICE") == "1" else 180 if phase == "boot_live" and os.environ.get("SBK_SERVICE_HEALTH") == "1" else 90
+        deadline = time.monotonic() + startup_wait
         while True:
             log = serial.read_text(errors="replace") if serial.exists() else ""
             if "MANAGER_POLL_PHASE " + phase + "\n" in log:

@@ -1,0 +1,24 @@
+{
+  "format": "sbk.edge.installed-trust", "format_version": 1, "revision": "1",
+  "verifier": {
+    "reader": {"path": "/opt/sbk/reader", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"},
+    "sandbox": {"path": "/opt/sbk/sandbox", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
+    "unsquashfs": {"path": "/usr/bin/unsquashfs", "sha256": "3333333333333333333333333333333333333333333333333333333333333333"},
+    "keyring": {"path": "/var/lib/sbk/update/ca.pem", "sha256": "4444444444444444444444444444444444444444444444444444444444444444"},
+    "library_directory": ""
+  },
+  "platform": {"root": "/etc/sbk", "path": "update-platform.json"},
+  "candidate_stage": "/var/lib/sbk/update/candidate",
+  "current": {
+    "stage_root": "/var/lib/sbk/update/current-proof",
+    "artifact": {"job": "11111111111111111111111111111111", "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "bytes": "65536"},
+    "files": {"root": "/opt/sbk/current", "path": "installed.json"}
+  },
+  "fallback": {
+    "stage_root": "/var/lib/sbk/update/fallback-proof",
+    "artifact": {"job": "22222222222222222222222222222222", "sha256": "6666666666666666666666666666666666666666666666666666666666666666", "bytes": "65536"},
+    "files": {"root": "/opt/sbk/fallback", "path": "installed.json"}
+  },
+  "limits": {"artifact_bytes": "536870912", "stage_quota_bytes": "1073741824", "reserve_free_bytes": "0",
+    "component_bytes": "536870912", "total_component_bytes": "1073741824", "prepare_timeout_ms": 30000}
+}

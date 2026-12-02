@@ -4,6 +4,7 @@
 #include <sbk_edge/ipc/manager_config/server.hpp>
 #include <sbk_edge/storage/file_config_store.hpp>
 #include <sbk_edge/manager/factory_reset.hpp>
+#include <sbk_edge/manager/config_owner.hpp>
 
 #include <future>
 
@@ -16,6 +17,8 @@ public:
         std::optional<std::string> factory_document = {}, bool maintenance_fenced = false);
     ~PollingConfigOwner() override;
     [[nodiscard]] std::future<storage::StoreResult> save(std::string, std::optional<storage::ConfigVersion> expected);
+    [[nodiscard]] std::future<OwnerResult> inspect_storage(std::chrono::steady_clock::time_point deadline,
+        std::optional<storage::ConfigVersion> expected = {}, bool storage_inventory = false);
     [[nodiscard]] std::shared_ptr<const storage::FileConfigSnapshot> current() const noexcept;
     [[nodiscard]] ipc::manager_config::ApplyPhase phase() const noexcept;
     std::optional<ipc::manager_config::Payload> handle(const ipc::manager_config::RequestContext&,

@@ -22,11 +22,15 @@ ip link set dev qemu_lan up
 ip -j link show > "$evidence/peer-links.json"
 ip -j -4 route show > "$evidence/peer-routes.json"
 
+lease_duration=2m
+# The long time-service fault scenario uses icount in the guest, while this DHCP
+# peer ages leases on host time. Keep the lease beyond the whole host watchdog.
+if [[ "${SBK_TIME_SERVICE:-0}" == 1 ]]; then lease_duration=10m; fi
 env "LD_LIBRARY_PATH=$n3/support/usr/lib/x86_64-linux-gnu" "$n3/dnsmasq/usr/sbin/dnsmasq" \
     --conf-file=/dev/null --keep-in-foreground --user=root --no-hosts --no-resolv \
     --bind-interfaces --interface=qemu_wan --except-interface=lo --listen-address=192.0.2.1 \
     --host-record=n3.test,192.0.2.53 --dhcp-no-override --no-ping --log-dhcp --log-facility=- \
-    --dhcp-range=192.0.2.20,192.0.2.20,255.255.255.0,2m --dhcp-option=3,192.0.2.1 \
+    "--dhcp-range=192.0.2.20,192.0.2.20,255.255.255.0,$lease_duration" --dhcp-option=3,192.0.2.1 \
     --dhcp-option=6,192.0.2.1 --dhcp-leasefile="$evidence/peer.leases" --pid-file="$evidence/peer.pid" \
     > "$evidence/peer-dnsmasq.log" 2>&1 &
 dnsmasq=$!

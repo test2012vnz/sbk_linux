@@ -1,4 +1,5 @@
 #include "netlink_message.hpp"
+#include <sbk_edge/platform/linux/netlink_ipv4.hpp>
 
 #include <gtest/gtest.h>
 #include <linux/rtnetlink.h>
@@ -6,6 +7,27 @@
 #include <cerrno>
 #include <cstring>
 #include <vector>
+#include <fcntl.h>
+#include <unistd.h>
+
+TEST(NetnsProof, RejectsRegularFileWrongNamespaceTypeAndCurrentNamespace) {
+    namespace network = sbk::edge::platform::linux_net;
+    const int regular = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(regular, 0);
+    EXPECT_FALSE(network::pin_lab_init_namespace(regular, {1, 1}));
+    ::close(regular);
+    const int mount = ::open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(mount, 0);
+    EXPECT_FALSE(network::pin_lab_init_namespace(mount, *network::namespace_of_fd(mount)));
+    ::close(mount);
+    const int current = ::open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(current, 0);
+    const auto identity = network::namespace_of_fd(current);
+    ASSERT_TRUE(identity);
+    EXPECT_FALSE(network::pin_lab_init_namespace(current, *identity));
+    EXPECT_FALSE(network::pin_lab_init_namespace(current, {identity->device, identity->inode + 1}));
+    ::close(current);
+}
 
 namespace {
 using namespace sbk::edge::platform::linux_net::detail;

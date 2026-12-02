@@ -42,6 +42,17 @@ TEST_F(ResetOwnerTest, HistoricalRetryKeepsNewCommissioningAndDoesNotPurgeAgain)
     auto changed = r; changed.trace_id = id(991);
     EXPECT_EQ(h.wait(h.owner->factory_reset(changed)).outcome, OwnerOutcome::conflict);
 }
+TEST_F(ResetOwnerTest, CatalogRemainsAvailableAfterFactoryResetAndStoreReopen) {
+    ASSERT_EQ(reset().outcome, OwnerOutcome::reset_completed);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const auto result = h.call(h.request(OwnerAction::inspect_storage, 990 + pass));
+        ASSERT_EQ(result.outcome, OwnerOutcome::loaded); ASSERT_TRUE(result.catalog);
+        EXPECT_EQ(result.catalog->metadata.store_metadata_format, 3U);
+        EXPECT_EQ(result.catalog->metadata.generation_metadata_format, 2U);
+        EXPECT_EQ(result.catalog->metadata.version, h.version());
+        h.stop(); h.start();
+    }
+}
 TEST_F(ResetOwnerTest, NewResetTwiceRotatesEpochAndBootstrapDoesNotPurgeLaterData) {
     ASSERT_EQ(reset().outcome, OwnerOutcome::reset_completed); const auto first = h.version();
     file_test::put(site_file, "second site"); ASSERT_EQ(reset(401).outcome, OwnerOutcome::reset_completed);
