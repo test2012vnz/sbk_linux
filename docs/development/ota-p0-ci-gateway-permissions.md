@@ -78,3 +78,30 @@ Log tại `build/evidence/p0-ota-publication/`, các thư mục `gateway-private
 `reader-fixture-local`.
 Staging chạy ở entrypoint native. Lượt QEMU R9 trước đó vẫn là bằng chứng của
 image đã đo ở checkpoint C3C2B.
+
+## Lỗi timing của test áp lực Runtime IPC
+
+[Run 46915434373](https://github.com/test2012vnz/sbk_linux/actions/runs/46915434373)
+của `ba3ac5b` xác nhận Gateway, Debug, ASan/UBSan, TSan và IPsec LAB đạt.
+Release biên dịch xong và chỉ trượt `IpcQuery.ThirtyTwoPendingContextsAndPrincipalAdmission`.
+Test đã gửi đủ request nhưng `pending_peak` đo được 29/32. Lỗi tương tự với
+25/32 đã được ghi ở [checkpoint PL06](../releases/pl06-github.md#checkpoint-sau-bản-sửa-trên-main).
+Callback `diagnostics` chặn cùng thread đang nhận RPC. DEALER `send()` chỉ
+xác nhận đã xếp hàng phía gửi. Việc chờ 30 ms rồi mở callback không xác nhận
+ROUTER đã có đủ request để làm đầy hàng đợi ở lượt nhận kế tiếp.
+
+Kế hoạch thay riêng ca test trong `tests/unit/ipc/query_test.cpp`. Dùng các
+peer CURVE hiện có, giới hạn receive queue của reader và dừng đọc reply. Gửi
+theo batch bounded, dựa trên metric do server publish để xác minh đạt 4 pending
+với một principal và 32 với tám principal, có backpressure và trần byte.
+Giới hạn thời gian test. Vẫn kiểm encoded credit được thu hồi khi stop.
+Giữ nguyên QueryServer, IPC contract, deadline, schema và dependency. Chạy lại
+ca áp lực nhiều lượt trên WSL và nhóm query liên quan theo checkpoint. Sau
+kiểm tra local, push riêng bản sửa test và xác minh đúng commit trên CI.
+
+Trên WSL, test giữ các socket đọc chậm ở HWM 1, gửi batch nonblocking và kiểm
+pressure từ `QueryMetrics`. Khi chạy dưới UID thường, ca áp lực đạt **30/30**
+lượt Debug và **30/30** với translation unit của fixture được biên dịch bằng
+`-O3 -DNDEBUG -D_FORTIFY_SOURCE=3`, link thư viện Debug có sẵn. Nhóm Debug
+`IpcQuery.*` đạt **26/26**. Lượt Debug lặp mất 90–122 ms mỗi ca. Log ở
+`build/evidence/p0-ota-publication/ipc-pressure-local/`.

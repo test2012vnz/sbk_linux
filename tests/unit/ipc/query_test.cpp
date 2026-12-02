@@ -571,38 +571,51 @@ TEST_F(IpcQuery, ThirtyTwoPendingContextsAndPrincipalAdmission) {
         const auto name = "peer-" + std::to_string(i); create_lab_keypair(keys, name);
         options.peers.push_back({keys / (name + ".public"), name, true});
     }
-    std::atomic<bool> gate{false}, entered{false}, release{false};
-    options.runtime.diagnostics = [&] {
-        if (gate) {
-            entered = true; const auto end = Steady::now() + 500ms;
-            while (!release && Steady::now() < end) { std::this_thread::sleep_for(1ms); }
-        }
-        return runtime.diagnostics();
-    };
     QueryServer server(std::move(options)); server.start(); QueryClient client(client_options());
     auto known = query(client); ASSERT_TRUE(known.successful());
     auto context = transport::shared_context(); std::vector<std::unique_ptr<zmq::socket_t>> raw;
     for (unsigned i = 0; i < 8; ++i) {
         auto socket = std::make_unique<zmq::socket_t>(*context, zmq::socket_type::dealer);
         transport::configure(*socket, limits::reply_bytes); socket->set(zmq::sockopt::immediate, 1);
+        socket->set(zmq::sockopt::rcvhwm, 1);
+        socket->set(zmq::sockopt::rcvbuf, 4096);
         transport::client_keys(*socket, client_options(i == 0 ? "allowed" : "peer-" + std::to_string(i)));
         socket->connect("ipc://" + (endpoint / "query.sock").string()); raw.push_back(std::move(socket));
     }
-    gate = true; auto active = std::async(std::launch::async, [&] { return query(client); });
-    ASSERT_TRUE(until([&] { return entered.load(); })); transport::Clock clock({}); ASSERT_TRUE(clock.check());
-    for (auto& socket : raw) {
-        for (unsigned i = 0; i < 5; ++i) {
-            Header h; h.request_id = transport::uuid(); h.client_instance = transport::uuid(); h.expected_server = known.message->header.server_instance;
-            h.host_boot = clock.boot(); h.clock = clock.identity(); h.sampled_ns = *clock.check(); h.deadline_ns = h.sampled_ns + 2'000'000'000;
-            const auto bytes = encode({h, GetServiceStatus{}}, Channel::rpc_request); ASSERT_TRUE(bytes.successful());
-            ASSERT_TRUE(until([&] { return socket->send(zmq::buffer(*bytes.value), zmq::send_flags::dontwait).has_value(); }, 100ms));
+    transport::Clock clock({}); ASSERT_TRUE(clock.check());
+    const auto send_pressure = [&](std::size_t principal_count) {
+        auto sample = clock.check(); ASSERT_TRUE(sample);
+        Header h; h.expected_server = known.message->header.server_instance;
+        h.host_boot = clock.boot(); h.clock = clock.identity(); h.sampled_ns = *sample;
+        h.deadline_ns = h.sampled_ns + 2'000'000'000;
+        for (std::size_t peer = 0; peer < principal_count; ++peer) {
+            h.client_instance = transport::uuid();
+            for (unsigned request = 0; request < 8; ++request) {
+                h.request_id = transport::uuid();
+                const auto bytes = encode({h, GetServiceStatus{}}, Channel::rpc_request);
+                ASSERT_TRUE(bytes.successful());
+                if (!raw[peer]->send(zmq::buffer(*bytes.value), zmq::send_flags::dontwait)) { break; }
+            }
         }
-    }
-    std::this_thread::sleep_for(30ms); release = true; ASSERT_TRUE(active.get().successful());
-    ASSERT_TRUE(until([&] { return server.metrics().received >= 43; }));
-    EXPECT_EQ(server.metrics().pending_peak, 32); EXPECT_LE(server.metrics().encoded_peak, encoded_budget_bytes);
-    // All 8 sockets now submit the same principal key in the separate pressure
-    // fixture; here each principal is independently capped at four pending.
+    };
+    const auto expect_pressure = [&](std::size_t principal_count, std::size_t expected_pending) {
+        const auto busy_before = server.metrics().busy;
+        // The peers never drain replies. Wait for the server to observe pressure
+        // while continuing bounded nonblocking sends through the real transport.
+        const auto reached = until([&] {
+            const auto stats = server.metrics();
+            if (stats.pending_peak >= expected_pending && stats.busy > busy_before) { return true; }
+            send_pressure(principal_count);
+            return false;
+        }, 2s);
+        const auto stats = server.metrics();
+        EXPECT_TRUE(reached) << "received=" << stats.received << " busy=" << stats.busy;
+        EXPECT_EQ(stats.pending_peak, expected_pending);
+        EXPECT_LE(stats.encoded_peak, encoded_budget_bytes);
+        EXPECT_FALSE(stats.clock_failed || stats.failed);
+    };
+    expect_pressure(1, 4);
+    expect_pressure(raw.size(), 32);
     server.stop(); EXPECT_EQ(server.metrics().encoded_live, 0);
 }
 TEST_F(IpcQuery, MalformedMultipartResetsServerAndKeepsRuntime) {
