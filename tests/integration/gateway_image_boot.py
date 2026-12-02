@@ -15,9 +15,9 @@ import time
 
 from gateway_boot_test import launch
 from gateway_catalog import CatalogClient, persistent_owners, persistent_time_policy
-from gateway_permissions import verify
+from gateway_permissions import stage_native_inputs, verify
 from gateway_update import UpdateClient, admission
-from manager_polling_test import exercise
+from manager_polling_test import exercise, fixture_profiles
 from nb03_iec104_master import Peer
 
 
@@ -299,13 +299,21 @@ def main():
         interface, address = names['52:54:00:ab:00:02'], '198.51.100.2'
     else:
         if any(value is None for key, value in vars(args).items() if key != 'qemu'): parser.error('native executable/fixture paths required')
-        temporary = tempfile.TemporaryDirectory(prefix='sbk-image-boot-')
+        temporary = tempfile.TemporaryDirectory(prefix='sbk-image-boot-', dir='/tmp')
         root = Path(temporary.name); actions = []; interface, address = 'lo', '127.0.0.1'
         expected = {name: sha(getattr(args, name)) for name in ('manager', 'runtime', 'connector', 'updater')}
     try:
+        profiles = None
+        if not args.qemu:
+            names = ('manager', 'runtime', 'key_tool', 'connector', 'rtu', 'tcp', 'updater')
+            staged, args.hardware, profiles = stage_native_inputs(
+                root, [getattr(args, name) for name in names], args.hardware, fixture_profiles())
+            for name, binary in zip(names, staged, strict=True):
+                setattr(args, name, binary)
         result = exercise(args.manager, args.runtime, args.key_tool, args.connector, args.rtu, args.tcp, args.hardware, root,
             bootstrap=lambda info, start: composition(info, start, args.supervisor, args.updater, expected, actions,
-                configure_network if args.qemu else None), tcp_port=15020 if args.qemu else None, interface=interface, address=address)
+                configure_network if args.qemu else None), profiles_override=profiles,
+            tcp_port=15020 if args.qemu else None, interface=interface, address=address)
         print(json.dumps(result, separators=(',', ':')), flush=True)
     finally:
         if not args.qemu: temporary.cleanup()

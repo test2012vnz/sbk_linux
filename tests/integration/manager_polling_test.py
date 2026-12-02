@@ -17,13 +17,16 @@ from runtime_polling_test import cleanup, command, event
 from nb03_iec104_master import Peer
 
 
+def fixture_profiles():
+    source = Path(__file__).resolve().parents[2]
+    return [source / "configs/device-profiles" / name for name in
+            ("schneider-pm5300-v1.json", "sungrow-sg33cx-v1.json", "eh12-emu-v1.json")]
+
+
 def exercise(manager_binary, runtime_binary, key_binary, connector_binary, rtu_binary, tcp_binary, hardware, root,
              bootstrap=None, profiles_override=None, site_fixture=None, tcp_port=None, interface="lo", address="127.0.0.1"):
     source = Path(__file__).resolve().parents[2]
-    profiles = [source / "configs/device-profiles" / name for name in
-                ("schneider-pm5300-v1.json", "sungrow-sg33cx-v1.json", "eh12-emu-v1.json")]
-    if profiles_override:
-        profiles = list(profiles_override)
+    profiles = list(profiles_override) if profiles_override else fixture_profiles()
     with ExitStack() as cleanups:
         def start(*args):
             child = subprocess.Popen([str(value) for value in args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

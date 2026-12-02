@@ -101,10 +101,14 @@ TEST(RaucConfirmationScope, OriginalRequesterRequiresExactLivePidfdBirthAndUnpri
         reader.reset();
         if (::setgroups(0, nullptr) || ::setresgid(21005, 21005, 21005) || ::setresuid(21005, 21005, 21005) ||
             ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || ::prctl(PR_SET_DUMPABLE, 1, 0, 0, 0)) { ::_exit(2); }
-        (void)::write(writer.get(), "x", 1); for (;;) { (void)::pause(); }
+        ssize_t written{};
+        do { written = ::write(writer.get(), "x", 1); } while (written < 0 && errno == EINTR);
+        if (written != 1) { ::_exit(3); }
+        writer.reset();
+        for (;;) { (void)::pause(); }
     }
     writer.reset(); pollfd available{reader.get(), POLLIN, 0}; ASSERT_GT(::poll(&available, 1, 2000), 0);
-    char marker{}; ASSERT_EQ(::read(reader.get(), &marker, 1), 1);
+    char marker{}; ASSERT_EQ(::read(reader.get(), &marker, 1), 1); ASSERT_EQ(marker, 'x');
     auto pidfd = high(static_cast<int>(::syscall(SYS_pidfd_open, child.pid, 0)));
     const auto birth = sbk::edge::platform::linux::parse_process_birth(read_file(("/proc/" + std::to_string(child.pid) + "/stat").c_str(), 4096)); ASSERT_TRUE(birth);
     Json identity{{"pid", child.pid}, {"birth", birth->start_ticks}, {"uid", 21005}, {"gid", 21005}};

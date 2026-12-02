@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from manager_polling_test import exercise
+from manager_polling_test import exercise, fixture_profiles
 from nb03_iec104_master import Peer
 
 
@@ -403,7 +403,19 @@ if __name__ == "__main__":
     if reset:
         sys.argv.pop()
     supervisor = Path(__file__).resolve().parents[2] / "packaging/service/sbk-edge-supervisor.py"
-    with tempfile.TemporaryDirectory(prefix="sbk-gateway-boot-") as directory:
-        print(json.dumps(exercise(*sys.argv[1:], Path(directory), bootstrap=lambda info, start: boot(info, start, supervisor, reset=reset,
+    with tempfile.TemporaryDirectory(prefix="sbk-gateway-boot-", dir="/tmp" if provision else None) as directory:
+        root = Path(directory)
+        *binaries, hardware = sys.argv[1:]
+        profiles = None
+        if provision:
+            from gateway_permissions import stage_native_inputs
+            extra = [path for path in (ota_health_probe, update_lab) if path is not None]
+            staged, hardware, profiles = stage_native_inputs(root, binaries + extra, hardware, fixture_profiles())
+            binaries, extra = staged[:len(binaries)], iter(staged[len(binaries):])
+            if ota_health_probe is not None:
+                ota_health_probe = next(extra)
+            if update_lab is not None:
+                update_lab = next(extra)
+        print(json.dumps(exercise(*binaries, hardware, root, profiles_override=profiles, bootstrap=lambda info, start: boot(info, start, supervisor, reset=reset,
             provision_script=supervisor.with_name("sbk-edge-provision.py") if provision else None, health_reporting=health, time_service=time_service,
             ota_health_probe=ota_health_probe, update_lab=update_lab))))

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,6 +16,47 @@ def module(path, name):
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
+
+
+def stage_native_inputs(root, executables, hardware, profiles):
+    """Stage the native fixture before processes switch to their service UIDs."""
+    info = root.lstat()
+    if (os.geteuid() != 0 or root.parent != Path('/tmp') or info.st_uid != 0
+            or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700):
+        raise RuntimeError('native fixture requires a private root-owned directory in /tmp')
+
+    def fixture_directory(name):
+        directory = root / name
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o755)
+        return directory
+
+    def copy_input(source, target, mode):
+        with Path(source).open('rb') as original, target.open('xb') as copied:
+            shutil.copyfileobj(original, copied)
+        target.chmod(mode)
+        return target
+
+    binary_root = fixture_directory('bin')
+    binaries = [copy_input(path, binary_root / Path(path).name, 0o555) for path in executables]
+    inputs = fixture_directory('inputs')
+    hardware_path = copy_input(hardware, inputs / 'hardware.json', 0o444)
+    profile_paths = [copy_input(path, inputs / Path(path).name, 0o444) for path in profiles]
+
+    # The CTest opt-in transport build uses a pinned shared libmodbus .so.
+    # Resolve the known soname in the same loader search order as the original.
+    loader_path = os.environ.get('LD_LIBRARY_PATH', '')
+    for element in loader_path.split(os.pathsep):
+        if not element:
+            continue
+        source = Path(element) / 'libmodbus.so.5'
+        if source.is_file():
+            library_root = fixture_directory('lib')
+            copy_input(source, library_root / source.name, 0o444)
+            os.environ['LD_LIBRARY_PATH'] = str(library_root) + os.pathsep + loader_path
+            break
+
+    return binaries, hardware_path, profile_paths
 
 
 def prepare(info, deployment, provision_script, supervisor_script):

@@ -11,7 +11,15 @@ import unittest
 
 BINARY = Path(sys.argv.pop(1))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/qemu'))
-from ota_root_readers import measure, note_from_bytes, parse_support
+from ota_root_readers import MAX_ELF, _note, measure, parse_support
+
+
+def fixture_note(path):
+    # Host sanitizer instrumentation can make the ELF larger than the packaging cap.
+    # The PT_NOTE reader still checks every offset and bounds its reads.
+    with path.open('rb') as file:
+        fd = file.fileno()
+        return _note(lambda offset, count: os.pread(fd, count, offset), os.fstat(fd).st_size, 62)
 
 
 class NativeOwnerContract(unittest.TestCase):
@@ -40,13 +48,17 @@ class NativeOwnerContract(unittest.TestCase):
         result = subprocess.run([str(self.stripped), '--reader-support'], capture_output=True, timeout=3, **credentials)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, b'')
-        raw = note_from_bytes(self.stripped.read_bytes(), 62)
+        raw = fixture_note(self.stripped)
         self.assertEqual(result.stdout, raw + b'\n')
         self.assertEqual(parse_support(raw), json.loads(result.stdout))
-        self.assertEqual(note_from_bytes(BINARY.read_bytes(), 62), raw)
-        measured = measure(self.stripped, 62)
-        self.assertEqual(measured['note_sha256'], hashlib.sha256(raw).hexdigest())
-        self.assertEqual(measured['support'], json.loads(result.stdout))
+        self.assertEqual(fixture_note(BINARY), raw)
+        if self.stripped.stat().st_size <= MAX_ELF:
+            measured = measure(self.stripped, 62)
+            self.assertEqual(measured['note_sha256'], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(measured['support'], json.loads(result.stdout))
+        else:
+            with self.assertRaisesRegex(ValueError, 'Root journal reader declaration'):
+                measure(self.stripped, 62)
 
     def test_readelf_finds_pt_note_and_section_in_actual_binary(self):
         headers = subprocess.check_output(['readelf', '-lW', str(self.stripped)], text=True, timeout=3)
