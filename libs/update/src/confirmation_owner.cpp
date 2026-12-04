@@ -184,6 +184,11 @@ public:
         health = gate->evaluate(now());
         if (health.decision != TrialDecision::eligible) { return result(Phase::waiting_health, Reason::health_wait); }
         const auto budget = window(health.valid_until_ms);
+        if (options.require_full_confirm_window && budget.deadline_ms - budget.issued.monotonic_ms < options.operation_budget_ms) {
+            // I/O may leave a still-eligible proof with insufficient effect
+            // time. Wait for fresh health, retaining this unissued intent.
+            return result(Phase::waiting_health, Reason::health_wait);
+        }
         action_time(); ++confirm_calls;
         (void)backend.confirm(record->trial->binding, operation, budget);
         action_time();

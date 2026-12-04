@@ -1,0 +1,18 @@
+{
+  "barrier": null,
+  "format": "sbk.config.branch-registry",
+  "format_version": 1,
+  "jobs": [],
+  "registry_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "reset_epoch": "ffffffffffffffffffffffffffffffff",
+  "reset_generation": "1",
+  "revision": "1",
+  "source": {
+    "binding_id": "local",
+    "config_epoch": "22222222222222222222222222222222",
+    "generation_id": "33333333333333333333333333333333",
+    "revision": "7",
+    "store_id": "11111111111111111111111111111111"
+  },
+  "source_branch_id": "55555555555555555555555555555555"
+}

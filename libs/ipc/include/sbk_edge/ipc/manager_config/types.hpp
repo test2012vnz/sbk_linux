@@ -9,6 +9,11 @@
 namespace sbk::edge::ipc::manager_config {
 inline constexpr std::string_view marker = "sbk.manager.config.v1";
 inline constexpr std::uint32_t request_cap = 4096;
+inline constexpr std::uint32_t branch_request_cap = 20U * 1024U;
+inline constexpr std::uint32_t branch_plan_cap = 16U * 1024U;
+inline constexpr std::uint32_t branch_reply_cap = 4096;
+inline constexpr std::string_view config_branches_v1 = "manager.config.branches.v1";
+inline constexpr std::string_view source_maintenance_v1 = "manager.config.source-maintenance.v1";
 inline constexpr std::uint32_t legacy_reply_cap = 128U * 1024U;
 inline constexpr std::uint32_t credential_reply_cap = 160U * 1024U;
 inline constexpr std::uint32_t reply_cap = credential_reply_cap;
@@ -33,6 +38,8 @@ struct HelloRequest {
     std::uint32_t min_minor{}, max_minor{};
     std::vector<std::string> supported, required;
     Limits limits;
+    // Separate offer keeps legacy Limits readable by pre-branch servers.
+    std::optional<std::uint32_t> branch_request_bytes{};
 };
 struct HelloReply {
     std::vector<std::string> features;
@@ -234,13 +241,76 @@ struct ArchiveCatalogReply {
     bool operator==(const ArchiveCatalogReply&) const = default;
 };
 enum class Reason { none, receipt_stale, receipt_conflict };
+enum class BranchAction { prepare = 1, recover, query, hold_source, release_source, query_maintenance };
+[[nodiscard]] constexpr bool source_maintenance_action(BranchAction a) noexcept {
+    return a==BranchAction::hold_source||a==BranchAction::release_source||a==BranchAction::query_maintenance;
+}
+// Canonical plan is bounded opaque data here; the Manager must validate the
+// storage plan codec, digest and operation binding before admitting work.
+struct BranchRequest {
+    BranchAction action{};
+    Uuid operation{};
+    std::optional<Uuid> trace;
+    std::optional<std::string> plan;
+    std::optional<ProfileHash> plan_sha256;
+    std::uint64_t registry_revision{};
+    std::optional<Version> active_expected{};
+    bool operator==(const BranchRequest&) const = default;
+};
+struct BranchStorageLimits {
+    std::uint64_t document_bytes{}, generation_bytes{}, manifest_bytes{}, record_bytes{}, journal_bytes{};
+    std::uint64_t retained_generations{}, operation_records{}, quota_bytes{}, free_space_floor_bytes{};
+    bool operator==(const BranchStorageLimits&) const = default;
+};
+struct BranchPrepared {
+    ProfileHash inventory{};
+    std::uint64_t reserved_bytes{};
+    BranchStorageLimits limits;
+    std::vector<Version> versions;
+    bool recovered{};
+    bool operator==(const BranchPrepared&) const = default;
+};
+struct BranchRecord {
+    Uuid job{}, trace{}, source_branch{}, target_branch{}, reset_epoch{};
+    std::uint64_t reset_generation{};
+    bool eligible{}, verified{};
+    std::optional<BranchPrepared> prepared;
+    bool operator==(const BranchRecord&) const = default;
+};
+enum class BranchDisposition { admitted = 1, observed, indeterminate, unknown };
+enum class BranchChangeSource { local_cli = 1, web, cloud, provisioner, service };
+struct BranchMaintenanceRelease {
+    Uuid operation{},trace{};
+    bool operator==(const BranchMaintenanceRelease&) const = default;
+};
+struct BranchMaintenance {
+    Uuid operation{},job{},source_branch{},actor{},trace{},reset_epoch{},active_branch{};
+    Version expected,active;
+    BranchChangeSource source{};
+    std::uint64_t reset_generation{};
+    bool source_verified{};
+    std::optional<BranchMaintenanceRelease> release{};
+    bool operator==(const BranchMaintenance&) const = default;
+};
+// Admitted is volatile enqueue only. Record/receipt is never install authority.
+struct BranchReply {
+    BranchAction action{};
+    Uuid operation{}, producer{};
+    std::int64_t sampled_ns{};
+    BranchDisposition disposition{};
+    std::optional<ProfileHash> plan_sha256;
+    std::optional<BranchRecord> record;
+    std::uint64_t registry_revision{};
+    std::optional<BranchMaintenance> maintenance{};
+    bool operator==(const BranchReply&) const = default;
+};
 struct Error { ErrorCode code; Reason reason{Reason::none}; };
 using Payload = std::variant<HelloRequest, HelloReply, GetOwnerStatus, OwnerStatus, GetDesired, Desired,
     OpenParticipant, ParticipantSession, GetApply, ApplyDelivery, SubmitReceipt, ReceiptAck,
     CloseParticipant, CloseAck, Unavailable, Error, CredentialBundleReply,
     CredentialBundleRequest, CredentialBundleAckRequest, CredentialBundleAckReply,
     GetPollingConfig, PollingConfig, SubmitPollingReceipt, PollingReceiptAck, GetTimeStatus, TimeStatus,
-    GetConfigCatalog, ConfigCatalog, ArchiveCatalogQuery, ArchiveCatalogReply>;
+    GetConfigCatalog, ConfigCatalog, ArchiveCatalogQuery, ArchiveCatalogReply, BranchRequest, BranchReply>;
 struct Message { Header header; Payload payload; };
 struct CredentialBundleCall {
     std::optional<CredentialBundleDelivery> delivery;

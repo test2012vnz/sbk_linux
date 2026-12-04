@@ -9,6 +9,8 @@ enum class ConfirmationReason { not_open, not_initialized, health_wait, health_r
 struct ConfirmationOptions {
     std::int64_t operation_budget_ms{500}, retry_backoff_ms{500};
     std::uint32_t max_confirm_calls{4}, max_rollback_calls{4};
+    // Opt-in admission before dispatch; never renew an already issued window.
+    bool require_full_confirm_window{};
 };
 struct ConfirmationReport {
     ConfirmationPhase phase{ConfirmationPhase::needs_reconcile};

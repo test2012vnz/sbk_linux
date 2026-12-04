@@ -82,12 +82,17 @@ public:
         std::string body(static_cast<std::size_t>(metadata_stamp_.st_size),'\0');
         need(read_at(metadata_.get(),0,{reinterpret_cast<unsigned char*>(body.data()),body.size()}),"reader metadata read");
         value_=json(body); support_=artifact(value_);
-        const auto raw=r::elf_note_read(static_cast<std::uint64_t>(helper_stamp_.st_size),[&](std::uint64_t at,std::span<unsigned char> bytes) { return read_at(helper_.get(),at,bytes); });
+        const auto notes=r::elf_notes_read(static_cast<std::uint64_t>(helper_stamp_.st_size),[&](std::uint64_t at,std::span<unsigned char> bytes) { return read_at(helper_.get(),at,bytes); });
         std::array<unsigned char,20> header{}; need(read_at(helper_.get(),0,header),"reader ELF header");
         const auto arch=static_cast<unsigned>(header[18])|(static_cast<unsigned>(header[19])<<8U);
-        need(arch==machine && raw && record::sha(*raw)==value_.at("note_sha256").get<std::string>() && r::parse(*raw) &&
-            Json::parse(*raw)==value_.at("support") && value_.at("helper").at("bytes")==helper_stamp_.st_size &&
+        need(arch==machine && notes && notes->base && record::sha(*notes->base)==value_.at("note_sha256").get<std::string>() &&
+            Json::parse(*notes->base)==value_.at("support") && value_.at("helper").at("bytes")==helper_stamp_.st_size &&
             hash_file(helper_.get(),static_cast<std::uint64_t>(helper_stamp_.st_size))==value_.at("helper").at("sha256").get<std::string>(),"reader actual ELF/metadata mismatch");
+        if (notes->install) {
+            install_support_=r::parse_install(*notes->install);
+            if (install_support_) { install_note_sha256_=record::sha(*notes->install); }
+        }
+        dispatch_capacity_supported_=notes->dispatch_capacity==r::dispatch_capacity_text;
         check();
     }
     void check() const {
@@ -96,10 +101,16 @@ public:
         need(same(metadata_stamp_,stat(meta.get())) && same(helper_stamp_,stat(helper.get())),"reader path changed");
     }
     const r::Support& support() const { return support_; }
+    const std::optional<r::InstallSupport>& install_support() const { return install_support_; }
+    const std::optional<std::string>& install_note_sha256() const { return install_note_sha256_; }
+    bool dispatch_capacity_supported() const { return dispatch_capacity_supported_; }
     const Json& metadata() const { return value_; }
     int helper_fd() const { return helper_.get(); }
 private:
     Fd root_,metadata_,helper_; struct stat metadata_stamp_{},helper_stamp_{}; Json value_; r::Support support_{};
+    std::optional<r::InstallSupport> install_support_;
+    std::optional<std::string> install_note_sha256_;
+    bool dispatch_capacity_supported_{};
 };
 inline Fd readonly_block(const char* device,int backing) {
     rauc_effect_peer::lab_image(); need(::geteuid()==0,"reader mount LAB scope");
@@ -122,13 +133,16 @@ inline Fd readonly_slot(std::size_t index) {
 class SlotPair {
 public:
     // NativeSource alone binds this file view to its full A/B image hashes.
-    SlotPair(std::string current,const Json& installed) : current_(std::move(current)),
+    SlotPair(std::string current,const Json& installed, std::string candidate = "B")
+        : current_(std::move(current)), candidate_(std::move(candidate)),
         roots_{readonly_slot(0),readonly_slot(1)}, files_{FileView(roots_[0].get(),0,0),FileView(roots_[1].get(),0,0)} {
         need(current_=="A" || current_=="B","reader current slot");
+        need(candidate_=="A" || candidate_=="B","reader candidate slot");
         images_={installed.at("active_sha256").get<std::string>(),installed.at("candidate_sha256").get<std::string>()};
     }
     std::array<std::optional<r::Support>,3> supports() const {
-        const std::size_t at=current_=="A" ? 0U : 1U; return {files_[1].support(),files_[at].support(),files_[1-at].support()};
+        const std::size_t at=current_=="A" ? 0U : 1U;
+        return {files_[candidate_=="A" ? 0U : 1U].support(),files_[at].support(),files_[1-at].support()};
     }
     void check() const {
         for (std::size_t i=0;i<files_.size();++i) {
@@ -137,12 +151,14 @@ public:
     }
     int current_helper_fd() const { return files_[current_=="A" ? 0U : 1U].helper_fd(); }
     const r::Support& current_support() const { return files_[current_=="A" ? 0U : 1U].support(); }
-    const r::Support& candidate_support() const { return files_[1].support(); }
+    const r::Support& candidate_support() const { return files_[candidate_=="A" ? 0U : 1U].support(); }
+    const std::optional<r::InstallSupport>& current_install_support() const { return files_[current_=="A" ? 0U : 1U].install_support(); }
+    const std::optional<r::InstallSupport>& other_install_support() const { return files_[current_=="A" ? 1U : 0U].install_support(); }
     Json evidence() const {
         Json result=Json::array(); for (std::size_t i=0;i<files_.size();++i) { result.push_back(Json{{"slot",i==0 ? "A" : "B"},
             {"image_sha256",images_[i]},{"helper_sha256",files_[i].metadata().at("helper").at("sha256")},{"note_sha256",files_[i].metadata().at("note_sha256")}}); } return result;
     }
 private:
-    std::string current_; std::array<Fd,2> roots_; std::array<FileView,2> files_; std::array<std::string,2> images_;
+    std::string current_, candidate_; std::array<Fd,2> roots_; std::array<FileView,2> files_; std::array<std::string,2> images_;
 };
 } // namespace sbk::edge::root_reader_source

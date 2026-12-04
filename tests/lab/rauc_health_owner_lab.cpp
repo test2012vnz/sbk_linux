@@ -4,10 +4,14 @@
 #include "rauc_journal_readers.hpp"
 #include "rauc_reader_inventory.hpp"
 #include <sbk_edge/platform/linux/process_support.hpp>
+#include <array>
 #include <charconv>
+#include <chrono>
+#include <exception>
 #include <grp.h>
 #include <linux/capability.h>
 #include <sys/prctl.h>
+#include <vector>
 
 namespace {
 using namespace sbk::edge::rauc_health_lab;
@@ -15,6 +19,39 @@ namespace record = sbk::edge::boot_effect_record;
 using namespace sbk::edge::update;
 namespace scope = sbk::edge::rauc_confirmation_lab;
 void emit(const Json& value) { const auto line = value.dump(); need(line.size() <= 16384, "owner output frame"); std::cout << line << '\n' << std::flush; }
+// Diagnostic only: no output/allocation in mark(), no clock sample is used to
+// authorize an effect, and unwinding must preserve the original failure.
+class ConfirmationTrace {
+public:
+    explicit ConfirmationTrace(const channel::ConfirmationRequest& request) noexcept : request_(request) { mark("enter"); }
+    void mark(const char* stage) noexcept {
+        if (count_ == stamps_.size()) { truncated_ = true; return; }
+        stamps_[count_++] = {stage, std::chrono::steady_clock::now()};
+    }
+    ~ConfirmationTrace() noexcept {
+        mark("leave");
+        const auto finished = std::chrono::steady_clock::now();
+        try {
+            auto stages = Json::array();
+            for (std::size_t i = 0; i < count_; ++i) {
+                stages.push_back({{"stage", stamps_[i].stage}, {"elapsed_us", std::chrono::duration_cast<std::chrono::microseconds>(
+                    stamps_[i].at - stamps_[0].at).count()}});
+            }
+            emit(Json{{"event", "uboot_confirmation_timing"}, {"version", 1}, {"operation", hs(request_.operation)},
+                {"issued_ms", request_.issued.monotonic_ms}, {"deadline_ms", request_.deadline_ms},
+                {"entered_monotonic_ms", std::chrono::duration_cast<std::chrono::milliseconds>(stamps_[0].at.time_since_epoch()).count()},
+                {"total_elapsed_us", std::chrono::duration_cast<std::chrono::microseconds>(finished - stamps_[0].at).count()},
+                {"unwinding", std::uncaught_exceptions() > 0}, {"truncated", truncated_}, {"stages", std::move(stages)},
+                {"native_authority", false}});
+        } catch (...) { /* Diagnostic failure cannot alter confirmation/recovery. */ }
+    }
+private:
+    struct Stamp { const char* stage{}; std::chrono::steady_clock::time_point at{}; };
+    const channel::ConfirmationRequest& request_;
+    std::array<Stamp, 16> stamps_{};
+    std::size_t count_{};
+    bool truncated_{};
+};
 void directory(const std::string& path, mode_t mode, unsigned uid = 0, unsigned gid = 0) {
     if (!::mkdir(path.c_str(), mode)) { need(!::chown(path.c_str(), uid, gid) && !::chmod(path.c_str(), mode), "owner directory protection"); }
     else { need(errno == EEXIST, "owner directory create"); }
@@ -23,7 +60,9 @@ void directory(const std::string& path, mode_t mode, unsigned uid = 0, unsigned 
 }
 std::string runtime(const std::string& boot) { need(record::hex(boot, 32), "boot directory identity"); return "/run/sbk-root-confirmation/" + boot; }
 int updater_role(int argc, char** argv) {
-    need(argc == 5 && ::geteuid() == 0 && record::hex(argv[2], 32), "updater role arguments");
+    need((argc == 5 || argc == 6) && ::geteuid() == 0 && record::hex(argv[2], 32), "updater role arguments");
+    const bool generation_budget = argc == 6;
+    need(!generation_budget || std::string_view(argv[5]) == "--operation-budget-ms=1000", "fixed generation request budget");
     unsigned parent{}; const std::string_view input(argv[3]); const auto parsed = std::from_chars(input.data(), input.data() + input.size(), parent);
     need(parsed.ec == std::errc{} && parsed.ptr == input.data() + input.size() && parent > 1 && parent <= INT32_MAX && ::getppid() == static_cast<pid_t>(parent), "updater role parent");
     pollfd live{9, POLLIN, 0}; need(::poll(&live, 1, 0) == 0, "updater parent pidfd");
@@ -40,8 +79,13 @@ int updater_role(int argc, char** argv) {
     __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3, 0}; std::array<__user_cap_data_struct, 2> caps{};
     need(!::syscall(SYS_capset, &header, caps.data()) && !::clearenv() && !::setenv("PATH", "/bin", 1) && !::setenv("LD_LIBRARY_PATH", "/lib", 1), "updater capabilities/environment");
     ::close(9); const auto journal = root + "/journal"; const std::string_view mode(argv[4]);
-    if (mode == "enroll") { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), "--enroll", static_cast<char*>(nullptr)); }
-    else if (mode == "resume") { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), static_cast<char*>(nullptr)); }
+    if (mode == "enroll") {
+        if (generation_budget) { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), "--enroll", argv[5], "--require-full-confirm-window", static_cast<char*>(nullptr)); }
+        else { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), "--enroll", static_cast<char*>(nullptr)); }
+    } else if (mode == "resume") {
+        if (generation_budget) { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), argv[5], "--require-full-confirm-window", static_cast<char*>(nullptr)); }
+        else { ::execl("/bin/sbk-edge-update-lab", "sbk-edge-update-lab", "--development-boot-confirmation", "3", journal.c_str(), static_cast<char*>(nullptr)); }
+    }
     throw std::runtime_error("updater exec");
 }
 class Owner {
@@ -53,7 +97,7 @@ public:
         auto pinned = native::read_pinned_configuration({path.parent_path(), path.filename().string(), 0}, window(clock_));
         need(pinned.configuration != nullptr, "owner protected configuration"); config_ = std::move(pinned.configuration);
         const auto settings = Json::parse(config_->bytes());
-        const auto version = record::integer(settings.at("version"), 3);
+        const auto version = record::integer(settings.at("version"), 5);
         if (version == 2 || version == 3) {
             record::exact(settings, {"format", "version", "catalog", "identity", "fault"});
             fault_ = settings.at("fault").get<std::string>();
@@ -61,19 +105,30 @@ public:
                 need(read_file("/etc/sbk-health-recovery",64) == "native-health-recovery-v1\n" && (fault_ == "after_readback" || fault_ == "lost_reply"), "explicit recovery LAB");
             } else { need(read_file("/etc/sbk-health-no-effect",64) == "native-health-no-effect-v1\n" && fault_ == "before_commit", "explicit no-effect LAB"); }
         } else { record::exact(settings, {"format", "version", "catalog", "identity"}); }
-        need(settings.at("format") == "sbk.edge.qemu.health-owner" && (version == 1 || version == 2 || version == 3), "owner configuration format");
+        need(settings.at("format") == "sbk.edge.qemu.health-owner" && version >= 1, "owner configuration format");
         record::exact(settings.at("identity"), {"uid", "gid"}); identity_ = settings.at("identity");
         need(record::integer(identity_.at("uid"), INT32_MAX) > 0 && record::integer(identity_.at("gid"), INT32_MAX) > 0, "owner unprivileged identity");
         auto catalog = channel::parse_storage_catalog_settings(settings.at("catalog").dump()); need(catalog && catalog->metadata.schema_version == 3, "native catalog startup paths");
-        source_ = std::make_unique<NativeSource>(std::move(*catalog), policy_, clock_, journal_.get());
+        source_ = std::make_unique<NativeSource>(std::move(*catalog), policy_, clock_, journal_.get(), lease_.get(), version >= 4,version == 5);
         boot_ = hs(source_->boot()); const auto native = source_->capture(window(clock_)); context_ = native.supervisor->startup().context;
-        native_digest_ = source_->digest(context_);
+        if (!source_->recovery_only()) { native_digest_ = source_->digest(context_); }
         need(fault_ != "before_commit" || source_->slot() == "B", "B-only no-effect scenario");
         emit(source_->paired());
         const auto reader_inventory=readers_gate();
         emit(Json{{"event","uboot_root_reader_gate"},{"version",1},{"boot",boot_},{"slot",source_->slot()},{"decision","compatible"},
             {"readers",source_->readers().evidence()},{"inventory_sha256",reader_inventory.sha256},{"entries",reader_inventory.entries},
             {"before_journal_mutation",true},{"production_admission",false}});
+        for (const auto& event:source_->recover_generation(journal_.get(),lease_.get())) { emit(event); }
+        (void)readers_gate();
+        for (const auto& event:source_->finalize_generation(journal_.get(),lease_.get())) { emit(event); }
+        native_digest_=source_->digest(context_);
+        if (source_->generation_mode()) {
+            emit(Json{{"event", "uboot_generation_health_source"}, {"boot", boot_}, {"slot", source_->slot()},
+                      {"binding", source_->generation_binding()}, {"native_admission_sha256", hs(native_digest_)},
+                      {"preallocation_sha256",source_->health_capacity_sha256()},
+                      {"production_admission", false}});
+        }
+        (void)readers_gate();
         outcomes_ = std::make_unique<sbk::edge::rauc_health_no_effect::Journal>(journal_.get(), lease_.get());
         unsigned recovery_entries{};
         for (const auto& entry : std::filesystem::directory_iterator("/state/nor-guard")) {
@@ -85,14 +140,30 @@ public:
             }
         }
         const auto before_gc = environment();
-        (void)outcomes_->recover_staging(read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36), hs(hash(before_gc.data(),before_gc.size())));
+        (void)outcomes_->recover_staging(read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36), hs(hash(before_gc.data(),before_gc.size())),
+            [this](std::string_view name) { return source_->generation_mode() &&
+                (name.starts_with("install-") || name.starts_with("disarm-") || name.starts_with("activation-") || name.starts_with("last-good-") || name.starts_with("health-plan-") || name.starts_with("fallback-")); });
         const auto vars = variables(environment()); const auto canonical_boot = read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36);
         const bool marker = vars.contains("SBK_HEALTH_OP"); need(marker == vars.contains("SBK_HEALTH_BOOT"), "complete health marker");
-        const auto retained = sbk::edge::rauc_health_retention::Journal(journal_.get(),lease_.get(),0,0,[this](std::string_view point,std::size_t) {
-            if (point == "manifest_synced") { const auto bytes = read_record_bytes(journal_.get(), "health-gc.json");
-                emit(Json{{"event","uboot_health_gc_manifest"},{"boot",boot_},{"sha256",record::sha(bytes)},{"transaction",Json::parse(bytes)}}); }
-        }).collect(
-            {canonical_boot,marker ? vars.at("SBK_HEALTH_BOOT") : "",marker ? vars.at("SBK_HEALTH_OP") : ""});
+        sbk::edge::rauc_health_retention::Result retained;
+        if (source_->generation_mode()) {
+            const auto checked = readers_gate();
+            static_assert(sbk::edge::rauc_install_journal::native_health_ready_entries < sbk::edge::rauc_health_retention::ready_limit);
+            need(checked.entries <= sbk::edge::rauc_install_journal::native_journal_entries && (checked.entries <= sbk::edge::rauc_install_journal::native_health_ready_entries ||
+                 (marker && vars.at("SBK_HEALTH_BOOT") == canonical_boot)), "generation health journal capacity");
+            for (const auto* name : {"health-gc.json", "health-gc.next.json"}) {
+                struct stat entry{};
+                need(::fstatat(journal_.get(), name, &entry, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT,
+                     "generation health cannot overtake pending GC");
+            }
+            retained.before = retained.after = checked.entries;
+        } else {
+            retained = sbk::edge::rauc_health_retention::Journal(journal_.get(),lease_.get(),0,0,[this](std::string_view point,std::size_t) {
+                if (point == "manifest_synced") { const auto bytes = read_record_bytes(journal_.get(), "health-gc.json");
+                    emit(Json{{"event","uboot_health_gc_manifest"},{"boot",boot_},{"sha256",record::sha(bytes)},{"transaction",Json::parse(bytes)}}); }
+            }).collect(
+                {canonical_boot,marker ? vars.at("SBK_HEALTH_BOOT") : "",marker ? vars.at("SBK_HEALTH_OP") : ""});
+        }
         emit(Json{{"event","uboot_health_retention"},{"boot",boot_},{"before",retained.before},{"after",retained.after},
             {"removed",retained.removed},{"transactions",retained.transactions},{"recovered",retained.recovered},{"staging_removed",retained.staging_removed}});
         recover_pending();
@@ -114,7 +185,7 @@ public:
             const auto& receipt = *resumed_receipt_;
             emit(Json{{"event","uboot_health_resume"},{"boot",boot_},{"slot",source_->slot()},{"updater_pid",updater_.pid},
                 {"origin_updater_pid",receipt.at("context").at("requester").at("pid")},{"job",hs(admitted_.binding.job)},
-                {"operation",hs(confirmed_)},{"journal_version",4},{"readback_sha256",receipt.at("after")},
+                {"operation",hs(confirmed_)},{"journal_version",receipt.at("version")},{"readback_sha256",receipt.at("after")},
                 {"reconciled",receipt.at("reconciled")},{"physical_dispatches_this_process",0},{"production_admission",false}});
         }
         if (not_applied_ != Identity{}) {
@@ -150,7 +221,7 @@ public:
     }
 private:
     void recovery_scope(const Json& intent) const {
-        need(intent.at("version") == 4 && intent.at("boot") == read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36) &&
+        need(intent.at("version") >= 4 && intent.at("boot") == read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36) &&
             intent.at("context").at("native_admission_sha256") == hs(native_digest_), "pending native scope changed");
         const auto stored = Json::parse(read_record_bytes(journal_.get(),"health-admission-"+boot_+".json"));
         record::exact(stored,{"format","version","native_sha256","admission"});
@@ -164,9 +235,15 @@ private:
             recovery_scope(intent);
             const auto sector=environment(); const auto digest=hs(hash(sector.data(),sector.size()));
             need(intent.at("before")==digest && intent.at("after")!=digest,"reader staging unchanged preimage");
-        });
+        }, 0, 0, source_->generation_mode() ? sbk::edge::root_reader_inventory::FormatSet::fallback_install :
+                                            sbk::edge::root_reader_inventory::FormatSet::legacy);
         const auto result=sbk::edge::root_journal_readers::assess(source_->readers().supports(),inventory.facts);
         need(result.decision==sbk::edge::root_journal_readers::Decision::compatible,"Root journal reader incompatibility");
+        if (source_->generation_mode()) {
+            need(inventory.install && (!inventory.install->staging || inventory.last_good_staging || inventory.health_staging) && inventory.install->present[4] && inventory.install->present[5] &&
+                sbk::edge::root_journal_readers::generation_readers_compatible(source_->readers().current_install_support(),
+                    source_->readers().other_install_support(), inventory.install), "generation health reader floor");
+        }
         source_->readers().check(); return inventory;
     }
     void recover_pending() {
@@ -174,7 +251,16 @@ private:
         for (const auto& entry : std::filesystem::directory_iterator("/state/nor-guard")) {
             need(++entries <= 128, "protected journal quota"); const auto name = entry.path().filename().string();
             if (!name.starts_with("healthy-") || !name.ends_with("-intent.json")) { continue; }
-            const auto intent = load_record(journal_.get(), name, record::Kind::intent); need(intent.at("version") == 4, "health record version");
+            const auto intent = load_record(journal_.get(), name, record::Kind::intent);
+            if (intent.at("version")==5) {
+                need(source_->generation_mode(),"planned health requires generation owner");
+                const sbk::edge::rauc_health_plan_journal::Journal plans(journal_.get(),lease_.get(),0,0,{},sbk::edge::rauc_install_journal::FallbackPolicy::supported);
+                const auto operation=intent.at("operation").get<std::string>();
+                const auto receipt=plans.receipt(operation), outcome=plans.outcome(operation);
+                need(receipt.has_value()!=outcome.has_value(),"planned health recovery remains unresolved");
+                continue;
+            }
+            need(intent.at("version") == 4, "health record version");
             const auto prefix = name.substr(0, name.size() - std::string("intent.json").size()); struct stat s{};
             if (!::fstatat(journal_.get(), (prefix + "receipt.json").c_str(), &s, AT_SYMLINK_NOFOLLOW)) {
                 need(record::same_operation(intent, load_record(journal_.get(), prefix + "receipt.json", record::Kind::receipt)), "past health record mismatch");
@@ -196,15 +282,19 @@ private:
         (void)readers_gate();
         const auto name = "health-admission-" + boot_ + ".json"; struct stat s{};
         if (!::fstatat(journal_.get(), name.c_str(), &s, AT_SYMLINK_NOFOLLOW)) {
-            const auto stored = Json::parse(read_record_bytes(journal_.get(), name)); record::exact(stored, {"format", "version", "native_sha256", "admission"});
+            const auto bytes=read_record_bytes(journal_.get(),name);
+            const auto stored = Json::parse(bytes); record::exact(stored, {"format", "version", "native_sha256", "admission"});
             need(stored.at("format") == "sbk.edge.native-health-admission" && record::integer(stored.at("version"), 1) == 1 && stored.at("native_sha256") == hs(native_digest_), "stored native admission changed");
             original_admission_ = stored.at("admission").get<std::string>(); const auto decoded = channel::decode_confirmation_response(original_admission_);
             need(decoded && decoded->observation && decoded->observation->phase == BackendPhase::trial, "stored native admission schema"); admitted_ = *decoded->observation;
             need(admitted_.binding.boot == source_->boot() && admitted_.binding.slot == source_->slot() && admitted_.binding.release == unhex<Digest>(source_->release()) &&
-                admitted_.binding.hardware == context_.hardware && admitted_.binding.config == context_.config && admitted_.binding.data == context_.data, "stored native binding changed");
+                admitted_.binding.hardware == context_.hardware && admitted_.binding.config == context_.config && admitted_.binding.data == context_.data &&
+                (!source_->job() || admitted_.binding.job == *source_->job()), "stored native binding changed");
+            sbk::edge::rauc_atomic_file::synchronize(journal_.get(),name,bytes);
         } else {
             need(errno == ENOENT, "native admission lookup"); const auto begin = clock_.now(); need(begin.has_value(), "admission clock"); Identity job{};
-            need(::RAND_bytes(job.data(), static_cast<int>(job.size())) == 1, "admission entropy");
+            if (source_->job()) { job = *source_->job(); }
+            else { need(::RAND_bytes(job.data(), static_cast<int>(job.size())) == 1, "admission entropy"); }
             admitted_ = {{job, source_->boot(), unhex<Digest>(source_->release()), context_.hardware, context_.config, context_.data, 1, source_->slot()},
                 {}, *begin, source_->boot(), {}, begin->monotonic_ms, 3, BackendPhase::trial, true, false};
             original_admission_ = channel::encode_confirmation_response({job, 1, channel::ConfirmationMethod::inspect, admitted_, {}});
@@ -216,6 +306,7 @@ private:
             const auto prefix = "healthy-" + vars.at("SBK_HEALTH_OP") + '-';
             const auto receipt = reconcile(journal_.get(), prefix, vars.at("SBK_HEALTH_BOOT"));
             need(receipt.at("context").at("admission") == original_admission_ && receipt.at("context").at("native_admission_sha256") == hs(native_digest_), "resumed receipt native scope");
+            if (const auto event=source_->persist_last_good(journal_.get(), lease_.get(), receipt)) { emit(*event); }
             confirmed_ = unhex<Identity>(vars.at("SBK_HEALTH_OP"));
             resumed_receipt_ = receipt;
         }
@@ -229,8 +320,12 @@ private:
             const auto prefix = name.substr(0,name.size()-std::string("outcome.json").size());
             const auto intent = load_record(journal_.get(),prefix+"intent.json",record::Kind::intent); recovery_scope(intent);
             need(intent.at("context").at("admission") == original_admission_,"outcome admission changed");
-            const auto bytes = environment();
-            (void)outcomes_->resolve(outcome.at("operation").get<std::string>(),outcome.at("boot").get<std::string>(),hs(hash(bytes.data(),bytes.size())));
+            if (intent.at("version")==5) {
+                need(outcome.at("version")==2 && record::same_no_effect(read_record_bytes(journal_.get(),prefix+"intent.json"),outcome),"planned same-boot outcome binding");
+            } else {
+                const auto bytes = environment();
+                (void)outcomes_->resolve(outcome.at("operation").get<std::string>(),outcome.at("boot").get<std::string>(),hs(hash(bytes.data(),bytes.size())));
+            }
             not_applied_ = unhex<Identity>(outcome.at("operation").get<std::string>());
         }
     }
@@ -244,7 +339,11 @@ private:
         directory(private_root, 0700, identity_.at("uid").get<unsigned>(), identity_.at("gid").get<unsigned>());
         Fd root_fd(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         if (::fstatat(root_fd.get(), "identity.json", &s, AT_SYMLINK_NOFOLLOW)) { need(errno == ENOENT, "identity lookup"); protected_write(root_fd.get(), "identity.json", identity_.dump()); }
-        else { need(Json::parse(read_file((root + "/identity.json").c_str(), 1024)) == identity_, "identity changed"); }
+        else {
+            const auto bytes=read_file((root+"/identity.json").c_str(),1024);
+            need(Json::parse(bytes)==identity_,"identity changed");
+            sbk::edge::rauc_atomic_file::synchronize(root_fd.get(),"identity.json",bytes);
+        }
         int sockets[2]; need(!::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, sockets), "main socketpair"); channel_ = high(sockets[0]); auto child_channel = high(sockets[1]);
         int yes = 1, capacity = 8192; need(!::setsockopt(channel_.get(), SOL_SOCKET, SO_PASSCRED, &yes, sizeof(yes)) &&
             !::setsockopt(channel_.get(), SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) &&
@@ -259,8 +358,11 @@ private:
         const auto parent_text = std::to_string(::getpid());
         const auto* mode = ::lstat((private_root + "/trial-state.json").c_str(), &s) == 0 ? "resume" : "enroll";
         char exe[] = "rauc-health-owner-lab", role[] = "--updater", path[] = "PATH=/bin", libs[] = "LD_LIBRARY_PATH=/lib";
-        char* argv[]{exe, role, boot_.data(), const_cast<char*>(parent_text.c_str()), const_cast<char*>(mode), nullptr}; char* env[]{path, libs, nullptr};
-        need(!::posix_spawn(&updater_.pid, "/bin/rauc-health-owner-lab", &actions.actions, &actions.attributes, argv, env), "spawn actual main updater");
+        char budget[] = "--operation-budget-ms=1000";
+        std::vector<char*> argv{exe, role, boot_.data(), const_cast<char*>(parent_text.c_str()), const_cast<char*>(mode)};
+        if (source_->generation_mode()) { argv.push_back(budget); }
+        argv.push_back(nullptr); char* env[]{path, libs, nullptr};
+        need(!::posix_spawn(&updater_.pid, "/bin/rauc-health-owner-lab", &actions.actions, &actions.attributes, argv.data(), env), "spawn actual main updater");
         main_pidfd_ = high(static_cast<int>(::syscall(SYS_pidfd_open, updater_.pid, 0)));
         const auto birth = native::parse_process_birth(read_file(("/proc/" + std::to_string(updater_.pid) + "/stat").c_str(), 4096)); need(birth.has_value(), "main birth");
         requester_ = identity_; requester_["pid"] = updater_.pid; requester_["birth"] = birth->start_ticks;
@@ -323,23 +425,51 @@ private:
         if (not_applied_ != Identity{}) { return BackendAction::rejected; }
         if (confirmed_ != Identity{}) { return confirmed_ == q.operation ? BackendAction::accepted : BackendAction::rejected; }
         if (attempted_ != Identity{}) { return attempted_ == q.operation ? BackendAction::indeterminate : BackendAction::rejected; }
+        ConfirmationTrace trace(q);
         (void)readers_gate();
+        trace.mark("readers_ready");
         refresh(w); main_live(w); const auto now = clock_.now(); need(now.has_value(), "grant health clock"); const auto assessment = gate_->evaluate(*now);
         need(assessment.decision == TrialDecision::eligible && proof_ && proof_->sequence == assessment.sequence, "Root health not eligible");
+        trace.mark("health_ready");
         const auto proof = *proof_; Json context{{"request", channel::encode_confirmation_request(q)}, {"admission", original_admission_},
             {"native_admission_sha256", hs(native_digest_)}, {"requester", requester_}, {"health_reporter", hs(proof.reporter)}, {"health_graph", hs(proof.graph)},
             {"health_sequence", proof.sequence}, {"health_sampled_ms", proof.sampled_ms}, {"health_valid_until_ms", assessment.valid_until_ms}};
         attempted_ = q.operation; // An ambiguous dispatch is pending, never a fresh available trial.
+        LabBinding::Prepare prepare_health; LabBinding::Persist persist_health;
+        if (source_->generation_mode()) {
+            prepare_health=[this, &trace](const Json& intent,std::string_view before,std::string_view after) {
+                trace.mark("plan_enter");
+                source_->prepare_health(journal_.get(),lease_.get(),intent,before,after);
+                trace.mark("plan_durable");
+            };
+            persist_health=[this, &trace](const Json& value) {
+                const bool intent = value.at("format")=="sbk.edge.nor-guard-lab-intent";
+                (void)readers_gate();
+                trace.mark(intent ? "intent_readers_ready" : "receipt_readers_ready");
+                if (value.at("format")=="sbk.edge.nor-guard-lab-intent") {
+                    need(source_->persist_health(journal_.get(),lease_.get(),value)==sbk::edge::rauc_install_journal::Begin::published,"fresh planned health intent required");
+                } else { (void)source_->persist_health(journal_.get(),lease_.get(),value); }
+                trace.mark(intent ? "intent_durable" : "receipt_durable");
+            };
+        }
+        trace.mark("mark_enter");
         const auto receipt = rauc_->mark_scoped(context, main_pidfd_.get(), [&](const UpdateWindow& original) {
+            trace.mark("grant_enter");
             (void)readers_gate();
+            trace.mark("grant_readers_ready");
+            source_->check_health_capacity(q.operation);
             pollfd channel{channel_.get(), POLLIN, 0}; need(::poll(&channel, 1, 0) == 0, "main channel revoked before grant");
             refresh(original); main_live(original); const auto fresh = clock_.now(); need(fresh.has_value(), "grant recapture clock"); const auto healthy = gate_->evaluate(*fresh);
             need(healthy.decision == TrialDecision::eligible && proof_ && proof_->reporter == proof.reporter && proof_->graph == proof.graph &&
                 healthy.valid_until_ms >= original.deadline_ms && original.live(), "fresh native health revoked grant");
-        }, fault_ == "after_readback", fault_ == "before_commit");
+            trace.mark("grant_health_ready");
+        }, fault_ == "after_readback", fault_ == "before_commit",std::move(prepare_health),std::move(persist_health),source_->health_boot_order());
+        trace.mark("mark_return");
+        if (const auto event=source_->persist_last_good(journal_.get(), lease_.get(), receipt)) { emit(*event); }
+        trace.mark("last_good");
         confirmed_ = q.operation; const auto variables_after = variables(environment());
         emit(Json{{"event", "uboot_scoped_confirmation"}, {"boot", boot_}, {"slot", source_->slot()}, {"job", hs(admitted_.binding.job)},
-            {"operation", hs(q.operation)}, {"updater_pid", updater_.pid}, {"journal_version", 4}, {"native_admission_sha256", hs(native_digest_)},
+            {"operation", hs(q.operation)}, {"updater_pid", updater_.pid}, {"journal_version", receipt.at("version")}, {"native_admission_sha256", hs(native_digest_)},
             {"issued_ms", q.issued.monotonic_ms}, {"deadline_ms", q.deadline_ms}, {"effective_deadline_ms", std::min(q.deadline_ms, assessment.valid_until_ms)}, {"effect_dispatches", 1}, {"readback_sha256", receipt.at("after")},
             {"a_left", variables_after.at("BOOT_A_LEFT")}, {"b_left", variables_after.at("BOOT_B_LEFT")}, {"order", variables_after.at("BOOT_ORDER")}, {"production_admission", false}});
         if (fault_ == "lost_reply") {

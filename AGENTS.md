@@ -6,6 +6,8 @@
 
 - Mọi chỉnh sửa liên quan đến mã nguồn phải trình kế hoạch trước và chỉ được thực hiện sau khi người dùng xác nhận rõ ràng bằng từ **"duyệt"** cho kế hoạch/phạm vi đó.
 - Phạm vi bao gồm tạo mới, sửa, xóa, đổi tên, refactor hoặc format code; test, schema, script, cấu hình build/runtime, dependency và file generated liên quan. Không dùng formatter, generator hoặc công cụ khác để sửa gián tiếp trước khi được duyệt.
+- Ưu tiên dùng `apply_patch` khi sửa tệp văn bản.
+- Nếu lượt chỉ kiểm tra và không chỉnh sửa tệp, ghi rõ kết quả đó. Chỉ đưa diff khi người dùng yêu cầu.
 - Kế hoạch phải nêu mục tiêu, phạm vi và file/component dự kiến thay đổi, cách triển khai, ảnh hưởng tương thích/migration nếu có và cách kiểm thử.
 - Yêu cầu tính năng, đề nghị sửa lỗi hoặc sự im lặng không tự được coi là duyệt kế hoạch. Khảo sát chỉ đọc, phân tích và soạn tài liệu/kế hoạch được phép trước khi duyệt, miễn không sửa mã nguồn hoặc các file liên quan nêu trên.
 - Sau khi đã được duyệt, thực hiện chủ động trong đúng phạm vi đó; không yêu cầu duyệt lại từng bước hoặc từng file. Nếu phát sinh ngoài phạm vi đã duyệt, trình kế hoạch bổ sung và chờ người dùng **"duyệt"** trước khi chỉnh sửa phần phát sinh.

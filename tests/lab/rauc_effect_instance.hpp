@@ -119,7 +119,10 @@ public:
         need(command(mark_role(), root_ + "/duplicate.log") == 0 && writes_ == 1 && duplicates_ == 1, "duplicate Mark wrote again");
         need(command("status", root_ + "/post-status.log") == 0, "post-Mark status");
     }
-    Json mark_scoped(const Json& context, int requester_pidfd, std::function<void(const update::UpdateWindow&)> native_check, bool crash_after_readback = false, bool crash_before_commit = false) {
+    Json mark_scoped(const Json& context, int requester_pidfd, std::function<void(const update::UpdateWindow&)> native_check,
+                     bool crash_after_readback = false, bool crash_before_commit = false,
+                     LabBinding::Prepare prepare_health = {}, LabBinding::Persist persist_health = {},
+                     rauc_confirmation_lab::HealthBootOrder order = rauc_confirmation_lab::HealthBootOrder::preserve) {
         need(scoped() && !issued_ && writes_ == 0 && static_cast<bool>(native_check), "one scoped confirmation");
         const auto request = update::development::decode_confirmation_request(context.at("request").get<std::string>());
         need(request && request->binding && request->binding->slot == confirmation_slot(), "scoped current slot");
@@ -137,7 +140,11 @@ public:
         binding_.prefix = "healthy-" + hs(request->operation) + '-'; binding_.context = context;
         binding_.crash_after_readback = crash_after_readback;
         binding_.crash_before_commit = crash_before_commit;
-        const auto confirmed = sbk::edge::rauc_confirmation_lab::healthy_boot_state(variables(environment()), confirmation_slot());
+        need(static_cast<bool>(prepare_health) == static_cast<bool>(persist_health), "paired planned health hooks");
+        if (prepare_health) {
+            binding_.journal_version = 5; binding_.prepare_health = std::move(prepare_health); binding_.persist_health = std::move(persist_health);
+        }
+        const auto confirmed = sbk::edge::rauc_confirmation_lab::healthy_boot_state(variables(environment()), confirmation_slot(), order);
         binding_.order = confirmed.at("BOOT_ORDER");
         binding_.reset_a = effect_ == Effect::healthy_a; binding_.reset_b = effect_ == Effect::healthy_b ? 3U : 0U;
         binding_.cancellation = original_requester_.get();
@@ -151,7 +158,8 @@ public:
         const auto intent = load_record(journal_, binding_.prefix + "intent.json", record::Kind::intent);
         const auto receipt = load_record(journal_, binding_.prefix + "receipt.json", record::Kind::receipt);
         const auto readback = environment();
-        need(record::same_operation(intent, receipt) && receipt.at("context") == context && receipt.at("observed_exit") == 0 &&
+        need(record::same_operation(intent, receipt) && receipt.at("context") == context &&
+            (receipt.at("observed_exit") == 0 || (binding_.journal_version == 5 && receipt.at("reconciled") == true)) &&
             receipt.at("after") == hs(hash(readback.data(), readback.size())), "scoped durable readback receipt");
         return receipt;
     }

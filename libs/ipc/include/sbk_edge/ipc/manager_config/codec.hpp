@@ -15,7 +15,8 @@ namespace sbk::edge::ipc::manager_config {
 [[nodiscard]] bool matches_inventory(const Projection&, const ProfileHash&, std::span<const std::string>) noexcept;
 [[nodiscard]] std::optional<HelloReply> negotiate(const HelloRequest&, std::string_view build,
     std::optional<Uuid> owner = {}, bool credential_consumer = false, bool polling = false, bool time_read = false,
-    bool config_catalog_read = false, bool archive_catalog = false, bool time_policy_catalog = false, bool storage_inventory = false);
+    bool config_catalog_read = false, bool archive_catalog = false, bool time_policy_catalog = false, bool storage_inventory = false,
+    bool config_branches = false, bool source_maintenance = false);
 [[nodiscard]] bool correlates(const Message& request, const Message& reply) noexcept;
 [[nodiscard]] bool valid_archive_catalog(const ArchiveCatalogData&, std::int64_t observed_ns) noexcept;
 }

@@ -370,3 +370,24 @@ build là compact VHDX chính khi Ubuntu đã dừng. Nếu chuyển VHDX ngay v
 kích thước hiện tại, D còn khoảng 15,58 GiB trước khi tính phần phát sinh.
 Xem [cách WSL quản lý đĩa ảo](https://learn.microsoft.com/en-us/windows/wsl/disk-space)
 và [điều kiện chạy Optimize-VHD](https://learn.microsoft.com/en-us/powershell/module/hyper-v/optimize-vhd?view=windowsserver2025-ps).
+
+### Chuẩn bị thu hồi dung lượng trên Windows sau R9
+
+Sau audit R9, dọn thêm **4,31 GiB** từ image R3, payload thử R4 và sáu gói
+cũ. Ledger `build/evidence/ota-c3c-candidate-readers/retired-superseded-payloads.json`
+lưu danh sách và SHA-256 metadata đã giữ. Tổng hai đợt dọn trong lượt này là
+19,87 GiB bên trong WSL. Giữ R7, R9 và bốn build dùng lại.
+
+Đã chạy `fstrim -v /` trên Ubuntu chính sau khi QEMU dừng. TRIM đánh dấu các
+dải block trống. Lần đo sau đó tệp VHDX vẫn 51,82 GiB, C trống khoảng 4,99 GiB.
+Windows yêu cầu quyền Hyper-V khi gọi `Get-VHD`. Script
+`build/evidence/ota-c3c-candidate-readers/compact-ubuntu-vhd.ps1` cần PowerShell
+quản trị dưới tài khoản sở hữu distro. Nó kiểm đúng VHDX Ubuntu đã detach và
+in dung lượng trước/sau khi compact. Kết quả thực tế cần lấy từ lượt chạy đó.
+
+Người dùng đã chạy compact bằng PowerShell quản trị. Đo lúc 21:55, VHDX Ubuntu
+giảm từ **51,82 GiB xuống 33,82 GiB**, thu hồi **18,00 GiB** trên Windows.
+Ổ C còn **27,51 GiB** ở lần đo ngay sau compact. Ubuntu khởi động lại và mount
+ext4 đọc/ghi. Bốn `CMakeCache.txt` đều đọc được. SHA-256 của journal và NOR
+R9 khớp audit trước compact. Số liệu gốc nằm trong
+`build/evidence/ota-c3c-candidate-readers/windows-compaction-measurement.json`.

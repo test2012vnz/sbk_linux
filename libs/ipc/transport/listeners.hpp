@@ -7,7 +7,7 @@ class ReadListeners final {
 public:
     ReadListeners(zmq::context_t&, platform::linux::IpcEndpoint&, const QueryServerOptions&);
     ReadListeners(zmq::context_t&, platform::linux::IpcEndpoint&, const std::filesystem::path&,
-        std::string_view domain, int high_water_mark = 4);
+        std::string_view domain, int high_water_mark = 4, std::uint32_t request_bytes = limits::request_bytes);
     ~ReadListeners();
     ReadListeners(const ReadListeners&) = delete;
     ReadListeners& operator=(const ReadListeners&) = delete;

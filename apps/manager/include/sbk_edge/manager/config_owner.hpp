@@ -3,6 +3,7 @@
 #include <sbk_edge/manager/factory_reset.hpp>
 #include <sbk_edge/manager/config_catalog.hpp>
 #include <sbk_edge/config/site_config_loader.hpp>
+#include <sbk_edge/manager/config_branch_prepare.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -27,6 +28,18 @@ struct OwnerResult {
     OwnerId apply_id{};
     FactoryResetStatus reset;
     std::shared_ptr<const ConfigCatalogSample> catalog{}; // Only inspect_storage; no raw document bytes.
+    std::shared_ptr<const storage::ConfigBranchJob> branch{};
+    bool branch_verified{};
+    bool branch_eligible{};
+    OwnerId branch_producer{};
+    std::chrono::steady_clock::time_point branch_sampled_at{};
+    // In-process final authorization only, never serialized as authority.
+    std::shared_ptr<const AdmissionLease> branch_admission{};
+    std::optional<storage::ConfigBranchMaintenance> branch_maintenance{};
+    std::uint64_t branch_registry_revision{};
+    std::string branch_active_id{};
+    std::optional<storage::ConfigVersion> branch_active_version{};
+    bool branch_source_verified{};
 };
 struct OwnerStatus {
     OwnerId instance{};
@@ -41,6 +54,7 @@ struct OwnerStatus {
     OwnerOutcome primary_error{OwnerOutcome::loaded};
     bool worker_exited{};
     FactoryResetStatus reset;
+    bool source_maintenance{};
 };
 class OwnerView final {
 public:
@@ -112,6 +126,7 @@ struct OwnerDiagnostics {
     std::size_t candidate_bytes;
     std::size_t completion_objects;
     std::size_t view_leases;
+    OwnerId instance{}; // Identity from the last immutable published view.
 };
 struct OwnerRequest {
     OwnerAction action{OwnerAction::query_operation};
@@ -130,11 +145,14 @@ struct OwnerRequest {
     // Explicit confirmed version for an in-process recover_network operation.
     const storage::ConfigVersion* recovery_source{};
     bool storage_inventory{}; // inspect_storage only; read actual files on owner worker.
+    const storage::ConfigBranchForkPlan* branch_plan{}; // Borrowed during submit only.
+    std::uint64_t branch_registry_revision{}; // New hold CAS; exact retry may use original revision.
 };
 struct OwnerOptions {
     std::string binding_id{"local"};
     std::shared_ptr<const ResetEnvironment> reset_environment;
     bool allow_network_v2_lab{};
+    std::shared_ptr<ConfigBranchPrepare> branches{};
 };
 class ConfigOwner final {
 public:

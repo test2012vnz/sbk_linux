@@ -11,6 +11,11 @@ PROOF = {'format', 'version', 'operation', 'selector', 'boot', 'reader_pid', 're
          'image_verified', 'metadata_bound', 'inventory_sha256', 'current_helper_sha256', 'candidate_helper_sha256',
          'current_note_sha256', 'candidate_note_sha256', 'namespace_private', 'mappings_restored', 'candidate_executed',
          'sampled_monotonic_ms', 'assessment', 'actual_writers_declared'}
+TRANSACTION = {'generation', 'job', 'release_sha256', 'source_slot', 'target_slot',
+               'target_before_sha256', 'inventory_sha256'}
+PINNED_REQUEST = {'boot', 'policy_sha256', 'active_sha256', 'bundle_sha256', 'bundle_bytes', 'transaction'}
+PINNED_READERS = {'current_helper_sha256', 'candidate_helper_sha256', 'current_note_sha256', 'candidate_note_sha256'}
+INSTALL_NOTES = {'current_install_note_sha256', 'candidate_install_note_sha256'}
 
 
 def require(value, why):
@@ -19,6 +24,51 @@ def require(value, why):
 
 def hexadecimal(value, length=64):
     return type(value) is str and re.fullmatch('[0-9a-f]{' + str(length) + '}', value) is not None and any(c != '0' for c in value)
+
+
+def verify_generation(event, measured):
+    """Check a compatible v2 preflight against independently measured pins."""
+    require(set(measured) == PINNED_REQUEST | PINNED_READERS | INSTALL_NOTES | {'image_sha256', 'nor_sha256'}, 'v2 expected pins')
+    require(set(event) == {'event', 'request', 'proof', 'reader_quiesced', 'production_admission',
+                           'persistent_unchanged', 'nor_sha256'} and event['event'] == 'uboot_generation_candidate_gate'
+            and event['reader_quiesced'] is True and event['production_admission'] is False
+            and event['persistent_unchanged'] is True and hexadecimal(event['nor_sha256'])
+            and event['nor_sha256'] == measured['nor_sha256'], 'v2 readonly event')
+    q, proof = event['request'], event['proof']
+    require(set(q) == REQUEST | {'transaction'} and q['format'] == 'sbk.edge.qemu.candidate-reader-request'
+            and type(q['version']) is int and q['version'] == 2 and q['selector'] == 'valid'
+            and hexadecimal(q['operation'], 32) and type(q['boot']) is str
+            and re.fullmatch('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', q['boot'])
+            and hexadecimal(q['boot'].replace('-', ''), 32), 'v2 request identity')
+    scope = q['transaction']
+    require(set(scope) == TRANSACTION and type(scope['generation']) is int and 0 < scope['generation'] < 2**32
+            and scope['source_slot'] in ('A', 'B') and scope['target_slot'] in ('A', 'B')
+            and scope['source_slot'] != scope['target_slot'] and hexadecimal(scope['job'], 32)
+            and all(hexadecimal(scope[key]) for key in ('release_sha256', 'target_before_sha256', 'inventory_sha256')),
+            'v2 transaction identity')
+    require(all(q[key] == measured[key] for key in PINNED_REQUEST)
+            and all(hexadecimal(q[key]) for key in ('policy_sha256', 'active_sha256', 'bundle_sha256'))
+            and type(q['bundle_bytes']) is int and 4096 < q['bundle_bytes'] <= 256 * 1024 * 1024, 'v2 request measured pins')
+    require(all(type(q[key]) is int and 0 <= q[key] <= (2**63 - 1) // 4
+                for key in ('issued_monotonic_ms', 'issued_boottime_ms', 'deadline_ms'))
+            and q['issued_boottime_ms'] >= q['issued_monotonic_ms']
+            and q['deadline_ms'] == q['issued_monotonic_ms'] + 90000, 'v2 original clock')
+    canonical = json.dumps(q, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+    require(set(proof) == PROOF | INSTALL_NOTES | {'transaction'} and proof['format'] == 'sbk.edge.qemu.candidate-reader-result'
+            and type(proof['version']) is int and proof['version'] == 2
+            and type(proof['reader_pid']) is int and 1 < proof['reader_pid'] <= 2**31 - 1
+            and type(proof['transaction']['generation']) is int and proof['transaction'] == scope
+            and all(proof[key] == q[key] for key in ('operation', 'selector', 'boot', 'active_sha256', 'bundle_sha256'))
+            and proof['request_sha256'] == hashlib.sha256(canonical).hexdigest(), 'v2 proof binding')
+    require(proof['stage'] == 'accepted' and proof['decision'] == proof['assessment'] == 'compatible'
+            and proof['inventory_sha256'] == scope['inventory_sha256']
+            and hexadecimal(measured['image_sha256']) and proof['expected_image_sha256'] == proof['image_sha256'] == measured['image_sha256']
+            and all(hexadecimal(proof[key]) and proof[key] == measured[key] for key in PINNED_READERS | INSTALL_NOTES), 'v2 accepted peer pins')
+    require(all(proof[key] is True for key in ('signature_verified', 'image_verified', 'metadata_bound', 'namespace_private',
+                                              'mappings_restored', 'actual_writers_declared')) and proof['candidate_executed'] is False
+            and type(proof['sampled_monotonic_ms']) is int
+            and q['issued_monotonic_ms'] <= proof['sampled_monotonic_ms'] < q['deadline_ms'], 'v2 proof completion')
+    return event
 
 
 def verify(prepared, policy, events):

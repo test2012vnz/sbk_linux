@@ -49,9 +49,10 @@ inline Json reconcile(int journal, const std::string& prefix, std::string_view b
         const auto value = load_record(journal, prefix + "receipt.json", boot_effect_record::Kind::receipt); need(boot_effect_record::same_operation(intent, value), "existing receipt mismatch"); return value;
     }
     need(errno == ENOENT, "receipt lookup");
+    need(intent.at("version") != 5, "planned health requires plan-bound receipt recovery");
     Json value{{"format", "sbk.edge.nor-guard-lab-receipt"}, {"version", intent.at("version")}, {"action", intent.at("action")}, {"operation", intent.at("operation")}, {"boot", intent.at("boot")}, {"after", intent.at("after")},
         {"resolved_by_readback", true}, {"child_quiesced", true}, {"completion_ack_used", false}, {"effect_dispatches", 1}, {"observed_exit", nullptr}, {"reconciled", true}, {"install_authority", false}};
-    if (intent.at("version") == 4) { value["context"] = intent.at("context"); }
+    if (intent.at("version") >= 4) { value["context"] = intent.at("context"); }
     save(journal, prefix + "receipt.json", value); return load_record(journal, prefix + "receipt.json", boot_effect_record::Kind::receipt);
 }
 inline void owner_crash_cases(int journal, Clock& clock, const platform::linux::NorBootPolicy& policy, std::string_view boot) {

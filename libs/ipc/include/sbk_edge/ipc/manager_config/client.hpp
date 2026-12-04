@@ -1,5 +1,6 @@
 #pragma once
 #include <sbk_edge/ipc/manager_config/types.hpp>
+#include <sbk_edge/ipc/time.hpp>
 #include <sbk_edge/platform/linux/ipc_host.hpp>
 #include <chrono>
 #include <filesystem>
@@ -21,6 +22,8 @@ struct ClientOptions {
     bool offer_archive_catalog{};
     bool offer_time_policy_catalog{};
     bool offer_storage_inventory{};
+    bool offer_config_branches{};
+    bool offer_source_maintenance{};
 };
 class Client final {
 public:
@@ -32,6 +35,7 @@ public:
     [[nodiscard]] Result<Message> acknowledge_credential_bundle(
         CredentialBundleDelivery&, std::chrono::steady_clock::time_point deadline);
     void stop() noexcept;
+    [[nodiscard]] ClockFailure clock_failure() const noexcept;
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;

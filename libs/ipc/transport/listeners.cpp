@@ -9,11 +9,12 @@ using namespace std::chrono_literals;
 class ReadListeners::Listener final {
 public:
     Listener(zmq::context_t& context, platform::linux::IpcEndpoint& path, const std::filesystem::path& key,
-             platform::linux::IpcChannel channel, std::string_view domain, int high_water_mark = 4)
+             platform::linux::IpcChannel channel, std::string_view domain, int high_water_mark = 4,
+             std::uint32_t request_bytes = limits::request_bytes)
         : socket(context, channel == platform::linux::IpcChannel::query ? zmq::socket_type::router : zmq::socket_type::pub),
           monitor(context, zmq::socket_type::pair) {
         const bool rpc = channel == platform::linux::IpcChannel::query;
-        configure(socket, limits::request_bytes); configure(monitor, 4096);
+        configure(socket, request_bytes); configure(monitor, 4096);
         if (rpc) {
             if (high_water_mark < 1) { throw std::invalid_argument("ipc_hwm"); }
             socket.set(zmq::sockopt::sndhwm, high_water_mark);
@@ -61,8 +62,8 @@ ReadListeners::ReadListeners(zmq::context_t& context, platform::linux::IpcEndpoi
     if (options.status_enabled) { status_ = std::make_unique<Listener>(context, path, options.secret_key_file, platform::linux::IpcChannel::status, status_domain); }
 }
 ReadListeners::ReadListeners(zmq::context_t& context, platform::linux::IpcEndpoint& path,
-                             const std::filesystem::path& key, std::string_view domain, int high_water_mark) {
-    query_ = std::make_unique<Listener>(context, path, key, platform::linux::IpcChannel::query, domain, high_water_mark);
+                             const std::filesystem::path& key, std::string_view domain, int high_water_mark, std::uint32_t request_bytes) {
+    query_ = std::make_unique<Listener>(context, path, key, platform::linux::IpcChannel::query, domain, high_water_mark, request_bytes);
 }
 ReadListeners::~ReadListeners() {
     const auto deadline = Steady::now() + 1000ms;

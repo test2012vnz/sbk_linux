@@ -10,7 +10,36 @@ import time
 from types import SimpleNamespace
 
 
-def confirm_gateway(gateway, info, settings, expected, memory, process_files):
+def request_diagnostic(line):
+    prefix = b'Root health owner request: '
+    if not line.startswith(prefix): return None
+    reason = line[len(prefix):].removeprefix(b'RAUC health owner LAB: ')
+    known = (b'install NOR primary scope', b'generation health activation contradicted')
+    return {'event': 'owner_request_error', 'reason': reason.decode('ascii') if reason in known else 'other'}
+
+
+def confirm_gateway(gateway, info, settings, expected, memory, process_files, *, observer=None):
+    try:
+        return confirm_once(gateway, info, settings, expected, memory, process_files, observer=observer)
+    except (AssertionError, EOFError, BrokenPipeError):
+        if not Path('/etc/sbk-generation-lab.json').is_file(): raise
+        # confirm_once reaps the old Owner/Main in finally. Resume only an
+        # already committed, exact same-boot operation, once, without regrant.
+        from gateway_generation import committed_resume
+        committed = committed_resume(info)
+        result = confirm_once(gateway, info, settings, expected, memory, process_files, expected_resume=committed, observer=observer)
+        after = committed_resume(info)
+        assert after == committed and result['resumed'] and result['operation'] == committed['operation']
+        assert result['main_status']['confirm_calls'] == 0
+        assert result['native_admission_sha256'] == committed['native_admission_sha256']
+        event = {'event': 'uboot_generation_transport_recovery', **committed,
+            'new_updater_pid': result['processes']['updater']['pid'], 'physical_regrant': False, 'production_admission': False}
+        print(json.dumps(event, separators=(',', ':')), flush=True)
+        result['transport_recovery'] = event
+        return result
+
+
+def confirm_once(gateway, info, settings, expected, memory, process_files, *, expected_resume=None, observer=None):
     assert Path('/etc/sbk-health-owner').read_text() == 'native-health-owner-v1\n'
     assert os.uname().machine == 'aarch64' and os.geteuid() == 0
     if Path('/etc/sbk-health-no-effect').is_file() and Path('/etc/sbk-slot').read_text() == 'B\n':
@@ -23,11 +52,16 @@ def confirm_gateway(gateway, info, settings, expected, memory, process_files):
         recovery = inject(gateway, info, settings, memory)
     config = Path('/run/gateway-health-owner.json')
     identity = {key: info['catalog_credentials'][key] for key in ('uid', 'gid')}
-    config.write_text(json.dumps({'format': 'sbk.edge.qemu.health-owner', 'version': 1,
+    version = 4 if Path('/etc/sbk-generation-lab.json').is_file() else 1
+    if os.path.lexists('/etc/sbk-health-capacity.json'):
+        from gateway_health_capacity import configured_owner_version
+        version = configured_owner_version(version == 4)
+    config.write_text(json.dumps({'format': 'sbk.edge.qemu.health-owner', 'version': version,
         'catalog': settings, 'identity': identity})); config.chmod(0o600)
     owner = subprocess.Popen(['/bin/rauc-health-owner-lab', '--serve', str(config)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     buffers = {owner.stdout: bytearray(), owner.stderr: bytearray()}
+    stderr_cursor = 0
     slot = Path('/etc/sbk-slot').read_text().strip()
     negative = slot == 'B' and Path('/etc/sbk-trial-mode').read_text() == 'fallback\n'
     started = ready = confirmed = status = processes = None
@@ -47,11 +81,23 @@ def confirm_gateway(gateway, info, settings, expected, memory, process_files):
                     continue
                 buffers[stream].extend(data)
                 assert len(buffers[stream]) <= 65536, 'bounded owner output'
-                if stream is owner.stderr: continue
+                if stream is owner.stderr:
+                    if observer:
+                        while True:
+                            end = buffers[stream].find(b'\n', stderr_cursor)
+                            if end < 0: break
+                            line = bytes(buffers[stream][stderr_cursor:end]); stderr_cursor = end+1
+                            diagnostic = request_diagnostic(line)
+                            if diagnostic: observer(diagnostic)
+                    continue
                 while b'\n' in buffers[stream]:
                     line, _, rest = buffers[stream].partition(b'\n'); buffers[stream][:] = rest
                     event = json.loads(line)
-                    if event['event'] == 'uboot_health_owner_started': started = event
+                    if event['event'] == 'uboot_health_owner_started':
+                        started = event
+                        if observer:
+                            observer({'event': 'owner_started', **{key: event[key] for key in
+                                ('boot', 'slot', 'job', 'native_admission_sha256')}})
                     if event['event'] == 'update_ready':
                         assert started and event['owner_updater_pid'] == started['updater_pid']
                         assert event['development_confirmation_channel'] and not event['development_file_backend']
@@ -62,12 +108,21 @@ def confirm_gateway(gateway, info, settings, expected, memory, process_files):
                             stopped_runtime = gateway.snapshot()['runtime']['pid']
                             os.kill(stopped_runtime, signal.SIGSTOP); fault_since = time.monotonic()
                     if event['event'] == 'uboot_scoped_confirmation':
-                        assert not negative, 'unhealthy B was physically confirmed'
+                        assert not negative and expected_resume is None, 'unexpected physical confirmation'
                         confirmed = event
                     if event['event'] == 'uboot_health_resume':
-                        assert recovery is not None and event['physical_dispatches_this_process'] == 0
+                        assert (recovery is not None or expected_resume is not None) and event['physical_dispatches_this_process'] == 0
+                        if expected_resume:
+                            assert event['operation'] == expected_resume['operation'] and event['journal_version'] == 5
+                            assert event['origin_updater_pid'] == expected_resume['origin_updater_pid'] and event['updater_pid'] != event['origin_updater_pid']
+                            assert event['readback_sha256'] == expected_resume['readback_sha256']
                         resumed = True; confirmed = event
-                    if event['event'] == 'update_status': status = event
+                    if event['event'] == 'update_status':
+                        status = event
+                        if observer:
+                            observer({'event': 'owner_status', **{key: value for key, value in event.items()
+                                if key in ('phase', 'reason', 'health', 'confirm_calls', 'rollback_calls', 'journal_phase')
+                                and type(value) in (int, bool)}})
                     # The independent host verifier consumes native proof events.
                     if event['event'].startswith('uboot_'):
                         print(json.dumps(event, separators=(',', ':')), flush=True)

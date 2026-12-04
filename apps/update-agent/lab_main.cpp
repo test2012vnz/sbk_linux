@@ -3,6 +3,7 @@
 #include <sbk_edge/update/development/installed_catalog.hpp>
 #include <sbk_edge/config/hardware_loader.hpp>
 #include "catalog_main.hpp"
+#include "lab_clock.hpp"
 #include <sbk_edge/update/development/file_backend.hpp>
 #include <sbk_edge/platform/file_input.hpp>
 #include <sbk_edge/platform/linux/durable_files.hpp>
@@ -32,15 +33,7 @@ using Json = nlohmann::json;
 class LinuxClock final : public UpdateClock {
 public:
     std::optional<ClockPair> now() const noexcept override {
-        timespec first{}, boot{}, last{};
-        if (::clock_gettime(CLOCK_MONOTONIC, &first) || ::clock_gettime(CLOCK_BOOTTIME, &boot) || ::clock_gettime(CLOCK_MONOTONIC, &last)) { return {}; }
-        const auto ms = [](timespec t) -> std::optional<std::int64_t> {
-            if (t.tv_sec < 0 || t.tv_sec > INT64_MAX / 4000 || t.tv_nsec < 0 || t.tv_nsec >= 1000000000) { return {}; }
-            return t.tv_sec * 1000 + t.tv_nsec / 1000000;
-        };
-        const auto a = ms(first), b = ms(boot), c = ms(last);
-        if (!a || !b || !c || *c < *a || *c - *a > 2) { return {}; }
-        return ClockPair{*a, *b};
+        return sample_lab_clock([](clockid_t id, timespec* value) noexcept { return ::clock_gettime(id, value); });
     }
 };
 template<class Bytes> std::string hex(const Bytes& bytes) {
@@ -144,9 +137,23 @@ Json installed_report(const InstalledCatalogResult& captured, std::uint64_t sequ
 int boot_confirmation_main(int argc, char** argv) {
     // This mode cannot own Root resources. Its inherited channel is supplied by
     // the privileged launcher; stdin is the separately trusted health source.
-    if ((argc != 4 && argc != 5) || ::geteuid() == 0 || ::getegid() == 0) { return 2; }
-    const bool enroll = argc == 5 && std::string_view(argv[4]) == "--enroll";
-    if (argc == 5 && !enroll) { return 2; }
+    if (argc < 4 || argc > 7 || ::geteuid() == 0 || ::getegid() == 0) { return 2; }
+    bool enroll{}, budget_set{};
+    ConfirmationOptions options;
+    constexpr std::string_view budget_option = "--operation-budget-ms=";
+    for (int index = 4; index < argc; ++index) {
+        const std::string_view argument(argv[index]);
+        if (argument == "--enroll" && !enroll) { enroll = true; }
+        else if (argument.starts_with(budget_option) && !budget_set) {
+            const auto number = argument.substr(budget_option.size());
+            const auto parsed_budget = std::from_chars(number.data(), number.data() + number.size(), options.operation_budget_ms);
+            if (parsed_budget.ec != std::errc{} || parsed_budget.ptr != number.data() + number.size() ||
+                options.operation_budget_ms < 10 || options.operation_budget_ms > 1000) { return 2; }
+            budget_set = true;
+        } else if (argument == "--require-full-confirm-window" && !options.require_full_confirm_window) {
+            options.require_full_confirm_window = true;
+        } else { return 2; }
+    }
     int descriptor{-1}; const std::string_view text(argv[2]);
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), descriptor);
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || descriptor < 3) { return 2; }
@@ -156,7 +163,7 @@ int boot_confirmation_main(int argc, char** argv) {
     LinuxClock clock; Ids ids;
     const auto current_window = [&] {
         const auto now = clock.now(); if (!now) { throw std::runtime_error("clock"); }
-        return UpdateWindow{clock, *now, now->monotonic_ms + 500, 5, signals.cancellation()};
+        return UpdateWindow{clock, *now, now->monotonic_ms + options.operation_budget_ms, 5, signals.cancellation()};
     };
     platform::linux::ConfirmationChannelBackend backend(descriptor, current_window());
     if (::close(descriptor)) { return 2; }
@@ -167,7 +174,7 @@ int boot_confirmation_main(int argc, char** argv) {
         return 4;
     }
     TrialJournal journal(files(argv[3]));
-    ConfirmationOwner owner(journal, backend, clock, ids, {}, signals.cancellation());
+    ConfirmationOwner owner(journal, backend, clock, ids, options, signals.cancellation());
     ServiceHealthAdapter adapter(admitted.binding, admitted.policy);
     const auto initial = enroll ? owner.enroll(true) : owner.resume();
     if (initial.phase != ConfirmationPhase::waiting_health && initial.phase != ConfirmationPhase::confirmed && initial.phase != ConfirmationPhase::not_applied) {

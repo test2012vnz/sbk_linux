@@ -733,35 +733,37 @@ G0/G1 ưu tiên phần mềm trên host và không bị chặn bởi SDK/BSP. Th
 
 Vai trò: LX = Linux/C++; INT = tích hợp thiết bị; FE = Web; NET = mạng/VPN; HW = phần cứng; QA = kiểm thử; PO = người phụ trách sản phẩm. Một người có thể đảm nhiệm nhiều vai trò.
 
+Gạch ngang riêng giá trị ở cột ID khi hạng mục đã đạt tiêu chí trong phạm vi được ghi ở [SESSION.md](SESSION.md), ví dụ `~~PL05~~`. Các hạng mục mới hoàn thành một phần hoặc còn thiếu nghiệm thu board, HIL hay production giữ nguyên ID.
+
 | ID | Epic | Loại | Công việc và mục đích | Tiêu chí hoàn thành | Vai trò | SP |
 | --- | --- | --- | --- | --- | --- | --- |
 | PL01 | Nền tảng | Spike/research | Xác minh ABI/toolchain/image khi bắt đầu tích hợp board; không chặn phát triển host | Manifest target có version/hash, hướng dẫn deploy/build và blocker | LX/HW | 3 |
 | PL02 | Nền tảng | Spike/research | Kiểm tra RS485/WAN/LAN/RTC/watchdog ở luồng B trước HIL | Ma trận thiết bị thật và log cho từng IO, tách kết quả mock | LX/HW | 5 |
 | PL03 | Nền tảng | Spike/research | Đóng baseline Aster và ma trận chức năng/profile P0 | Snapshot nguồn, golden set và danh sách HIL cần làm | LX/INT/PO | 3 |
 | PL04 | Nền tảng | Story back-end | Dựng native build/lifecycle trước; bổ sung target preset trong luồng B | Host build và restart/stop có test; cross-build được xác nhận khi target có sẵn | LX | 8 |
-| PL05 | Nền tảng | Story back-end | Xây IPC có version, deadline và queue bounded | Test reconnect, message sai/quá lớn và consumer chậm đạt | LX | 5 |
-| PL06 | Nền tảng | Story back-end | Xây owner cấu hình file JSON với atomic commit/recovery, revision và applied state | Round-trip, CAS conflict, commit/apply lỗi có kết quả xác định | LX | 8 |
-| PL07 | Nền tảng | Story back-end | Thiết lập CI, dependency lock và manifest artifact | Build/test tự động, version và checksum truy vết được | LX/QA | 5 |
-| PL08 | Phần cứng cấu hình | Story back-end | Định nghĩa hardware JSON Schema, loader và validator | Parse/version/semantic/resource limit, duplicate ID và config hỏng được kiểm tra | LX | 5 |
-| PL09 | Phần cứng cấu hình | Story back-end | Xây resolver và HardwareRegistry cùng generation | Mapping tài nguyên ổn định, required/optional, binding và IPC generation đạt | LX/NET | 8 |
+| ~~PL05~~ | Nền tảng | Story back-end | Xây IPC có version, deadline và queue bounded | Test reconnect, message sai/quá lớn và consumer chậm đạt | LX | 5 |
+| ~~PL06~~ | Nền tảng | Story back-end | Xây owner cấu hình file JSON với atomic commit/recovery, revision và applied state | Round-trip, CAS conflict, commit/apply lỗi có kết quả xác định | LX | 8 |
+| ~~PL07~~ | Nền tảng | Story back-end | Thiết lập CI, dependency lock và manifest artifact | Build/test tự động, version và checksum truy vết được | LX/QA | 5 |
+| ~~PL08~~ | Phần cứng cấu hình | Story back-end | Định nghĩa hardware JSON Schema, loader và validator | Parse/version/semantic/resource limit, duplicate ID và config hỏng được kiểm tra | LX | 5 |
+| ~~PL09~~ | Phần cứng cấu hình | Story back-end | Xây resolver và HardwareRegistry cùng generation | Mapping tài nguyên ổn định, required/optional, binding và IPC generation đạt | LX/NET | 8 |
 | PL10 | Phần cứng cấu hình | Story tích hợp thiết bị – nền tảng | Xây profile matrix và UI capabilities động | Cùng app artifact chạy profile 1/2/3 RS485, 1/2/4 Ethernet không rebuild; phân biệt fixture/HIL | LX/FE/QA | 5 |
 | DV01 | Thiết bị | Story tích hợp thiết bị – nền tảng | Xây transport N RS485 theo inventory | Mỗi bus một owner; profile 1/2/3 bus đồng thời, timeout/reconnect/parity đạt | LX/INT | 8 |
-| DV02 | Thiết bị | Story back-end | Xây TCP pool và scheduler theo ngân sách | Endpoint blackhole không chặn fleet; control có deadline | LX | 8 |
-| DV03 | Thiết bị | Story back-end | Port point model, quality và snapshot | Golden data, stale/partial và sequence/reboot đạt | LX/INT | 5 |
+| ~~DV02~~ | Thiết bị | Story back-end | Xây TCP pool và scheduler theo ngân sách | Endpoint blackhole không chặn fleet; control có deadline | LX | 8 |
+| ~~DV03~~ | Thiết bị | Story back-end | Port point model, quality và snapshot | Golden data, stale/partial và sequence/reboot đạt | LX/INT | 5 |
 | DV04 | Thiết bị | Story tích hợp thiết bị – nền tảng | Port nhóm profile meter/inverter ưu tiên | Golden và HIL đúng model/firmware được ghi nhận | INT | 8 |
 | DV05 | Thiết bị | Story tích hợp thiết bị – nền tảng | Port nhóm PCS/BESS ưu tiên và feedback | Capability, write/readback và lỗi thiết bị đạt trên bench | INT/LX | 8 |
-| DV06 | Thiết bị | Story back-end | Audit và mở capacity theo mức tải | Không còn trần cũ gây sai; báo cáo 60/100/200/300 theo topology | LX/QA | 5 |
-| CT01 | Điều khiển | Story back-end | Port site aggregation và core evaluator | Golden/scenario so với baseline có sai khác được giải thích | LX | 8 |
-| CT02 | Điều khiển | Story back-end | Xây executor, arbitration và hạn dùng lệnh | Lệnh trùng/cũ/hết hạn và đổi identity bị xử lý đúng | LX | 8 |
+| ~~DV06~~ | Thiết bị | Story back-end | Audit và mở capacity theo mức tải | Không còn trần cũ gây sai; báo cáo 60/100/200/300 theo topology | LX/QA | 5 |
+| ~~CT01~~ | Điều khiển | Story back-end | Port site aggregation và core evaluator | Golden/scenario so với baseline có sai khác được giải thích | LX | 8 |
+| ~~CT02~~ | Điều khiển | Story back-end | Xây executor, arbitration và hạn dùng lệnh | Lệnh trùng/cũ/hết hạn và đổi identity bị xử lý đúng | LX | 8 |
 | CT03 | Điều khiển | Story tích hợp thiết bị – nền tảng | Nghiệm thu anti-export và Solar ceiling | Shadow và bench tải biến động đạt gate đã chốt | LX/INT/QA | 8 |
 | CT04 | Điều khiển | Story tích hợp thiết bị – nền tảng | Nghiệm thu BESS, TOU và SOC/BMS constraint | Đổi chiều, mất feedback, owner loss và lịch đạt | LX/INT/QA | 8 |
 | NT01 | Mạng | Spike/research | Chốt topology WAN/LAN và peer VPN | IP plan, ACL, auth, selector, return route và peer test được xác định | NET/PO | 3 |
-| NT02 | Mạng | Story back-end | Xây net-agent và backend WAN/LAN | Mapping bền vững; DHCP/static, DNS, conflict và apply recovery đạt | NET/LX | 8 |
-| NT03 | Mạng | Story back-end | Xây firewall, forwarding và NAT theo zone | Ma trận allow/deny và chặn plaintext được kiểm bằng capture | NET/QA | 8 |
+| ~~NT02~~ | Mạng | Story back-end | Xây net-agent và backend WAN/LAN | Mapping bền vững; DHCP/static, DNS, conflict và apply recovery đạt | NET/LX | 8 |
+| ~~NT03~~ | Mạng | Story back-end | Xây firewall, forwarding và NAT theo zone | Ma trận allow/deny và chặn plaintext được kiểm bằng capture | NET/QA | 8 |
 | NT04 | Mạng | Story tích hợp thiết bị – nền tảng | Tích hợp Wi-Fi STA/AP và 4G theo module | Reconnect và uplink selection đạt trên module thật | NET/INT | 8 |
 | NT05 | Mạng | Story back-end | Hoàn thiện failover và trạng thái mạng | Có đo từng giai đoạn; LAN/polling không bị reset khi đổi uplink | NET/QA | 5 |
 | VP01 | VPN | Spike/research | Chạy PoC strongSwan trên BSP và peer thử | Kernel/package/route/SA hoạt động hoặc có blocker và hướng xử lý | NET/LX | 5 |
-| VP02 | VPN | Story back-end | Tạo adapter cấu hình và lifecycle IPsec | Load/enable/disable/reconnect có validation và rollback | NET/LX | 8 |
+| ~~VP02~~ | VPN | Story back-end | Tạo adapter cấu hình và lifecycle IPsec | Load/enable/disable/reconnect có validation và rollback | NET/LX | 8 |
 | VP03 | VPN | Story back-end | Xây credential lifecycle và phân quyền VICI | Import/rotate/expiry, quyền file/socket và redaction đạt | NET/LX | 5 |
 | VP04 | VPN | Story tích hợp thiết bị – nền tảng | Thử NAT-T, rekey và đổi uplink với peer | Đi hai chiều; SA lỗi/rekey/4G/peer down có evidence | NET/QA | 8 |
 | VP05 | VPN | Story front-end | Xây màn hình VPN và WAN/LAN | Config/status/error, quyền và apply confirmation có test | FE/NET | 5 |

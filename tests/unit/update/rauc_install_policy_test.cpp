@@ -64,6 +64,21 @@ TEST(RaucCandidatePolicy, RequiresClosedImageAndWholeBundleBindingsWithoutBumpin
     value=gated_policy(); value["reader_bundles"]["unknown"]=std::string(64,'f'); EXPECT_FALSE(policy(value.dump()));
     value=gated_policy(); value["reader_bundles"]["valid"]=true; EXPECT_FALSE(policy(value.dump()));
 }
+TEST(RaucCandidatePolicy, GenerationPolicyPinsJobManifestAndSingleBundle) {
+    auto generation=paired_policy();
+    generation.update(Json{{"version",4},{"reader_gate",true},{"job",std::string(32,'d')},
+                           {"bundle_sha256",std::string(64,'e')},{"release_sha256",std::string(64,'f')}});
+    ASSERT_TRUE(policy(generation.dump()));
+    EXPECT_EQ(sbk::edge::rauc_install_lab::expected_bundle(generation,"valid"),generation.at("bundle_sha256"));
+    EXPECT_ANY_THROW(sbk::edge::rauc_install_lab::expected_bundle(generation,"badca"));
+    EXPECT_ANY_THROW(sbk::edge::rauc_install_lab::receipt_version(generation));
+    for (const auto* key:{"job","bundle_sha256","release_sha256","reader_gate"}) {
+        auto changed=generation; changed.erase(key); EXPECT_FALSE(policy(changed.dump()));
+    }
+    auto changed=generation; changed["reader_bundles"]=Json::object(); EXPECT_FALSE(policy(changed.dump()));
+    changed=generation; changed["reader_gate"]=1; EXPECT_FALSE(policy(changed.dump()));
+    changed=generation; changed["version"]=3; EXPECT_FALSE(policy(changed.dump()));
+}
 TEST(RaucPairedPolicy, RequiresAllActualApplicationFilesWithoutTraversalOrDuplicates) {
     using sbk::edge::rauc_image_lab::manifest; EXPECT_TRUE(manifest(image_manifest().dump())); auto value = image_manifest(); value["applications"].erase(0); EXPECT_FALSE(manifest(value.dump()));
     value = image_manifest(); value["applications"][1] = value["applications"][0]; EXPECT_FALSE(manifest(value.dump())); value = image_manifest(); value["applications"][0]["path"] = "../file"; EXPECT_FALSE(manifest(value.dump())); value = image_manifest(); value["kernel"]["sha256"] = std::string(64, '0'); EXPECT_FALSE(manifest(value.dump()));

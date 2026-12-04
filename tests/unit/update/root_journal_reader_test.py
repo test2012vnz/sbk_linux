@@ -112,6 +112,85 @@ class ElfBoundary(unittest.TestCase):
 
 
 class FileMeasurement(unittest.TestCase):
+    def test_install_note_has_separate_schema_and_same_whole_elf_binding(self):
+        extension = {'format': 'sbk.edge.qemu.install-journal-support', 'version': 6,
+                     'family': 'sbk.edge.qemu.nor-journal', 'formats': [
+                         {'id': name, 'read': {'min': 1, 'max': 1}, 'write': {'min': 1, 'max': 1}}
+                         for name in readers.INSTALL_FORMATS]}
+        raw = json.dumps(extension).encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'input'
+            path.write_bytes(elf())
+            path.chmod(0o755)
+            self.assertIsNone(readers.measure(path, include_install=True)['install'])
+            companion = note(raw, kind=readers.INSTALL_NOTE_TYPE)
+            path.write_bytes(elf(note() + companion))
+            measured = readers.measure(path, include_install=True)
+            self.assertEqual(measured['artifact'], readers.measure(path))
+            self.assertEqual(measured['artifact']['helper']['sha256'], readers.hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(measured['install']['note_sha256'], readers.hashlib.sha256(raw).hexdigest())
+            self.assertEqual(measured['install']['support'], extension)
+            self.assertEqual(readers.note_from_bytes(path.read_bytes()), json.dumps(support()).encode())
+            for bad in (companion + companion, note(b'{}', kind=readers.INSTALL_NOTE_TYPE),
+                        note(json.dumps(support()).encode(), kind=readers.INSTALL_NOTE_TYPE)):
+                with self.subTest(bad=bad[:24]):
+                    path.write_bytes(elf(note() + bad))
+                    self.assertEqual(readers.measure(path)['support'], support())
+                    with self.assertRaises(ValueError):
+                        readers.measure(path, include_install=True)
+
+    def test_model_note_is_readable_but_cannot_claim_guarded_formats(self):
+        entries = [{'id': name, 'read': {'min': 1, 'max': 1}, 'write': None}
+                   for name in readers.INSTALL_MODEL_FORMATS]
+        extension = {'format': 'sbk.edge.qemu.install-journal-support', 'version': 1,
+                     'family': 'sbk.edge.qemu.nor-journal', 'formats': entries}
+        raw = json.dumps(extension).encode()
+        self.assertEqual(readers.parse_install_support(raw), extension)
+        extension['version'] = 2
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+        extension['formats'] += [{'id': name, 'read': {'min': 1, 'max': 1}, 'write': None}
+                                 for name in readers.GUARDED_INSTALL_FORMATS[2:]]
+        self.assertEqual(readers.parse_install_support(json.dumps(extension).encode()), extension)
+        extension['version'] = 3
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+        extension['formats'] += [{'id': name, 'read': {'min': 1, 'max': 1}, 'write': None}
+                                 for name in readers.ACTIVATION_INSTALL_FORMATS[4:]]
+        self.assertEqual(readers.parse_install_support(json.dumps(extension).encode()), extension)
+        extension['version'] = 4
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+        extension['formats'].append({'id': readers.INSTALL_FORMATS[6], 'read': {'min': 1, 'max': 1}, 'write': None})
+        self.assertEqual(readers.parse_install_support(json.dumps(extension).encode()), extension)
+        extension['version'] = 5
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+        extension['formats'].append({'id': readers.INSTALL_FORMATS[7], 'read': {'min': 1, 'max': 1}, 'write': None})
+        self.assertEqual(readers.parse_install_support(json.dumps(extension).encode()), extension)
+        extension['version'] = 6
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+        extension['formats'].append({'id': readers.INSTALL_FORMATS[8], 'read': {'min': 1, 'max': 1}, 'write': None})
+        self.assertEqual(readers.parse_install_support(json.dumps(extension).encode()), extension)
+        extension['version'] = 1
+        with self.assertRaises(ValueError):
+            readers.parse_install_support(json.dumps(extension).encode())
+
+    def test_fallback_note_cannot_hide_a_missing_or_duplicate_reader(self):
+        def support():
+            return {'format': 'sbk.edge.qemu.install-journal-support', 'version': 6,
+                    'family': 'sbk.edge.qemu.nor-journal', 'formats': [
+                        {'id': name, 'read': {'min': 1, 'max': 1}, 'write': {'min': 1, 'max': 1}}
+                        for name in readers.INSTALL_FORMATS]}
+        for kind in ('missing', 'duplicate', 'unknown'):
+            value = support()
+            if kind == 'missing': value['formats'].pop()
+            elif kind == 'duplicate': value['formats'][-1] = value['formats'][0]
+            else: value['formats'][-1]['id'] = 'sbk.edge.qemu.unknown'
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                readers.parse_install_support(json.dumps(value).encode())
+
     def test_same_file_note_and_hash_are_bound_without_executing_the_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'fake-elf'; path.write_bytes(elf()); path.chmod(0o755)

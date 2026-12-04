@@ -36,6 +36,99 @@ Version read(const wire::Version& in) {
     need(in.has_generation()); out.generation = bytes_value<16>(in.generation());
     return out;
 }
+void write(const BranchRequest& in, wire::BranchRequest& out) {
+    out.set_action(static_cast<wire::BranchAction>(in.action)); out.set_operation(bytes_string(in.operation));
+    if (in.trace) { out.set_trace(bytes_string(*in.trace)); }
+    if (in.plan) { out.set_canonical_plan(*in.plan); }
+    if (in.plan_sha256) { out.set_plan_sha256(bytes_string(*in.plan_sha256)); }
+    if (in.registry_revision) { out.set_registry_revision(in.registry_revision); }
+    if (in.active_expected) { write(*in.active_expected,*out.mutable_active_expected()); }
+}
+BranchRequest read(const wire::BranchRequest& in) {
+    need(in.has_action() && in.has_operation());
+    BranchRequest out{enumeration<BranchAction>(in.action(),6),bytes_value<16>(in.operation()),{},{},{}};
+    if (in.has_trace()) { out.trace=bytes_value<16>(in.trace()); }
+    if (in.has_canonical_plan()) { out.plan=in.canonical_plan(); }
+    if (in.has_plan_sha256()) { out.plan_sha256=bytes_value<32>(in.plan_sha256()); }
+    if (in.has_registry_revision()) { need(in.registry_revision()!=0);out.registry_revision=in.registry_revision(); }
+    if (in.has_active_expected()) { out.active_expected=read(in.active_expected()); }
+    return out;
+}
+void write(const BranchStorageLimits& in, wire::BranchStorageLimits& out) {
+    out.set_document_bytes(in.document_bytes); out.set_generation_bytes(in.generation_bytes);
+    out.set_manifest_bytes(in.manifest_bytes); out.set_record_bytes(in.record_bytes); out.set_journal_bytes(in.journal_bytes);
+    out.set_retained_generations(in.retained_generations); out.set_operation_records(in.operation_records);
+    out.set_quota_bytes(in.quota_bytes); out.set_free_space_floor_bytes(in.free_space_floor_bytes);
+}
+BranchStorageLimits read(const wire::BranchStorageLimits& in) {
+    need(in.has_document_bytes() && in.has_generation_bytes() && in.has_manifest_bytes() && in.has_record_bytes() &&
+        in.has_journal_bytes() && in.has_retained_generations() && in.has_operation_records() &&
+        in.has_quota_bytes() && in.has_free_space_floor_bytes());
+    return {in.document_bytes(),in.generation_bytes(),in.manifest_bytes(),in.record_bytes(),in.journal_bytes(),
+        in.retained_generations(),in.operation_records(),in.quota_bytes(),in.free_space_floor_bytes()};
+}
+void write(const BranchRecord& in, wire::BranchRecord& out) {
+    out.set_job(bytes_string(in.job)); out.set_trace(bytes_string(in.trace));
+    out.set_source_branch(bytes_string(in.source_branch)); out.set_target_branch(bytes_string(in.target_branch));
+    out.set_reset_epoch(bytes_string(in.reset_epoch)); out.set_reset_generation(in.reset_generation);
+    out.set_eligible(in.eligible); out.set_verified(in.verified);
+    if (in.prepared) {
+        const auto& p=*in.prepared; auto& result=*out.mutable_prepared();
+        result.set_inventory_sha256(bytes_string(p.inventory)); result.set_reserved_bytes(p.reserved_bytes);
+        write(p.limits,*result.mutable_limits()); result.set_recovered(p.recovered);
+        for (const auto& v:p.versions) { write(v,*result.add_versions()); }
+    }
+}
+BranchRecord read(const wire::BranchRecord& in) {
+    need(in.has_job() && in.has_trace() && in.has_source_branch() && in.has_target_branch() &&
+        in.has_reset_epoch() && in.has_reset_generation() && in.has_eligible() && in.has_verified());
+    BranchRecord out{bytes_value<16>(in.job()),bytes_value<16>(in.trace()),bytes_value<16>(in.source_branch()),
+        bytes_value<16>(in.target_branch()),bytes_value<16>(in.reset_epoch()),in.reset_generation(),in.eligible(),in.verified(),{}};
+    if (in.has_prepared()) {
+        const auto& p=in.prepared(); need(p.has_inventory_sha256() && p.has_reserved_bytes() && p.has_limits() && p.has_recovered());
+        BranchPrepared value{bytes_value<32>(p.inventory_sha256()),p.reserved_bytes(),read(p.limits()),{},p.recovered()};
+        for (const auto& v:p.versions()) { value.versions.push_back(read(v)); }
+        out.prepared=std::move(value);
+    }
+    return out;
+}
+void write(const BranchMaintenance& in,wire::BranchMaintenance& out) {
+    out.set_operation(bytes_string(in.operation));out.set_job(bytes_string(in.job));out.set_source_branch(bytes_string(in.source_branch));
+    write(in.expected,*out.mutable_expected());out.set_actor(bytes_string(in.actor));out.set_trace(bytes_string(in.trace));
+    out.set_source(static_cast<wire::BranchChangeSource>(in.source));out.set_reset_epoch(bytes_string(in.reset_epoch));
+    out.set_reset_generation(in.reset_generation);out.set_active_branch(bytes_string(in.active_branch));write(in.active,*out.mutable_active());
+    out.set_source_verified(in.source_verified);
+    if(in.release){out.mutable_release()->set_operation(bytes_string(in.release->operation));out.mutable_release()->set_trace(bytes_string(in.release->trace));}
+}
+BranchMaintenance read(const wire::BranchMaintenance& in) {
+    need(in.has_operation()&&in.has_job()&&in.has_source_branch()&&in.has_expected()&&in.has_actor()&&in.has_trace()&&in.has_source()&&
+        in.has_reset_epoch()&&in.has_reset_generation()&&in.has_active_branch()&&in.has_active()&&in.has_source_verified());
+    BranchMaintenance out{bytes_value<16>(in.operation()),bytes_value<16>(in.job()),bytes_value<16>(in.source_branch()),bytes_value<16>(in.actor()),
+        bytes_value<16>(in.trace()),bytes_value<16>(in.reset_epoch()),bytes_value<16>(in.active_branch()),read(in.expected()),read(in.active()),
+        enumeration<BranchChangeSource>(in.source(),5),in.reset_generation(),in.source_verified(),{}};
+    if(in.has_release()){need(in.release().has_operation()&&in.release().has_trace());out.release=BranchMaintenanceRelease{
+        bytes_value<16>(in.release().operation()),bytes_value<16>(in.release().trace())};}
+    return out;
+}
+void write(const BranchReply& in, wire::BranchReply& out) {
+    out.set_action(static_cast<wire::BranchAction>(in.action)); out.set_operation(bytes_string(in.operation));
+    out.set_producer_instance(bytes_string(in.producer)); out.set_sampled_mono_ns(static_cast<std::uint64_t>(in.sampled_ns));
+    out.set_disposition(static_cast<wire::BranchDisposition>(in.disposition));
+    if (in.plan_sha256) { out.set_plan_sha256(bytes_string(*in.plan_sha256)); }
+    if (in.record) { write(*in.record,*out.mutable_record()); }
+    if(in.registry_revision){out.set_registry_revision(in.registry_revision);}
+    if(in.maintenance){write(*in.maintenance,*out.mutable_maintenance());}
+}
+BranchReply read(const wire::BranchReply& in) {
+    need(in.has_action() && in.has_operation() && in.has_producer_instance() && in.has_sampled_mono_ns() && in.has_disposition());
+    BranchReply out{enumeration<BranchAction>(in.action(),6),bytes_value<16>(in.operation()),bytes_value<16>(in.producer_instance()),
+        time_value(in.sampled_mono_ns()),enumeration<BranchDisposition>(in.disposition(),4),{}, {}};
+    if (in.has_plan_sha256()) { out.plan_sha256=bytes_value<32>(in.plan_sha256()); }
+    if (in.has_record()) { out.record=read(in.record()); }
+    if(in.has_registry_revision()){need(in.registry_revision()!=0);out.registry_revision=in.registry_revision();}
+    if(in.has_maintenance()){out.maintenance=read(in.maintenance());}
+    return out;
+}
 void write(const ArchiveCatalogData& in, wire::ArchiveCatalogData& out) {
     out.set_producer_instance(bytes_string(in.producer)); out.set_sequence(in.sequence);
     out.set_sampled_mono_ns(static_cast<std::uint64_t>(in.sampled_ns));
@@ -430,11 +523,14 @@ void write(const HelloRequest& in, wire::HelloRequest& out) {
     for (const auto& f : in.supported) { out.add_supported(f); }
     for (const auto& f : in.required) { out.add_required(f); }
     write(in.limits, *out.mutable_limits());
+    if (in.branch_request_bytes) { out.set_branch_request_bytes(*in.branch_request_bytes); }
 }
 HelloRequest read(const wire::HelloRequest& in) {
     need(in.has_min_minor() && in.has_max_minor() && in.has_limits());
-    return {in.min_minor(), in.max_minor(), {in.supported().begin(), in.supported().end()},
+    HelloRequest out{in.min_minor(), in.max_minor(), {in.supported().begin(), in.supported().end()},
         {in.required().begin(), in.required().end()}, read(in.limits())};
+    if (in.has_branch_request_bytes()) { out.branch_request_bytes=in.branch_request_bytes(); }
+    return out;
 }
 void write(const HelloReply& in, wire::HelloReply& out) {
     out.set_selected_minor(0); out.set_build_id(in.build_id);
@@ -561,6 +657,10 @@ wire::Envelope write(const Message& m) {
             write(value, *out.mutable_archive_catalog_query());
         } else if constexpr (std::is_same_v<T, ArchiveCatalogReply>) {
             write(value, *out.mutable_archive_catalog_reply());
+        } else if constexpr (std::is_same_v<T, BranchRequest>) {
+            write(value, *out.mutable_branch_request());
+        } else if constexpr (std::is_same_v<T, BranchReply>) {
+            write(value, *out.mutable_branch_reply());
         }
     }, m.payload);
     return out;
@@ -622,6 +722,8 @@ Payload read_payload(const wire::Envelope& in) {
     case 59: return read(in.config_catalog());
     case 60: return read(in.archive_catalog_query());
     case 61: return read(in.archive_catalog_reply());
+    case 62: return read(in.branch_request());
+    case 63: return read(in.branch_reply());
     default: throw Invalid{};
     }
 }
@@ -652,7 +754,7 @@ bool catalog_payload(const Payload& payload) {
 bool archive_payload(const Payload& payload) {
     return std::holds_alternative<ArchiveCatalogQuery>(payload) || std::holds_alternative<ArchiveCatalogReply>(payload);
 }
-bool valid(Limits x) { return x.request >= 512 && x.request <= request_cap && x.reply >= 512 && x.reply <= reply_cap; }
+bool valid(Limits x) { return x.request >= 512 && x.request <= branch_request_cap && x.reply >= 512 && x.reply <= reply_cap; }
 void validate(const Version& v) { need(nonzero(v.store) && nonzero(v.epoch) && nonzero(v.generation) && v.revision && ascii(v.binding, true)); }
 template<class E> bool known(E e, int max) { return static_cast<int>(e) >= 1 && static_cast<int>(e) <= max; }
 void validate(const ArchiveCatalogData& x, const Header& h) {
@@ -684,6 +786,33 @@ bool feature_list(const std::vector<std::string>& list) {
     std::set<std::string_view> unique;
     return std::all_of(list.begin(), list.end(), [&](const auto& s) { return ascii(s) && unique.insert(s).second; });
 }
+bool valid_branch_offer(const HelloRequest& h) {
+    return !h.branch_request_bytes || (*h.branch_request_bytes==branch_request_cap &&
+        std::find(h.supported.begin(),h.supported.end(),config_branches_v1)!=h.supported.end());
+}
+void validate(const BranchRecord& r) {
+    need(nonzero(r.job) && nonzero(r.trace) && nonzero(r.source_branch) && nonzero(r.target_branch) &&
+        r.source_branch!=r.target_branch && nonzero(r.reset_epoch) && r.reset_generation &&
+        (!r.verified || (r.eligible && r.prepared)));
+    if (!r.prepared) { return; }
+    const auto& p=*r.prepared; const auto& l=p.limits;
+    need(nonzero(p.inventory) && p.reserved_bytes && p.reserved_bytes<=l.quota_bytes &&
+        l.document_bytes && l.generation_bytes>=l.document_bytes && l.manifest_bytes && l.record_bytes &&
+        l.journal_bytes && l.retained_generations && l.retained_generations<=16 && l.operation_records &&
+        l.quota_bytes>=l.generation_bytes && l.free_space_floor_bytes && !p.versions.empty() && p.versions.size()<=8);
+    std::set<std::string_view> bindings; std::set<Uuid> generations;
+    for (const auto& v:p.versions) {
+        validate(v); need(v.revision==1 && v.store==p.versions.front().store && v.epoch==p.versions.front().epoch &&
+            bindings.insert(v.binding).second && generations.insert(v.generation).second);
+    }
+}
+void validate(const BranchMaintenance& r) {
+    need(nonzero(r.operation)&&nonzero(r.job)&&nonzero(r.source_branch)&&nonzero(r.actor)&&nonzero(r.trace)&&nonzero(r.reset_epoch)&&
+        nonzero(r.active_branch)&&r.reset_generation&&known(r.source,5));
+    validate(r.expected);validate(r.active);
+    if(r.release){need(nonzero(r.release->operation)&&nonzero(r.release->trace)&&r.release->operation!=r.operation&&!r.source_verified);}
+    if(r.source_verified){need(!r.release&&r.source_branch==r.active_branch&&r.expected==r.active);}
+}
 void validate(const Message& m, MessageKind channel) {
     const auto& h = m.header;
     need(h.kind == channel && (channel == MessageKind::request || channel == MessageKind::reply));
@@ -694,13 +823,43 @@ void validate(const Message& m, MessageKind channel) {
     const auto index = m.payload.index();
     const bool request = channel == MessageKind::request;
     if (request) {
-        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22 || index == 24 || index == 26 || index == 28) && !h.server_instance);
+        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22 || index == 24 || index == 26 || index == 28 || index == 30) && !h.server_instance);
         need(index == 0 ? !h.expected_server : present(h.expected_server));
     } else { need((index % 2 == 1 || index == 14 || index == 16 || index == 19) &&
                   !h.expected_server && present(h.server_instance)); }
     std::visit([&h](const auto& x) {
         using T = std::decay_t<decltype(x)>;
-        if constexpr (std::is_same_v<T, ArchiveCatalogQuery>) {
+        if constexpr (std::is_same_v<T, BranchRequest>) {
+            need(known(x.action,6) && nonzero(x.operation) && (!x.plan_sha256 || nonzero(*x.plan_sha256)));
+            if (x.action==BranchAction::query||x.action==BranchAction::query_maintenance) { need(!x.trace && !x.plan&&!x.registry_revision&&!x.active_expected); }
+            else { need(present(x.trace) && present(x.plan_sha256) && x.plan && !x.plan->empty() &&
+                x.plan->size()<=branch_plan_cap && x.plan->find('\0')==std::string::npos); }
+            if(x.action==BranchAction::hold_source||x.action==BranchAction::release_source){need(x.active_expected.has_value());validate(*x.active_expected);
+                need(x.action==BranchAction::hold_source?x.registry_revision!=0:x.registry_revision==0);}
+            else{need(!x.registry_revision&&!x.active_expected);}
+        } else if constexpr (std::is_same_v<T, BranchReply>) {
+            need(known(x.action,6) && nonzero(x.operation) && nonzero(x.producer) && known(x.disposition,4) &&
+                x.sampled_ns>=0 && x.sampled_ns<=h.sampled_ns && (!x.plan_sha256 || nonzero(*x.plan_sha256)));
+            if(source_maintenance_action(x.action)) {
+                need(!x.record);
+                if(x.disposition==BranchDisposition::admitted){need(x.action!=BranchAction::query_maintenance&&present(x.plan_sha256)&&!x.maintenance&&!x.registry_revision);}
+                else {
+                    need(x.action==BranchAction::query_maintenance&&x.maintenance.has_value()==x.plan_sha256.has_value());
+                    if(x.disposition==BranchDisposition::observed){need(x.maintenance&&x.registry_revision);}
+                    if(x.disposition==BranchDisposition::unknown){need(!x.maintenance);}
+                    if(x.maintenance){need(x.registry_revision!=0);validate(*x.maintenance);need(x.disposition==BranchDisposition::observed||!x.maintenance->source_verified);}
+                }
+                return;
+            }
+            need(!x.registry_revision&&!x.maintenance);
+            if (x.disposition==BranchDisposition::admitted) { need(x.action!=BranchAction::query && present(x.plan_sha256) && !x.record); }
+            else {
+                need(x.action==BranchAction::query && x.record.has_value()==x.plan_sha256.has_value());
+                if (x.disposition==BranchDisposition::observed) { need(x.record.has_value()); }
+                if (x.disposition==BranchDisposition::unknown) { need(!x.record); }
+            }
+            if (x.record) { validate(*x.record); need(x.disposition==BranchDisposition::observed || !x.record->verified); }
+        } else if constexpr (std::is_same_v<T, ArchiveCatalogQuery>) {
             if (const auto* data = std::get_if<ArchiveCatalogData>(&x.action)) { validate(*data, h); }
             else {
                 const auto& query = std::get<GetArchiveCatalog>(x.action);
@@ -750,10 +909,14 @@ void validate(const Message& m, MessageKind channel) {
         } else if constexpr (std::is_same_v<T, SubmitPollingReceipt> || std::is_same_v<T, PollingReceiptAck>) {
             validate(x.receipt);
         } else if constexpr (std::is_same_v<T, HelloRequest>) {
-            need(x.min_minor <= x.max_minor && valid(x.limits) && feature_list(x.supported) && feature_list(x.required));
+            need(x.min_minor <= x.max_minor && valid(x.limits) && x.limits.request<=request_cap &&
+                valid_branch_offer(x) && feature_list(x.supported) && feature_list(x.required));
             for (const auto& f : x.required) { need(std::find(x.supported.begin(), x.supported.end(), f) != x.supported.end()); }
         } else if constexpr (std::is_same_v<T, HelloReply>) {
             need(valid(x.limits) && ascii(x.build_id) && feature_list(x.features) && (!x.owner || present(x.owner)));
+            const bool branch=std::find(x.features.begin(),x.features.end(),config_branches_v1)!=x.features.end();
+            need(branch?x.limits.request==branch_request_cap:x.limits.request<=request_cap);
+            need(branch||std::find(x.features.begin(),x.features.end(),source_maintenance_v1)==x.features.end());
         } else if constexpr (std::is_same_v<T, OwnerStatus> || std::is_same_v<T, ParticipantSession> || std::is_same_v<T, SubmitReceipt>) {
             validate(x);
         } else if constexpr (std::is_same_v<T, GetDesired>) {
@@ -793,7 +956,12 @@ void validate(const Message& m, MessageKind channel) {
     }, m.payload);
 }
 std::size_t cap(MessageKind channel, Limits l) {
-    return channel == MessageKind::request ? std::min(l.request, request_cap) : std::min(l.reply, reply_cap);
+    return channel == MessageKind::request ? std::min(l.request, branch_request_cap) : std::min(l.reply, reply_cap);
+}
+std::size_t payload_cap(const Payload& payload, MessageKind channel, Limits l) {
+    const auto maximum=cap(channel,l);
+    if (channel==MessageKind::request && !std::holds_alternative<BranchRequest>(payload)) { return std::min<std::size_t>(maximum,request_cap); }
+    return std::holds_alternative<BranchReply>(payload)?std::min<std::size_t>(maximum,branch_reply_cap):maximum;
 }
 template<class T, class F> Result<T> checked(F&& call) noexcept {
     try { return {call(), {}}; }
@@ -809,6 +977,8 @@ Result<Message> decode(std::string_view bytes, MessageKind channel, Limits limit
         if (const auto error = detail::scan_wire(bytes, *wire::Envelope::descriptor(), 0, budget)) { throw Invalid{*error}; }
         if (budget.manager_config_catalog && bytes.size() > config_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
         if (budget.manager_archive_catalog && bytes.size() > archive_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
+        if ((channel==MessageKind::request && !budget.manager_config_branch && bytes.size()>request_cap) ||
+            (channel==MessageKind::reply && budget.manager_config_branch && bytes.size()>branch_reply_cap)) { throw Invalid{CodecError::resource_limit}; }
         wire::Envelope in;
         need(in.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) && in.has_header() && in.has_family_marker() && in.family_marker() == marker);
         Message out{detail::read_header(in.header()), read_payload(in)};
@@ -820,7 +990,7 @@ Result<std::size_t> encoded_size(const Message& m, MessageKind channel, Limits l
     return checked<std::size_t>([&] {
         validate(m, channel);
         const auto size = write(m).ByteSizeLong();
-        if (size > cap(channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
+        if (size > payload_cap(m.payload, channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
             (archive_payload(m.payload) && size > archive_catalog_message_cap)) { throw Invalid{CodecError::resource_limit}; }
         return size;
     });
@@ -836,7 +1006,7 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
         validate(m, channel);
         const auto wire = write(m);
         const auto size = wire.ByteSizeLong();
-        if (size > cap(channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
+        if (size > payload_cap(m.payload, channel, limits) || (catalog_payload(m.payload) && size > config_catalog_message_cap) ||
             (archive_payload(m.payload) && size > archive_catalog_message_cap)) { throw Invalid{CodecError::resource_limit}; }
         const auto buffer = allocate(context, size);
         if (size > buffer.size()) { throw Invalid{CodecError::resource_limit}; }
@@ -845,9 +1015,11 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
     });
 }
 std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner,
-                                   bool credential_consumer, bool polling, bool time_read, bool config_catalog_read, bool archive_catalog, bool time_policy_catalog, bool storage_inventory) {
-    if (in.min_minor != 0 || !valid(in.limits) || !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
+                                   bool credential_consumer, bool polling, bool time_read, bool config_catalog_read, bool archive_catalog, bool time_policy_catalog, bool storage_inventory, bool config_branches, bool source_maintenance) {
+    if (in.min_minor != 0 || !valid(in.limits) || in.limits.request>request_cap || !valid_branch_offer(in) ||
+        !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
     HelloReply out{{}, in.limits, std::string(build), owner};
+    out.limits.request = std::min(in.limits.request,request_cap);
     out.limits.reply = std::min(in.limits.reply, legacy_reply_cap);
     for (const auto f : features) {
         if (std::find(in.supported.begin(), in.supported.end(), f) != in.supported.end()) { out.features.emplace_back(f); }
@@ -878,6 +1050,13 @@ std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view bui
     if (storage_inventory && config_catalog_read && std::find(in.supported.begin(), in.supported.end(), storage_inventory_v1) != in.supported.end()) {
         out.features.emplace_back(storage_inventory_v1);
     }
+    if (config_branches && in.branch_request_bytes==branch_request_cap &&
+        std::find(in.supported.begin(),in.supported.end(),config_branches_v1)!=in.supported.end()) {
+        out.features.emplace_back(config_branches_v1); out.limits.request=branch_request_cap;
+        if(source_maintenance&&std::find(in.supported.begin(),in.supported.end(),source_maintenance_v1)!=in.supported.end()) {
+            out.features.emplace_back(source_maintenance_v1);
+        }
+    }
     for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }
     return out;
 }
@@ -899,6 +1078,12 @@ bool correlates(const Message& request, const Message& reply) noexcept {
         return response && ack->delivery_id == response->delivery_id && ack->generation == response->generation;
     }
     if (reply.payload.index() != request.payload.index() + 1) { return false; }
+    if (const auto* query=std::get_if<BranchRequest>(&request.payload)) {
+        const auto& response=std::get<BranchReply>(reply.payload);
+        return query->action==response.action && query->operation==response.operation &&
+            (response.disposition==BranchDisposition::unknown || !query->plan_sha256 || query->plan_sha256==response.plan_sha256) &&
+            response.sampled_ns>=a.sampled_ns && response.sampled_ns<=b.sampled_ns;
+    }
     if (const auto* query = std::get_if<ArchiveCatalogQuery>(&request.payload)) {
         const auto& response = std::get<ArchiveCatalogReply>(reply.payload);
         if (const auto* published = std::get_if<ArchiveCatalogData>(&query->action)) {

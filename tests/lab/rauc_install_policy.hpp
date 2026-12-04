@@ -24,10 +24,10 @@ inline Json document(std::string_view bytes) {
 inline std::optional<Json> policy(std::string_view bytes) noexcept {
     try {
         using namespace boot_effect_record; const auto value = document(bytes);
-        const auto version = integer(value.at("version"), 3); require(version >= 1 && version <= 3);
+        const auto version = integer(value.at("version"), 4); require(version >= 1);
         if (version == 1) { exact(value, {"format", "version", "compatible", "image_bytes", "image_sha256", "production_admission"}); }
         else if (version == 2) { exact(value, {"format", "version", "compatible", "image_bytes", "image_sha256", "production_admission", "layout", "kernel_sha256", "kernel_release"}); kernel_fields(value); }
-        else {
+        else if (version == 3) {
             exact(value, {"format", "version", "compatible", "image_bytes", "image_sha256", "production_admission", "layout", "kernel_sha256", "kernel_release", "reader_gate", "reader_denials", "reader_bundles"}); kernel_fields(value);
             require(value.at("reader_gate").is_boolean() && value.at("reader_gate")==true);
             const auto& denied=value.at("reader_denials"); exact(denied,{"missing","binding","unsupported","legacy"});
@@ -37,12 +37,25 @@ inline std::optional<Json> policy(std::string_view bytes) noexcept {
             }
             const auto& bundles=value.at("reader_bundles"); exact(bundles,{"valid","badca","tampered","missing","binding","unsupported","legacy"});
             for (const auto* name:{"valid","badca","tampered","missing","binding","unsupported","legacy"}) { require(hex(bundles.at(name).get<std::string>(),64)); }
+        } else {
+            exact(value,{"format","version","compatible","image_bytes","image_sha256","production_admission","layout","kernel_sha256","kernel_release",
+                         "reader_gate","job","bundle_sha256","release_sha256"});
+            kernel_fields(value);
+            require(value.at("reader_gate").is_boolean() && value.at("reader_gate")==true && hex(value.at("job").get<std::string>(),32) &&
+                    hex(value.at("bundle_sha256").get<std::string>(),64) && hex(value.at("release_sha256").get<std::string>(),64));
         }
         require(value.at("format") == "sbk.edge.qemu.signed-install-policy");
         require(value.at("compatible") == (version == 1 ? "sbk.edge.qemu.signed-install-lab" : "sbk.edge.qemu.paired-gateway-lab") && integer(value.at("image_bytes"), 256 * 1024 * 1024) == (version == 1 ? 64 * 1024 * 1024 : 256 * 1024 * 1024));
         require(hex(value.at("image_sha256").get<std::string>(), 64) && value.at("production_admission").is_boolean() && value.at("production_admission") == false);
         return value;
     } catch (...) { return {}; }
+}
+inline const Json& expected_bundle(const Json& policy_value,const std::string& selector) {
+    if (policy_value.at("version")==4) {
+        boot_effect_record::require(selector=="valid");
+        return policy_value.at("bundle_sha256");
+    }
+    return policy_value.at("reader_bundles").at(selector);
 }
 inline unsigned receipt_version(const Json& policy_value) {
     const auto version=boot_effect_record::integer(policy_value.at("version"),3); boot_effect_record::require(version>=1); return version==1 ? 1U : 2U;

@@ -33,6 +33,7 @@ public:
     std::atomic<bool> confirm_allowed{};
     std::atomic<bool> audit_admin{true};
     std::atomic<bool> allow_reset{true};
+    std::shared_ptr<const BranchPreparationLease> branch_lease{}; // Explicit lab proof only.
     std::function<void(const AuthorizationScope&)> observe;
     std::optional<Authorization> authorize(const AuthContext& auth, const AuthorizationScope& scope) const override {
         if (observe) { observe(scope); }
@@ -43,7 +44,7 @@ public:
                 permit_, auth.session == admin().session && audit_admin.load(), compatible.load(),
                 confirm_allowed.load() && scope.evidence.size() == 2 &&
                 std::all_of(scope.evidence.begin(), scope.evidence.end(), [](const auto& e) { return e.phase == ApplyPhase::applied; }),
-                network_v2_compatible.load(), network_recovery_allowed.load()};
+                network_v2_compatible.load(), network_recovery_allowed.load(),branch_lease};
         }
         if (auth.session == factory().session && (scope.action == OwnerAction::provision || scope.action == OwnerAction::read_view || scope.action == OwnerAction::query_operation)) {
             return Authorization{file_test::identifier(11), storage::ChangeSource::provisioner, permit_, false, compatible.load(),
@@ -100,8 +101,8 @@ public:
         auto store = std::make_unique<storage::FileConfigStore>(std::make_unique<file_test::FaultFiles>(file_test::files(root), faults));
         std::unique_ptr<OwnerIdentitySource> source;
         if (!real_identities) { source = std::make_unique<CounterIds>(ids); }
-        owner = std::make_unique<ConfigOwner>(std::move(store), hardware, authority, resources,
-            OwnerOptions{"local", reset_environment, allow_network_v2_lab}, std::move(source));
+        owner = std::make_shared<ConfigOwner>(std::move(store), hardware, authority, resources,
+            OwnerOptions{"local", reset_environment, allow_network_v2_lab,branches}, std::move(source));
     }
     void start() {
         if (!owner) { make_owner(); }
@@ -174,11 +175,12 @@ public:
     std::shared_ptr<OwnerResources> resources = std::make_shared<OwnerResources>();
     std::shared_ptr<std::atomic<unsigned>> ids = std::make_shared<std::atomic<unsigned>>(1000);
     std::shared_ptr<file_test::FaultControl> faults = std::make_shared<file_test::FaultControl>();
-    std::unique_ptr<ConfigOwner> owner;
+    std::shared_ptr<ConfigOwner> owner;
     Json site; Json network;
     bool real_identities{};
     bool allow_network_v2_lab{};
     std::shared_ptr<const ResetEnvironment> reset_environment;
+    std::shared_ptr<ConfigBranchPrepare> branches{};
 };
 struct BoundaryStop {
     Harness& harness;

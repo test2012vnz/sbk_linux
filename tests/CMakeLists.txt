@@ -17,6 +17,37 @@ set_tests_properties(supervisor-process-evidence PROPERTIES TIMEOUT 20 SKIP_RETU
 add_test(NAME startup-reset-review-process COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/startup_reset_review_test.py")
 set_tests_properties(startup-reset-review-process PROPERTIES TIMEOUT 40 LABELS manager_polling)
 include(GoogleTest)
+add_executable(sbk-edge-root-job-record-tests unit/update/root_job_records_test.cpp)
+target_include_directories(sbk-edge-root-job-record-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-root-job-record-tests PRIVATE sbk_edge_build_options sbk::edge::root_job_records
+  sbk::edge::platform_linux nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
+gtest_discover_tests(sbk-edge-root-job-record-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 30 LABELS root_job)
+add_executable(sbk-edge-config-branch-publication-tests unit/update/config_branch_publication_test.cpp)
+target_include_directories(sbk-edge-config-branch-publication-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-config-branch-publication-tests PRIVATE sbk_edge_build_options sbk::edge::config_branch_publication
+  sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
+gtest_discover_tests(sbk-edge-config-branch-publication-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 25 LABELS config_branch)
+add_executable(sbk-edge-config-branch-bootstrap-tests unit/manager/config_branch_bootstrap_test.cpp)
+target_include_directories(sbk-edge-config-branch-bootstrap-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-config-branch-bootstrap-tests PRIVATE sbk_edge_build_options sbk::edge::config_branch_bootstrap
+  nlohmann_json::nlohmann_json GTest::gtest_main)
+gtest_discover_tests(sbk-edge-config-branch-bootstrap-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS config_branch)
+add_executable(sbk-edge-config-branch-selection-tests unit/storage/config_branch_selection_test.cpp)
+target_include_directories(sbk-edge-config-branch-selection-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-config-branch-selection-tests PRIVATE sbk_edge_build_options sbk::edge::storage
+  sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
+gtest_discover_tests(sbk-edge-config-branch-selection-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS config_branch)
+add_executable(sbk-edge-config-branch-registry-tests unit/storage/config_branch_registry_test.cpp)
+target_include_directories(sbk-edge-config-branch-registry-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_compile_definitions(sbk-edge-config-branch-registry-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+target_link_libraries(sbk-edge-config-branch-registry-tests PRIVATE sbk_edge_build_options sbk::edge::storage
+  sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
+gtest_discover_tests(sbk-edge-config-branch-registry-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS config_branch)
+add_executable(sbk-edge-config-branch-tests unit/storage/config_branch_test.cpp)
+target_link_libraries(sbk-edge-config-branch-tests PRIVATE sbk_edge_build_options sbk::edge::storage
+  nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_definitions(sbk-edge-config-branch-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-config-branch-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS config_branch)
 add_executable(sbk-edge-startup-metadata-tests unit/config/startup_metadata_test.cpp)
 target_link_libraries(sbk-edge-startup-metadata-tests PRIVATE sbk_edge_build_options sbk::edge::config GTest::gtest_main)
 gtest_discover_tests(sbk-edge-startup-metadata-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS startup_metadata)
@@ -135,15 +166,44 @@ target_link_libraries(sbk-edge-rauc-process-lab PRIVATE sbk_edge_build_options)
   add_executable(sbk-edge-rauc-install-lab lab/rauc_install_lab.cpp)
   target_include_directories(sbk-edge-rauc-install-lab PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
   target_link_libraries(sbk-edge-rauc-install-lab PRIVATE sbk_edge_build_options sbk::edge::linux_boot sbk::edge::update_confirmation_channel nlohmann_json::nlohmann_json OpenSSL::Crypto)
-  add_executable(sbk-edge-rauc-trial-lab lab/rauc_trial_lab.cpp)
-  target_include_directories(sbk-edge-rauc-trial-lab PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
-  target_link_libraries(sbk-edge-rauc-trial-lab PRIVATE sbk_edge_build_options sbk::edge::linux_boot sbk::edge::update_confirmation_channel nlohmann_json::nlohmann_json OpenSSL::Crypto)
-  add_executable(sbk-edge-rauc-health-owner-lab lab/rauc_health_owner_lab.cpp lab/rauc_root_reader_note.cpp)
-  target_include_directories(sbk-edge-rauc-health-owner-lab PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
-  target_link_libraries(sbk-edge-rauc-health-owner-lab PRIVATE sbk_edge_build_options sbk::edge::linux_boot
-    sbk::edge::update_source_catalog sbk::edge::update_confirmation_channel sbk::edge::config nlohmann_json::nlohmann_json OpenSSL::Crypto)
+  function(sbk_edge_add_rauc_trial target)
+    add_executable(${target} lab/rauc_trial_lab.cpp lab/rauc_root_reader_note.cpp)
+    target_compile_definitions(${target} PRIVATE SBK_EDGE_LAB_INSTALL_GENERATION_READERS)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
+    target_link_libraries(${target} PRIVATE sbk_edge_build_options sbk::edge::linux_boot sbk::edge::update_confirmation_channel sbk::edge::config_branch_activation nlohmann_json::nlohmann_json OpenSSL::Crypto)
+  endfunction()
+  function(sbk_edge_add_rauc_health_owner target)
+    add_executable(${target} lab/rauc_health_owner_lab.cpp lab/rauc_root_reader_note.cpp)
+    target_compile_definitions(${target} PRIVATE SBK_EDGE_LAB_INSTALL_GENERATION_READERS)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
+    target_link_libraries(${target} PRIVATE sbk_edge_build_options sbk::edge::linux_boot
+      sbk::edge::update_source_catalog sbk::edge::update_confirmation_channel sbk::edge::config nlohmann_json::nlohmann_json OpenSSL::Crypto)
+  endfunction()
+  sbk_edge_add_rauc_trial(sbk-edge-rauc-trial-lab)
+  sbk_edge_add_rauc_health_owner(sbk-edge-rauc-health-owner-lab)
+  sbk_edge_add_rauc_trial(sbk-edge-rauc-trial-dispatch-v2-lab)
+  sbk_edge_add_rauc_health_owner(sbk-edge-rauc-health-owner-dispatch-v2-lab)
+  target_compile_definitions(sbk-edge-rauc-trial-dispatch-v2-lab PRIVATE SBK_EDGE_LAB_ACTIVATION_DISPATCH_V2)
+  target_compile_definitions(sbk-edge-rauc-health-owner-dispatch-v2-lab PRIVATE SBK_EDGE_LAB_ACTIVATION_DISPATCH_V2)
   add_test(NAME ota-rauc-health-owner-contract COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/rauc_health_owner_contract_test.py" "$<TARGET_FILE:sbk-edge-rauc-health-owner-lab>")
+  add_test(NAME ota-rauc-activation-variants-contract COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/rauc_activation_variants_test.py"
+    "$<TARGET_FILE:sbk-edge-rauc-trial-lab>" "$<TARGET_FILE:sbk-edge-rauc-health-owner-lab>"
+    "$<TARGET_FILE:sbk-edge-rauc-trial-dispatch-v2-lab>" "$<TARGET_FILE:sbk-edge-rauc-health-owner-dispatch-v2-lab>")
+  set_tests_properties(ota-rauc-activation-variants-contract PROPERTIES TIMEOUT 30 LABELS ota_root_reader)
+  add_test(NAME ota-generation-lab-policy COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/qemu_generation_lab_test.py")
+  set_tests_properties(ota-generation-lab-policy PROPERTIES TIMEOUT 30 LABELS ota_root_reader)
+  add_test(NAME ota-legacy-recovery-bootstrap COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/qemu_legacy_recovery_test.py")
+  set_tests_properties(ota-legacy-recovery-bootstrap PROPERTIES TIMEOUT 30 LABELS ota_root_reader)
+  add_test(NAME ota-preconfirm-recovery-policy COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/qemu_preconfirm_recovery_test.py")
+  set_tests_properties(ota-preconfirm-recovery-policy PROPERTIES TIMEOUT 30 LABELS ota_root_reader)
+  add_test(NAME ota-frozen-harness-policy COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/qemu_frozen_harness_test.py")
+  set_tests_properties(ota-frozen-harness-policy PROPERTIES TIMEOUT 30 LABELS ota_root_reader)
   add_executable(sbk-edge-rauc-limited-reader-lab lab/rauc_health_owner_lab.cpp lab/rauc_root_reader_note.cpp)
   target_compile_definitions(sbk-edge-rauc-limited-reader-lab PRIVATE SBK_EDGE_LAB_LIMITED_ROOT_READERS=1)
   target_include_directories(sbk-edge-rauc-limited-reader-lab PRIVATE "${PROJECT_SOURCE_DIR}/tools/ota")
@@ -168,10 +228,12 @@ target_link_libraries(sbk-edge-rauc-process-lab PRIVATE sbk_edge_build_options)
     sbk::edge::update_confirmation_channel nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
   gtest_discover_tests(sbk-edge-root-journal-reader-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
     PROPERTIES TIMEOUT 15 LABELS ota_root_reader)
-  add_executable(sbk-edge-root-reader-source-tests unit/update/root_reader_source_test.cpp)
-  target_include_directories(sbk-edge-root-reader-source-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lab" "${PROJECT_SOURCE_DIR}/tools/ota")
+  add_executable(sbk-edge-root-reader-source-tests
+    unit/update/root_reader_source_test.cpp unit/update/rauc_install_record_test.cpp lab/rauc_root_reader_note.cpp)
+  target_compile_definitions(sbk-edge-root-reader-source-tests PRIVATE SBK_EDGE_LAB_INSTALL_GENERATION_READERS SBK_EDGE_LAB_DISPATCH_CAPACITY_TEST_NOTE)
+  target_include_directories(sbk-edge-root-reader-source-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lab" "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/tools/ota")
   target_link_libraries(sbk-edge-root-reader-source-tests PRIVATE sbk_edge_build_options sbk::edge::linux_boot
-    sbk::edge::update_confirmation_channel nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
+    sbk::edge::update_confirmation_channel sbk::edge::config_branch_activation sbk::edge::root_job_records nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
   gtest_discover_tests(sbk-edge-root-reader-source-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
     PROPERTIES TIMEOUT 15 LABELS ota_root_reader)
   target_sources(sbk-edge-boot-effect-tests PRIVATE unit/update/rauc_install_policy_test.cpp)
@@ -236,7 +298,7 @@ target_include_directories(sbk-edge-ota-journal-inspection-tests PRIVATE "${CMAK
 target_link_libraries(sbk-edge-ota-journal-inspection-tests PRIVATE sbk_edge_build_options sbk::edge::update_state
   sbk::edge::platform_linux nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
 gtest_discover_tests(sbk-edge-ota-journal-inspection-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS ota_trial)
-add_executable(sbk-edge-ota-confirmation-tests unit/update/confirmation_owner_test.cpp)
+add_executable(sbk-edge-ota-confirmation-tests unit/update/confirmation_owner_test.cpp unit/update/lab_clock_test.cpp)
 add_executable(sbk-edge-confirmation-channel-tests unit/update/confirmation_channel_test.cpp)
 target_link_libraries(sbk-edge-confirmation-channel-tests PRIVATE sbk_edge_build_options
   sbk::edge::confirmation_backend nlohmann_json::nlohmann_json GTest::gtest_main Threads::Threads)
@@ -245,7 +307,7 @@ gtest_discover_tests(sbk-edge-confirmation-channel-tests NO_PRETTY_VALUES DISCOV
 add_test(NAME ota-confirmation-channel-process COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/integration/confirmation_channel_test.py" "$<TARGET_FILE:sbk-edge-update-lab>")
 set_tests_properties(ota-confirmation-channel-process PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77 LABELS ota_confirmation_channel)
-target_include_directories(sbk-edge-ota-confirmation-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_include_directories(sbk-edge-ota-confirmation-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/update-agent")
 target_link_libraries(sbk-edge-ota-confirmation-tests PRIVATE sbk_edge_build_options sbk::edge::update_state sbk::edge::platform_linux GTest::gtest_main)
 gtest_discover_tests(sbk-edge-ota-confirmation-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS ota_trial)
 add_executable(sbk-edge-ota-service-health-tests unit/update/service_health_test.cpp)
@@ -276,6 +338,7 @@ endif()
 gtest_discover_tests(sbk-edge-polling-owner-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS manager_polling)
 
 add_executable(sbk-edge-manager-config-tests unit/ipc/manager_config_test.cpp
+  unit/ipc/manager_config_branch_test.cpp
   unit/ipc/manager_config_catalog_test.cpp
     unit/ipc/manager_archive_catalog_test.cpp
   unit/ipc/manager_config_lifetime_test.cpp unit/ipc/manager_config_pressure_test.cpp
@@ -290,6 +353,11 @@ target_compile_definitions(sbk-edge-manager-config-tests PRIVATE SBK_EDGE_SOURCE
   target_include_directories(sbk-edge-archive-catalog-ipc-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
   target_link_libraries(sbk-edge-archive-catalog-ipc-tests PRIVATE sbk_edge_build_options sbk::edge::archive_catalog_ipc GTest::gtest_main)
   if(TARGET sbk_edge_iec104_archive)
+    add_executable(sbk-edge-connector-time-tests unit/connector/time_client_test.cpp)
+    target_include_directories(sbk-edge-connector-time-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/connector")
+    target_link_libraries(sbk-edge-connector-time-tests PRIVATE sbk_edge_build_options sbk::edge::manager_config_transport
+      sbk::edge::iec104_archive nlohmann_json::nlohmann_json GTest::gtest_main)
+    gtest_discover_tests(sbk-edge-connector-time-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS time)
     target_link_libraries(sbk-edge-archive-catalog-ipc-tests PRIVATE sbk::edge::iec104_archive)
     target_compile_definitions(sbk-edge-archive-catalog-ipc-tests PRIVATE SBK_EDGE_TEST_IEC104_ARCHIVE=1)
   endif()
@@ -373,10 +441,11 @@ add_test(NAME net-agent-firewall-netns COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/config/site/lab-2eth.hardware.json")
 set_tests_properties(net-agent-firewall-netns PROPERTIES TIMEOUT 100 LABELS "net_agent;netns;firewall" SKIP_RETURN_CODE 77)
 
-add_executable(sbk-edge-config-owner-tests unit/manager/config_owner_test.cpp unit/manager/config_apply_test.cpp unit/manager/factory_reset_test.cpp)
+add_executable(sbk-edge-config-owner-tests unit/manager/config_owner_test.cpp unit/manager/config_apply_test.cpp unit/manager/factory_reset_test.cpp
+  unit/manager/config_branch_prepare_test.cpp unit/manager/config_branch_files_test.cpp)
 target_include_directories(sbk-edge-config-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/manager")
 target_link_libraries(sbk-edge-config-owner-tests PRIVATE sbk_edge_build_options sbk::edge::config_owner
-  sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
+  sbk::edge::config_branch_ipc sbk::edge::config_branch_activation sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
 target_compile_definitions(sbk-edge-config-owner-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
 gtest_discover_tests(sbk-edge-config-owner-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
   TEST_LIST sbk_edge_owner_cases PROPERTIES TIMEOUT 20 LABELS config_owner)
@@ -428,7 +497,7 @@ add_test(NAME vpn-credential-store-process COMMAND "${Python3_EXECUTABLE}" -B
 set_tests_properties(vpn-credential-store-process PROPERTIES TIMEOUT 45 LABELS vpn_credential_store SKIP_RETURN_CODE 77)
 
 add_executable(sbk-edge-file-store-tests unit/storage/file_config_store_test.cpp unit/storage/config_reset_test.cpp
-  unit/storage/storage_inventory_test.cpp)
+  unit/storage/storage_inventory_test.cpp unit/storage/config_branch_import_test.cpp)
 target_include_directories(sbk-edge-file-store-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/libs/storage/src")
 target_link_libraries(sbk-edge-file-store-tests PRIVATE sbk_edge_build_options sbk::edge::storage
   sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main OpenSSL::Crypto)

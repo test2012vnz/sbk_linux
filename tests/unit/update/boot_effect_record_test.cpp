@@ -44,4 +44,70 @@ TEST(NorGuardRecord, TrialActionsRequireExplicitVersionThree) {
         b["version"] = 2; EXPECT_FALSE(same_operation(a, b));
     }
 }
+
+TEST(NorGuardRecord, CachedValidationKeepsKindAndExactBytesInTheKey) {
+    detail::RecordParser parser;
+    const auto bytes = intent().dump();
+    ASSERT_TRUE(parser.parse(bytes, Kind::intent));
+    EXPECT_FALSE(parser.parse(bytes, Kind::receipt));
+    auto changed = intent(); changed["version"] = 9;
+    EXPECT_FALSE(parser.parse(changed.dump(), Kind::intent));
+    EXPECT_FALSE(parser.parse("{\"version\":2," + bytes.substr(1), Kind::intent));
+    EXPECT_EQ(parser.size(), 1U);
+    EXPECT_TRUE(parser.parse(bytes, Kind::intent));
+}
+
+TEST(NorGuardRecord, CachedValidationReturnsAnIndependentValueToEveryCaller) {
+    detail::RecordParser parser;
+    const auto bytes = intent().dump();
+    auto first = parser.parse(bytes, Kind::intent); ASSERT_TRUE(first);
+    first->erase("operation");
+    const auto next = parser.parse(bytes, Kind::intent); ASSERT_TRUE(next);
+    EXPECT_EQ(*next, intent());
+    EXPECT_EQ(parser.size(), 1U);
+}
+
+TEST(NorGuardRecord, RejectsLiteralNulAndHiddenSuffixBeforeMemoizingARecord) {
+    for (const auto kind : {Kind::intent, Kind::receipt}) {
+        detail::RecordParser parser;
+        const auto bytes = (kind == Kind::intent ? intent() : receipt()).dump();
+        ASSERT_TRUE(parser.parse(bytes, kind));
+        for (const auto* suffix : {"", "ignored", "{}"}) {
+            auto invalid = bytes; invalid += '\0'; invalid += suffix;
+            EXPECT_FALSE(detail::parse_uncached(invalid, kind));
+            EXPECT_FALSE(parser.parse(invalid, kind));
+            EXPECT_FALSE(parse(invalid, kind));
+            EXPECT_EQ(parser.size(), 1U);
+        }
+        EXPECT_TRUE(parser.parse(bytes, kind));
+    }
+}
+
+TEST(NorGuardRecord, RejectedRecordsAndUnknownKindsDoNotOccupyTheCache) {
+    detail::RecordParser parser;
+    for (int index = 0; index < 300; ++index) {
+        auto invalid = intent(); invalid["version"] = index + 6;
+        EXPECT_FALSE(parser.parse(invalid.dump(), Kind::intent));
+    }
+    EXPECT_FALSE(parser.parse(receipt().dump(), static_cast<Kind>(255)));
+    EXPECT_EQ(parser.size(), 0U);
+    EXPECT_EQ(parser.retained_bytes(), 0U);
+}
+
+TEST(NorGuardRecord, CacheEvictsWithinTheEntryAndLogicalByteLimits) {
+    detail::RecordParser parser;
+    constexpr char digits[] = "0123456789abcdef";
+    for (std::size_t index = 0; index < detail::RecordParser::max_entries + 16U; ++index) {
+        auto value = intent();
+        value["operation"] = std::string(30, '1') + digits[index / 16U] + digits[index % 16U];
+        auto bytes = value.dump(); bytes.resize(detail::RecordParser::max_bytes, ' ');
+        ASSERT_TRUE(parser.parse(bytes, Kind::intent));
+    }
+    EXPECT_EQ(parser.size(), detail::RecordParser::max_entries);
+    EXPECT_EQ(parser.retained_bytes(), detail::RecordParser::max_entries * detail::RecordParser::max_bytes);
+    EXPECT_FALSE(parser.parse(std::string(detail::RecordParser::max_bytes + 1U, ' '), Kind::intent));
+    EXPECT_TRUE(parser.parse(intent().dump(), Kind::intent));
+    EXPECT_EQ(parser.size(), detail::RecordParser::max_entries);
+    EXPECT_LE(parser.retained_bytes(), detail::RecordParser::max_entries * detail::RecordParser::max_bytes);
+}
 }  // namespace

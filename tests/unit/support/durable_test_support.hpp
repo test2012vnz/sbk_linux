@@ -1,6 +1,7 @@
 #pragma once
 #include <sbk_edge/platform/linux/durable_files.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <cstdlib>
 #include <fstream>
@@ -50,13 +51,95 @@ struct FaultControl {
     std::function<std::optional<FileError>(std::string_view, std::string_view, bool)> fault;
     std::function<void(std::string_view, std::string_view, bool)> observe;
     std::size_t mutations{};
+    std::size_t maximum_reserved_chunk{};
+    bool forward_record_operations{};
+};
+class FaultRecords final : public ReservedRecords {
+public:
+    FaultRecords(std::unique_ptr<ReservedRecords> inner,std::shared_ptr<FaultControl> control):inner_(std::move(inner)),control_(std::move(control)){}
+    const RecordReservationInventory& inventory() const noexcept override {return inner_->inventory();}
+    FileResult write_record(std::string_view path,std::span<const char> bytes,FileWork work) override {
+        if(control_->observe){control_->observe("record_write",path,false);}
+        if(control_->fault){if(auto error=control_->fault("record_write",path,false)){return {*error};}}
+        auto result=inner_->write_record(path,bytes,work);
+        if(result.ok()){
+            ++control_->mutations;if(control_->observe){control_->observe("record_write",path,true);}
+            if(control_->fault){if(auto error=control_->fault("record_write",path,true)){result.error=*error;}}
+        }return result;
+    }
+private:
+    std::unique_ptr<ReservedRecords> inner_;std::shared_ptr<FaultControl> control_;
+};
+class FaultReserved final : public ReservedFiles {
+public:
+    FaultReserved(std::unique_ptr<ReservedFiles> inner,std::shared_ptr<FaultControl> control)
+        : inner_(std::move(inner)),control_(std::move(control)) {}
+    FileResult append(std::string_view path,std::span<const char> bytes,FileWork work) override {
+        control_->maximum_reserved_chunk=std::max(control_->maximum_reserved_chunk,bytes.size());
+        return call("reserved_append",path,[&]{return inner_->append(path,bytes,work);});
+    }
+    FileResult finish(FileWork work) override { return call("reserved_finish","",[&]{return inner_->finish(work);}); }
+    FileResult discard() override { return call("reserved_discard","",[&]{return inner_->discard();}); }
+private:
+    template<class F> FileResult call(std::string_view method,std::string_view path,F&& fn) {
+        if (control_->observe) { control_->observe(method,path,false); }
+        if (control_->fault) { if (auto error=control_->fault(method,path,false)) { return {*error}; } }
+        auto result=fn();
+        if (result.ok()) {
+            ++control_->mutations;
+            if (control_->observe) { control_->observe(method,path,true); }
+            if (control_->fault) { if (auto error=control_->fault(method,path,true)) { result.error=*error; } }
+        }
+        return result;
+    }
+    std::unique_ptr<ReservedFiles> inner_;
+    std::shared_ptr<FaultControl> control_;
 };
 class FaultFiles final : public DurableFiles {
 public:
     FaultFiles(std::unique_ptr<DurableFiles> inner, std::shared_ptr<FaultControl> control)
         : inner_(std::move(inner)), control_(std::move(control)) {}
     FileResult check_root() override { return call("check", "", [&] { return inner_->check_root(); }); }
+    FileRootIdentity root_identity() override { return call("identity","",[&]{return inner_->root_identity();}); }
+    FileReservation reserve_new_files(std::span<const FileAllocation> allocation,std::uint64_t floor,FileWork work) override {
+        auto result=call("reserve","",[&]{return inner_->reserve_new_files(allocation,floor,work);});
+        if (result.files) { result.files=std::make_unique<FaultReserved>(std::move(result.files),control_); }
+        return result;
+    }
+    FileReservation confirm_existing_files(std::span<const FileAllocation> allocation,std::uint64_t floor,FileWork work) override {
+        auto result=call("confirm_existing","",[&]{return inner_->confirm_existing_files(allocation,floor,work);});
+        if (result.files) { result.files=std::make_unique<FaultReserved>(std::move(result.files),control_); }
+        return result;
+    }
+    FileRecordReservation reserve_records(std::span<const FileAllocation> allocation,std::uint64_t floor,FileWork work) override {
+        if(!control_->forward_record_operations){return {{FileError::unsupported},{}};}
+        auto result=call("reserve_records","",[&]{return inner_->reserve_records(allocation,floor,work);});
+        if(result.files){result.files=std::make_unique<FaultRecords>(std::move(result.files),control_);}return result;
+    }
+    FileRecordReservation resume_unused_records(const RecordReservationInventory& expected,std::uint64_t floor,FileWork work) override {
+        if(!control_->forward_record_operations){return {{FileError::unsupported},{}};}
+        auto result=call("resume_records","",[&]{return inner_->resume_unused_records(expected,floor,work);});
+        if(result.files){result.files=std::make_unique<FaultRecords>(std::move(result.files),control_);}return result;
+    }
+    FileResult verify_reserved_record(const RecordReservationInventory& expected,std::string_view original,std::string_view actual,
+                                     std::span<const char> bytes,FileWork work) override {
+        if(!control_->forward_record_operations){return {FileError::unsupported};}
+        return call("verify_record",actual,[&]{return inner_->verify_reserved_record(expected,original,actual,bytes,work);});
+    }
+    FileResult verify_unused_records(const RecordReservationInventory& expected,FileWork work) override {
+        if(!control_->forward_record_operations){return {FileError::unsupported};}
+        return call("verify_unused_records","",[&]{return inner_->verify_unused_records(expected,work);});
+    }
+    FileRecordReservation open_unused_records(const RecordReservationInventory& expected,std::uint64_t floor,FileWork work) override {
+        if(!control_->forward_record_operations){return {{FileError::unsupported},{}};}
+        auto result=call("open_unused_records","",[&]{return inner_->open_unused_records(expected,floor,work);});
+        if(result.files){result.files=std::make_unique<FaultRecords>(std::move(result.files),control_);}return result;
+    }
     FileResult create_directory(std::string_view p) override { return call("mkdir", p, [&] { return inner_->create_directory(p); }); }
+    FileRootOpen open_root(std::string_view p,FileRootMode mode) override {
+        auto result=call(mode==FileRootMode::create?"open_new_root":"open_existing_root",p,[&]{return inner_->open_root(p,mode);});
+        if(result.files) {result.files=std::make_unique<FaultFiles>(std::move(result.files),control_);}return result;
+    }
     FileResult write_new(std::string_view p, std::string_view bytes) override { return call("write", p, [&] { return inner_->write_new(p, bytes); }); }
     FileBytes read(std::string_view p, std::size_t max) override { return call("read", p, [&] { return inner_->read(p, max); }); }
     FileResult sync_directory(std::string_view p) override { return call("sync", p, [&] { return inner_->sync_directory(p); }); }

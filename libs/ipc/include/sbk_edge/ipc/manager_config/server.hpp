@@ -1,5 +1,6 @@
 #pragma once
 #include <sbk_edge/ipc/manager_config/types.hpp>
+#include <sbk_edge/ipc/time.hpp>
 #include <sbk_edge/ipc/resource_profile.hpp>
 #include <sbk_edge/platform/linux/ipc_host.hpp>
 #include <chrono>
@@ -7,7 +8,7 @@
 #include <memory>
 
 namespace sbk::edge::ipc::manager_config {
-enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16, time_reader = 32, catalog_reader = 64, archive_publisher = 128 };
+enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16, time_reader = 32, catalog_reader = 64, archive_publisher = 128, branch_operator = 256, source_maintenance_operator = 512 };
 struct Peer { std::filesystem::path public_key; std::string principal; unsigned roles{}; };
 struct RequestContext {
     std::string_view principal;
@@ -54,6 +55,8 @@ struct ServerOptions {
     bool enable_archive_catalog{};
     bool enable_time_policy_catalog{};
     bool enable_storage_inventory{};
+    bool enable_config_branches{};
+    bool enable_source_maintenance{};
 };
 class Server final {
 public:
@@ -61,6 +64,7 @@ public:
     ~Server();
     void start();
     void stop() noexcept;
+    [[nodiscard]] ClockFailure clock_failure() const noexcept;
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;

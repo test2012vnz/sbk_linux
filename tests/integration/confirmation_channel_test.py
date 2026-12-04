@@ -34,6 +34,9 @@ class Bridge(UpdateClient):
         credentials = module(Path(__file__).resolve().parents[2] / 'packaging/service/sbk-edge-supervisor.py', 'channel_credentials')
         command = [BINARY, '--development-boot-confirmation', str(child_socket.fileno()), str(self.dirs[1])]
         if enroll: command.append('--enroll')
+        if 'operation_budget_ms' in state: command.append('--operation-budget-ms=' + str(state['operation_budget_ms']))
+        if state.get('require_full_confirm_window'): command.append('--require-full-confirm-window')
+        command.extend(state.get('confirmation_options', ()))
         self.child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             pass_fds=(child_socket.fileno(),), bufsize=0,
             preexec_fn=lambda: credentials.enter_credentials({'uid': UID, 'gid': UID, 'groups': []}))
@@ -72,7 +75,9 @@ class Bridge(UpdateClient):
                 assert request['boot'] == self.state['admission']['binding']['boot']
                 now = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000
                 assert request['issued']['monotonic_ms'] <= now < request['deadline_ms']
-                assert request['deadline_ms'] - request['issued']['monotonic_ms'] <= 500
+                budget = request['deadline_ms'] - request['issued']['monotonic_ms']
+                assert 0 < budget <= self.state.get('operation_budget_ms', 500)
+                self.state.setdefault('request_budgets', []).append(budget)
                 response = {'format': request['format'], 'version': 1, 'kind': 'response',
                     'session': session, 'sequence': sequence, 'method': request['method'], 'observation': None, 'action': None}
                 if request['method'] == 'inspect':
@@ -87,11 +92,16 @@ class Bridge(UpdateClient):
                     assert request['method'] == 'confirm' and request['binding'] == self.state['admission']['binding']
                     assert not self.state.get('no_effect'), 'terminal outcome must not dispatch again'
                     assert request['operation'] != '0' * 32
+                    if self.state.get('require_full_confirm_window'):
+                        assert budget == self.state.get('operation_budget_ms', 500), 'confirmation must have its full original budget'
                     self.state['confirms'] += 1
                     assert self.state['operation'] in (None, request['operation'])
                     self.state['operation'] = request['operation']
                     if self.state['confirm_receipt']: self.state['receipt'] = True
                     if self.state.get('unchanged_on_confirm'): self.state['no_effect'] = True
+                    if self.state.get('confirmation_delay_ms'):
+                        time.sleep(self.state['confirmation_delay_ms'] / 1000)
+                        assert time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000 < request['deadline_ms']
                     if self.state.get('drop_reply'):
                         self.server.shutdown(socket.SHUT_RDWR)
                         break
@@ -150,6 +160,27 @@ class ConfirmationChannelProcess(unittest.TestCase):
         self.assertEqual((self.state['confirms'], result['confirm_calls'], result['journal_phase']), (1, 1, 3))
         self.assertEqual(client.journal_record()['trial']['operation'], self.state['operation'])
         self.assertFalse((self.root / 'backend').exists())
+
+    def test_generation_budget_covers_a_slow_valid_reply_without_window_renewal(self):
+        self.state.update(operation_budget_ms=1000, confirmation_delay_ms=600, require_full_confirm_window=True)
+        client = self.start()
+        result = self.until(client, lambda x: x['phase'] == 3)
+        self.assertEqual((self.state['confirms'], result['confirm_calls']), (1, 1))
+        self.assertIn(1000, self.state['request_budgets'])
+
+    def test_out_of_contract_request_budget_is_rejected_before_dispatch(self):
+        for value in (9, 1001):
+            with self.subTest(value=value):
+                self.state['operation_budget_ms'] = value
+                with self.assertRaises(EOFError): Bridge(self.root / str(value), self.state)
+                self.assertEqual(self.state['confirms'], 0)
+
+    def test_duplicate_or_valued_full_window_flags_are_rejected_before_dispatch(self):
+        for index, options in enumerate((['--require-full-confirm-window'] * 2, ['--require-full-confirm-window=1'])):
+            with self.subTest(options=options):
+                self.state.update(operation_budget_ms=1000, confirmation_options=options)
+                with self.assertRaises(EOFError): Bridge(self.root / ('bad-full-' + str(index)), self.state, enroll=False)
+                self.assertEqual(self.state['confirms'], 0)
 
     def test_private_journal_bootstrap_requires_readable_root_owned_ancestors(self):
         parent = self.root / 'root-scope'

@@ -38,6 +38,7 @@ public:
     Fd& operator=(Fd&& other) noexcept { if (this != &other) { if (fd_ >= 0) { (void)::close(fd_); } fd_ = std::exchange(other.fd_, -1); } return *this; }
     void reset() { if (fd_ >= 0) { (void)::close(fd_); fd_ = -1; } }
     int get() const { return fd_; }
+    int release() { return std::exchange(fd_,-1); }
 private:
     int fd_;
 };
@@ -144,6 +145,8 @@ inline void request_from(int channel, pid_t child, sbk_lab_guard_request& reques
     ucred peer{}; std::memcpy(&peer, CMSG_DATA(credential), sizeof(peer)); need(peer.pid == child && peer.uid == 0 && peer.gid == 0, "child identity");
 }
 struct LabBinding {
+    using Prepare = std::function<void(const Json&, std::string_view, std::string_view)>;
+    using Persist = std::function<void(const Json&)>;
     std::array<unsigned char, 16> operation{};
     update::ClockPair issued{};
     std::int64_t deadline_ms{};
@@ -153,10 +156,15 @@ struct LabBinding {
     unsigned reset_b{}, journal_version{2};
     std::optional<Json> context;
     std::function<void(const update::UpdateWindow&)> before_grant;
+    Prepare prepare_health;
+    Persist persist_health;
 };
 inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edge::platform::linux::NorBootPolicy& policy, std::string_view boot, const std::string& scenario, const LabBinding* binding = nullptr) {
-    if (binding && binding->journal_version == 4) {
+    if (binding && binding->journal_version >= 4) {
         need(binding->context.has_value() && static_cast<bool>(binding->before_grant) && binding->cancellation >= 0, "native scoped grant required");
+    }
+    if (binding && binding->journal_version == 5) {
+        need(static_cast<bool>(binding->prepare_health) && static_cast<bool>(binding->persist_health), "planned health journal required");
     }
     const auto initial = environment(); const auto before_hash = hash(initial.data(), initial.size()); auto expected = variables(initial);
     std::array<unsigned char, 16> operation{};
@@ -184,7 +192,7 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
     Fd barrier, barrier_child;
     const bool before_commit_cut = binding && binding->crash_before_commit;
     if (before_commit_cut) {
-        need(binding->journal_version == 4 && scenario == "lost-ack", "scoped precommit fault only");
+        need(binding->journal_version >= 4 && scenario == "lost-ack", "scoped precommit fault only");
         int gate[2]; need(!::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, gate), "precommit barrier");
         barrier = high(gate[0]); barrier_child = high(gate[1]);
         need(!::setsockopt(barrier.get(), SOL_SOCKET, SO_PASSCRED, &yes, sizeof(yes)), "precommit credentials");
@@ -220,7 +228,9 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
                 Json intent{{"format", "sbk.edge.nor-guard-lab-intent"}, {"version", binding ? binding->journal_version : 2}, {"action", action}, {"operation", op}, {"boot", boot}, {"before", hs(before_hash)}, {"after", hs(proposed_hash)},
                     {"issued_monotonic_ms", reply.issued_monotonic_ms}, {"issued_boottime_ms", reply.issued_boottime_ms}, {"deadline_ms", reply.deadline_ms}, {"production_admission", false}};
                 if (binding && binding->context) { intent["context"] = *binding->context; }
-                save(journal, prefix + "intent.json", intent);
+                if (binding && binding->persist_health) { binding->persist_health(intent); }
+                else { save(journal, prefix + "intent.json", intent); }
+                if (binding && binding->prepare_health) { binding->prepare_health(intent, initial, proposed_sector); }
             }
             need(source.boot->check(source_window) == sbk::edge::platform::linux::ReleaseFilesError::none, "native context expired during journal I/O");
             if (binding && binding->before_grant) {
@@ -279,7 +289,11 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
         Json receipt{{"format", "sbk.edge.nor-guard-lab-receipt"}, {"version", binding ? binding->journal_version : 2}, {"action", action}, {"operation", op}, {"boot", boot}, {"after", hs(hash(after.data(), after.size()))},
             {"resolved_by_readback", true}, {"child_quiesced", true}, {"completion_ack_used", false}, {"effect_dispatches", 1}, {"observed_exit", code}, {"reconciled", false}, {"install_authority", false}};
         if (binding && binding->context) { receipt["context"] = *binding->context; }
-        save(journal, prefix + "receipt.json", receipt);
+        if (binding && binding->journal_version == 5) {
+            receipt = boot_effect_record::recovery_receipt(load_record(journal, prefix + "intent.json", boot_effect_record::Kind::intent));
+        }
+        if (binding && binding->persist_health) { binding->persist_health(receipt); }
+        else { save(journal, prefix + "receipt.json", receipt); }
     } else {
         need(code != 0 && initial == after, "denied operation changed NOR");
         const auto diagnostic = read_file(log_file.c_str(), 8192); need(diagnostic.find("SBK guarded NOR: denied before first erase") != diagnostic.npos, "specific guard denial");

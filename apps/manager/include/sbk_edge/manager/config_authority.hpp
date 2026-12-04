@@ -9,13 +9,25 @@
 namespace sbk::edge::manager {
 enum class OwnerAction { read_view, take_apply, save, provision, upgrade_metadata, reconcile, query_operation,
                          register_session, revoke_session, start_apply, receive_receipt, confirm, factory_reset, query_reset,
-                         recover_network, inspect_storage };
+                         recover_network, inspect_storage, prepare_branch, query_branch, reconcile_branches, recover_branch,
+                         hold_branch_source, release_branch_source, query_branch_maintenance };
 // Opaque in-memory session handle, never persisted or echoed in results.
 struct AuthContext { OwnerId session{}; };
 class AdmissionLease {
 public:
     virtual ~AdmissionLease() = default;
     [[nodiscard]] virtual bool valid() const noexcept = 0;
+};
+class BranchPreparationLease : public AdmissionLease {
+public:
+    // Trusted composition must pin actual retained reader/reset/maintenance
+    // evidence. There is no client boolean or serialized implementation.
+    [[nodiscard]] virtual bool registry_write_allowed() const noexcept=0;
+    [[nodiscard]] virtual bool permits(const storage::ConfigBranchForkPlan&) const noexcept=0;
+    // Requires actual registry-v2 reader floor and Root job ownership. Ordinary
+    // branch-preparation authority cannot freeze or unfreeze configuration.
+    [[nodiscard]] virtual bool source_maintenance_allowed(const storage::ConfigBranchForkPlan&) const noexcept { return false; }
+    [[nodiscard]] virtual bool source_release_allowed(const storage::ConfigBranchForkPlan&) const noexcept { return false; }
 };
 struct AuthorizationScope {
     OwnerAction action;
@@ -25,6 +37,8 @@ struct AuthorizationScope {
     std::optional<Participant> participant{};
     OwnerId participant_epoch{};
     const storage::ConfigVersion* recovery_source{};  // Borrowed only during authorize().
+    const storage::ConfigBranchForkPlan* branch_plan{};
+    OwnerId branch_operation{};
 };
 struct Authorization {
     std::string actor_id;
@@ -35,6 +49,7 @@ struct Authorization {
     bool confirmation_allowed{};
     bool network_v2_compatible{};   // Explicit lab reader/applier floor for v2 writes.
     bool network_recovery_allowed{};
+    std::shared_ptr<const BranchPreparationLease> branch_lease{};
 };
 class OwnerAuthority {
 public:

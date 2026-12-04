@@ -49,6 +49,7 @@ public:
     std::uint64_t published() const noexcept { return published_; }
     std::uint64_t failures() const noexcept { return failures_; }
     bool clock_failed() const noexcept { return clock_failed_; }
+    ipc::ClockFailure clock_failure() const noexcept { return clock_failure_; }
     bool pending() const noexcept { return pending_.valid(); }
 private:
     iec104::EvnArchiveWorker& worker_;
@@ -60,6 +61,7 @@ private:
     ipc::ClockGuard guard_;
     std::optional<platform::linux::HostClockSample> identity_;
     bool clock_failed_{};
+    ipc::ClockFailure clock_failure_{ipc::ClockFailure::none};
     std::uint64_t published_{}, failures_{};
     static std::int64_t nanos(Clock::time_point value) { return std::chrono::duration_cast<std::chrono::nanoseconds>(value.time_since_epoch()).count(); }
     void failed() {
@@ -70,11 +72,26 @@ private:
         if (clock_failed_) { return {}; }
         for (unsigned attempt = 0; attempt < 3; ++attempt) {
             const auto next = source_->sample();
-            if (!next || next->boot == ipc::Uuid{} || !next->namespace_inode) { continue; }
+            if (!next) { clock_failure_ = ipc::ClockFailure::sample_unavailable; continue; }
+            if (next->boot == ipc::Uuid{} || !next->namespace_inode) {
+                clock_failure_ = ipc::ClockFailure::identity; clock_failed_ = true; return {};
+            }
             if (identity_ && (next->boot != identity_->boot || next->namespace_device != identity_->namespace_device ||
-                next->namespace_inode != identity_->namespace_inode || next->monotonic_before_ns < identity_->monotonic_after_ns)) { clock_failed_ = true; return {}; }
-            if (guard_.observe({next->monotonic_before_ns, next->boottime_ns, next->monotonic_after_ns})) { continue; }
-            identity_ = *next; return next->monotonic_after_ns;
+                next->namespace_inode != identity_->namespace_inode)) {
+                clock_failure_ = ipc::ClockFailure::identity; clock_failed_ = true; return {};
+            }
+            if (identity_ && next->monotonic_before_ns < identity_->monotonic_after_ns) {
+                clock_failure_ = ipc::ClockFailure::invalid_sample; clock_failed_ = true; return {};
+            }
+            if (next->monotonic_before_ns >= 0 && next->monotonic_after_ns >= next->monotonic_before_ns &&
+                next->monotonic_after_ns - next->monotonic_before_ns > ipc::limits::bracket_ns) {
+                clock_failure_ = ipc::ClockFailure::bracket_too_wide; continue;
+            }
+            if (const auto error = guard_.observe({next->monotonic_before_ns, next->boottime_ns, next->monotonic_after_ns})) {
+                clock_failure_ = *error == ipc::CodecError::clock_discontinuity ? ipc::ClockFailure::discontinuity : ipc::ClockFailure::invalid_sample;
+                clock_failed_ = true; return {};
+            }
+            clock_failure_ = ipc::ClockFailure::none; identity_ = *next; return next->monotonic_after_ns;
         }
         clock_failed_ = true; return {};
     }

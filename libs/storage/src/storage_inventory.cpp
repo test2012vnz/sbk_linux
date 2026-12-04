@@ -30,7 +30,7 @@ std::optional<unsigned> number(std::string_view value) {
 }
 std::optional<ConfigInventorySummary> summarize_config_inventory(const ConfigStorageInventory& source) {
     if (!hex(source.inventory_sha256, 64) || source.bindings.empty() || source.bindings.size() > 8 ||
-        source.generations.empty() || source.generations.size() > 8 || source.sampled_at < source.began_at ||
+        source.generations.empty() || source.generations.size() > file_config_max_generations || source.sampled_at < source.began_at ||
         source.valid_until <= source.sampled_at || source.valid_until - source.began_at > config_inventory_max_window ||
         source.control.schema_id != "sbk.config.store" || source.control.format_version < 1 || source.control.format_version > 3 ||
         source.operations.schema_id != "sbk.config.operations" || source.operations.format_version < 1 || source.operations.format_version > 2 ||

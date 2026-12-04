@@ -1,6 +1,9 @@
 #pragma once
 #include "rauc_reader_source.hpp"
 #include "rauc_install_policy.hpp"
+#include "rauc_install_journal.hpp"
+#include "rauc_health_plan_record.hpp"
+#include <algorithm>
 #include <dirent.h>
 #include <functional>
 #include <map>
@@ -15,10 +18,56 @@ namespace sbk::edge::root_reader_inventory {
 namespace source = root_reader_source;
 namespace r = root_journal_readers;
 namespace record = boot_effect_record;
+namespace install = rauc_install_journal;
 using namespace boot_effect_lab;
 using Files = std::map<std::string,std::string>;
 using Pending = std::function<void(const Json&)>;
-struct Snapshot { std::vector<r::Observed> facts; std::string sha256; std::size_t entries{}; };
+enum class FormatSet { legacy, install_model, guarded_install, fallback_install };
+struct Snapshot {
+    std::vector<r::Observed> facts;
+    std::string sha256;
+    std::size_t entries{};
+    std::optional<r::InstallFacts> install;
+    std::uint32_t latest_generation{};
+    bool last_good_staging{};
+    bool health_staging{};
+};
+static_assert(r::install_formats[0] == rauc_install_record::intent_format &&
+              r::install_formats[1] == rauc_install_record::receipt_format &&
+              r::install_formats[2] == rauc_disarm_record::intent_format &&
+              r::install_formats[3] == rauc_disarm_record::receipt_format &&
+              r::install_formats[4] == rauc_activation_record::intent_format &&
+              r::install_formats[5] == rauc_activation_record::receipt_format &&
+              r::install_formats[6] == rauc_last_good_record::format &&
+              r::install_formats[7] == rauc_health_plan_record::format &&
+              r::install_formats[8] == rauc_fallback_record::format);
+
+inline rauc_health_plan_record::Plan plan_from_files(const Files& files, const std::string& operation,
+                                                    FormatSet formats = FormatSet::guarded_install) {
+    namespace plans = rauc_health_plan_record;
+    const auto& bytes = files.at("health-plan-" + operation + ".json");
+    const auto plan = plans::decode(bytes);
+    need(plan && plan->expected.operation == operation && plans::encode(*plan) == bytes, "inventory health plan");
+    const auto generation = plan->expected.generation;
+    const auto installed = files.at(install::Leaf{generation, install::Kind::intent}.name());
+    const auto installed_receipt = files.at(install::Leaf{generation, install::Kind::receipt}.name());
+    const auto active = files.at(install::Leaf{generation, install::Kind::activation_intent}.name());
+    const auto active_receipt = rauc_activation_record::decode_receipt(files.at(install::Leaf{generation, install::Kind::activation_receipt}.name()));
+    need(active_receipt && active_receipt->outcome == rauc_activation_record::Readback::activated && rauc_activation_record::matches(active, *active_receipt) &&
+         plans::bound(*plan, {installed, installed_receipt, active, files.at("healthy-" + operation + "-intent.json"), {}}), "inventory plan evidence");
+    if (plan->expected.revision > 1) {
+        const auto& previous = files.at(install::Leaf{generation, install::Kind::last_good, plan->expected.revision - 1U}.name());
+        const auto leaf = rauc_fallback_record::name(generation, plan->expected.boot);
+        const auto& intent = files.at("healthy-" + operation + "-intent.json");
+        if (formats == FormatSet::fallback_install && files.contains(leaf)) {
+            const auto observation = rauc_fallback_record::decode(files.at(leaf));
+            need(observation.has_value(), "inventory plan fallback observation");
+            const auto reference = install::fallback_reference(*observation, [&](const std::string& name) { return files.at(name); });
+            need(plans::follows(*plan, previous, intent, observation, reference.evidence()), "inventory plan fallback predecessor");
+        } else { need(plans::follows(*plan, previous, intent), "inventory plan predecessor"); }
+    }
+    return *plan;
+}
 inline std::string compact(std::string boot) { need(record::uuid(boot),"inventory boot"); std::erase(boot,'-'); return boot; }
 inline unsigned gc_version(const Json& value) {
     record::exact(value,{"format","version","files"}); const auto version=record::integer(value.at("version"),2);
@@ -37,7 +86,7 @@ inline unsigned gc_version(const Json& value) {
     }
     need(version!=2 || outcome,"inventory GC2 must contain outcome"); return static_cast<unsigned>(version);
 }
-inline Snapshot classify(const Files& files,const Pending& pending={}) {
+inline Snapshot classify(const Files& files,const Pending& pending={},FormatSet formats=FormatSet::legacy) {
     need(files.size()<=256 && files.contains("owner.lock") && files.at("owner.lock").empty(),"inventory exact owner lock");
     Snapshot out; for (const auto id:r::formats) { out.facts.push_back({std::string(id),{}}); }
     const auto add=[&](std::size_t index,unsigned version) {
@@ -48,9 +97,55 @@ inline Snapshot classify(const Files& files,const Pending& pending={}) {
     static const std::regex health("healthy-([0-9a-f]{32})-(intent|receipt|outcome)\\.json"), stage("healthy-([0-9a-f]{32})-outcome\\.next");
     static const std::regex legacy("(rauc|recovery)-([0-9a-f]{32})-(intent|receipt)\\.json");
     Json digest=Json::array();
+    bool health_pending{}, plans_present{}; unsigned health_stages{};
+    const bool fallback = formats == FormatSet::fallback_install;
+    const bool guarded = formats == FormatSet::guarded_install || fallback;
+    install::HistoryIndex generations(guarded ? install::DisarmPolicy::required : install::DisarmPolicy::model_only,
+        fallback ? install::FallbackPolicy::supported : install::FallbackPolicy::reject);
     for (const auto& [name,bytes]:files) {
         need(name.size()<=128 && bytes.size()<=4096,"inventory file bound"); digest.push_back(Json{{"name",name},{"sha256",record::sha(bytes)}});
         if (name=="owner.lock") { continue; }
+        if (name.starts_with("health-plan-")) {
+            need(guarded && name.size() == 49, "inventory planned health mode");
+            const auto operation = name.substr(12,32);
+            need(record::hex(operation,32) && (name=="health-plan-"+operation+".json" || name=="health-plan-"+operation+".next"), "inventory plan filename");
+            plans_present=true;
+            if (name.ends_with(".next")) {
+                need(!files.contains("health-plan-"+operation+".json") && files.contains("healthy-"+operation+"-intent.json"), "inventory plan staging");
+                const auto intent=record::parse(files.at("healthy-"+operation+"-intent.json"),record::Kind::intent);
+                need(intent && intent->at("version")==5 && !files.contains("healthy-"+operation+"-receipt.json") &&
+                     !files.contains("healthy-"+operation+"-outcome.json"),"inventory ungranted plan stage");
+                const auto plan=rauc_health_plan_record::decode(bytes);
+                need(plan ? plan->expected.operation==operation && plan->expected.health_intent_sha256==record::sha(files.at("healthy-"+operation+"-intent.json")) :
+                            Json::parse(bytes,nullptr,false).is_discarded(), "inventory plan stage format");
+                ++health_stages; health_pending=true;
+            } else { (void)plan_from_files(files,operation,formats); }
+            continue;
+        }
+        if (guarded && name.starts_with("healthy-") && name.ends_with(".next") && !std::regex_match(name,stage)) {
+            const auto operation=name.substr(8,32), prefix="healthy-"+operation+'-';
+            need(record::hex(operation,32) && (name==prefix+"intent.next" || name==prefix+"receipt.next"),"inventory scoped staging name");
+            const bool is_intent=name==prefix+"intent.next";
+            need(!files.contains(prefix+(is_intent?"intent.json":"receipt.json")) && !files.contains(prefix+"outcome.json"),"inventory scoped staging conflict");
+            const auto decoded=record::parse(bytes,is_intent?record::Kind::intent:record::Kind::receipt);
+            need(decoded ? decoded->at("version")==5 && decoded->at("operation")==operation : Json::parse(bytes,nullptr,false).is_discarded(),"inventory scoped stage protocol");
+            if (is_intent) { need(!files.contains("health-plan-"+operation+".json") && !files.contains("health-plan-"+operation+".next"),"intent stage precedes plan"); }
+            else {
+                const auto plan=plan_from_files(files,operation,formats);
+                need(rauc_health_plan_record::expected_receipt(files.at(prefix+"intent.json")).starts_with(bytes),"receipt stage binding");
+                (void)plan;
+            }
+            ++health_stages; health_pending=true; add(is_intent?1U:2U,5); continue;
+        }
+        if (name.starts_with("fallback-")) {
+            need(fallback, "inventory fallback observation requires explicit reader");
+            generations.add(name); continue;
+        }
+        if (name.starts_with("install-") || name.starts_with("disarm-") || name.starts_with("activation-") || name.starts_with("last-good-")) {
+            need(formats!=FormatSet::legacy,"inventory install generation requires explicit reader");
+            generations.add(name);
+            continue;
+        }
         if (name=="signed-install-receipt.json") {
             const auto receipt=rauc_install_lab::receipt(bytes); need(receipt.has_value(),"inventory signed receipt"); add(5,receipt->at("version").get<unsigned>()); continue;
         }
@@ -72,6 +167,12 @@ inline Snapshot classify(const Files& files,const Pending& pending={}) {
             need(pending && files.contains(prefix+"intent.json") && !files.contains(prefix+"receipt.json") && !files.contains(prefix+"outcome.json") &&
                 !files.contains("health-gc.json") && !files.contains("health-gc.next.json"),"inventory staging authority");
             const auto intent=record::parse(files.at(prefix+"intent.json"),record::Kind::intent);
+            if (guarded && intent && intent->at("version")==5) {
+                const auto decoded=record::parse(bytes,record::Kind::no_effect);
+                const auto plan=files.contains("health-plan-"+match[1].str()+".json") ? std::optional(plan_from_files(files,match[1].str(),formats)) : std::nullopt;
+                need(decoded ? rauc_health_plan_record::matches_no_effect(files.at(prefix+"intent.json"),plan,*decoded) : Json::parse(bytes,nullptr,false).is_discarded(),"planned outcome staging");
+                ++health_stages; health_pending=true; add(4,2); continue;
+            }
             need(intent && intent->at("version")==4 && intent->at("operation")==match[1].str(),"inventory staging intent");
             const auto complete=Json::parse(bytes,nullptr,false);
             if (!complete.is_discarded()) {
@@ -83,13 +184,75 @@ inline Snapshot classify(const Files& files,const Pending& pending={}) {
         const bool healthy=std::regex_match(name,match,health);
         const auto kind=name.ends_with("-outcome.json") ? record::Kind::no_effect : name.ends_with("-intent.json") ? record::Kind::intent : record::Kind::receipt;
         const auto value=record::parse(bytes,kind); need(value.has_value(),"inventory record decode");
-        if (healthy) { need(value->at("version")== (kind==record::Kind::no_effect ? 1 : 4) && value->at("operation")==match[1].str(),"inventory health binding"); }
+        if (healthy) { need((value->at("version")== (kind==record::Kind::no_effect ? 1 : 4) ||
+                            (guarded && value->at("version")== (kind==record::Kind::no_effect ? 2 : 5))) && value->at("operation")==match[1].str(),"inventory health binding"); }
         else { need(std::regex_match(name,match,legacy) && value->at("version")!=4 && value->at("operation")==match[2].str(),"inventory unknown filename"); }
         add(kind==record::Kind::intent ? 1U : kind==record::Kind::receipt ? 2U : 4U,value->at("version").get<unsigned>());
     }
+    if (formats!=FormatSet::legacy) {
+        const auto history=generations.verify([&](const std::string& name) -> const std::string& { return files.at(name); });
+        auto& facts=out.install.emplace();
+        facts.guarded=guarded;
+        if (std::any_of(files.begin(),files.end(),[](const auto& entry) { return entry.first.starts_with("fallback-"); })) { facts.present[8]=r::Range{1,1}; }
+        if (history.latest) {
+            out.latest_generation=history.latest->intent.generation;
+            facts.present[0]=r::Range{1,1};
+            facts.pending=!history.latest->receipt || (guarded && !history.latest_good);
+        }
+        if (history.has_receipts()) { facts.present[1]=r::Range{1,1}; }
+        if (history.latest_disarm) {
+            facts.present[2]=r::Range{1,1};
+            if (history.latest || history.latest_disarm->receipt) { facts.present[3]=r::Range{1,1}; }
+            const auto disarm_generation=history.latest_disarm->intent.generation;
+            facts.pending=facts.pending || disarm_generation>out.latest_generation;
+            out.latest_generation=disarm_generation;
+        }
+        if (history.activation_present) { facts.present[4]=r::Range{history.activation_min_version,history.activation_max_version}; }
+        if(history.staging&&history.staging->kind==install::Kind::activation_intent){
+            const auto& raw=files.at(history.staging->name(true));const auto intent=rauc_activation_record::decode_intent(raw);
+            if(intent){
+                need(history.latest&&history.latest->receipt&&rauc_activation_record::bound(*intent,history.latest->bytes,
+                    files.at(install::Leaf{intent->generation,install::Kind::receipt}.name())),"inventory activation draft binding");
+                auto& range=facts.present[4];if(range){range->minimum=std::min(range->minimum,intent->version);range->maximum=std::max(range->maximum,intent->version);}
+                else{range=r::Range{intent->version,intent->version};}
+            }else{need(Json::parse(raw,nullptr,false).is_discarded(),"inventory complete unknown activation draft");}
+        }
+        if (history.activation_receipt_present) { facts.present[5]=r::Range{1,1}; }
+        if (history.latest_activation) {
+            facts.pending=facts.pending || !history.latest_good;
+        }
+        if (history.good_present) { facts.present[6]=r::Range{1,1}; }
+        if (plans_present) { facts.present[7]=r::Range{1,1}; }
+        for (const auto& [name,bytes]:files) {
+            if (!name.starts_with("healthy-") || !name.ends_with("-intent.json")) { continue; }
+            const auto intent=record::parse(bytes,record::Kind::intent);
+            if (!intent || intent->at("version")!=5) { continue; }
+            const auto operation=intent->at("operation").get<std::string>(), prefix="healthy-"+operation+'-';
+            const auto plan=files.contains("health-plan-"+operation+".json") ? std::optional(plan_from_files(files,operation,formats)) : std::nullopt;
+            const bool receipt=files.contains(prefix+"receipt.json"), outcome=files.contains(prefix+"outcome.json");
+            need(!(receipt && outcome),"planned health terminal conflict");
+            if (outcome) {
+                const auto done=record::parse(files.at(prefix+"outcome.json"),record::Kind::no_effect);
+                need(done && rauc_health_plan_record::matches_no_effect(bytes,plan,*done),"planned health outcome binding");
+            } else if (receipt) {
+                need(plan && record::sha(files.at(prefix+"receipt.json"))==plan->expected.health_receipt_sha256,"planned receipt exact bytes");
+                const auto proof_name=install::Leaf{plan->expected.generation,install::Kind::last_good,plan->expected.revision}.name();
+                if (!files.contains(proof_name)) { health_pending=true; }
+                else {
+                    const auto proof=rauc_last_good_record::decode(files.at(proof_name));
+                    need(proof && rauc_health_plan_record::matches_completed(*plan,*proof),"planned last-good binding");
+                }
+            } else { health_pending=true; }
+        }
+        need(health_stages+(history.staging?1U:0U)<=1,"one serial health/install staging transaction");
+        facts.pending=facts.pending||health_pending||history.fallback_pending;
+        facts.staging=history.staging.has_value()||health_stages>0;
+        out.last_good_staging=history.staging && history.staging->kind==install::Kind::last_good;
+        out.health_staging=health_stages>0;
+    }
     out.entries=files.size(); out.sha256=record::sha(digest.dump()); return out;
 }
-inline Snapshot capture(int directory,int lease,const Pending& pending={},unsigned uid=0,unsigned gid=0) {
+inline Files capture_files(int directory,int lease,unsigned uid=0,unsigned gid=0) {
     const auto root=source::stat(directory), held=source::stat(lease); struct stat named{};
     need(S_ISDIR(root.st_mode) && root.st_uid==uid && root.st_gid==gid && (root.st_mode&07777)==0700 &&
         !::fstatat(directory,"owner.lock",&named,AT_SYMLINK_NOFOLLOW) && source::same(held,named) && S_ISREG(held.st_mode) &&
@@ -110,6 +273,17 @@ inline Snapshot capture(int directory,int lease,const Pending& pending={},unsign
             !::fstatat(directory,name.c_str(),&named,AT_SYMLINK_NOFOLLOW) && source::same(before,named),"inventory file changed");
         need(files.emplace(name,std::move(bytes)).second,"inventory duplicate filename");
     }
-    return classify(files,pending);
+    return files;
+}
+inline Snapshot capture(int directory,int lease,const Pending& pending={},unsigned uid=0,unsigned gid=0,FormatSet formats=FormatSet::legacy,
+                        rauc_record_publication::Publisher* publication=nullptr) {
+    auto files=capture_files(directory,lease,uid,gid);
+    if(publication&&publication->logical_storage()){
+        publication->check_owner(directory,lease,uid,gid);
+        for(auto& [name,bytes]:publication->logical_records()){
+            need(files.size()<256&&files.emplace(name,std::move(bytes)).second,"inventory duplicate logical record");
+        }
+    }
+    return classify(files,pending,formats);
 }
 } // namespace sbk::edge::root_reader_inventory

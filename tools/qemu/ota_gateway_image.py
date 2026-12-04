@@ -59,9 +59,9 @@ def stage(stage_root, metadata, kernel, release):
     return image
 
 
-def paired_boot(stage_root):
+def paired_boot(stage_root, *, transient_scratch=False):
     image = stage_root / 'Image'
     if image.is_symlink() or not image.is_file(): raise ValueError('shared boot Image boundary')
     image.unlink()
-    text = boot_script(paired_kernel=True); (stage_root / 'boot.scr').write_bytes(uimage_script(text))
+    text = boot_script(paired_kernel=True, transient_scratch=transient_scratch); (stage_root / 'boot.scr').write_bytes(uimage_script(text))
     return text

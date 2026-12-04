@@ -6,6 +6,12 @@ Manager lưu cấu hình bằng file JSON thông qua `ConfigOwner`. Dịch vụ 
 
 ## Target và quyền sở hữu
 
+Phần mở rộng RL09 theo [technical branch IPC](config-branch-ipc.md): bounded
+prepare/recover/query wire, capability/role riêng và Hello optional cap. Mặc định
+disabled; Handler đã ghép ConfigOwner và đạt native CP1 riêng143/143, còn
+production composition/actual reader-floor;
+các target/lab cũ bên dưới không tự có quyền tạo hoặc chọn nhánh cấu hình.
+
 | Target | Trách nhiệm |
 | --- | --- |
 | `sbk::edge::manager_config` | DTO/codec typed, family marker và payload riêng, giới hạn parsing, SHA-256 projection của site/network. Protobuf chỉ nằm ở implementation. |

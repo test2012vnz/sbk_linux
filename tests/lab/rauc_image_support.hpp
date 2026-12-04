@@ -18,16 +18,23 @@ inline std::pair<std::string, std::uint64_t> file_hash(const std::string& relati
         before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec && before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec, "image file changed");
     std::array<unsigned char, 32> digest{}; unsigned size{}; need(EVP_DigestFinal_ex(context.get(), digest.data(), &size) == 1 && size == digest.size(), "image digest final"); return {hs(digest), bytes};
 }
-inline Json verify_paired_image(const Json& installed, const std::string& slot, const std::string& boot) {
-    need(installed.at("version") == 2, "paired receipt version");
+inline Json verify_running_image(const std::string& slot, const std::string& boot) {
     const auto image = manifest(read_file("/etc/sbk-image-integrity.json", 8192)); need(image.has_value(), "image integrity manifest");
-    // A is pinned by the fallback full-image digest, B by the candidate digest.
-    // The candidate kernel declaration must not be mistaken for A's kernel.
+    need(slot == "A" || slot == "B", "known paired slot");
     utsname kernel{}; need(!::uname(&kernel) && image->at("kernel").at("release") == std::string(kernel.release), "booted kernel release pair");
-    if (slot == "B") { need(installed.at("kernel_release") == image->at("kernel").at("release") && installed.at("kernel_sha256") == image->at("kernel").at("sha256"), "candidate kernel policy pair"); }
-    else { need(slot == "A", "known paired slot"); }
     const auto [digest, bytes] = file_hash("boot/Image", 96 * 1024 * 1024); need(image->at("kernel").at("sha256") == digest && image->at("kernel").at("bytes") == bytes, "slot kernel hash/size");
     for (const auto& application : image->at("applications")) { const auto actual = file_hash(application.at("path").get<std::string>(), 32 * 1024 * 1024); need(application.at("sha256") == actual.first && application.at("bytes") == actual.second, "installed application file hash/size"); }
     return Json{{"event", "uboot_paired_image"}, {"slot", slot}, {"boot", boot}, {"layout", image->at("layout")}, {"kernel_sha256", digest}, {"kernel_release", std::string(kernel.release)}, {"kernel_bytes", bytes}, {"application_files", image->at("applications")}, {"running_services_verified", false}, {"production_admission", false}};
+}
+
+inline Json verify_paired_image(const Json& installed, const std::string& slot, const std::string& boot) {
+    need(installed.at("version") == 2, "paired receipt version");
+    const auto measured = verify_running_image(slot, boot);
+    // Legacy installation pins A as fallback and B as the candidate.
+    if (slot == "B") {
+        need(installed.at("kernel_release") == measured.at("kernel_release") &&
+             installed.at("kernel_sha256") == measured.at("kernel_sha256"), "candidate kernel policy pair");
+    }
+    return measured;
 }
 }

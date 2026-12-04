@@ -11,7 +11,7 @@ import unittest
 
 BINARY = Path(sys.argv.pop(1))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/qemu'))
-from ota_root_readers import MAX_ELF, _note, measure, parse_support
+from ota_root_readers import INSTALL_FORMATS, INSTALL_NOTE_TYPE, MAX_ELF, _note, _notes, measure, parse_install_support, parse_support
 
 
 def fixture_note(path):
@@ -66,6 +66,18 @@ class NativeOwnerContract(unittest.TestCase):
         self.assertIn('NOTE', headers)
         self.assertIn('.note.sbk.edge.root-readers', headers)
         self.assertIn('SBKEDGE', notes)
+
+    def test_generation_declaration_matches_the_owner_capability_after_strip(self):
+        with self.stripped.open('rb') as file:
+            fd = file.fileno()
+            notes = _notes(lambda offset, count: os.pread(fd, count, offset), os.fstat(fd).st_size, 62, True)
+        if 'limited' in BINARY.name:
+            self.assertNotIn(INSTALL_NOTE_TYPE, notes)
+        else:
+            self.assertIn(INSTALL_NOTE_TYPE, notes)
+            support = parse_install_support(notes[INSTALL_NOTE_TYPE])
+            self.assertEqual(support['version'], 6)
+            self.assertEqual([item['id'] for item in support['formats']], list(INSTALL_FORMATS))
 
 
 if __name__ == '__main__': unittest.main()

@@ -16,7 +16,7 @@ Json request() {
         {"issued_monotonic_ms",1000},{"issued_boottime_ms",2000},{"deadline_ms",91000}};
 }
 Json result(const Json& q) {
-    return {{"format","sbk.edge.qemu.candidate-reader-result"},{"version",1},{"operation",q.at("operation")},
+    Json proof{{"format","sbk.edge.qemu.candidate-reader-result"},{"version",q.at("version")},{"operation",q.at("operation")},
         {"selector",q.at("selector")},{"boot",q.at("boot")},{"reader_pid",123},{"request_sha256",record::sha(q.dump())},
         {"active_sha256",q.at("active_sha256")},{"bundle_sha256",q.at("bundle_sha256")},{"expected_image_sha256",std::string(64,'d')},
         {"image_sha256",std::string(64,'d')},{"decision","compatible"},{"stage","accepted"},{"signature_verified",true},
@@ -25,6 +25,18 @@ Json result(const Json& q) {
         {"current_note_sha256",std::string(64,'3')},{"candidate_note_sha256",std::string(64,'4')},
         {"namespace_private",true},{"mappings_restored",true},{"candidate_executed",false},{"sampled_monotonic_ms",1001},
         {"assessment","compatible"},{"actual_writers_declared",true}};
+    if (q.contains("transaction")) {
+        proof["transaction"]=q.at("transaction");
+        proof["current_install_note_sha256"]=std::string(64,'5');
+        proof["candidate_install_note_sha256"]=std::string(64,'6');
+    }
+    return proof;
+}
+Json generation_request() {
+    auto q=request(); q["version"]=2;
+    q["transaction"]={{"generation",2},{"job",std::string(32,'a')},{"release_sha256",std::string(64,'d')},
+        {"source_slot","B"},{"target_slot","A"},{"target_before_sha256",std::string(64,'f')},{"inventory_sha256",std::string(64,'e')}};
+    return q;
 }
 TEST(CandidateReaderRequest, ClosedTypesLimitsAndOriginalDeadline) {
     EXPECT_NO_THROW(wire::request(request()));
@@ -90,6 +102,85 @@ TEST(CandidateReaderReply, BundleDenialCannotClaimVerifiedImageOrInventory) {
     EXPECT_NO_THROW(wire::result(proof,q,123,std::string(64,'d')));
     proof["inventory_sha256"]=std::string(64,'e');
     EXPECT_ANY_THROW(wire::result(proof,q,123,std::string(64,'d')));
+}
+TEST(CandidateReaderGeneration, ClosedSlotTransactionSurvivesSealingAndFencesDowngrade) {
+    const auto q=generation_request();
+    auto request_fd=wire::sealed_request(q);
+    EXPECT_EQ(wire::read_request(request_fd.get()),q);
+    for (const auto& [key,invalid] : std::array<std::pair<const char*,Json>,5>{{
+             {"generation",0},{"generation",true},{"generation",std::uint64_t{1}<<32U},
+             {"source_slot","A"},{"target_slot","C"}}}) {
+        auto changed=q; changed["transaction"][key]=invalid;
+        EXPECT_ANY_THROW(wire::request(changed));
+    }
+    auto changed=q; changed["version"]=1;
+    EXPECT_ANY_THROW(wire::request(changed));
+    changed=q; changed["selector"]="badca";
+    EXPECT_ANY_THROW(wire::request(changed));
+    changed=q; changed["transaction"]["extra"]=false;
+    EXPECT_ANY_THROW(wire::request(changed));
+    changed=q; changed.erase("transaction");
+    EXPECT_ANY_THROW(wire::request(changed));
+}
+TEST(CandidateReaderGeneration, ReplyPinsExactTransactionAndMeasuredInventory) {
+    const auto q=generation_request(), proof=result(q);
+    const auto expected=std::string(64,'d');
+    EXPECT_NO_THROW(wire::result(proof,q,123,expected));
+    auto changed=proof; changed["transaction"]["generation"]=3;
+    EXPECT_ANY_THROW(wire::result(changed,q,123,expected));
+    changed=proof; changed["inventory_sha256"]=std::string(64,'c');
+    EXPECT_ANY_THROW(wire::result(changed,q,123,expected));
+    changed=proof; changed["version"]=1;
+    EXPECT_ANY_THROW(wire::result(changed,q,123,expected));
+    changed=proof; changed.erase("current_install_note_sha256");
+    EXPECT_ANY_THROW(wire::result(changed,q,123,expected));
+    changed=proof; changed["candidate_install_note_sha256"]=nullptr;
+    EXPECT_ANY_THROW(wire::result(changed,q,123,expected));
+    changed["stage"]="policy"; changed["decision"]="denied";
+    changed["assessment"]="incompatible"; changed["actual_writers_declared"]=false;
+    EXPECT_NO_THROW(wire::result(changed,q,123,expected));
+    auto old=request();
+    EXPECT_ANY_THROW(wire::result(proof,old,123,expected));
+}
+TEST(CandidateReaderGeneration, ClaimedNextGenerationAndRolesMustMatchTheNativeSnapshot) {
+    namespace candidate=sbk::edge::candidate_reader_lab;
+    const auto scope=generation_request().at("transaction");
+    const Json policy{{"job",scope.at("job")},{"release_sha256",scope.at("release_sha256")}};
+    candidate::inventory::Snapshot measured;
+    measured.install.emplace(); measured.latest_generation=1; measured.sha256=scope.at("inventory_sha256");
+    const auto b=candidate::slot::roles("B"), a=candidate::slot::roles("A");
+    ASSERT_TRUE(a && b);
+    EXPECT_FALSE(candidate::matches_generation(scope,policy,*b,measured));
+    measured.install->guarded=true;
+    EXPECT_TRUE(candidate::matches_generation(scope,policy,*b,measured));
+    measured.entries=sbk::edge::rauc_install_journal::max_native_install_entries+1;
+    EXPECT_FALSE(candidate::matches_generation(scope,policy,*b,measured));
+    measured.entries=sbk::edge::rauc_install_journal::max_native_install_entries;
+    EXPECT_TRUE(candidate::matches_generation(scope,policy,*b,measured));
+    EXPECT_FALSE(candidate::matches_generation(scope,policy,*a,measured));
+    for (const auto* key:{"job","release_sha256","inventory_sha256"}) {
+        auto changed=scope; changed[key]=std::string(64,'a');
+        EXPECT_FALSE(candidate::matches_generation(changed,policy,*b,measured));
+    }
+    measured.latest_generation=2;
+    EXPECT_FALSE(candidate::matches_generation(scope,policy,*b,measured));
+    measured.latest_generation=1; measured.install.reset();
+    EXPECT_FALSE(candidate::matches_generation(scope,policy,*b,measured));
+}
+TEST(CandidateReaderGeneration, WholeManifestDigestIsMeasuredOnTheProtectedDescriptor) {
+    if (::geteuid()!=0) { GTEST_SKIP() << "root-owned bundle fixture"; }
+    char pattern[]="/tmp/sbk-candidate-release-XXXXXX"; const auto* raw=::mkdtemp(pattern); ASSERT_NE(raw,nullptr);
+    const std::filesystem::path path(raw);
+    struct Cleanup { std::filesystem::path root; ~Cleanup() { std::error_code error; std::filesystem::remove_all(root,error); } } cleanup{path};
+    Fd directory(::open(raw,O_RDONLY|O_DIRECTORY|O_CLOEXEC)); ASSERT_GE(directory.get(),0);
+    const std::string manifest="{\"release_id\":\"generation-2\"}\n";
+    const auto file=path/"sbk-release.json";
+    { std::ofstream output(file,std::ios::binary); output<<manifest; ASSERT_TRUE(output); }
+    ASSERT_EQ(::chmod(file.c_str(),0400),0);
+    EXPECT_TRUE(sbk::edge::candidate_reader_lab::release_bound(directory.get(),record::sha(manifest)));
+    EXPECT_FALSE(sbk::edge::candidate_reader_lab::release_bound(directory.get(),record::sha(manifest+' ')));
+    std::filesystem::rename(file,path/"data"); std::filesystem::create_symlink(path/"data",file);
+    EXPECT_ANY_THROW(sbk::edge::candidate_reader_lab::release_bound(directory.get(),record::sha(manifest)));
 }
 TEST(CandidateReaderMount, PinnedRaucUsesExactBundleDirectoryAndRejectsOtherEntries) {
     char pattern[]="/tmp/sbk-candidate-mount-XXXXXX"; const auto* raw=::mkdtemp(pattern); ASSERT_NE(raw,nullptr);

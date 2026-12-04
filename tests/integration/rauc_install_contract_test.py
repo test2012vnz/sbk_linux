@@ -11,7 +11,8 @@ TRIAL = Path(sys.argv.pop(1))
 class InstallContract(unittest.TestCase):
     def test_fixed_roles_and_context_reject_host_invocation(self):
         for binary, prefix in [(BINARY, b'RAUC signed install LAB:'), (TRIAL, b'RAUC installed trial LAB:')]:
-            for arguments in [[], ['role', 'shell', 'a' * 32, '2'], ['role', 'install', 'bad', '2'], ['--device=/dev/anything']]:
+            for arguments in [[], ['--candidate-only'], ['--install-generation'], ['--activate-generation'], ['--inspect-generation'], ['role', 'shell', 'a' * 32, '2'],
+                              ['role', 'install', 'bad', '2'], ['--device=/dev/anything']]:
                 child = subprocess.run([str(binary), *arguments], capture_output=True, timeout=3)
                 self.assertNotEqual(child.returncode, 0)
                 self.assertIn(prefix, child.stderr)

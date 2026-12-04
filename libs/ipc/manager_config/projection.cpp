@@ -176,6 +176,7 @@ const Network* ethernet(const Projection& p) noexcept {
     return std::get_if<Network>(&p.payload);
 }
 std::string_view required_reply_feature(const Payload& payload) noexcept {
+    if (const auto* branch=std::get_if<BranchReply>(&payload)) { return source_maintenance_action(branch->action)?source_maintenance_v1:config_branches_v1; }
     if (std::holds_alternative<ArchiveCatalogReply>(payload)) { return archive_catalog_v1; }
     if (const auto* catalog = std::get_if<ConfigCatalog>(&payload)) {
         if (catalog->inventory) { return storage_inventory_v1; }

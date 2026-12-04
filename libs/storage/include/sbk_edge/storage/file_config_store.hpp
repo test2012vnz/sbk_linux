@@ -83,6 +83,7 @@ struct ConfirmedConfigRead {
     platform::FileError file_error{platform::FileError::none};
     std::shared_ptr<const FileConfigSnapshot> confirmed;
 };
+inline constexpr std::size_t file_config_max_generations = 16;
 struct StoreLimits {
     std::size_t document_bytes{1024U * 1024U};
     std::size_t generation_bytes{8U * 1024U * 1024U};
@@ -106,6 +107,8 @@ struct ConfigResetReceipt;
 struct ConfigResetState;
 struct ConfigResetResult;
 struct ConfigInventoryResult;
+struct ConfigBranchForkPlan;
+struct ConfigBranchImportResult;
 class GenerationIdSource {
 public:
     virtual ~GenerationIdSource() = default;
@@ -163,9 +166,21 @@ public:
     // Include storage_inventory.hpp for the owned result. Same serial owner;
     // reads/checks actual files without recovery, cleanup, sync or migration.
     [[nodiscard]] ConfigInventoryResult inspect_storage(const ConfigVersion& expected, FileOperation operation = {});
+    // Trusted serial owner under maintenance, both roots held for this call.
+    // Prepares a fresh, unselected physical store; no registry/boot authority.
+    [[nodiscard]] ConfigBranchImportResult prepare_branch(FileConfigStore& destination,
+        const ConfigBranchForkPlan&, ChangeContext, FileOperation operation = {});
+    [[nodiscard]] ConfigBranchImportResult recover_prepared_branch(FileConfigStore& destination,
+        const ConfigBranchForkPlan&,ChangeContext,FileOperation operation = {});
+    // Fresh owner of an unselected prepared root only. No open/reconcile/fsync
+    // repair; returns actual bounded inventory with the operation's deadline.
+    [[nodiscard]] ConfigInventoryResult inspect_prepared_branch(const ConfigVersion&,FileOperation operation = {});
+    // Also binds actual generation operation/request/context to the fork plan.
+    [[nodiscard]] ConfigInventoryResult verify_prepared_branch(const ConfigBranchForkPlan&,ChangeContext,FileOperation operation = {});
     [[nodiscard]] StoreState state() const noexcept;
     [[nodiscard]] std::shared_ptr<const FileConfigSnapshot> current() const noexcept;
 private:
+    ConfigBranchImportResult prepare_branch_impl(FileConfigStore&,const ConfigBranchForkPlan&,ChangeContext,FileOperation,bool recover);
     StoreResult initialize_impl(std::string binding_id, std::string store_id, std::string config_epoch,
         FileConfigCandidate candidate, std::string operation_id, FileOperation operation,
         std::optional<ChangeContext> context);

@@ -195,6 +195,10 @@ bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& a
         try {
             const auto request = Json::parse(line);
             const auto mode = request.at("mode").get<std::string_view>();
+            if (mode == "time_status") {
+                return emit(output, {{"event", "connector_time_status"}, {"status", time ? time->status() : Json(nullptr)},
+                    {"catalog", time ? time->archive_status() : Json(nullptr)}});
+            }
             if (mode == "publish") {
                 require(telemetry == nullptr);
                 const auto snapshot = read_projection(request.at("projection"));

@@ -323,7 +323,8 @@ void serve(const std::filesystem::path& directory, const std::filesystem::path& 
         }
         if (time_owner && command == "time-status") {
             const auto view = time_owner->view();
-            emit({{"event", "time_status"}, {"status", view ? Json::parse(time::encode_snapshot(*view)) : Json(nullptr)}});
+            emit({{"event", "time_status"}, {"status", view ? Json::parse(time::encode_snapshot(*view)) : Json(nullptr)},
+                {"ipc_clock_failure", ipc::clock_failure_name(server.clock_failure())}});
             continue;
         }
         if (polling && command.starts_with("save-polling ")) {

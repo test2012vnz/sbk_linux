@@ -32,7 +32,7 @@ Bytes elf(Bytes segment=note(), unsigned machine=183) {
 }
 
 TEST(RootReaderDeclaration, CurrentAndReorderedDeclarationsUseStableFormatIds) {
-    const auto value=current(); EXPECT_EQ(value.values[1].read,(Range{2,4})); EXPECT_EQ(value.values[3].write,(Range{1,2}));
+    const auto value=current(); EXPECT_EQ(value.values[1].read,(Range{2,5})); EXPECT_EQ(value.values[3].write,(Range{1,2}));
     auto shuffled=declaration(); std::reverse(shuffled["formats"].begin(),shuffled["formats"].end());
     const auto parsed=parse(shuffled.dump()); ASSERT_TRUE(parsed);
     for (std::size_t i=0;i<formats.size();++i) { EXPECT_EQ(parsed->values[i].read,value.values[i].read); EXPECT_EQ(parsed->values[i].write,value.values[i].write); }
@@ -124,7 +124,7 @@ TEST(RootReaderAssessment, BothWriterRangeEndpointsMatter) {
 }
 TEST(RootReaderAssessment, UnknownSideCannotBeOmittedAndKnownConflictRemainsIncompatible) {
     for (std::size_t side=0;side<3;++side) { auto values=readers(); values[side].reset(); EXPECT_EQ(assess(values,absent()).decision,Decision::unknown); }
-    auto values=readers(); values[2].reset(); auto facts=absent(); facts[1].present=Range{5,5};
+    auto values=readers(); values[2].reset(); auto facts=absent(); facts[1].present=Range{6,6};
     EXPECT_EQ(assess(values,facts).decision,Decision::incompatible);
 }
 TEST(RootReaderAssessment, InventoryMustBeCompleteUniqueKnownAndValid) {
@@ -191,5 +191,126 @@ TEST(RootReaderElf, TotalNoteBytesAreBoundedAcrossSegments) {
     std::copy_n(bytes.begin()+64,56,bytes.begin()+120); put(bytes,128,176+max_note_bytes,8); put(bytes,152,target.size(),8);
     put(bytes,180,max_note_bytes-12,4); std::copy(target.begin(),target.end(),bytes.begin()+static_cast<std::ptrdiff_t>(176+max_note_bytes));
     EXPECT_FALSE(elf_note(bytes));
+}
+
+TEST(RootInstallReader, SeparateClosedDeclarationKeepsLegacyReadable) {
+    const auto installation=parse_install(install_support_text);
+    ASSERT_TRUE(installation);
+    EXPECT_EQ(installation->values[0].read,(Range{1,1}));
+    EXPECT_EQ(installation->values[1].write,(Range{1,1}));
+    EXPECT_EQ(installation->values[2].read,(Range{1,1}));
+    EXPECT_EQ(installation->values[3].write,(Range{1,1}));
+    EXPECT_EQ(installation->values[5].write,(Range{1,1}));
+    EXPECT_FALSE(parse(install_support_text));
+    EXPECT_FALSE(parse_install(support_text));
+    auto malformed=Json::parse(install_support_text);
+    malformed["formats"].erase(8);
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+    malformed["version"]=5;
+    EXPECT_TRUE(recognizes_install(malformed.dump()));
+    EXPECT_FALSE(parse_install(malformed.dump()));
+    malformed["formats"].erase(7);
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+    malformed["version"]=4;
+    EXPECT_TRUE(recognizes_install(malformed.dump()));
+    EXPECT_FALSE(parse_install(malformed.dump()));
+    malformed["formats"].erase(6);
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+    malformed["version"]=3;
+    EXPECT_TRUE(recognizes_install(malformed.dump()));
+    EXPECT_FALSE(parse_install(malformed.dump()));
+    malformed["formats"].erase(5);
+    malformed["formats"].erase(4);
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+    malformed["version"]=2;
+    EXPECT_TRUE(recognizes_install(malformed.dump()));
+    EXPECT_FALSE(parse_install(malformed.dump()));
+    malformed["formats"].erase(3);
+    malformed["formats"].erase(2);
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+    malformed["version"]=1;
+    EXPECT_TRUE(recognizes_install(malformed.dump()));
+    EXPECT_FALSE(parse_install(malformed.dump()));
+    malformed=Json::parse(install_support_text);
+    malformed["formats"][1]["id"]=malformed["formats"][0]["id"];
+    EXPECT_FALSE(recognizes_install(malformed.dump()));
+}
+
+TEST(RootInstallReader, WriterRequiresBothReadersAndBoundInventoryEvenWhenEmpty) {
+    auto active=parse_install(install_support_text);
+    auto candidate=active;
+    InstallFacts facts;
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.guarded=true;
+    ASSERT_TRUE(permits_install_generation(active,candidate,facts));
+    EXPECT_FALSE(permits_install_generation({},candidate,facts));
+    EXPECT_FALSE(permits_install_generation(active,{},facts));
+    EXPECT_FALSE(permits_install_generation(active,candidate,{}));
+    for (auto& format:candidate->values) { format.write.reset(); }
+    EXPECT_TRUE(generation_readers_compatible(active,candidate,facts));
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    active->values[3].write.reset();
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    active=parse_install(install_support_text);
+    candidate->values[2].read={2,2};
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+}
+
+TEST(RootInstallReader, FallbackFormatIsRequiredBeforeAnyNewWriterEvenWhenNoObservationExists) {
+    const auto current=parse_install(install_support_text);
+    ASSERT_TRUE(current);
+    EXPECT_EQ(current->values[8].read,(Range{1,1}));
+    EXPECT_EQ(current->values[8].write,(Range{1,1}));
+    InstallFacts empty; empty.guarded=true;
+    auto legacy=Json::parse(install_support_text); legacy["version"]=5; legacy["formats"].erase(8);
+    ASSERT_TRUE(recognizes_install(legacy.dump()));
+    EXPECT_FALSE(permits_install_generation(parse_install(legacy.dump()),current,empty));
+    EXPECT_FALSE(permits_install_generation(current,parse_install(legacy.dump()),empty));
+    auto insufficient=current; insufficient->values[8].read={2,2}; insufficient->values[8].write.reset();
+    EXPECT_FALSE(generation_readers_compatible(current,insufficient,empty));
+    InstallFacts present=empty;
+    for (auto& value:present.present) { value=Range{1,1}; }
+    EXPECT_TRUE(generation_readers_compatible(current,current,present));
+    present.present[8]=Range{2,2};
+    EXPECT_FALSE(generation_readers_compatible(current,current,present));
+    present.present[8]=Range{1,1}; present.present[6].reset();
+    EXPECT_FALSE(generation_readers_compatible(current,current,present));
+}
+
+TEST(RootInstallReader, PreflightRequiresEveryCandidateGenerationWriterBeforeInstall) {
+    const auto current=parse_install(install_support_text);
+    InstallFacts facts; facts.guarded=true;
+    ASSERT_TRUE(declares_generation_writer(current));
+    for (std::size_t index=0;index<install_formats.size();++index) {
+        auto candidate=current; candidate->values[index].write.reset();
+        EXPECT_TRUE(generation_readers_compatible(current,candidate,facts));
+        EXPECT_FALSE(declares_generation_writer(candidate));
+        EXPECT_FALSE(permits_install_generation(current,candidate,facts));
+    }
+}
+
+TEST(RootInstallReader, PendingStagingStoredAndFutureWriterVersionsAreFenced) {
+    const auto active=parse_install(install_support_text);
+    auto candidate=active;
+    InstallFacts facts;
+    facts.guarded=true;
+    facts.staging=true;
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.staging=false; facts.pending=true;
+    EXPECT_TRUE(generation_readers_compatible(active,candidate,facts));
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.pending=false; facts.present[1]=Range{1,1};
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.present[0]=Range{1,1}; facts.present[1].reset();
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.present[1]=Range{1,1};
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.present[2]=Range{1,1}; facts.present[3]=Range{1,1};
+    EXPECT_TRUE(permits_install_generation(active,candidate,facts));
+    facts.present[3]=Range{2,2};
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
+    facts.present[3]=Range{1,1};
+    candidate->values[3].read={1,2}; candidate->values[3].write=Range{2,2};
+    EXPECT_FALSE(permits_install_generation(active,candidate,facts));
 }
 } // namespace

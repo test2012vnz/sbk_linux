@@ -41,7 +41,7 @@ private:
     std::vector<std::string> domains_;
     void register_domains(zmq::context_t&, const std::vector<Permission>&, std::vector<std::string>);
 };
-enum class ClockFailure { none, sample_unavailable, bracket_too_wide, invalid_sample, discontinuity, identity };
+using ::sbk::edge::ipc::ClockFailure;
 
 class Clock final {
 public:

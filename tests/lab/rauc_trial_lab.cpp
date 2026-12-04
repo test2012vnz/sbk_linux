@@ -2,6 +2,7 @@
 #include "rauc_install_support.hpp"
 #include "rauc_image_support.hpp"
 #include "rauc_reader_inventory.hpp"
+#include "rauc_activation_guard.hpp"
 
 namespace {
 using namespace sbk::edge::boot_effect_lab;
@@ -21,8 +22,26 @@ void effect(int journal, int lease, Clock& clock, const sbk::edge::platform::lin
 }
 int main(int argc, char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--activation-support"){
+            namespace readers=sbk::edge::root_journal_readers;
+            // Read-only build declaration; does not admit a job or access boot/device/state.
+            std::cout<<Json{{"format","sbk.edge.qemu.activation-writer"},{"version",1},
+                {"protocol",sbk::edge::rauc_activation_guard::ConfigGateOptions{}.protocol},
+                {"lab_only",true},{"install_journal",Json::parse(readers::install_support_text)}}.dump()<<'\n';return 0;
+        }
         const bool activation_only = argc == 2 && std::string_view(argv[1]) == "--activate-only";
-        need((argc == 1 || activation_only) && ::geteuid() == 0, "trial Root only"); sbk::edge::rauc_effect_peer::lab_image(); need(!::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "trial subreaper");
+        const bool generation_activation = argc == 2 && std::string_view(argv[1]) == "--activate-generation";
+        const bool generation_inspection = argc == 2 && std::string_view(argv[1]) == "--inspect-generation";
+        need((argc == 1 || activation_only || generation_activation || generation_inspection) && ::geteuid() == 0, "trial Root only"); sbk::edge::rauc_effect_peer::lab_image(); need(!::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "trial subreaper");
+        if (generation_activation || generation_inspection) {
+            Fd journal(::open("/state/nor-guard", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+            need(journal.get() >= 0, "generation activation journal");
+            const auto lease = owner_lease(journal.get());
+            const auto policy = sbk::edge::boot_lab::load_policy("/etc/sbk-boot-source.json");
+            if (generation_activation) { sbk::edge::rauc_activation_guard::activate(journal.get(), lease.get(), policy); }
+            else { sbk::edge::rauc_activation_guard::inspect_boot(journal.get(), lease.get(), policy); }
+            return 0;
+        }
         const auto policy = sbk::edge::boot_lab::load_policy("/etc/sbk-boot-source.json"); Clock clock; const auto captured = sbk::edge::platform::linux::capture_linux_nor_boot(policy, window(clock)); need(captured.boot != nullptr, "trial native source");
         const auto slot = captured.boot->facts().current_bootname, boot = read_file("/proc/sys/kernel/random/boot_id", 64).substr(0, 36);
         Fd journal(::open("/state/nor-guard", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)); need(journal.get() >= 0, "trial journal"); auto lease = owner_lease(journal.get());

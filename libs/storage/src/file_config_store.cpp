@@ -2,6 +2,7 @@
 #include <sbk_edge/storage/config_reset.hpp>
 #include <sbk_edge/storage/config_catalog.hpp>
 #include <sbk_edge/storage/storage_inventory.hpp>
+#include <sbk_edge/storage/config_branch.hpp>
 #include "config_reset_codec.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1204,7 +1205,7 @@ FileConfigStore::FileConfigStore(std::unique_ptr<platform::DurableFiles> fs, Sto
     const StoreLimits hard;
     if (!fs || limits.document_bytes == 0 || limits.document_bytes > hard.document_bytes || limits.generation_bytes == 0 || limits.generation_bytes > hard.generation_bytes ||
         limits.manifest_bytes == 0 || limits.manifest_bytes > hard.manifest_bytes || limits.record_bytes == 0 || limits.record_bytes > hard.record_bytes ||
-        limits.journal_bytes == 0 || limits.journal_bytes > hard.journal_bytes || limits.retained_generations == 0 || limits.retained_generations > hard.retained_generations ||
+        limits.journal_bytes == 0 || limits.journal_bytes > hard.journal_bytes || limits.retained_generations == 0 || limits.retained_generations > file_config_max_generations ||
         limits.operation_records == 0 || limits.operation_records > hard.operation_records || limits.quota_bytes == 0 || limits.quota_bytes > hard.quota_bytes ||
         limits.free_space_floor_bytes > hard.free_space_floor_bytes) {
         throw std::invalid_argument("invalid file store options");
@@ -1372,6 +1373,246 @@ ConfigInventoryResult FileConfigStore::inspect_storage(const ConfigVersion& expe
         p.state = StoreState::recovery_required;
         return {StoreOutcome::recovery_required, FileError::io, {}};
     }
+}
+ConfigInventoryResult FileConfigStore::inspect_prepared_branch(const ConfigVersion& expected,FileOperation operation) {
+    auto& p=*impl_;
+    if (p.state!=StoreState::closed || p.current || !binding_id(expected.binding_id) || !id(expected.store_id) ||
+        !id(expected.config_epoch) || !id(expected.generation_id) || !expected.revision) { return {StoreOutcome::invalid_input,FileError::none,{}}; }
+    const auto began=std::chrono::steady_clock::now(); operation.deadline=std::min(operation.deadline,began+config_branch_prepare_max_window);
+    try {
+        check_admission(operation); io_check(p.fs->check_root()); p.root_layout();
+        const auto control=p.read_json("store.json",p.limits.record_bytes);
+        const auto [format,context]=p.control_format(control);
+        if (format!=2 || p.reset || str(control,"store_id")!=expected.store_id || str(control,"config_epoch")!=expected.config_epoch) { invalid(StoreOutcome::conflict); }
+        p.store_id=expected.store_id; p.epoch=expected.config_epoch; p.selected=expected.binding_id; p.format=format; p.format_context=context;
+        check_admission(operation); p.load_journal(); if (!p.journal.empty()) { invalid(StoreOutcome::recovery_required); }
+        check_admission(operation); p.binding=p.load_binding(expected.binding_id);
+        if (p.version(p.binding.active,expected.binding_id)!=expected) { invalid(StoreOutcome::conflict); }
+        p.current=p.load_snapshot(p.binding.active,p.selected,{},0,true,{},operation);
+        auto inventory=p.inspect_inventory(operation);
+        check_admission(operation);
+        if (operation.stop.stop_requested() || std::chrono::steady_clock::now()>=operation.deadline) { invalid(StoreOutcome::cancelled); }
+        inventory.began_at=began; inventory.sampled_at=std::chrono::steady_clock::now(); inventory.valid_until=operation.deadline;
+        // Do not turn a read-only verifier into a live ready store.
+        p.current.reset(); p.state=StoreState::closed;
+        return {StoreOutcome::loaded,FileError::none,std::move(inventory)};
+    } catch (const Fault& fault) {
+        p.current.reset(); p.state=StoreState::recovery_required; return {fault.outcome,fault.error,{}};
+    } catch (...) { p.current.reset(); p.state=StoreState::recovery_required; return {StoreOutcome::recovery_required,FileError::io,{}}; }
+}
+ConfigInventoryResult FileConfigStore::verify_prepared_branch(const ConfigBranchForkPlan& plan,ChangeContext change,FileOperation operation) {
+    const auto expected=config_branch_target_version(plan,plan.expected_source.binding_id);
+    if (!expected || !valid_change_context(change)) { return {StoreOutcome::invalid_input,FileError::none,{}}; }
+    operation.deadline=std::min(operation.deadline,std::chrono::steady_clock::now()+config_branch_prepare_max_window);
+    auto result=inspect_prepared_branch(*expected,operation); if (!result.inventory) { return result; }
+    auto& p=*impl_;
+    try {
+        const auto encoded=encode_config_branch_plan(plan); if (!encoded) { invalid(); }
+        const auto plan_hash=digest(*encoded);
+        if (result.inventory->bindings.size()!=plan.bindings.size() || result.inventory->generations.size()!=plan.bindings.size()) { invalid(StoreOutcome::conflict); }
+        for (const auto& binding:result.inventory->bindings) {
+            check_admission(operation); const auto target=config_branch_target_version(plan,binding.binding_id);
+            if (!target || binding.active!=*target || binding.confirmed || !binding.pins.empty()) { invalid(StoreOutcome::conflict); }
+            const auto generation=std::find_if(result.inventory->generations.begin(),result.inventory->generations.end(),[&](const auto& row){return row.generation_id==target->generation_id;});
+            if (generation==result.inventory->generations.end() || generation->metadata_format!=2) { invalid(StoreOutcome::conflict); }
+            const auto fork=std::find_if(plan.bindings.begin(),plan.bindings.end(),[&](const auto& row){return row.binding_id==binding.binding_id;});
+            if (fork==plan.bindings.end() || generation->hardware_profile_digest!=fork->hardware_sha256 || generation->content_digest!=fork->content_sha256) { invalid(StoreOutcome::conflict); }
+            const auto raw=p.read("generations/"+target->generation_id+"/manifest.json",p.limits.manifest_bytes);
+            if (digest(raw)!=generation->manifest_sha256) { invalid(StoreOutcome::conflict); }
+            const auto manifest=parse(raw);
+            const auto request=digest(dump(Json{{"branch_plan_sha256",plan_hash},{"binding_id",binding.binding_id},{"change_context",encode_context(change)}}));
+            if (str(manifest,"operation_id")!=plan.operation_id || str(manifest,"request_digest")!=request || context(manifest.at("change_context"))!=change) { invalid(StoreOutcome::conflict); }
+        }
+        check_admission(operation);
+        if (operation.stop.stop_requested() || std::chrono::steady_clock::now()>=operation.deadline) { invalid(StoreOutcome::cancelled); }
+        result.inventory->sampled_at=std::chrono::steady_clock::now(); return result;
+    } catch (const Fault& fault) { p.state=StoreState::recovery_required; return {fault.outcome,fault.error,{}}; }
+      catch (...) { p.state=StoreState::recovery_required; return {StoreOutcome::recovery_required,FileError::io,{}}; }
+}
+ConfigBranchImportResult FileConfigStore::prepare_branch(FileConfigStore& destination,
+    const ConfigBranchForkPlan& plan,ChangeContext change,FileOperation operation) {
+    return prepare_branch_impl(destination,plan,std::move(change),operation,false);
+}
+ConfigBranchImportResult FileConfigStore::recover_prepared_branch(FileConfigStore& destination,
+    const ConfigBranchForkPlan& plan,ChangeContext change,FileOperation operation) {
+    return prepare_branch_impl(destination,plan,std::move(change),operation,true);
+}
+ConfigBranchImportResult FileConfigStore::prepare_branch_impl(FileConfigStore& destination,
+    const ConfigBranchForkPlan& plan,ChangeContext change,FileOperation operation,bool recover) {
+    ConfigBranchImportResult result; result.recovered=recover;
+    auto& source=*impl_; auto& target=*destination.impl_;
+    const auto began=std::chrono::steady_clock::now();
+    operation.deadline=std::min(operation.deadline,began+config_branch_prepare_max_window);
+    bool source_read=false,target_started=false;
+    try {
+        if (this==&destination || !valid_config_branch_plan(plan) || !valid_change_context(change)) { invalid(); }
+        if (plan.owner_id!="manager.config" || plan.migration_id!="single-root-to-branches-v1") { invalid(StoreOutcome::unsupported); }
+        if (source.reset && source.reset->pending) { invalid(StoreOutcome::maintenance); }
+        if (source.state!=StoreState::ready || !source.current) { invalid(StoreOutcome::recovery_required); }
+        if (source.current->version!=plan.expected_source || target.state!=StoreState::closed || target.current) { invalid(StoreOutcome::conflict); }
+        check_admission(operation);
+        const auto from=source.fs->root_identity(),to=target.fs->root_identity();
+        if (from.error==FileError::unsupported || to.error==FileError::unsupported) { invalid(StoreOutcome::unsupported); }
+        io_check(from); io_check(to);
+        if (from.identity==to.identity) { invalid(StoreOutcome::conflict); }
+        result.source_root=from.identity; result.target_root=to.identity;
+        source_read=true;
+        const auto inventory=source.inspect_inventory(operation);
+        source_read=false;
+        if (inventory.inventory_sha256!=plan.source_inventory_sha256 || inventory.control.format_version!=plan.source_store_format ||
+            inventory.bindings.size()!=plan.bindings.size()) { invalid(StoreOutcome::conflict); }
+        // Until the outer global barrier exists, never downgrade reset semantics.
+        if (inventory.control.format_version==3 || inventory.reset || plan.completed_reset) { invalid(StoreOutcome::unsupported); }
+        if (plan.bindings.size()>=target.limits.retained_generations) { invalid(StoreOutcome::capacity); }
+        if (recover) {
+            const auto verified=destination.verify_prepared_branch(plan,change,operation);
+            if (!verified.inventory) { throw Fault{verified.outcome,verified.file_error}; }
+        } else {
+            const auto root_entries=target.entries({});
+            if (root_entries.size()!=1 || root_entries.front().name!="owner.lock" || root_entries.front().directory || root_entries.front().bytes) {
+                invalid(StoreOutcome::conflict);
+            }
+        }
+        const auto encoded=encode_config_branch_plan(plan); if (!encoded) { invalid(); }
+        result.plan_sha256=digest(*encoded);
+        struct Copy { std::string from,to,sha256; std::size_t bytes; };
+        struct Metadata { std::string path,bytes; };
+        std::vector<Copy> documents; std::vector<Metadata> metadata;
+        std::vector<platform::FileAllocation> allocations;
+        std::vector<std::string> directories{"bindings","generations","staging"};
+        target.store_id=plan.target_store_id; target.epoch=plan.target_config_epoch;
+        target.selected=plan.expected_source.binding_id; target.format=2; target.format_context=change; target.journal.clear();
+        const auto add_metadata=[&](std::string path,std::string bytes,std::size_t maximum) {
+            if (bytes.size()>maximum) { invalid(StoreOutcome::capacity); }
+            allocations.push_back({path,bytes.size()}); metadata.push_back({std::move(path),std::move(bytes)});
+        };
+        for (const auto& fork:plan.bindings) {
+            check_admission(operation);
+            const auto binding=std::find_if(inventory.bindings.begin(),inventory.bindings.end(),[&](const auto& row){return row.binding_id==fork.binding_id;});
+            const auto generation=std::find_if(inventory.generations.begin(),inventory.generations.end(),[&](const auto& row){return row.generation_id==fork.source_generation_id;});
+            if (binding==inventory.bindings.end() || generation==inventory.generations.end() ||
+                binding->active.revision!=fork.source_revision || binding->active.generation_id!=fork.source_generation_id ||
+                generation->revision!=fork.source_revision || generation->hardware_profile_digest!=fork.hardware_sha256 ||
+                generation->content_digest!=fork.content_sha256 || std::any_of(inventory.generations.begin(),inventory.generations.end(),
+                    [&](const auto& row){return row.generation_id==fork.target_generation_id;})) { invalid(StoreOutcome::conflict); }
+            const auto prefix="generations/"+fork.target_generation_id;
+            directories.push_back(prefix);
+            source_read=true;
+            const auto raw=source.read("generations/"+fork.source_generation_id+"/manifest.json",source.limits.manifest_bytes);
+            if (digest(raw)!=generation->manifest_sha256) { invalid(StoreOutcome::recovery_required); }
+            auto manifest=parse(raw); source_read=false;
+            std::size_t generation_bytes=0;
+            for (const auto& file:manifest.at("files")) {
+                const auto bytes=file.at("bytes").get<std::uint64_t>();
+                if (bytes>target.limits.document_bytes || bytes>target.limits.generation_bytes-generation_bytes) { invalid(StoreOutcome::capacity); }
+                generation_bytes+=static_cast<std::size_t>(bytes);
+                const auto name=str(file,"name"),path=prefix+'/'+name;
+                documents.push_back({"generations/"+fork.source_generation_id+'/'+name,path,str(file,"sha256"),static_cast<std::size_t>(bytes)});
+                allocations.push_back({path,bytes});
+            }
+            manifest["format_version"]=2; manifest["store_id"]=target.store_id; manifest["config_epoch"]=target.epoch;
+            manifest["revision"]="1"; manifest["generation_id"]=fork.target_generation_id; manifest["operation_id"]=plan.operation_id;
+            manifest["request_digest"]=digest(dump(Json{{"branch_plan_sha256",result.plan_sha256},{"binding_id",fork.binding_id},
+                {"change_context",encode_context(change)}}));
+            manifest["change_context"]=encode_context(change);
+            auto bytes=dump(manifest);
+            const Ref reference{1,fork.target_generation_id,digest(bytes)};
+            add_metadata(prefix+"/manifest.json",std::move(bytes),target.limits.manifest_bytes);
+            add_metadata("bindings/"+fork.binding_id+".json",dump(target.encode_binding({fork.binding_id,reference,{},{}})),target.limits.record_bytes);
+        }
+        add_metadata("store.json",dump(target.control(2,change)),target.limits.record_bytes);
+        add_metadata("operations.json",dump(target.encode_journal()),target.limits.journal_bytes);
+        for (const auto& allocation:allocations) {
+            if (allocation.bytes>target.limits.quota_bytes-result.reserved_bytes) { invalid(StoreOutcome::capacity); }
+            result.reserved_bytes+=allocation.bytes;
+        }
+        check_admission(operation);
+        if (recover) {
+            for (const auto& file:metadata) {
+                check_admission(operation);
+                if (target.read(file.path,file.bytes.size())!=file.bytes) { invalid(StoreOutcome::conflict); }
+            }
+        }
+        target_started=true; target.state=StoreState::recovery_required;
+        if (!recover) { for (const auto& directory:directories) { check_admission(operation); io_check(target.fs->create_directory(directory)); } }
+        const platform::FileWork work{[](const void* context) noexcept {
+            const auto& op=*static_cast<const FileOperation*>(context);
+            return !cancelled(op) && !op.stop.stop_requested() && std::chrono::steady_clock::now()<op.deadline;
+        },&operation};
+        auto reserved=recover?target.fs->confirm_existing_files(allocations,target.limits.free_space_floor_bytes,work):
+            target.fs->reserve_new_files(allocations,target.limits.free_space_floor_bytes,work);
+        if (reserved.error==FileError::unsupported) { invalid(StoreOutcome::unsupported); }
+        if (reserved.error==FileError::cancelled) { invalid(StoreOutcome::cancelled); }
+        io_check(reserved); if (!reserved.files) { throw Fault{StoreOutcome::io_failed,FileError::io}; }
+        const auto write=[&](std::string_view path,std::string_view bytes) {
+            while (!bytes.empty()) {
+                check_admission(operation);
+                const auto amount=std::min(bytes.size(),platform::reserved_chunk_bytes);
+                const auto written=reserved.files->append(path,std::span{bytes.data(),amount},work);
+                if (written.error==FileError::cancelled) { invalid(StoreOutcome::cancelled); }
+                io_check(written); bytes.remove_prefix(amount);
+            }
+        };
+        if (!recover) { for (const auto& file:documents) {
+            check_admission(operation); source_read=true;
+            const auto bytes=source.read(file.from,source.limits.document_bytes);
+            if (bytes.size()!=file.bytes || digest(bytes)!=file.sha256) { invalid(StoreOutcome::recovery_required); }
+            const auto document=parse(bytes);
+            if (!document.is_object() || dump(document)!=bytes) { invalid(StoreOutcome::recovery_required); }
+            source_read=false; write(file.to,bytes);
+        }
+        for (const auto& file:metadata) { write(file.path,file.bytes); } }
+        check_admission(operation);
+        const auto finished=reserved.files->finish(work);
+        if (finished.error==FileError::cancelled) { invalid(StoreOutcome::cancelled); }
+        io_check(finished);
+        for (auto it=directories.rbegin();it!=directories.rend();++it) { check_admission(operation); io_check(target.fs->sync_directory(*it)); }
+        io_check(target.fs->sync_directory({})); check_admission(operation);
+        // Read back without open()/recovery: a private import must neither
+        // reconcile unexpected journals nor lose its operation cancellation.
+        for (const auto& file:metadata) {
+            check_admission(operation);
+            const auto actual=target.read(file.path,file.bytes.size());
+            check_admission(operation);
+            if (actual!=file.bytes) { invalid(StoreOutcome::recovery_required); }
+        }
+        target.binding=target.load_binding(plan.expected_source.binding_id);
+        target.current=target.load_snapshot(target.binding.active,target.selected,{},0,true,{},operation);
+        auto actual=target.inspect_inventory(operation);
+        if (actual.bindings.size()!=plan.bindings.size() || actual.generations.size()!=plan.bindings.size() ||
+            !target.journal.empty() || actual.control.format_version!=2 || actual.reset) { invalid(StoreOutcome::recovery_required); }
+        for (const auto& binding:actual.bindings) {
+            const auto expected=config_branch_target_version(plan,binding.binding_id);
+            if (!expected || binding.active!=*expected || binding.confirmed || !binding.pins.empty()) { invalid(StoreOutcome::recovery_required); }
+            const auto fork=std::find_if(plan.bindings.begin(),plan.bindings.end(),[&](const auto& row){return row.binding_id==binding.binding_id;});
+            const auto generation=std::find_if(actual.generations.begin(),actual.generations.end(),[&](const auto& row){return row.generation_id==expected->generation_id;});
+            if (generation==actual.generations.end() || generation->hardware_profile_digest!=fork->hardware_sha256 ||
+                generation->content_digest!=fork->content_sha256) { invalid(StoreOutcome::recovery_required); }
+        }
+        source_read=true;
+        const auto final_source=source.inspect_inventory(operation);
+        if (source.current->version!=plan.expected_source || final_source.inventory_sha256!=inventory.inventory_sha256) { invalid(StoreOutcome::conflict); }
+        source_read=false;
+        const auto final_from=source.fs->root_identity(),final_to=target.fs->root_identity();
+        io_check(final_from); io_check(final_to);
+        if (final_from.identity!=result.source_root || final_to.identity!=result.target_root) { invalid(StoreOutcome::conflict); }
+        check_admission(operation);
+        if (operation.stop.stop_requested() || std::chrono::steady_clock::now()>=operation.deadline) { invalid(StoreOutcome::cancelled); }
+        actual.began_at=began; actual.sampled_at=std::chrono::steady_clock::now(); actual.valid_until=operation.deadline;
+        target.retained=target.retention_view(target.binding,target.format,target.format_context);
+        check_admission(operation);
+        if (operation.stop.stop_requested() || std::chrono::steady_clock::now()>=operation.deadline) { invalid(StoreOutcome::cancelled); }
+        target.state=StoreState::ready;
+        result.destination=std::move(actual); result.outcome=StoreOutcome::saved; return result;
+    } catch (const Fault& fault) {
+        result.outcome=fault.outcome; result.file_error=fault.error;
+    } catch (const std::bad_alloc&) { result.outcome=StoreOutcome::capacity; }
+      catch (...) { result.outcome=StoreOutcome::recovery_required; result.file_error=FileError::io; }
+    if (source_read && result.outcome!=StoreOutcome::cancelled && result.outcome!=StoreOutcome::maintenance && result.outcome!=StoreOutcome::conflict) {
+        source.state=StoreState::recovery_required;
+    }
+    if (target_started) { target.state=StoreState::recovery_required; target.current.reset(); target.retained.reset(); }
+    result.destination.reset(); return result;
 }
 StoreResult FileConfigStore::operation_status(std::string_view operation) const {
     if (!id(operation)) { return impl_->result(StoreOutcome::invalid_input); }

@@ -1,8 +1,21 @@
 # Manager config IPC — PL06.5
 
+RL09 bổ sung [source maintenance IPC](../development/config-source-maintenance-ipc.md):
+feature riêng `manager.config.source-maintenance.v1`/role512, actions4–6 và
+optional fields dưới branches framing. Native hold/release vẫn cần trusted
+reader-floor2/Root job authority; authenticated transport không tự cấp quyền.
+Legacy payload/golden và feature behavior giữ nguyên. Checkpoint feature mới
+ghi riêng trong technical component, không suy từ kết quả PL06.5 lịch sử.
+
 Ngày 26/11/2026. Contract thiết kế v0.1 của [kế hoạch source D1–D4](../development/pl06.5-manager-config-ipc-plan.md), sau [factory reset C1–C3](../releases/pl06.4-factory-reset-native.md). Hành vi của source hiện tại và cách kiểm thử ghi tại [technical Manager config IPC](../development/manager-config-ipc.md). Giữ [Runtime read-v1](ipc-contract.md) và [quy tắc evolution/OTA](service-evolution-ota.md).
 
 ## 1 Phạm vi và ownership
+
+RL09 thêm [wire/transport nhánh cấu hình](../development/config-branch-ipc.md)
+opt-in `manager.config.branches.v1`, role256 và tags62/63. Legacy Hello cap4KiB
+giữ, offer20KiB qua optional field6 riêng. Native job Handler đã đạt CP1; chưa
+bật production composition/actual writer floor/selection. Không mở quyền
+mutation cho catalog_reader.
 
 Manager là owner duy nhất của desired config persistent bằng file. Consumer nhận projection immutable qua IPC, không đọc config-root, không sửa JSON/binding/route/firewall từ handler. Config save vẫn dùng API/CAS của ConfigOwner; PL06.5 chưa mở remote save/provision/upgrade/confirm/factory_reset, Web/login hoặc command arbitration.
 

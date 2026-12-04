@@ -1,3 +1,19 @@
+add_library(sbk_edge_root_job_records STATIC root_job_records.cpp)
+add_library(sbk::edge::root_job_records ALIAS sbk_edge_root_job_records)
+target_include_directories(sbk_edge_root_job_records PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_root_job_records PUBLIC sbk::edge::storage
+  PRIVATE sbk_edge_build_options OpenSSL::Crypto nlohmann_json::nlohmann_json)
+
+add_library(sbk_edge_config_branch_publication STATIC config_branch_publication.cpp config_branch_job.cpp)
+add_library(sbk::edge::config_branch_publication ALIAS sbk_edge_config_branch_publication)
+target_include_directories(sbk_edge_config_branch_publication PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_config_branch_publication PUBLIC sbk::edge::storage PRIVATE sbk_edge_build_options OpenSSL::Crypto nlohmann_json::nlohmann_json)
+
+add_library(sbk_edge_config_branch_activation STATIC config_branch_activation.cpp)
+add_library(sbk::edge::config_branch_activation ALIAS sbk_edge_config_branch_activation)
+target_link_libraries(sbk_edge_config_branch_activation PUBLIC sbk::edge::config_branch_publication sbk::edge::manager_config_transport sbk::edge::update_state
+  PRIVATE sbk_edge_build_options OpenSSL::Crypto)
+
 if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")
   add_library(sbk_edge_update_manager_catalog STATIC manager_catalog.cpp)
   add_library(sbk::edge::update_manager_catalog ALIAS sbk_edge_update_manager_catalog)

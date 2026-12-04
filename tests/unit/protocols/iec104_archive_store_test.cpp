@@ -1,8 +1,14 @@
 #include <sbk_edge/iec104/evn_archive_store.hpp>
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
+#include <array>
+#include <cstddef>
 #include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <string>
 
 namespace sbk::edge::iec104 {
 namespace {
@@ -120,6 +126,77 @@ TEST_F(EvnIec104ArchiveStore, RetiresAckOfExpiredHeadAndCanCommitNextSample) {
     EXPECT_EQ(store.transport_accepted(expected_next), ArchiveError::invalid);
     ASSERT_EQ(store.state(state), ArchiveError::none);
     EXPECT_EQ(state.cursor, expected_next);
+}
+
+TEST_F(EvnIec104ArchiveStore, LongFallbackFixtureFitsPageCapAndRetainsQuotaAcrossAckAndReopen) {
+    constexpr std::uint32_t records = 4096, pages = 128;
+    constexpr std::uint64_t capture_ms = 200;
+    const auto file = directory / "archive.db";
+    const std::array next{sample(utc + records * capture_ms, 2.5F)};
+    {
+        EvnArchiveStore store;
+        ASSERT_EQ(store.open(file, station, {records, pages}), ArchiveError::none);
+        std::array<EvnArchiveSample, EvnArchiveStore::max_batch> batch;
+        for (std::size_t offset = 0; offset < records; offset += batch.size()) {
+            for (std::size_t index = 0; index < batch.size(); ++index) {
+                batch[index] = sample(utc + (offset + index) * capture_ms, 2.5F);
+            }
+            ASSERT_EQ(store.append(batch, 0), ArchiveError::none) << offset;
+        }
+        ArchiveState state;
+        ASSERT_EQ(store.state(state), ArchiveError::none);
+        EXPECT_EQ(state.records, records);
+        EXPECT_EQ(state.last_sequence, records);
+        EXPECT_EQ(state.cursor, 0U);
+        EXPECT_EQ(store.append(next, 0), ArchiveError::quota);
+        ASSERT_EQ(store.transport_accepted(1), ArchiveError::none);
+        EXPECT_EQ(store.append(next, 0), ArchiveError::quota);
+        ASSERT_EQ(store.state(state), ArchiveError::none);
+        EXPECT_EQ(state.records, records);  // ACK advances replay, not retention.
+        EXPECT_EQ(state.last_sequence, records);
+        EXPECT_EQ(state.cursor, 1U);
+    }
+    {
+        EvnArchiveStore store;
+        ASSERT_EQ(store.open(file, station, {records, pages}), ArchiveError::none);
+        EXPECT_EQ(store.append(next, 0), ArchiveError::quota);
+        ASSERT_EQ(store.append({}, utc + capture_ms), ArchiveError::none);
+        ASSERT_EQ(store.append(next, 0), ArchiveError::none);
+    }
+    {
+        EvnArchiveStore store;
+        ASSERT_EQ(store.open(file, station, {records, pages}), ArchiveError::none);
+        ArchiveState state;
+        ASSERT_EQ(store.state(state), ArchiveError::none);
+        EXPECT_EQ(state.records, records);
+        EXPECT_EQ(state.last_sequence, records + 1U);
+        EXPECT_EQ(state.cursor, 1U);
+        EXPECT_EQ(state.expired, 1U);
+        std::optional<EvnArchiveSample> head;
+        ASSERT_EQ(store.head(head), ArchiveError::none);
+        ASSERT_TRUE(head);
+        EXPECT_EQ(head->sequence, 2U);
+        EXPECT_EQ(head->utc_milliseconds, utc + capture_ms);
+        EXPECT_EQ(head->values.front(), 2.5F);
+    }
+    sqlite3* raw{};
+    const auto opened = sqlite3_open_v2(file.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr);
+    const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> db(raw, sqlite3_close_v2);
+    ASSERT_EQ(opened, SQLITE_OK);
+    sqlite3_stmt* raw_query{};
+    const auto prepared = sqlite3_prepare_v2(db.get(), "PRAGMA page_count", -1, &raw_query, nullptr);
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(raw_query, sqlite3_finalize);
+    ASSERT_EQ(prepared, SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(query.get()), SQLITE_ROW);
+    const auto actual_pages = sqlite3_column_int(query.get(), 0);
+    EXPECT_GT(actual_pages, 0);
+    EXPECT_LE(actual_pages, pages);
+    const auto bytes = std::filesystem::file_size(file);
+    EXPECT_EQ(bytes, static_cast<std::uint64_t>(actual_pages) * EvnArchiveStore::page_bytes);
+    EXPECT_LE(bytes, pages * EvnArchiveStore::page_bytes);
+    RecordProperty("records", records);
+    RecordProperty("database_pages", actual_pages);
+    RecordProperty("database_bytes", std::to_string(bytes));
 }
 
 }  // namespace

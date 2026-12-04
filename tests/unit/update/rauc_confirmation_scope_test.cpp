@@ -92,6 +92,35 @@ TEST(RaucConfirmationScope, HealthyCurrentSlotKeepsPendingOtherSlotAndBootOrderA
         }
     }
 }
+TEST(RaucConfirmationScope, VerifiedExhaustedFallbackPromotesCurrentAndKeepsEveryOtherValue) {
+    using namespace sbk::edge::rauc_confirmation_lab;
+    for (const auto* current : {"A", "B"}) {
+        const auto* other = std::string_view(current) == "A" ? "B" : "A";
+        const auto counter = std::string("BOOT_") + current + "_LEFT";
+        const auto peer = std::string("BOOT_") + other + "_LEFT";
+        Map before{{"BOOT_ORDER", std::string(other) + ' ' + current}, {counter, "2"}, {peer, "0"}, {"UNRELATED", "same"}};
+        const auto after = healthy_boot_state(before, current, HealthBootOrder::promote_exhausted_fallback);
+        EXPECT_EQ(after.at("BOOT_ORDER"), std::string(current) + ' ' + other);
+        EXPECT_EQ(after.at(counter), "3"); EXPECT_EQ(after.at(peer), "0");
+        EXPECT_EQ(after.at("UNRELATED"), "same"); EXPECT_EQ(before.at(counter), "2");
+        EXPECT_EQ(healthy_boot_state(before, current).at("BOOT_ORDER"), before.at("BOOT_ORDER"));
+    }
+}
+TEST(RaucConfirmationScope, FallbackPromotionRejectsAStillBootablePeerOrUnknownPolicy) {
+    using namespace sbk::edge::rauc_confirmation_lab;
+    for (const auto* current : {"A", "B"}) {
+        const auto* other = std::string_view(current) == "A" ? "B" : "A";
+        const auto counter = std::string("BOOT_") + current + "_LEFT";
+        const auto peer = std::string("BOOT_") + other + "_LEFT";
+        Map before{{"BOOT_ORDER", std::string(other) + ' ' + current}, {counter, "2"}, {peer, "0"}};
+        for (const auto* attempts : {"1", "2", "3"}) {
+            before[peer] = attempts;
+            EXPECT_THROW(healthy_boot_state(before, current, HealthBootOrder::promote_exhausted_fallback), std::runtime_error);
+            EXPECT_EQ(healthy_boot_state(before, current).at("BOOT_ORDER"), before.at("BOOT_ORDER"));
+        }
+        EXPECT_THROW(healthy_boot_state(before, current, static_cast<HealthBootOrder>(99)), std::runtime_error);
+    }
+}
 TEST(RaucConfirmationScope, OriginalRequesterRequiresExactLivePidfdBirthAndUnprivilegedCredentials) {
     using namespace sbk::edge::boot_effect_lab;
     if (::geteuid() != 0) { GTEST_SKIP() << "Root kernel requester fixture"; }
@@ -129,5 +158,13 @@ TEST(RaucConfirmationScope, V4CannotReachDeviceOrJournalWithoutNativeGrantCallba
     Clock clock; sbk::edge::platform::linux::NorBootPolicy policy;
     try { (void)exercise(-1, -1, clock, policy, "02000000-0000-0000-0000-000000000000", "lost-ack", &binding); FAIL() << "unscoped v4 accepted"; }
     catch (const std::runtime_error& error) { EXPECT_STREQ(error.what(), "native scoped grant required"); }
+}
+TEST(RaucConfirmationScope, V5CannotReachDeviceOrJournalWithoutBothDurablePlanHooks) {
+    using namespace sbk::edge::boot_effect_lab;
+    LabBinding binding; binding.journal_version=5; binding.context=context("B"); binding.cancellation=0;
+    binding.before_grant=[](const sbk::edge::update::UpdateWindow&){};
+    Clock clock; sbk::edge::platform::linux::NorBootPolicy policy;
+    try { (void)exercise(-1,-1,clock,policy,"02000000-0000-0000-0000-000000000000","lost-ack",&binding); FAIL()<<"unplanned v5 accepted"; }
+    catch(const std::runtime_error& error) { EXPECT_STREQ(error.what(),"planned health journal required"); }
 }
 }

@@ -1,8 +1,859 @@
 # Session phát triển sbk-edge-linux
 
-Ngày cập nhật 30/11/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
+Ngày cập nhật 04/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
 
 ## Trạng thái hiện tại
+
+**Bàn giao máy mới — 04/12/2026, đang commit/push theo yêu cầu:**
+Người dùng cho đưa cả thiết kế Web (`web_ui/gateway-design`, `web_ui/web.html`)
+và tài liệu sử dụng/reference vào Git cùng phần OTA/Manager/IPC đã triển khai.
+Rà candidate files không có file>50MiB hoặc token/private-key pattern được
+kiểm; build/cache/image/evidence local vẫn theo `.gitignore`, không tự đẩy lên.
+Commit/push và kiểm CI được thực hiện ở lượt này; kế hoạch chuyển sang Ubuntu
+VM được viết sau source push và sẽ đưa lên Git để máy mới đọc được. Goal phát
+triển tính năng vẫn tạm dừng, không tự triển khai global owner/COW hoặc tunnel.
+
+**ĐÃ TẠM DỪNG theo yêu cầu người dùng, sau checkpoint dispatch2 — 04/12/2026.**
+Không có build/test/VM đang chạy cần resume. Không tự bắt đầu scope tiếp theo
+hoặc commit/push. Goal P0/RL09 giữ nguyên phạm vi, chưa hoàn thành; chờ lệnh
+tiếp tục. Đầu việc khi resume là global Root owner/source/reset/readers/
+metadata + Manager broker, sau đó reader-first/mapped foreground và QEMU256MiB,
+tối đa hai Ethernet WAN/LAN; tunnel và board thật vẫn để sau.
+
+**RL09 fixed-slot dispatch2 — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-fixed-slot-dispatch-plan.md),
+[technical](docs/development/native-fixed-slot-dispatch.md). Đã viết explicit
+profile2/dedicated marker+receipt, actual concrete private resource/owner anchor,
+native Journal mapped path và borrowed per-call deadline/stop/admission.
+Native1 compile failure common-header layering giữ evidence; đã sửa đúng tầng.
+Native2 đạt371Journal/37mapped UID-GID65534/groups rỗng/no skip,9steps139,289s,
+XML62,566/UID20,779s; ba default legacy LAB actors build đạt, không host MTD I/O.
+831observed sources unchanged, baseline4ELFs D giữ. ASan1 terminal exit0:
+278cases/no skip/no diagnostic,3steps121,161s/XML153,143s,3actual TUs
+instrumented,831observed inputs unchanged; leak detection/halt-on-error bật.
+Store34/ELFs giữ hash, không rerun phần không đổi; audit trong evidence.
+ASan C cuối8.841.154.560B, floor6GiB/growth1GiB không kích hoạt. Không còn live
+build/test handle. Chưa ARM/QEMU/CI/Git/live Parent/production cho profile mới.
+Người dùng yêu cầu xong mục này tạm dừng: không bắt đầu global owner/Manager
+broker, không QEMU/board/CI/Git hoặc bước tiếp theo sau checkpoint này.
+
+**RL09 native fixed-slot journal adapter — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-root-journal-slot-adapter-plan.md),
+[technical](docs/development/native-journal-fixed-slots.md). Đã nối logical
+view/publisher vào install/health/last-good/fallback journals và readonly
+inventory, thêm bounded readonly capture vào store. Profile có actual
+journal root/lease binding, scoped native codecs, duplicate/unknown deny;
+protocol2/raw witness paths chặn trước ghi, không fake Parent proof.
+Native1 giữ compile-failure; native2 đạt346+34, UID12+34. Native3 đạt352+34,
+UID18mapped+34store/no skip; sáu retry sync-failure regressions đã xanh,
+831observed sources unchanged. Native4 đã đạt354journal+34store, UID20mapped+
+34store/no skip,3steps68,591s; XML38,070/1,111s, UID10,893/1,114s. Tối ưu một
+logical capture mỗi history snapshot và duplicate-inner/legacy regression xanh.
+ASan1 terminal exit0:261journal (20mapped)+34store/no skip/no diagnostic,
+25steps229,246s, XML105,496/1,794s;4actual TUs instrumented,831observed sources
+unchanged, leak detection/halt-on-error bật. C cuối8.911.921.152B, floor6GiB/
+growth1GiB không bị kích hoạt. Không còn live build/test handle cần poll. Evidence
+`build/evidence/root-journal-slots/`, native runner cũ đã lưu exact SHA trước
+filter sanitizer. [Dispatch plan](docs/development/ota-fixed-slot-dispatch-plan.md)
+đã triển khai native component theo mục trên; foreground/Parent/COW còn lại.
+Dùng chung
+fixtures native hiện có, không full matrix/ARM/guest/CI. Scope tiếp tục tự động
+theo ủy quyền; chưa CLI/capability/global owner/COW, RL09 vẫn mở, không Git.
+Manual WSL compact trước đó đã complete trong status JSON, không còn yêu cầu
+người dùng thực hiện; artifacts/evidence giữ trên D, build có disk guard.
+
+**RL09 fixed-slot Root record store — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-root-record-store-plan.md),
+[technical](docs/development/root-job-record-store.md). Đã triển khai application
+API/library, immutable manifest/scope/actual inventories,80byte envelope,
+127data slots+manifest, streaming reopen, quota/partial ownership/stop và exact
+retry same inode. Read không sync/allocate; check strict FIEMAP không sửa extent
+bị mất, kể cả hole bị che bằng extra allocation ngoài EOF. Slot IDs khớp
+install-context (giữ uppercase/digit), resource DTO không thành grant.
+
+`build/evidence/root-job-records/native3/`:31store+54platform đạt, cùng85case
+UID/GID65534/groups rỗng đạt/no skip. Incremental16steps70,821s, XML0,889/0,284s;
+UID0,909/0,299s. `asan2/`31+54/no skip/no diagnostic,16steps109,224s,
+1,254/0,379s;4actual TUs instrumented.830observed sources giữ SHA, baselineELFs
+lưu D trước overwrite; cache/ELF/runner hashes trong technical/checkpoints.
+Native1/ASan1 source28 giữ; native2 29/30 đỏ do old resume silently restore
+allocation. Strict API mới làm regression xanh; old resume behavior giữ riêng.
+
+Đã cập nhật technical platform/store cùng source. Chưa ARM/QEMU/newCI/Git cho
+component này; R2 là frozen source trước đó. Tiếp theo nối fixed-slot journal
+adapter/native readers+producers, actual global owner/source/reset/readers/
+Root broker và COW foreground/rollout/fault matrix. Không fake lease hoặc
+advertise capability từ library/host tests. C cuốiASan8.938.045.440B;
+floor6GiB/growth1GiB giữ guard. Goal P0 tiếp tục, RL09 chưa gạch.
+
+**RL09 QEMU health capacity/time recovery — 04/12/2026, CP2 component đã đạt:**
+[Plan](docs/development/ota-health-capacity-qemu-plan.md),
+[technical](docs/development/health-capacity-qemu-integration.md). Đã thêm opt-in
+generation-health-capacity, signed marker bind actual staged Owner, mode5
+selection fail closed, preallocation-ready/native-source digest diagnostics,
+actual original-inode guest audit và host cross-boot/order checks. New isolated
+prepared runner dùng frozen source và private regular-image validation đã có;
+R1 thất bại, R2 đã đạt5boot/bốn native confirmations và audit original inodes.
+Các native/ARM/R1 provenance bên dưới là lịch sử riêng; current R2 ở cuối mục.
+RL09/P0 vẫn mở, chưa COW/fault/fallback hoặc global job authority.
+
+`build/evidence/qemu-health-capacity/native1/`:334native+5contracts+45Python,
+81inputs unchanged; `uid1/`256UID(no skip/subset), same ELF. Sau isolated
+launcher/2Python regressions, `observer1/`47pass/84inputs unchanged,75native
+dependency hashes/4ELF/cache giữ nguyên nên reuse C++/UID. `asan1/`241/241
+journal/dispatch/health/preinstall ASan+UBSan/no skip/diagnostic, build294,000s,
+test64,165s;84checked inputs unchanged/actual sanitizer flags, technical lưu
+artifact/cache/disk/runner hashes. C cuối13.099.446.272B, floor/growth giữ guard.
+Environment2 xác nhận cache/tool/package paths đủ; report1 có clock-selector
+misclassification được giữ, không là missing dependency thật.
+
+**ARM/prepare đã terminal đạt:** arm1/484,760s,9/9AArch64 ELF,754source SHA
+unchanged; previous9ELFs copy/verify trên D trước overwrite cache. Cache Release/
+development thực tế, actual flags/hashes trong technical/evidence; C cuối
+13.072.261.120B. Prepare1/53,858s signed images +754frozen sources đạt, package/
+ARM artifacts/source giữ nguyên; Source ZIP/manifest/inputs/build-context copy
+về D, C cuối10.680.299.520B. Output `/var/tmp/sbk-edge-health-capacity-r1`,
+không sửa R9. Seal manifest2ee858a8…/ZIP928a9ad0…/inputs482c10af… đầy đủ trong
+technical và prepare1/checkpoint.json.
+
+**QEMU R1 đã terminal thất bại:** handle95840 exit1 sau753,528s, không
+timeout/disk guard/forced cleanup/orphan; source seal giữ nguyên. Step0/A và
+step1/B verified; cold step2/B cũng có actual native mode5 confirmation, sau
+đó Connector mất `time_ready` quá6000ms trong khi Manager/Runtime healthy.
+Không có đủ5boot/report pass. `qemu1/checkpoint.json` và private cold-2 serial
+giữ nguyên; kiểm /proc sau terminal không còn qemu-system. Không resume/relabel
+R1. Các PID/handle phía trên trong lịch sử chỉ là quan sát lúc đó.
+
+[Kế hoạch time IPC](docs/development/ota-time-client-recovery-plan.md) đang
+triển khai theo ủy quyền tự động: readonly clock diagnostics, bounded session
+recovery chỉ sampling lỗi tạm thời, giữ anti-replay và continuity qua restart;
+bounded LAB failure probes. Chưa xác định chắc root cause R1 vì log cũ thiếu
+clock cause. Native4 checkpoint terminal đạt:9consumer+16IPC+49Python+2process,
+source inputs giữ nguyên; attempts1–3 lỗi test fixture được giữ. [Technical](docs/development/connector-time-session-recovery.md).
+ASan/UBSan9/9 đạt,12Ninja steps89,122s/test6,244s, instrumented flags và
+source inputs giữ nguyên. `time-client-recovery/asan1/checkpoint.json`.
+Đã archive/verify2.270.391.592byte idle old ASan test executables trên D,
+`build/archives/asan-test-executables-2026-12-04/`; giữ .o/.a/actors và test
+đang dùng. Ext4 space tái sử dụng, không tuyên bố Windows reclaim/compact.
+ARM terminal đạt439,574s/61steps,16/16AArch64 ELF/source inputs giữ nguyên;
+baseline16ELFs copy/verify sang D trước overwrite cache. Cache Release/
+development4dbda332… . Package mới đạt3,293s, image prepare38,826s;
+source/artifacts/R7 package giữ nguyên,16ARM baseline và source seal copy D.
+Package86e0cc77…/manifest2ab2fb25…/ZIP5fa61378…/inputs498cbbec… đầy đủ trong
+`time-client-recovery/prepare1/checkpoint.json`. C cuối9.651.818.496B.
+
+**QEMU R2 terminal exit0/1097,199s**, wrapper `build/evidence/time-client-recovery/run_r2.py`,
+private `/var/tmp/sbk-edge-health-capacity-r2`, frozen runner/source riêng,
+RAM256MiB/twoWAN-LAN NIC/instruction clock, floor6GiB/growth2GiB/4800s.
+Report5/5actual U-Boot boots/hai reciprocal signed installs/bốn native health
+confirmations/hai cold, persistent pair giữ nguyên; source seal/R1 raw hashes
+giữ nguyên, không timeout/disk guard/forced cleanup/orphan. Vượt cold B1/cài và
+activate generation2. Không còn live handle70747 cần poll hoặc VM phải resume.
+C9.341.063.168→9.336.238.080B trong wrapper. `time-client-recovery/r2-audit/`
+đã audit13raw images nguyên hash, no writer/raw journal sạch không replay;
+4sessions đúng original IDs/manifest scope/EOF0 allocated outcome, generation2
+activation receipt đúng. Đây là normal sequence CP2, COW/fallback/retention/
+power-cut/HIL/production vẫn false; không xác định chắc root cause R1 từ pass.
+
+Đã đọc code và lập [global owner composition](docs/development/ota-global-root-owner-composition-plan.md):
+physical namespace/resource hold, actual source/reset/readers/install lease,
+Manager native startup/Root broker, reader-first R→W và COW/fault matrix. Chưa
+triển khai source của scope mới; không thêm fake grant để bật COW. Bước tiếp
+theo khép stable physical record/profile và native Root job owner, rồi nối
+foreground đầy đủ. Goal P0 tiếp tục, không tự commit/push.
+Audit quiescent tại `build/evidence/time-client-recovery/r1-audit/` đã xong:
+13raw image hashes giữ nguyên, không writer; journal_only replay trên disposable
+copy ở D vì raw needs_recovery. Hai original-inode sessions revision1/2 đúng;
+generation2 receipt installed/target_attempts0, chưa activation2. Không nhận
+replayed copy là clean raw/power-cut pass. Chưa
+commit/push/newCI/board/tunnel; RL09/P0 vẫn mở.
+
+**RL09 native health capacity — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-native-health-capacity-plan.md),
+[technical](docs/development/native-health-capacity.md). Native health-owner
+config5 bắt buộc existing-only preinstalled Bank version2 đúng actual install,
+không recreate root/lock hoặc fallback legacy. NativeSource giữ bank/active
+session, original-inode intent/plan/receipt/last-good/recovery; preserve policy
+ngăn cleanup unlink reserved intent stage; check named parent/resources và
+completion capacity sát actual grant. Legacy configs1–4 giữ flow cũ. Chưa
+advertise native health/whole-job capability hoặc đổi image mặc định.
+
+`build/evidence/native-health-capacity/attempt2/`: incremental65,203s,
+**334/334 native**35,897s +**install1/1/health-owner4/4** host contracts.
+`uid1/` **256/256 UID/GID65534**,37,400s/groups rỗng/no skip/same ELF, subset
+của334.8regressions mới; attempt1 pass333 trước final pre-grant/session review.
+75source hashes unchanged; actual8compile entries/4ELF/cache/runner SHAs trong
+technical/evidence. C cuối13.357.518.848B, floor3,75GiB/growth512MiB không dừng.
+Không full matrix/ASan/Release/TSan/ARM/QEMU/newCI/Git. Host không là actual
+NativeSource grant/boot positive. Kế tiếp [QEMU health plan](docs/development/ota-health-capacity-qemu-plan.md):
+opt-in signed marker/mode5, native events/original-inode audit, ARM build và
+5boot/two installs/four confirmations QEMU256MiB/haiWAN-LAN. Sau đó tiếp tục
+global job/source/reset/readers/namespace/floor/cancellation và full COW rollout;
+RL09/P0 vẫn mở, tunnel/board sau, không tự commit/push.
+
+**RL09 health preinstall — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-health-preinstall-plan.md),
+[technical](docs/development/health-preinstall-capacity.md). Tiếp tục phạm vi
+P0 tự triển khai đã duyệt, không tự commit/push. Cấp actual bank6inodes/session
++original manifest inode trước disarm/install; immutable preallocation ledger
+bind request/before-disarm/journal/root/lock/IDs. Native generation installer
+gọi sau candidate gate, recheck trước effects và seal sau actual installed
+receipt, không allocate lại sau install. Version2 sealed manifest bind SHA
+preallocation/original inode; version1 legacy vẫn đọc, không suy early capacity.
+Chặn missing/foreign/consumed capacity, unexpected binding/parallel manifest
+stage; lỗi giữ evidence, không fallback. Native health foreground chưa consume
+bank, không whole-job/Parent authority hoặc capability advertisement mới.
+
+`build/evidence/health-preinstall/attempt3/`: incremental36,404s,
+**326/326 native**22,132s, **install1/1 +health-owner4/4** contracts;
+`uid1/` **248/248 UID/GID65534**,19,632s/groups rỗng/no skip/same ELF, subset
+của326.21case mới gồm10exception cuts/2actual process deaths; không power-cut.
+75source hashes unchanged; actual8compile entries/4ELF/cache hashes trong
+technical/evidence. Attempt1 pass323,2compile fail do EXPECT_THROW cùng dòng,
+3fixed/pass; giữ lịch sử. C cuối13.379.817.472B, disk guard không dừng.
+Không full matrix/ASan/Release/TSan/ARM/QEMU/newCI/Git. Tiếp theo compose actual
+global owner/install+dispatch+Root metadata/resources/namespace/shared floor,
+native health foreground/source/readers/reset/cancellation, rồi signed rollout
+và QEMU256MiB/haiWAN-LAN. Tunnel/board sau; RL09/P0 vẫn mở.
+
+**RL09 B2b.2 health capacity — 04/12/2026, CP1 host đạt:**
+[Plan](docs/development/ota-health-capacity-plan.md), [technical](docs/development/health-capacity.md).
+Native bank reserve6actual inodes/session trước activation may-grant, immutable
+manifest bind actual installed records/root/lock/file IDs; max4sessions. Operation
+sau boot bind bằng record đã reserve, rồi intent/plan/receipt/outcome/last-good
+đi qua original inode publisher; check completion capacity trước fresh plan,
+same-bytes foreign inode bị chặn cả ở idempotent branches. Backend không là
+Parent authority, lỗi không fallback, partial/discard cần B2c giữ fail closed.
+Đã viết inode/extent/full health/no-effect, factory/binding/plan/receipt/proof
+cuts, actual fork death, foreign owner/alias/missing/quota/rebind regressions;
+`health-capacity/attempt4/`: **305/305 native**20,690s sau incremental4default R
+targets34,890s, **install1/1 +health-owner4/4** contracts0,272/0,524s. `uid1/`
+**227/227 UID/GID65534**,17,953s/no skip/same ELF/groups rỗng;227 là subset,
+không532ca.75source SHA unchanged; cache/4ELF hashes/actual8compile entries và
+PT_NOTE trong technical/evidence. Fixture-only dispatch note, không native
+health capability. C cuối13.445.361.664B, floor/growth guard không dừng.
+Attempt1 warning Werror parse callback,2pass303,3invalid punch-hole injection
+(blocks còn8),4grow/truncate cùng inode →blocks0/deny plan đạt; giữ evidence
+cũ. Stage-name test dùng actual rename tái tạo middle-state, không power-cut.
+Không full matrix/ASan/Release/TSan/ARM/QEMU/newCI/commit/push. Native whole-job issuer/foreground/
+health capability chưa advertise, directory/shared-floor/reset/source/readers/
+cancellation và QEMU code mới còn mở. Không dùng B2b.1 evidence cho source này.
+
+**RL09 B2b.1 — 04/12/2026, CP1 host đạt:**
+Goal đã được người dùng **active** trở lại. Compact report123612 complete,
+VHDX giảm9.554.624.512B (~8,90GiB). Verify sau compact đạt: rootfs rw,
+29protected hashes/sáu archive hashes và68source inputs nguyên vẹn; C còn
+13.528.260.608B, đủ native/image gate. Helper đọc report PowerShell sửa riêng
+UTF-8 BOM và ghi actual SHA trong post-compact-verification.json. Không có app
+tests từ housekeeping. B2b.1 đã build incremental3targets; giữ native floor
+3,75GiB, growth512MiB cho object/link tạm sau compact, không full matrix hoặc
+đổi image6GiB gate. Trạng thái blocked/headroom trước đó là lịch sử đã hết.
+
+Đã thêm read-only reopen actual private/witness/receipt inode theo committed
+manifest; pending cần extent, full receipt consumed/capacity0. Complete staged
+receipt dùng sync+rename, giữ raw bytes/mtime/boot/recovered lịch sử sau actual
+readback cùng outcome; không rewrite hoặc gửi grant lại. Incomplete receipt
+cần extent/readback; bỏ ftruncate khi write đã tăng EOF đúng size. Inspection
+giữ options khi activate→observe, kiểm resource pair và actual helper capability.
+ELF capability note riêng, unknown unsupported/duplicate deny, FileView pin/hash;
+chỉ unit fixture advertise, native helper/required COW vẫn chưa admission.
+Regressions boot/no-effect, fork/finish cuts, foreign/missing/alias/extent,
+resource FD và capability/whole-helper/bounds. [Plan](docs/development/ota-dispatch-consumed-recovery-plan.md),
+[technical](docs/development/dispatch-capacity.md). `dispatch-consumed-recovery/attempt2/`
+build3targets129,510s, **271/271 native**17,382s và **install contract1/1**0,220s;
+`uid1/` **193/193 UID/GID65534**,15,245s/no skip/sameELF/groups rỗng.193 là
+subset của271, không464cases.68source inputs unchanged, cache/ELF/actual flags
+SHA trong technical/evidence. ELF PT_NOTE đúng fixture cócapacity1, trial/install
+không advertise; native admission chưa bật. Disk guard không dừng, C cuối
+13.530.718.208B. Không dùng B2a252/163 hoặc B1 ASan để chứng minh source mới.
+
+`dispatch-consumed-recovery/attempt1/preflight.json` là lịch sử C4.021.714.944B
+<4.093.640.704B, runner exit1 trước compile/test, không có live build cần resume.
+Giữ native floor3,75GiB/image6GiB gate, chưa commit/push/CI/ARM/QEMU. Sau compact
+dùng growth512MiB như trên; ASan/Release/TSan gom CP2, không full matrix. Tiếp
+theo đọc/nối reservation health records rồi compose actual global job/source/
+readers/reset/install lease và native foreground/R→W rollout. RL09/P0 vẫn mở;
+QEMU giữ256MiB/tối đa2WAN-LAN, tunnel/board sau.
+
+**WSL archive và compact — hoàn tất:** sáu cohort cũ r1/r3/r5/r6/
+r7/r8 có5694entries,11.344.322.560B allocation ext4,29protected files giữ nguyên;
+xattrs không có/nlink1. Sáu sparse tar.gz trên D tổng4.125.893.260B đã verify
+đủ5694members/payload SHA/metadata. Retire terminal exit0, ext4 free tăng đúng
+11.344.322.560B;29protected hashes và sáu archive hashes khớp sau retire.
+R9/readerR7/R4/caches/toolchain/source được giữ. [Plan/technical](docs/operations/wsl-cohort-archive-2026-12-04.md),
+evidence `build/evidence/wsl-cohort-archive-2026-12-04/`. C lúc mới retire4.022.829.056B,
+chưa Windows reclaim ở mốc đó. Trước compact không còn
+compiler/QEMU/tar/gzip; hai helper AST pass,68source hashes giữ nguyên.
+before-compact.json +verify_after_compact.py pin current inputs và đòi report
+complete mới. Người dùng đã compact bằng token Admin: report123612/VHDX giảm
+9.554.624.512B, verify sau compact đạt29protected/6archives/68source và rootfs rw,
+C13.528.260.608B. Housekeeping không thay app tests. B2b.1 đã chạy riêng như
+checkpoint trên; health/global owner và RL09/P0 vẫn mở.
+
+**RL09 B2a dispatch capacity — 04/12/2026, CP1 host đạt:**
+Actual durable intent2 +global lease reserve private same-filesystem inode4KiB,
+immutable manifest bind intent/root/lock/file IDs, max4resources. Factory chuẩn
+bị marker trước Gate, KEEP_SIZE reserve beyond EOF; pre-send không allocate/
+truncate lại, move original inode thành receipt.next rồi sync destination/source.
+Receipt overwrite đủ bytes rồi truncate cuối; required COW cần FD/lease pair và
+giữ typed resource tới completion. Kiểm duplicate FD và named inode sát trước/
+sau move/receipt rename, same-bytes foreign inode bị reject. Không đổi wire
+intent2/receipt1, default-deny actual lease/provider và COW CLI giữ nguyên.
+[Plan](docs/development/ota-dispatch-capacity-plan.md), [technical](docs/development/dispatch-capacity.md).
+
+Evidence `build/evidence/dispatch-capacity/attempt3/`:68source SHA unchanged,
+incremental3targets96,763s, **252/252 native**26,133s, **install contract1/1**
+0,220s. `uid1/` **163/163 UID/GID65534**,22,935s, groups rỗng/no skip/same ELF;
+không cộng subset thành415case. Regression factory/rename/fork cuts, actual
+inode/extents, manifest/owner/alias/quota và source/receipt replacement sau sync.
+Cache/ELF SHA trong technical/evidence; attempt1/2 historical249/250.
+
+Disk guard native3,75GiB/growth64MiB không dừng job; C cuối4.067.323.904B,
+chưa đủ floor+64MiB để build tiếp. ASan B2a gom CP2 khi đủ headroom, không lấy
+B1 ASan làm proof. Chưa newCI/commit/push/ARM/QEMU/NOR/boot/power-cut/HIL/board;
+image gate6GiB chưa đạt. QEMU giữ256MiB/haiWAN-LAN, tunnel sau. B2b còn consumed
+resource/reboot, health/global owner/source/readers/reset/actual install binding
+và foreground. RL09/P0 vẫn mở; không gạch ID từ component checkpoint.
+
+[B2b.1 kế tiếp](docs/development/ota-dispatch-consumed-recovery-plan.md) đã có
+plan read-only reopen consumed resource và finish canonical staged receipt mà
+không rewrite/regrant; chưa source/test. Sau đó mới health/global job composition.
+Cuối checkpoint kiểm5technical/plan Markdown,8local links và68source hashes
+vẫn khớp; diff whitespace của tracked files đạt, không build lại vì chỉ docs.
+
+**RL09 B1 Root metadata job — 04/12/2026, CP1 đạt:**
+Publisher thêm3root mode, reserve_job attempt ID riêng và immutable ledger
+format1/no-replace directory publish; tối đa4jobs,16KiB/context/selection inode.
+Publish bắt buộc actual reservation, không fallback; sealed/renamed/context-only
+recovery dùng đúng inode. Native read-only verifier kiểm root/lock/parent/file
+IDs+payload, same bytes/inode khác không đạt. Opaque proof invalidates khi
+refresh/error/stop; metadata complete chưa là install/NOR grant. Legacy2root
+giữ behavior, read-only final inspect không sync/allocate khi active. [Plan](docs/development/ota-root-metadata-job-plan.md),
+[technical](docs/development/root-metadata-jobs.md).
+**84/84 native (platform51/publisher33),84/84 ASan/UBSan,84/84 UID65534**,
+skipped0; không cộng252 distinct. Ba actual fork cuts ready/seal/context rename,
+before/after I/O faults, no replacement inode, quota, malformed ledger/duplicate
+keys, forged identities/bytes, CAS/admission được kiểm. Attempt1/2 compile wiring
+fix; attempt3 bắt decoder compact/pretty canonical mismatch (19new fail), sửa
+bằng storage encoder ởattempt4. Native final build9,039s/test0,336s+2,013s;
+ASan131,799s/0,471s+5,383s, chỉ hai target (header làm storage rebuild).
+Source21 SHA unchanged/cache/ELF/XML/log/nonroot/instrumentation tại
+`build/evidence/root-metadata-jobs/attempt4/` và`asan1/`. Actual5TUs/cả2ELF có
+ASan+UBSan. Floor3,75GiB/growth64MiB không dừng; C cuối ASan4.181.839.872B.
+Không pending build/test; chưa newCI/commit/push/ARM/QEMU/NOR/power-cut. B2 còn
+actual global owner, journal dispatch/health resources/source/readers/reset/
+install binding và pre-manifest/partial cancellation. Chưa whole-job lease,
+privileged foreground/retained-reader rollout/signed R→W/QEMU256MiB/haiWAN-LAN.
+Image6GiB gate vẫn thiếu; tunnel/board sau. RL09/P0 mở, chưa gạch ID.
+
+**RL09 Root record capacity — 04/12/2026, bước A/CP1 đạt:**
+Native ReservedRecords giữ chính inode/extents cho record tương lai, fsync
+lock/files/mọi ancestor trong root trước thành công. Immutable inventory actual
+root/lock/parent/file IDs+capacity; resume chỉ exact protected zero-filled file,
+không create/repair partial/nonzero. Seal payload variable-size cùng inode,
+truncate/fsync/checked close/parent sync; failure latch, destructor không unlink.
+Legacy exact-size/confirmation giữ nguyên; capability mới default unsupported.
+[Plan A/B/C](docs/development/ota-root-job-reservation-plan.md),
+[technical](docs/development/root-record-reservations.md).
+**48/48 native,48/48 ASan/UBSan,48/48 UID65534**, skipped0;32 legacy +16 new,
+không cộng144 distinct. Native final build9,826s/test0,319s; ASan13,983s/0,384s.
+Review siết path/capacity trước copy inventory và admission sau truncate trước
+fsync; regression actual root/lock replacement, reserve-sync/truncate revoke,
+fork process death và syscall cuts. Source9 SHA unchanged, cache/ELF/XML/log/
+instrumentation/nonroot tại `build/evidence/root-record-reservations/attempt3/`
+và`asan2/`. Actual ELF/compile flags có ASan+UBSan, không chỉ dựa preset.
+Floor3,75GiB/growth64MiB không dừng; C cuối ASan4.288.278.528B. Không pending
+build/test, chưa ARM/QEMU/full matrix/TSan/newCI/commit/push. Đây là resource
+primitive, không job/install authority hoặc whole-job reservation đã nối.
+Tiếp B: Root job ledger bind actual install/job/reset/readers và consumption/
+retention quota; publisher/journal phải dùng đúng reserved inode trước cấp real
+lease. Sau đó privileged foreground và signed R→W/QEMU256MiB/haiWAN-LAN; image
+gate6GiB vẫn thiếu. Inode IDs không thay namespace retention/reset fence; tunnel/
+board sau. RL09/P0 mở, không gạch ID từ component checkpoint.
+
+**RL09 actual R/W executable variants — 04/12/2026, CP1 đạt:**
+R default1/read1..2/write1 giữ tên cũ; W explicit trial/health-owner targets
+compile macro riêng default2/read1..2/write1..2. Trial có exact read-only
+activation-support query không cần Root; actual trial/owner PT_NOTE và query
+match trước/sau strip, mixed flags không override protocol. Image/native floor,
+COW/source/default-deny provider không bị bỏ. [Plan](docs/development/ota-activation-writer-variants-plan.md),
+[technical](docs/development/activation-writer-variants.md).
+**260/260 native +12/12 Python contract cases**, UID65534 rerun58/58; không cộng
+lại260 checkpoint trước. Source50 SHA unchanged/cache/ELF/XML/log/nonroot tại
+`build/evidence/activation-writer-variants/attempt2/`. Attempt1 disk-growth guard
+dừng sau R/W link, không compile failure. Full-debug W247.394.000B giữ trên D,
+SHA/PT_NOTE verified trước strip native W28.674.352B; dọn4Wobjects40.904.112B.
+Native resume chỉ build R/test còn thiếu40,240s, W reuse exact verified artifacts.
+Floor3,75GiB giữ, resume growth192MiB không dừng; C cuối4.341.366.784B. Dọn file
+trong WSL không là bằng chứng Windows đã trả dung lượng VHDX. Không còn pending
+build/test; chưa sanitizer/ARM/QEMU/newCI/commit/push. Chưa W signed image/rollout,
+actual Root job/reader/reservation issuer, privileged foreground, recovery job
+qua reboot. QEMU256MiB/haiWAN-LAN còn image6GiB gate; tunnel/board để sau.
+
+**RL09 activation dispatch recovery — 04/12/2026, CP1 đạt:**
+Intent2 thêm dispatch witness receipt.next được fsync cùng directory trước
+Parent send. Receipt giữ staging inode đến terminal rename, không tạo khoảng
+trống giả no-grant. Existing v1 luôn observe-only; v2 chỉ retry exact intent/
+operation khi same boot/source/preimage và chưa có witness. Partial unpublished
+draft chỉ cleanup sau exact preimage/hash; foreign complete JSON fail closed.
+Actual activate/inspect và protected retry log đã nối; reader bridge read1..2/
+write1, actual writer2 chưa bật. Inventory báo staged2 và history range1..2 thật.
+[Plan](docs/development/ota-activation-dispatch-recovery-plan.md),
+[technical](docs/development/activation-dispatch-recovery.md).
+**260/260 native** (Root source230/declaration30), **5/5 Python contract cases**;
+host install/trial16 vàhealth-owner7 role invocations đều reject, actual stripped
+PT_NOTE/query kiểm. UID65534 rerun58/58 (recovery28/declaration30), không cộng
+distinct. Attempt1 phát hiện test target thiếu link activation library, đã sửa;
+attempt2 incremental65,907s, source23,501s. Source49 SHA unchanged/cache/ELF/XML/
+log/nonroot tại `build/evidence/activation-dispatch-recovery/attempt2/`.
+Native disk guard3,75GiB/growth128MiB không dừng; C cuối4.670.365.696B. Không còn
+pending build/test; chưa sanitizer/ARM/QEMU/positive NOR/CI/commit/push. RL09 còn
+actual Root job/reader/reservation provider, privileged foreground, reader-first
+writer2 composition và recovery job qua reboot. Image6GiB gate giữ; QEMU256MiB/
+haiWAN-LAN và tunnel để sau theo scope. Không suy model/fork thành power-cut.
+
+**RL09 mandatory source activation — 04/12/2026, CP1 đạt:**
+SourceMaintenanceClient/private observation dùng actual required-feature
+IPC cùng một Root session cho orchestration/query, reuse clock/receipt capture
+logic với PreparedBranchClient. Gate bắt buộc source+prepared pair, so producer/
+boot/hash/job/source/trace/reset, capture lại sau metadata; final source requery
+không gia hạn expiry. Lease.permits nhận cả hai proofs (default deny), child
+deadline min hai expiry/window. Tests positive dùng actual durable hold; thêm
+late native release, malformed scope/age, missing hold, stop/revoke/clock và
+same-session invalidation. [Plan](docs/development/ota-config-source-activation-plan.md),
+[technical](docs/development/config-source-activation.md). **186/186 native**
+(Owner162/publisher14/bootstrap10), host-refusal1/1 (16install/trial invocations
+ngoài guest reject). UID65534 rerun37/37 (source/activation/child23 +publisher14),
+không cộng vào distinct cases. Group build62,802s, Owner52,092s. Source38 SHA/
+cache/ELF/XML/log/nonroot tại `build/evidence/config-source-activation/attempt1/`,
+source unchanged. Root trial helper compile interface mới, install target no-work.
+Gate source proof là thực; job/readers/reservation lease còn explicit Lab fixture,
+chưa positive NOR/production provider. IPC315/63 là checkpoint nguồn trước riêng.
+
+Người dùng đã compact bằng Windows Admin; report complete, VHDX giảm919MiB,
+Windows free tăng963.182.592B. WSL ext4 rw và26protected/cache/ELF/R9 disk hashes
+nguyên trước build. [Runbook/kết quả](docs/operations/wsl-headroom-2026-12-04.md).
+Native guard floor3,75GiB/growth128MiB không dừng, C cuối4.750.864.384B; không
+hạ image/QEMU6GiB gate. Không còn pending Admin/build/test live. Chưa ASan/TSan/
+full matrix/ARM/QEMU/CI/commit/push/board/tunnel. RL09/P0 mở: actual Root job/
+reader/reservation provider, privileged foreground, reader-first và pending
+activation-intent recovery; sau đó nghiệm thu code COW trênQEMU256MiB/haiWAN-LAN.
+
+**RL09 source maintenance IPC — 04/12/2026:** đã nối feature riêng
+manager.config.source-maintenance.v1/role512 (default off), actions4–6 trong
+branch framing tags62/63. Codec closed shape, registry revision CAS/actual
+active expected, hold/release/current query và final worker provenance qua
+authenticated socket. Role256/network owner không tự có maintenance quyền;
+native lease default deny tiếp tục kiểm trên worker/I/O. Reply source_verified
+chỉ true khi actual active source/version/store/bundle khớp và chưa release;
+không suy ledger expected thành source proof. Child B release A trả tuple B/A
+riêng. Prepare giữ durable actor/source/trace của hold, release trace riêng.
+
+CP1 **315/315 native**: IPC110/Owner157/registry24/publisher14/bootstrap10 và
+schema contract1/1. UID65534 rerun**63/63** (wire16/Owner branch47), không cộng
+thành distinct cases. Actual low-memory ZeroMQ flow hold→prepare→Root metadata
+publish→release, socket/Owner restart/revoke, source version mismatch và child
+release đã đạt. Root lease vẫn explicit Lab fixture, chưa NOR/boot authority.
+Build295,204s, IPC13,929s/Owner32,233s. Source32 SHA/cache/artifact/XML/log và
+nonroot tại `build/evidence/config-source-maintenance-ipc/attempt1/`; unchanged.
+Protoc36.2/standalone descriptor và source hash ở `schema/`; descriptor mới
+accbf132... sau review additive feature-gated; legacy golden vẫn đạt.
+Native group guard floor3,75GiB/growth16MiB không dừng, C group4.067.102.720→
+4.070.395.904B; không hạ image/QEMU6GiB gate. Nonroot không build/image mới.
+[Technical](docs/development/config-source-maintenance-ipc.md).
+Chưa ASan/TSan/ARM/QEMU/full matrix/CI/commit/push. RL09/P0 vẫn mở: actual Root
+job/source/readers/reservation lease, privileged foreground, reader floor2 và
+pending activation-intent recovery; sau đó ARM/QEMU256MiB/haiWAN-LAN. C sau
+group giảm do trạng thái host ngoài cohort; phải đo lại disk gate trước build/
+image mới, không nhận old R9 frozen cohort là đã test COW code này.
+
+**RL09 source maintenance — 04/12/2026:** đã nối durable hold/release vào
+ConfigOwner serial worker và registry format2. Hold pin plan/job/SHA/full source
+version/context/reset, new hold CAS registry revision; exact retry không recopy
+hoặc hồi sinh released hold. Release operation/context riêng, không downgrade
+registry sau release/reset. Reader floor2/Root authority opt-in default deny;
+branches.v1 wire chưa mở rộng và production issuer chưa được cấp.
+Source snapshot/inventory vẫn readonly; save/apply/reset bị chặn, in-flight
+apply không bị hold chen ngang. Hold tồn tại qua restart/revoke/timeout; unknown
+registry chặn ghi và clear queued apply, không nhận là hủy effect đã dispatch.
+Source bị sửa ngoài owner lúc dừng được phát hiện recovery. B save/restart được
+trong khi A còn hold; trusted release A từ B chỉ sửa registry, không mở store A.
+
+CP1 source cuối **197/197 native**: registry24 +Owner149 +publisher14 +bootstrap10;
+trong đó held-source gate query actual ZeroMQ và publish Root metadata đã đạt,
+Root grant vẫn explicit Lab lease, không positive NOR/boot authority. UID65534
+rerun **51/51** (registry24/Owner branch27), không cộng thành distinct cases mới.
+Initial group build180,451s; final incremental41,040s, Owner tests50,752s.
+Source19 SHA/cache/artifact/XML/log và nonroot checkpoint tại
+`build/evidence/config-source-maintenance/attempt2/`; source unchanged.
+Disk guard floor3,75GiB/growth64MiB không dừng; C cuối4.109.447.168B, không
+hạ image/QEMU6GiB gate. [Plan](docs/development/ota-config-source-maintenance-plan.md),
+[technical](docs/development/config-source-maintenance.md).
+Chưa ARM/QEMU/sanitizer/CI/commit/push; code mới không nằm trong R9 frozen boot.
+RL09/P0 vẫn mở. [Plan IPC kế tiếp](docs/development/ota-config-source-maintenance-ipc-plan.md)
+đã soạn, chưa đổi schema/codec/transport cho feature đó. Tiếp theo actual authenticated maintenance IPC/broker và Root
+job lease/source proof, reader floor2/whole-job reservation, pending activation
+intent recovery/foreground; rồi tích hợp ARM/QEMU256MiB/haiWAN-LAN. Tunnel và
+board/HIL tiếp tục hoãn, không tự commit/push scope mới.
+
+**RL09 activation coordinator — 04/12/2026:** đã có PreparedBranchClient query
+actual ZeroMQ/Manager worker, required feature và canonical plan/receipt/all
+versions, clock boot/ns/suspend, producer/sample-age fence. Private observations
+≤1s worker age trừ7ms guard; error/capture mới/stop invalidates old proof. Root
+gate bắt buộc default-deny lease cho source maintenance/readers/reset/whole-job
+reserve; source metadata branch/namespace/revision/reset phải khớp plan/receipt.
+Publish dưới native lease/window, sau đó actual query mới và recheck metadata/
+clock/lease trước private permit. Legal metadata1,1s được kiểm, không dùng aged
+snapshot để activate; final metadata observe read-only không fsync lại.
+Đã nối optional-required gate vào actual rauc_activation_guard callback sau
+durable intent trước NOR grant. Deadline child được cap theo final worker-proof
+expiry, không giữ5s nếu proof chỉ còn<1s. Stable installation operation tách khỏi
+activation nonce: RAUC adapter dùng installed.job cho mapping, nonce cho attempt;
+ghi chú cũ gán install-op từ activation intent được thay bởi contract này.
+CP1 cuối **44/44 native** (activation/branch IPC/startup30 +publisher14) và host
+refusal contract1/1 (16 invocation ngoài guest reject). Rerun25 native execution
+UID65534 đạt, không cộng thành69 distinct cases. Fix fixture umask IPC; isolate
+malformed/clock faults bằng fresh transports để tôn trọng backoff/quota1session,
+không nới IPC policy. Initial build79,649s; final incremental36,085s, tests7,637s/
+0,556s và host contract0,225s. Source18 SHA/cache/ELF/XML/log/nonroot tại
+`build/evidence/config-branch/activation-cp1/attempt4/`.
+Native guard floor3,75GiB/growth128MiB không dừng; C cuối4.182.233.088B, không
+áp cho image/QEMU6GiB gate. [Technical](docs/development/config-branch-activation.md).
+Chưa production lease/broker (actual source quiescence/readers/registry reserve),
+Root COW CLI provider, actual pending-intent resume qua reboot, privileged
+Manager entry/reader-first/global reset/GC/ARM-QEMU/sanitizer/new CI/Git. Native
+positive coordinator dùng explicit Lab lease, không positive NOR effect. RL09/P0
+giữ mở; tiếp theo actual maintenance/provider và Root intent recovery/foreground,
+không coi compiled gate hoặc private permit native là activation board pass.
+
+**RL09 Root metadata publisher — 04/12/2026:** đã có update-agent component
+RootConfigPublisher trên hai private roots. Shared storage codec install-context
+thay parser riêng của native issuer, giữ JSON v1/no file migration. Publisher
+chỉ thêm/thay target, giữ source/fallback mappings, CAS hai revisions, không tạo
+factory anchor khi missing. Reserve actual temp files/extents của cả hai root
+trước append; sync/staging exact/raw-CAS/context replace/selection replace và
+readback. Context-only hoặc rename uncertainty retry dùng actual files +confirm
+allocation, không append/copy lại bytes đã chuẩn bị đúng. Không fallback write_new
+khi allocator unsupported. Staging tamper bị chặn trước promote; temp quota8/root.
+CP1 cuối **71/71 trực tiếp**: publisher14, native bootstrap10, branch Owner40,
+selection7. Owner scenario đã nối publisher→selected B→save/restart→fallback A;
+boot authority của scenario vẫn là explicit LabBootAuthority, không actual NOR.
+Rerun24 execution UID65534 đạt (publisher14/startup7/native refusal3), không cộng
+thành95 distinct tests. Initial compile lỗi hai SCOPED_TRACE cùng dòng đã sửa;
+intermediate69 pass riêng, final incremental8,132s, tests1,368s/0,070s/10,516s/
+0,232s. Source17 SHA/cache/ELF/XML/log/nonroot evidence tại
+`build/evidence/config-branch/root-publication-cp1/attempt2/`.
+Native guard floor3,75GiB/growth64MiB không dừng; C cuối4.235.739.136B, không
+áp margin này cho image/QEMU. [Technical](docs/development/config-branch-root-publication.md).
+Metadata complete chưa là activation grant hoặc whole-job reservation: registry/
+bundle/image/recovery budget, actual Root journal/Manager proof provider và NOR
+pre-effect gate, privileged entry/actual reader floor/reset/GC/QEMU còn mở.
+Chưa ARM/QEMU/sanitizer/new CI/Git; RL09/P0 giữ mở. Tiếp theo nối publisher vào
+actual activation intent boundary trước NOR enable, giữ target disabled khi thiếu
+provider/proof/reservation; không đổi legacy baseline để có positive test.
+
+**RL09 native boot issuer — 04/12/2026:** đã thêm target Linux riêng
+`sbk::edge::config_branch_bootstrap`, không kéo OTA/verifier vào core Owner.
+Root install-context capture đọc actual private root/strict owner.lock/pinned
+Root record, closed v1 ≤16KiB/8slot/canonical uint64 strings. Issuer nhận actual
+ObservedLinuxBoot + verified current release files, tự capture self/kernel,
+match signed Manager executable, bind slot/release và op/job/gen từ protected
+context với raw selection SHA. Recheck trước issue; giữ exclusive context→
+selection locks và short-lived clock-bound grant tới handoff trước drop UID.
+Root producer và privileged foreground chưa nối; context không tự chứng minh
+install/activation, native host chưa có positive actual-NOR grant evidence.
+CP1 **17/17 trực tiếp**: bootstrap10 (7 Root-file/capture scenarios +3 refusal),
+startup regression7; Root-positive không skip khi chạy UID0. Rerun3 refusal
+UID65534 đạt, không cộng thành20 distinct cases. Initial build34,746s; final
+incremental12,389s, tests0,084s/1,824s. Source17 SHA/cache/ELF/XML/log ở
+`build/evidence/config-branch/native-boot-cp1/attempt1/`, nonroot evidence kèm.
+Native guard floor3,75GiB/growth64MiB không dừng, C cuối4.251.635.712B. Chưa
+ARM/QEMU/ASan/TSan/new CI/Git. [Technical](docs/development/config-branch-native-boot.md).
+Root publisher phải persist context +selection sau actual install readback và
+trước NOR enable/trial (operation lấy từ activation intent đã persist), giữ
+source/fallback mappings; không publish sau effect rồi mặc định startup có data.
+Tiếp theo Root journal producer/pre-activation gate và privileged Manager entry,
+actual reader floor/reservation/reset/GC/QEMU còn mở. RL09/P0 chưa đóng.
+
+**RL09 selection/startup — 04/12/2026:** ConfigBranchSelectionStore JSON v1
+đã có actual durable commit/reopen/CAS, raw SHA, slot/release/install op/job/gen,
+reset epoch/gen và prepared receipt reference. Manager startup resolver mở
+strict existing branch qua actual directory factory hoặc trusted legacy opener;
+verify registry/reset/receipt/current store/profile, kiểm lại registry và authority
+trước handoff cùng store/environment sang ConfigOwner. Không fallback/provision
+khi root missing/empty; normal save revision2 trên B vẫn được đọc khi restart,
+fallback A giữ version/data source. Protected selection metadata không tự cấp
+boot/install authority; production issuer/default foreground chưa nối.
+CP1 cuối **61/61 trực tiếp**: selection7, Owner branch40 (startup7 + existing33),
+registry14. Incremental build28,264s; tests0,275s/9,676s/2,274s. Chạy lại14 case
+selection/startup UID65534 đạt; không cộng thành75 case riêng. Sửa trong batch:
+default field initialization dưới Werror; temp quota kiểm trước write, không tạo
+temp9; registry recheck reject encode failure thay vì optional-null equality.
+Source18 SHA/cache/ELF/XML/log và nonroot evidence tại
+`build/evidence/config-branch/startup-cp1/attempt2/`; attempt đầu giữ nguyên.
+Native disk guard floor3,75GiB/growth64MiB không dừng, C cuối4.277.710.848B;
+không dùng margin này cho image/QEMU. [Technical](docs/development/config-branch-startup.md).
+Chưa ARM/QEMU/ASan/TSan/new CI/Git của batch. RL09/P0 vẫn mở; tiếp theo nối
+Root issuer từ actual boot/running verified image/protected install journal và
+reader-first floor trước activation, rồi retained reset/GC/reservation và QEMU.
+
+**RL09 directory factory — 04/12/2026:** application DirectoryBranchFilesFactory
+đã thay setup ghép path của fixture; IPC prepare/recover/query dùng actual factory.
+Container giữ owner lock, closed namespace BranchId32hex, default16/hard32 roots,
+derive count từ list; no implicit GC/repair. Platform open_root dùng pinned
+relative FD, exclusive create/strict existing, sync child lock/dir và container
+lock/dir, recheck binding. Chưa select root hoặc cấp actual writer floor.
+CP1 đầu **152/152 trực tiếp** (factory5+IPC12+Owner103+platform32), build83,362s.
+Sau bổ sung sync container lock: incremental7,477s, **65/65 trực tiếp**
+(factory/IPC/BranchOwner33 +platform32), reuse87 legacy riêng. Cả hai revision
+có9case chạy lại UID65534 đạt; không cộng thành full-suite mới. Source16 SHA/
+cache/ELF hashes/XML/log/handoff cuối tại
+`build/evidence/config-branch/directory-factory-cp1/attempt1/`.
+Guard native floor3,75GiB/growth64MiB không dừng, C cuối4.313.468.928B; không
+áp margin này cho image/QEMU. [Technical](docs/development/config-branch-directory-factory.md).
+Actual startup/slot/release/branch selection, reader-first rollout/capacity16,
+global retained reset/GC/whole-job reservation và ARM/QEMU của code mới còn mở.
+Không commit/push/CI mới; RL09/P0 chưa đóng. Tiếp theo nối startup resolver và
+actual reader proof trước writer activation, bám supported baseline9dc, không
+nhận legacy O v5 negative/incomplete evidence là gate đã pass.
+
+**RL09 Manager branch IPC stage2 — 04/12/2026:** đã viết adapter prepare/recover
+async admission vào actual worker, query actual Linux roots, tracked writes4/
+pending reads8 và native deadline≤2phút. Kiểm canonical/hash/operation, auth/
+producer/sample/lease ở boundary; closed giữ write tracking. Result worker pin
+producer/timestamp/store_outcome/final local lease, không serialize authority.
+Native CP1 **143/143 trực tiếp**: IPC12, Owner103 (BranchOwner16+legacy87),
+platform28; incremental24,886s, tests3,694s/33,658s/0,322s. Riêng directory test
+UID/GID65534 đạt1/1, không cộng thành144 case khác nhau. Real ZeroMQ qua cold
+owner/server query đúng actual files và producer mới; orphan recovery không
+replay, async/quota/ACL/revoke/deadline/tamper/session/owner đều đạt. Test lộ lỗi
+mkdir0700 dưới socket umask0177 thành0600; đã sửa pin/fchmod/recheck directory
+và kiểm existing unsafe không bị repair. Fixture shared ownership và gate list
+cho empty registry cũng đã sửa. Source26 SHA/cache/XML/binary hashes/evidence tại
+`build/evidence/config-branch/manager-ipc-cp1/attempt2/`; reuse13 wire source không
+đổi, không nhận old IPC binary là rebuilt Owner ABI. Preflight margin có lần
+dừng trước compiler; lượt cuối giữ floor4GiB, siết growth32MiB, guard không dừng,
+C cuối4.339.490.816B. TRIM WSL thành công nhưng không tính logical trimmed là
+Windows reclaim; chưa compact hoặc mở QEMU. [Technical](docs/development/config-branch-ipc.md).
+Chưa production factory/actual reader-floor/Root selection/ARM/QEMU/ASan/TSan/
+commit/push/CI; RL09/P0 vẫn mở.
+
+**RL09 branch IPC — 04/12/2026:** đã viết wire/transport prepare/recover/query
+với feature manager.config.branches.v1 và role riêng256. Plan16KiB/request20KiB,
+reply4KiB; legacy payload/Hello4KiB giữ, optional Hello.field6 offer riêng để
+old server không từ chối Limits trước negotiation. Capability mặc định disabled,
+Ở mốc stage1 chưa có Handler Manager; native stage2 đã đạt phía trên, còn
+actual writer-floor/Root selection.
+Checkpoint cuối **104/104 native** (branch10+legacy94), schema contract1/1 đạt;
+incremental29,530s, tests0,230s+13,244s. Rà kèm sửa whitelist client và Hello
+backward compatibility bằng field6; các lỗi fixture socket umask, session cap
+và synthetic oneof đã sửa đúng policy hiện hữu, giữ intermediate evidence. Final
+descriptor audit đã đạt: chỉ5message/2enum, tags62/63, field6 và synthetic oneof;
+bỏ đúng additions thì phần còn lại byte-identical với baseline b659…af6. Final
+descriptor SHA c4adcdae051d62c0e657e997e7c25d8b7ae7ee65509d191a0a774fc1b2ff03e8.
+[Plan](docs/development/ota-config-cow-ipc-plan.md) và
+[technical](docs/development/config-branch-ipc.md); evidence trong
+`build/evidence/config-branch/ipc-wire-cp1/attempt4/` (hash source/current,
+XML/log/cache/schema/audit). Guard4GiB/256MiB không dừng, C cuối4.708.581.376B.
+Chưa ARM/QEMU/ASan/TSan của batch,
+không commit/push/CI, RL09/P0 giữ mở. Bước tiếp theo Handler admission + actual
+owner query và production reader/maintenance provider, không nhận wire pass
+là migration qua slot đã hoàn thành.
+
+**COW complete-target recovery — 04/12/2026:** explicit recover_branch đã vào
+serial worker, cùng plan/context/source CAS và live writer lease. Chỉ target
+đủ file/exact metadata/inventory mới được confirm allocation trên actual files,
+sync/readback và persist recovered receipt; không create/replay/repair partial
+payload. Native CP1 **301/301 trực tiếp** (platform25, registry14, Owner101,
+storage148, model13), incremental95,468s. Evidence/source SHA/cache/disk guard
+tại `build/evidence/config-branch/recovery-cp1/checkpoint.json`.
+Rà tiếp phát hiện opener của factory existing có thể tạo lại missing owner.lock;
+đã sửa bằng strict Linux API không O_CREAT. Incremental42,952s và **43/43**
+riêng (platform27 + Manager BranchOwner16) đạt; missing root/lock, unsafe lock,
+exclusive/inode replacement và query/recovery không repair được kiểm. Evidence
+`build/evidence/config-branch/recovery-lock-cp0/checkpoint.json`.
+Không cộng hai revision thành full-suite mới; chưa rerun storage/registry/
+model/legacy Owner hoặc ASan/TSan/ARM/QEMU. Guard4GiB/256MiB không dừng.
+[Technical](docs/development/config-branch-recovery.md). IPC/updater/
+protected selection/actual reader floor/global retained reset/GC/reservation
+toàn job và QEMU của code mới vẫn mở; không commit/push/CI, RL09/P0 chưa đóng.
+
+**Manager COW CP1 — chạy03/12, ghi04/12/2026:** native worker prepare/query/
+reconcile registry, bounded owned plan, dedicated in-memory writer lease, source
+reset/stop fence, durable preparing/prepared và actual-target readonly query đã
+nối. Registry JSON v1 ngoài store:4job/256KiB/8temps, snapshot export8credit.
+Reset barrier pin operation/context/expected trước purge; monotonic generation
+giữ job cũ ineligible kể cả epoch bị dùng lại. Fresh reconcile ack actual backend
+completed reset. Receipt plan SHA được so với actual manifest request/context.
+Native **183 trực tiếp** (registry14 + Manager COW10 + storage146 + model13),
+reuse87 legacy Owner và23 platform. First build92,979s; fixture view-during-reset
+lỗi đã sửa; attempt1 build85,778s và tất cả nhóm đạt. Source SHA khớp.
+[Technical/evidence](docs/development/config-branch-manager.md). Chưa production
+writer-floor provider/IPC/protected selection/actual reader rollout; partial
+preparing recovery, coordinated reservation, reset retained branch và GC còn mở.
+Chưa ARM/QEMU code mới, commit/push/CI; RL09/P0 giữ mở.
+
+**Dung lượng:** retire đúng10staging R9 giải phóng1.689.575.424B allocated ext4,
+100top-level files và13images/NOR/journal nguyên hash. Giữ ELF baseline9dc
+21.228.752B trên D tại `build/evidence/ota-supported-baseline/owner-9dc-aarch64.elf`.
+Không compact hoặc nhận số freed ext4 là Windows reclaim. Native-only checkpoint
+dùng512MiB growth budget/margin4GiB, guard không dừng; chưa mở cohort QEMU mới.
+
+**COW physical storage CP1 — 03/12/2026:** `reserve_new_files` Linux allocate
+actual inode/extent, giữ root/lock/FD; `prepare_branch` kiểm source inventory và
+copy đủ binding vào store/epoch/generation mới, ledger rỗng/unconfirmed, parser
+readback và source/root recheck. Default retention8 giữ, hard bound16 opt-in
+cho target8binding còn chỗ commit; quota/floor giữ. Native Debug cuối **182/182**:
+platform23 + legacy storage133 + import13 + model13. Initial build58,132s; followup hai coverage
+case chỉ file-store14,969s/test12,983s, reuse platform/model không đổi. Có actual
+8binding/chunk64KiB/next commit generation9, distinct binding generations,
+format1→2, stale CAS/reopen, source bytes unchanged, source tamper, reset reject,
+ENOSPC/identity/shortIO/fault/cancel. [Technical/evidence](docs/development/config-branch-import.md).
+Rà boundary đã bỏ `open()` recovery khỏi import readback, truyền deadline/stop
+vào parser readonly; stop sau file đầu không đọc tiếp. Exact metadata bytes được
+đối chiếu nên operation ID/manifest+binding hash bị đổi nhất quán vẫn bị reject.
+Storage full145 đạt sau readonly fix; final import13 đạt3,100s, chỉ incremental
+target13,514s và reuse legacy133/platform23/model13 không đổi. Final SHA/log/XML
+ở `import-cp1/metadata.json`, không nhận182 là full suite chạy lại toàn bộ.
+Ở mốc physical CP1 chưa Manager worker/registry/durable receipt; native đã nối
+ở checkpoint phía trên. Còn IPC/selection/reset mọi retained branch/
+actual reader capacity16 rollout/GC; chưa ARM/QEMU của code mới. R9 frozen là
+artifact trước batch này. RL09/P0 giữ mở, chưa commit/push/CI mới.
+
+Đã đọc ConfigOwner/Authority hiện tại và lập [batch Manager/registry](docs/development/ota-config-cow-manager-plan.md):
+owner-only prepare qua worker có lease/reset/stop fence, plan/receipt bền vững,
+factory cấp roots, rồi typed IPC/updater/actual reader/protected selection và
+global reset/GC. Không nới admission5s hiện có cho mọi action, không đưa borrowed
+destination pointer vào async job. Native component đã đạt như trên; tiếp tục
+recovery/IPC/updater/selection theo ủy quyền tự động.
+
+**COW CP0 — 03/12/2026:** triển khai plan v1 bounded16KiB/8binding, canonical
+JSON/golden và target namespace mới. Debug incremental **13/13** trực tiếp đạt;
+build cuối7,931s, CTest3,068s. Hai range-loop copy JSON trong test bị compiler
+chặn ở lần đầu, đã sửa const reference. Evidence `build/evidence/config-branch/`.
+[Technical](docs/development/config-branch-codec.md). CP0 chỉ kiểm model;
+physical storage đạt CP1 phía trên, Manager/selection/reset barrier còn mở. R9 đã
+đạt với frozen391source và không chứa các sửa model này; không rebuild ARM/
+full matrix. Chưa commit/push/CI mới, RL09/P0 giữ mở.
+
+Batch tiếp theo đã lập [physical reservation/import plan](docs/development/ota-config-cow-import-plan.md):
+giữ owner/source lease trong operation riêng, reserve actual file/inode/extent,
+import đủ binding vào namespace mới và readback trước publish. Không thay public
+inventory500ms, không hạ reset semantics store3 hoặc cấp activation từ model.
+Native storage batch đã đạt CP1; tiếp theo Manager worker/registry/actual reader
+và protected startup selection, theo ủy quyền tự động, không chờ duyệt lại.
+
+**RL09 exact-artifact R9 — 03/12/2026:** launcher natural exit0/2082,139s,
+report2078,080s. Đủ11boot thật/3signed install/7native proof,256MiB/hai WAN-LAN
+NIC. Source fallback B1→cold→install A3→g3r1; finalA3/B1,orderA B,counters3/3.
+Owner9dc15240…6151 cùng pre-confirm R1; package R7 cùng33738792…a94. Freeze
+455artifact/13diskhash/391source từ frozen tree, không so live worktree đã sửa.
+Archive audit fsck0/quick_checkok,1374/4096record,33/128page,135168B,cursor0,
+lineage/config/profile/identity giữ nguyên. Service incidents0; A3 recovery1
+cùng operation, physical dispatch1/recovery0/regrantfalse. Window1000ms giữ;
+receipt979,690ms, total1052,129ms gồm finalization. Sampled available127008KiB/
+all-PSS82608KiB, không phải peak/reservation. Original images/NOR/journal giữ
+hash; disposable copy đã xóa. [Technical/evidence](docs/development/ota-post-confirm-fallback-r9-qemu-checkpoint.md).
+Baseline recovery LAB với exact Owner đạt cả pre/post; COW/reader rollout/GC/
+reservation/storage-fault/board gates còn mở, không gạch RL09/P0 hoặc tự Git.
+
+**RL09 — 03/12/2026:** post-confirm fallback R8 đã đạt CP2, exit0/1872,426s:
+11boot U-Boot/3signed install/7native confirmation trên256MiB/hai WAN-LAN NIC.
+Fallback B1→cold source→install/activate A3→g3r1 đủ raw-audit. DB cuối1342/4096
+record,32/128page, quick_checkok và lineage/config/profile/identity giữ nguyên.
+Freeze452artifact/13diskhash/source83. Service-health incident0; A3 có một
+transport recovery cùng operation, đọc receipt/good và không physical regrant.
+[Checkpoint/giới hạn](docs/development/ota-post-confirm-fallback-qemu-checkpoint.md).
+CP1 archive18/18 mỗi Debug+ASan, Python35/35; chưa full matrix mới hoặc commit/
+push/CI. Legacy O spike đã terminal với negative/incomplete evidence; current
+pre-confirm R1 đã đạt CP2 như mục dưới. Host harness đã freeze để chạy R9
+với exact artifact và tách khỏi source phát triển tiếp. COW/GC/reservation/
+board gates chưa đạt, RL09/P0 vẫn mở.
+
+**Legacy recovery spike:** pre-R2/post-R1 đều terminal1 và đã freeze. Pre-R2
+timeout900s, raw admission+pending intent/no plan/receipt, NOR before; proposal
+hash chỉ khớp B A cho running A. Post-R1 có B1 native confirm +3startup fault;
+actual old O reject source `install NOR primary scope`, journal/NOR nguyên.
+Wrapper lỗi hai identity exception làm experiment chưa hoàn tất. Không gọi
+hai cohort này là recovery pass; original inputs giữ nguyên.
+
+**Harness R3 đạt CP1:** sửa entrypoint identity, bounded diagnostic observer,
+raw pending delta và positive proof audit. **17unit +35generation policy,
+CTest3/3** gồm default composition đạt; audit frozen raw evidence đạt. Native
+digest đối chiếu theo captured material, không nhầm SHA JSON. Không rebuild
+C++/ARM/full matrix. Evidence `build/evidence/ota-legacy-recovery/harness-r3/`.
+Post-R2 và pre-R3 đã terminal/freeze; không resume disk lỗi.
+Chưa commit/push/CI mới; RL09/reader-first/COW/GC/reservation vẫn mở.
+[Technical](docs/development/ota-legacy-recovery-bootstrap.md) ·
+[Scope](docs/development/ota-legacy-recovery-spike-plan.md).
+
+**Pre-confirm source recovery đạt component Debug:** đã sửa policy selection
+trong generation capture/NativeSource cho candidate chưa có last-good và hết
+trial; vẫn kiểm activation/NOR/slot/boot thật. Source được promote khi confirm,
+candidate giữ0, không thêm journal format/binding hoặc nới deadline. **206/206
+C++ (8regression mới), Owner process contract1/1group** đạt; incremental build
+hai target38,853s, không full matrix. Evidence `build/evidence/ota-pre-confirm-source/cp0/`.
+ARM64 Owner incremental build đạt79,011s, đo actual ELF notev6/chínformat;
+QEMU nhánh mới/cold source/install kế sau đó đã đạt R1 bên dưới. Evidence ARM ở
+`build/evidence/ota-pre-confirm-source/arm64/`.
+[Scope](docs/development/ota-pre-confirm-source-recovery-plan.md).
+
+**Legacy post-R2 hoàn tất:** natural exit0/671,427s, đủ6boot/one signed install,
+B1 native confirmation/3startup fault/source A0. Actual O reject source
+`install NOR primary scope`, journal/NOR không đổi. `probe_completed=true`
+nhưng `recovery_supported=false`; wrapper exception identity đã kiểm thật.
+Freeze98artifact/5diskhash, old/source/payload/kernel nguyên hash tại
+`build/evidence/ota-legacy-recovery/post-r2/`. Pre-R3 terminal watchdog900s,
+freeze30artifact/5imagehash; disposable audit có admission+intent, no plan/
+receipt, NOR before, services healthy. Chưa exact native reason/recovery result.
+Hiện không còn legacy VM. Reader-first vẫn phải có đường bootstrap/
+recovery có bằng chứng, không suy extension note sửa được O trong retained slot.
+
+**Pre-confirm fixture đạt CP2:** thêm opt-in năm boot A0→B1 fault→source
+g1r1→cold source g1r2/install B2→B2 g2r1, dùng current Owner ARM64 đã build.
+Raw audit dùng expected source role/release explicit, giữ default path; source
+ZIP/manifest và disk floor6GiB. **9unit mới+35generation+17bootstrap, CTest4/4**
+và shell syntax đạt; không build C++/ARM lại. R1 natural exit0/929,086s, đủ5boot,
+2signed install/3native confirmation; source/cold/next B2 đã raw-audit.
+Freeze157source/153artifact/12diskhash. Archive quick_checkok,676/1024record,
+19/128page, lineage/config/polling/time/identity giữ nguyên. No recordedservice
+incident/transport recovery; sampledMemAvailable121980KiB/maxallPSS81676KiB,
+không peak/reservation. Không còn VM. Evidence
+`build/evidence/ota-pre-confirm-source/qemu-r1/`, target
+`/var/tmp/sbk-edge-preconfirm-source-r1`. C sau cohort7,26GiB. Chưa commit/push/CI.
+[Technical](docs/development/ota-pre-confirm-source-recovery.md).
+
+Gate baseline cuối còn post-confirm với artifact cuối, reader-first/COW/GC/
+reservation/reset branches chưa đạt; RL09/P0 vẫn mở. Theo negative legacy
+evidence, O v5 không là supported P0 OTA baseline; không giả sửa O bằng note
+extension. [Quyết định/gate](docs/development/ota-supported-baseline-decision.md).
+
+**Dọn artifact đã kiểm:** sau R1 freeze/archive audit, bỏ9staging directory
+(1.360.035.840byte) và9legacy rootfs copies trùng exact immutable reference
+(1.892.999.168byte). Tổng3,03GiB allocation ext4; current R1 cả12image/79top-level
+files nguyên hash, mọi legacy NOR/journal/boot/original giữ. Reference/restore
+map và retirement report được lưu riêng. C sau đo7,16GiB, chưa compact VHDX,
+không nhận3,03GiB là Windows reclaim. [Operation](docs/operations/ota-image-dedup-cleanup-2026-12-03.md).
+
+**Bước kế đã lập scope:** [frozen host harness](docs/development/qemu-frozen-harness-plan.md)
+để source test không phụ thuộc worktree đang sửa, rồi post-confirm R9 với exact
+Owner9dc…/app packageR7; giữ256MiB/hai WAN-LAN NIC. Chưa triển khai helper hoặc
+chạy R9 ở checkpoint đó. Helper bounded/executor đạt **8unit, CTest5/5group**
+(35generation/17legacy/9preconfirm/default process): source/input seal, isolated imports, no overwrite/resume,
+private regular disk/firmware/QEMU hash. Không build C++/ARM/app lại.
+[Technical](docs/development/qemu-frozen-harness.md). Fresh R9 bắt đầu prepare,
+chưa QEMU result; target `/var/tmp/sbk-edge-generation-fallback-r9`, evidence
+`build/evidence/ota-post-confirm-fallback/qemu-r9/`. Không sửa inputs/runtime
+của cohort sau seal, source viết tiếp phải tách khỏi kết quả frozen. R9 đã seal
+391source, Python isolated thực thi từ target/source-tree; đã audit boot0/1,
+đang boot2/install generation2. Handle37691; QEMU actual PID được observer
+ghi kèm start ticks, không suy live từ marker. Chưa post-confirm result.
+
+**COW trước CP0:** đã chốt [contract](docs/architecture/config-branch-contract.md)
+về BranchId riêng, new store/epoch/gen/revision1, all-binding active snapshots,
+source history giữ nguyên, không copy operation/control ledger; apply mới và
+reset barrier/reader floor/physical reservation. Chưa code branch/model/import
+hoặc claim migration pass. R9 frozen không thay đổi do công việc này.
 
 **VP03.3B.2 đã triển khai và đạt CP2 ngày 28/11/2026.** `CredentialStore::read_staged()` trả snapshot move-only gắn generation/reference, xác minh inventory và SHA-256 theo manifest v1; private key được đọc vào buffer giới hạn có cleanup. Probe QEMU stage RSA-2048 PKCS#8 DER 1.217 byte, đọc lại từ store và nạp qua VICI typed API. QEMU x86_64/strongSwan exit 0; strict CRL **4/4** (fresh allow, missing/expired/revoked deny), 0 protected plaintext và 0 kernel drop. Full Debug **748/748**; Release smoke **21/21**; ASan/UBSan subset **21/21**. Evidence `build/evidence/vp03.3b2/`, gồm guest `guest-20261128T083538Z-398/`. Worktree trên `e0008b2`, chưa commit/push/CI. Đây là proof lab; chưa nối activation/net-agent production, store chưa lưu issuer trust anchor và chưa kiểm board/HIL. Kế hoạch VP03.4 đã được rà với source về binding digest/receipt cũ, journal giữa hai store và reset catalog; người dùng đã duyệt, hiện làm CP0 transport spike. [Kết quả và technical](docs/development/vp03-ipsec-credential-plan.md#8-kết-quả-vp033b2-ngày-28112026) · [Kế hoạch và checkpoint VP03.4](docs/development/vp03-credential-activation-plan.md#8-tiến-độ-cp0).
 
@@ -1902,7 +2753,7 @@ trim/compact/shutdown WSL, commit/push/CI hoặc board/tunnel. C3C2B đang tri�
 và chưa kiểm thử; tiếp tục signed candidate/activation gate theo plan hiện hành,
 không suy checkpoint mới đạt từ thao tác dọn. Goal OTA/P0 còn active.
 
-## C3C2B CP1 — candidate/activation gate, QEMU chưa chốt (02/12/2026)
+## C3C2B — candidate/activation gate đạt CP2 QEMU R9 (02/12/2026)
 
 Theo quyền tự triển khai và [plan](docs/development/ota-root-candidate-reader-plan.md),
 đã thêm private candidate reader role với sealed/bounded memfd, original deadline,
@@ -1950,6 +2801,921 @@ Kiểm kê WSL theo yêu cầu người dùng. Ba VHDX trên C chiếm 56,76 GiB
 Ubuntu chính 51,82 GiB. Đã dọn 15,56 GiB output đã dừng bên trong filesystem WSL
 và lưu log. Phương án compact hoặc chuyển distro ghi tại
 [báo cáo dung lượng](docs/operations/build-artifact-cleanup-2026-12-02.md).
+
+P0/OTA đã push commit `5a8a3f46dd93996710f4b15372bed0511c4cad59` lên main.
+[GitHub Actions run 46907407122](https://github.com/test2012vnz/sbk_linux/actions/runs/46907407122)
+đã nhận sáu job cho SHA này. Sau audit R9 đã dọn thêm 4,31 GiB artifact cũ
+bên trong Ubuntu và chạy TRIM. Compact VHDX cần PowerShell quản trị Windows.
+
+Người dùng đã chạy compact. VHDX giảm từ 51,82 xuống 33,82 GiB, thu hồi 18,00
+GiB. C báo 27,51 GiB trống ngay sau thao tác. Ubuntu khởi động lại, bốn cache
+build đọc được và SHA-256 journal/NOR R9 vẫn đúng. Ước lượng tiến độ P0 toàn
+roadmap khoảng 55% theo khối lượng triển khai và các gate đã kiểm. MQTT/outbox,
+Web/API, OTA lặp, tunnel production và HIL/board còn mở.
+
+Đã rà backlog và gạch 12 ID đã đạt phạm vi ghi trong bảng. RL09 còn mở.
+[Kế hoạch OTA lặp lại](docs/development/ota-reciprocal-install-plan.md) ghi các
+giả định one-shot hiện có, transaction theo generation và phép thử A→B→A.
+Mã RL09 bắt đầu sau khi chốt CI của commit P0.
+
+### P0 CI — đang xác minh bản sửa (02/12/2026)
+
+Run `46907407122` của `5a8a3f4` đã đạt native Debug và IPsec LAB. Gateway dừng
+ở bước kiểm UID, Release dừng ở lỗi compiler trong fixture RAUC và ASan báo
+hai lỗi đo ELF host vượt `MAX_ELF`. Bản sửa trong phạm vi test. WSL đạt hai
+ca tái hiện với đầu vào mode `0700`, 8/8 ca CTest gateway và 8/8 ca RAUC
+confirmation. Translation unit RAUC biên dịch với tối ưu Release và Fortify.
+Hai ca ELF đạt 2/2 trên Debug và 2/2 trên ASan/UBSan, thêm kiểm tra artifact
+quá trần bằng sparse tail. Main đã xác minh ở `ba3ac5b6b0f323569c53ec10c34b29cda6cef2dc`.
+[Run 46915434373](https://github.com/test2012vnz/sbk_linux/actions/runs/46915434373)
+đã nhận cả sáu job cho SHA mới. Run gốc `46907407122` đã kết thúc
+với 3/6 job thành công, gồm Debug (0 lỗi trên 1.570 ca liệt kê), IPsec LAB
+(11 ca) và TSan (318 ca concurrency và 13 manager polling). Các lỗi còn lại
+là ba nhóm đã sửa. Log và SHA-256 của cả sáu job gốc nằm trong
+`build/evidence/p0-ota-publication/verification-5a8a3f46dd93996710f4b15372bed0511c4cad59.json`.
+[Run `46915434373`](https://github.com/test2012vnz/sbk_linux/actions/runs/46915434373)
+kết thúc 5/6 job đạt. Ba lỗi trước đã qua: Gateway có 17/17 polling, 4/4 nhóm
+UID và 2/2 time/update. ASan 0 lỗi trên 1.570 ca liệt kê. Release hoàn tất
+build, trượt duy nhất `IpcQuery.ThirtyTwoPendingContextsAndPrincipalAdmission`
+với 29/32 pending do fixture chờ cố định như lỗi PL06 đã ghi. Thay fixture
+bằng áp lực bounded và xác nhận mức pending từ metrics. WSL 30/30 lượt
+Debug, 30/30 fixture tối ưu link lib Debug, 26/26 suite Query. Kết quả hosted
+`ba3ac5b` tại `build/evidence/p0-ota-publication/verification-ba3ac5b6b0f323569c53ec10c34b29cda6cef2dc.json`.
+Bản sửa fixture đã push và xác minh remote `main` tại
+`f3f402c5f8a584bb51671a10890039d17b21ad18`.
+[Run 46923314816](https://github.com/test2012vnz/sbk_linux/actions/runs/46923314816)
+đã nhận đủ sáu job cho SHA này và đang chạy.
+[Technical và evidence](docs/development/ota-p0-ci-gateway-permissions.md).
+
+### Baseline P0 CI đạt 6/6 (03/12/2026)
+
+Đã xác minh [run 46923314816](https://github.com/test2012vnz/sbk_linux/actions/runs/46923314816)
+trên `f3f402c5f8a584bb51671a10890039d17b21ad18`. Debug, Release và ASan/UBSan đều
+có 0 lỗi trên 1.570 mục CTest mỗi job. TSan đạt 318 concurrency và 13 manager
+polling. Gateway đạt 17 polling, 4 UID và 2 time/OTA. IPsec LAB đạt 11.
+Ca áp lực IPC từng trượt đạt trên Release (0,08 s). SHA-256 từng log đã lưu tại
+`build/evidence/p0-ota-publication/verification-f3f402c5f8a584bb51671a10890039d17b21ad18.json`.
+Tiếp tục RL09 dưới scope đã ủy quyền. [Kế hoạch](docs/development/ota-reciprocal-install-plan.md).
+
+### RL09 C3C3.1 — record và journal đã qua kiểm thử component (03/12/2026)
+
+Thêm intent/receipt v1 theo generation và journal ghi bền dưới lease. Codec
+so exact bytes, theo dõi A→B lẫn B→A, phân biệt ảnh cũ/candidate/partial, và
+xác minh thay đổi bộ đếm nguồn khi đọc lại sau reboot. Journal bounded giữ chỗ
+cho receipt, xử lý staging bằng readback và chỉ trả `already_recorded` khi
+gặp lại intent đã publish. Technical ở [journal RL09](docs/development/ota-install-generation-journal.md).
+
+Target `sbk-edge-root-reader-source-tests` đạt **38/38 Debug + 38/38 ASan/UBSan**
+dưới UID thường, gồm 23 ca mới và 15 ca Root reader đã có. Kiểm qua 5 điểm
+publish của từng record và tiến trình thoát đột ngột sau intent durable. Log
+và source hashes ở `build/evidence/ota-c3c3.1/`, base `f3f402c`. Thay đổi RL09
+ở worktree. Bước kế tiếp C3C3.1 reader-floor extension và inventory, rồi tích
+hợp cài/activate/confirm/rollback hai slot trên QEMU.
+
+### RL09 C3C3.1 reader-floor và C3C3.2 vai trò slot (03/12/2026)
+
+Đã thêm note generation và inventory opt-in với cùng kiểm tra cặp record
+của journal. Gate kiểm cả hai reader, writer v1, version đang lưu và pending.
+ELF hai note hiện ở fixture host. Parser của `f3f402c` đọc lại đúng metadata
+v1 của fixture sau strip. Native installer đã lấy lock trước khi đo trạng
+thái và dùng chung mapping native A/B cho device, serial, readonly, config
+RAUC và backend. Luồng v1–v3 tiếp tục A→B.
+
+WSL đạt **71/71 Debug + 71/71 ASan/UBSan** với UID thường, Python **11/11**,
+owner legacy **6/6**, contract process installer/trial **1/1**. Log gồm
+`reader-bridge-final.json` và `reader-floor-sources.json` trong
+`build/evidence/ota-c3c3.1/`. Mã RL09 vẫn ở worktree. Gate chưa được dùng ở
+writer thực. Kế tiếp là proof candidate có role/generation, hạ quyền boot
+đích qua NOR guard và writer/activation theo journal. Sau đó chạy CP2 QEMU.
+[Technical](docs/development/ota-install-generation-journal.md#khai-báo-reader-của-format-generation).
+
+### RL09 C3C3.2 — candidate preflight v2 (03/12/2026)
+
+Policy v4 pin job/release/bundle. Chế độ `--candidate-only` chọn nguồn thật
+A hoặc B, xác minh signed candidate, manifest digest, inventory theo
+generation và reader floor của hai ảnh rồi đo lại slot/NOR/inventory sau
+quiescence. Request/proof riêng v2. Verifier Python đối chiếu với pins của
+runner. Đường ghi và receipt one-shot giữ v1–v3.
+
+WSL candidate **15/15 Debug + 15/15 ASan/UBSan**, policy Debug **11/11**,
+verifier Python **11/11** và contract process **1/1**. Cross-build incremental
+thành công, ELF64 AArch64. Log và input hash ở `build/evidence/ota-c3c3.1/`.
+Mã ở worktree, QEMU v4 chưa chạy. Tiếp theo nối effect hạ quyền boot qua
+NOR guard và dùng proof/journal làm điều kiện thực sự trước dispatch.
+[Technical](docs/development/ota-install-generation-journal.md#candidate-preflight-theo-generation).
+
+### RL09 C3C3.2 — journal hạ quyền boot đích (03/12/2026)
+
+Thêm disarm intent/receipt v1 dành riêng cho generation, ghi bền dưới owner
+lease. Preflight v4 kiểm CRC NOR, boot order và lượt boot của nguồn. Proposal
+chỉ cho đưa counter đích về `0`. Journal guarded yêu cầu biên nhận đọc lại
+đích disabled trong cùng boot và khớp bytes install intent. Receipt sau
+reboot dùng để đối chiếu, giữ trạng thái chờ phục hồi.
+
+WSL UID 65534 **50/50 Debug + 50/50 ASan/UBSan**, gồm bảy ca mới.
+Process contract legacy **1/1**. Incremental cross-build installer xuất
+ELF64 AArch64. Log và SHA-256 tại `build/evidence/ota-c3c3.2-disarm/`,
+base `f3f402c`, thay đổi cục bộ. V4 vẫn chỉ thực hiện preflight. Kế tiếp
+mở catalog/reader floors cho hai record mới, xác minh last-good và nối
+`fw-env-guarded` dưới cùng lease. Sau đó kiểm writer và boot hai chiều trên
+QEMU ARM64 256 MiB, 2 Ethernet WAN/LAN.
+[Technical](docs/development/ota-install-generation-journal.md#journal-hạ-quyền-boot-của-slot-đích).
+
+### RL09 C3C3.2 — kiểm tương thích journal hạ quyền boot (03/12/2026)
+
+Note generation v2 khai báo bốn format. Preflight v4 dùng inventory guarded
+và bắt buộc note v2 từ cả nguồn lẫn candidate. Proof mang hash của hai note
+để verifier so với ELF đã đo. Record thiếu cặp hoặc staging giữ gate đóng.
+Parser `f3f402c` và parser mới đo cùng metadata legacy v1 từ ELF đã strip.
+
+Targeted **94/94 Debug + 94/94 ASan/UBSan**, Python **28/28**, legacy process
+**1/1**. Installer cross-build đạt ELF64 AArch64. Log và SHA-256 tại
+`build/evidence/ota-c3c3.2-guarded-reader/`. Thay đổi cục bộ trên `f3f402c`.
+Note mới hiện ở fixture. Bước tới là xác minh nguồn last-good và nối effect
+NOR thật dưới lease. QEMU ARM64 256 MiB, hai Ethernet WAN/LAN sẽ kiểm cùng
+activation và health sau khi đóng gói reader thực.
+[Technical](docs/development/ota-install-generation-journal.md#reader-floor-của-journal-hạ-quyền-boot).
+
+### RL09 C3C3.2 — nối writer cho nguồn provision ban đầu (03/12/2026)
+
+Mode `--install-generation` nối preflight v4, proof lại nguồn A, NOR guard,
+journal và RAUC trong một lease. Ghi intent trước grant và trước dispatch.
+Đích đã disabled chỉ cần đọc lại. Kiểm source/target/NOR sau khi RAUC đóng.
+Hash qua reboot chuẩn hóa thứ tự biến do `saveenv` sắp key khác `fw_setenv`.
+Hash dùng trong cùng boot vẫn đo nguyên sector.
+
+Targeted **53/53 Debug + 53/53 ASan/UBSan**, process contract **1/1**. Cross-build
+installer ELF64 AArch64 đạt. Log, danh sách source và hash tại
+`build/evidence/ota-c3c3.2-writer/`. Thay đổi cục bộ trên `f3f402c`. Chưa chạy
+writer v4 trên guest. Tiếp theo nối activation/health và đọc last-good theo
+generation, đóng gói runner QEMU ARM64 256 MiB với hai Ethernet WAN/LAN, rồi
+kiểm cài hai chiều và các điểm ngắt. Migration dữ liệu vẫn là tiêu chí RL09.
+[Technical](docs/development/ota-install-generation-journal.md#đường-cài-theo-generation-trong-guest-lab).
+
+### RL09 C3C3.2 — activation và kiểm tra boot theo generation (03/12/2026)
+
+Thêm activation intent/receipt v1 pin install readback và exact bytes.
+`--activate-generation` đo image, native boot và reader floors, giữ counter
+nguồn, cấp một lượt candidate qua helper NOR dùng chung. `--inspect-generation`
+đọc lại trial/fallback và phục hồi receipt khi thiếu. Generation có activation
+giữ pending để chờ health. Reader note v3 khai báo sáu format trong fixture.
+
+Targeted **111/111 Debug + 111/111 ASan/UBSan**, Python **24/24**, process contract
+**1/1**. Cross-build installer/trial ELF64 AArch64 đạt. Parser baseline đọc
+cùng metadata legacy từ ELF v3 đã strip. Log và hash tại
+`build/evidence/ota-c3c3.2-activation/`. Code cục bộ trên `f3f402c`.
+Chưa chạy activation/inspection v4 trong QEMU. Bước tiếp theo nối health và
+last-good vào generation, đóng gói reader của owner thực, rồi kiểm cài hai
+chiều/rollback và các điểm ngắt trên QEMU 256 MiB, hai Ethernet WAN/LAN.
+[Technical](docs/development/ota-install-generation-journal.md#kích-hoạt-slot-theo-generation).
+
+### RL09 C3C3.2 — nguồn health gắn với generation (03/12/2026)
+
+Owner config v4 lấy job và image từ journal install/activation. Native digest
+pin generation, các record và context thực. Đọc đúng candidate A hoặc B,
+kiểm kernel/app/process và marker trước scoped health confirmation. Hỗ trợ
+khởi động lại process khi writer đã đổi NOR và còn intent chưa có receipt.
+Full owner phát note generation v3. History generation được bảo toàn dưới
+giới hạn 124 entry trước startup, chờ nối retention và cold-boot last-good.
+
+**118/118 Debug + 118/118 ASan/UBSan**, hai owner contract Debug **8/8** và
+full owner contract ASan **4/4**. Source/reader/retention chạy UID 65534.
+Health owner cross-build ELF64 AArch64, đo note v3 trên binary thực. Sau
+vector fallback cuối chạy lại source 71 và contract, dùng lại reader 28 và
+retention 19 có đầu vào không đổi. Log và hash ở
+`build/evidence/ota-c3c3.2-generation-health/`. Code cục bộ trên `f3f402c`.
+Chưa kiểm owner config v4 trong QEMU. Tiếp theo lưu bằng chứng last-good
+qua cold boot, nối retention và quyền cài generation sau, rồi đóng gói
+QEMU 256 MiB, hai Ethernet WAN/LAN để kiểm cài hai chiều và rollback.
+[Technical](docs/development/ota-install-generation-journal.md#health-owner-với-journal-generation).
+
+## Đánh dấu ID đã hoàn tất trong kế hoạch (03/12/2026)
+
+Theo yêu cầu người dùng, mục 11 của kế hoạch tổng dùng gạch ngang riêng cột
+ID cho 13 hạng mục đã đạt phạm vi được ghi nhận. Gồm PL05–PL09, DV02, DV03,
+DV06, CT01, CT02, NT02, NT03 và VP02. Các mục còn thiếu tiêu chí nghiệm thu
+giữ nguyên, bao gồm RL09 đang triển khai. Con số 13/49 là số hạng mục được
+đánh dấu, không phải tỷ lệ hoàn thành P0 theo khối lượng.
+
+Checkpoint chỉ Markdown, kiểm cấu trúc bảng, số ID và diff. Không sửa mã
+nguồn hoặc chạy lại build/test cho thay đổi tài liệu này.
+
+## RL09 C3C3.2 — last-good và quyền cài tiếp qua cold boot (03/12/2026)
+
+Thêm last-good v1 theo generation/revision, pin exact install/activation và
+cặp scoped health intent/receipt, slot, hai image và NOR. Owner lưu proof
+trước công bố confirmed; cùng boot có thể tiếp tục publish dở. Installer từ
+generation 2 dùng last-good đã commit và pin vào disarm. Mỗi lần health ở boot
+mới append revision, giữ chuỗi hash. Note generation v4 có bảy format.
+Preflight chừa đủ entry cho install, activation, health và proof trong trần
+native 128, trước khi nối collector history.
+
+**123/123 Debug + 123/123 ASan/UBSan**, Python reader/verifier **24/24**.
+Hai process contract đạt **2/2** ở cả hai build. Source/reader chạy UID 65534,
+ASan có leak detection và cả sanitizer dừng ngay khi có lỗi. Ba executable
+cross-build ELF64 AArch64; đo note v4/bảy format và baseline parser trên ELF
+strip cho cùng metadata legacy. Đã đối chiếu 34 hash source; ba cache không
+còn việc build pending. Log/hash/artifact ở
+`build/evidence/ota-c3c3.2-last-good/`, code cục bộ trên `f3f402c`, chưa push.
+
+Cold boot sau proof commit đã kiểm ở component, chưa chạy guest v4. Reboot
+giữa NOR health effect và proof commit hiện fail closed. Bước tiếp theo lưu
+proof chuẩn bị trước effect để khôi phục ca này, sau đó retention generation,
+fallback sau confirm và QEMU ARM64 256 MiB/hai Ethernet WAN/LAN. COW migration
+còn mở; tunnel và board/HIL để sau.
+[Technical và giới hạn](docs/development/ota-install-generation-journal.md#last-good-bền-vững-và-quyền-cài-generation-kế-tiếp).
+
+## RL09 C3C3.2 — prepared health-proof component (03/12/2026)
+
+Triển khai plan v1 pin NOR trước effect và last-good dự kiến, exact health
+intent và cặp image. Phân loại confirmed/no-effect/unresolved qua cùng boot
+hoặc reboot; chỉ confirmed được resolve receipt/proof của scope cũ. PlanStore
+giữ owner lease, dùng `.next`/fsync/no-replace, chặn quota, predecessor thiếu,
+staging xung đột và tạo plan sau health đã commit. Không cấp effect từ plan.
+
+**96/96 Debug + 96/96 ASan/UBSan**, UID 65534, gồm 16 ca mới và hồi quy
+NOR/install/activation/last-good. Chỉ build incremental một target component.
+Log/hash tại `build/evidence/ota-c3c3.2-health-plan/`. Code cục bộ trên `f3f402c`,
+chưa commit/push. Native writer/Owner chưa gọi component; reader note vẫn v4
+và inventory tiếp tục reject plan. Không có cross-build/QEMU mới ở checkpoint
+này; khe hở reboot của luồng native chưa đóng.
+
+Tiếp theo nối callback trước grant, atomic receipt/recovery, terminal no-effect
+qua reboot và reader floors; điều chỉnh quota generation riêng. Sau đó retention
+và OTA hai chiều trên QEMU ARM64 256 MiB, hai Ethernet WAN/LAN. Migration COW,
+board/HIL và tunnel vẫn giữ gate riêng.
+[Technical](docs/development/ota-install-generation-journal.md#prepared-health-proof--component-lưu-trước-effect).
+
+## RL09 C3C3.2 — nối planned health vào native Owner (03/12/2026)
+
+Owner generation nối scoped intent/receipt v5, atomic publish và durable plan
+trước grant. Startup phục hồi receipt/proof từ actual NOR dưới lease mới,
+giữ scope boot cũ; outcome v2 lưu actual boot/slot/NOR và phân biệt chưa grant
+với no-effect. Reader note v5/tám format và base ranges cập nhật trước write.
+Quota generation 123/117 giữ trần 128; legacy giữ 124. Sửa collection recovery
+để không vừa duyệt vừa thêm file và đếm lặp gần quota.
+
+**221/221 Debug + 221/221 ASan/UBSan**, Python **24/24** và hai process contract
+**2/2** ở cả hai build. Source/reader/retention UID 65534, scope root/pidfd/UID
+21005. Preflight/activation yêu cầu candidate writer đủ tám format, thêm
+regression cho từng writer bị thiếu. Cross-build ba executable ELF64 AArch64
+đạt; đo note v5/tám format trên
+binary full owner, đối chiếu parser baseline trên ELF strip. Sau collection
+fix, rebuild owner trên ba cache và kiểm lại contract. Sau writer-floor fix,
+kiểm lại source/reader/candidate/contract ở cả Debug/ASan và dùng lại 57 ca
+effect/scope/retention không đổi. Evidence/48 source hash ở
+`build/evidence/ota-c3c3.2-native-health-plan/`. Code cục bộ trên `f3f402c`, chưa
+commit/push hoặc có CI mới.
+
+Native path đã nối, positive flow v5 chưa kiểm trong QEMU. Admission startup
+còn direct write, cần chuyển publication nguyên tử trước các ca mất nguồn.
+Tiếp theo làm phần đó, đóng gói reader/config/runner v5 và kiểm boot/health/
+cold recovery/OTA hai chiều trên
+QEMU ARM64 256 MiB với hai Ethernet WAN/LAN. Retention generation, fallback
+sau confirm và COW migration giữ mở; tunnel và board/HIL để sau.
+[Technical](docs/development/ota-install-generation-journal.md#native-planned-health-v5-và-phục-hồi-publication).
+
+## RL09 C3C3.2 — admission publication nguyên tử (03/12/2026)
+
+Thay direct write của admission và runtime identity bằng inode vô danh,
+fsync file → no-replace link → fsync directory. Giữ format v1 và reader
+note v5. Startup kiểm exact file đã có và đồng bộ lại trước dùng để phục hồi
+interruption sau link. Filesystem thiếu O_TMPFILE/linkat bị chặn, không dùng
+direct-write fallback. Không sửa hoặc loại bỏ admission hỏng từ writer cũ.
+
+**136/136 Debug + 136/136 ASan/UBSan**, UID 65534, gồm 16 ca mới với exception
+và process `_exit` tại sáu phase. Owner contract **1/1** ở cả hai build.
+Cross-build Owner ELF64 AArch64 đạt và đo note v5/tám format trên binary
+thực. Ba cache không còn build pending; 49 input hash và log ở
+`build/evidence/ota-c3c3.2-atomic-admission/`. Code cục bộ trên `f3f402c`, chưa
+commit/push. Chỉ chạy kiểm thử trực tiếp; không lặp full matrix.
+
+Kế tiếp đóng gói runner/config generation v5 và kiểm boot/health, cold recovery,
+OTA hai chiều trên QEMU ARM64 256 MiB, hai Ethernet WAN/LAN. Hỗ trợ primitive
+filesystem trong guest, retention generation, fallback sau confirm, reader-first
+rollout và COW migration vẫn cần evidence; RL09 còn mở, board/tunnel để sau.
+[Technical](docs/development/ota-install-generation-journal.md#publication-nguyên-tử-của-admission-và-runtime-identity).
+
+## RL09 C3C3.2 — runner reciprocal và lỗi boot scratch (03/12/2026)
+
+Thêm mode QEMU generation v5 với ba image A0/B1/A2, hai bundle signed verity,
+policy v4 trên payload readonly và năm cold-process boots dự kiến. Harness
+thực thi native health trước install tiếp, kiểm dữ liệu owner và identity,
+giữ progress riêng ngoài NOR authority. Regression observer/step/script **6/6**,
+legacy candidate policy **12/12**, gateway startup native **1/1** đạt. CTest
+đăng ký `ota-generation-lab-policy`; không compile lại C++ hoặc full matrix
+cho thay đổi Python/script này.
+
+R1 boot đúng 256 MiB/two NIC nhưng phát hiện Python closure cache cũ; packager
+đã overlay toàn bộ nhóm integration cùng worktree và ghi hash. R2 cài/đọc lại
+B1, activation một attempt và boot B thực. PSS RAUC sampled 5516 KiB, minimum
+MemAvailable sampled 126592 KiB khi install; đây không là đo peak hoặc board.
+Native health B bị chặn lineage, không ghi nhận OTA pass. Audit quiescent
+chứng minh ba biến scratch U-Boot đổi theo slot gây lệch stable hash. Sửa
+builder generation dùng local Hush, giữ legacy mặc định và mọi guard NOR.
+
+R3 đã vượt lineage, ghi/readback health v5 và persist last-good B. Main fence
+channel do phản hồi vượt original 500 ms; run terminal fail, chưa đủ chuỗi.
+Audit trên bản sao ext4 đã replay thu được đầy đủ record committed và NOR
+khớp receipt; không sửa original image. Nối tối đa một restart Owner/Main
+chỉ khi protected receipt/plan/last-good/Main journal cùng boot/operation
+đã commit, lease cũ đã nhả. Main resume với confirm_calls=0, không regrant;
+deadline giữ nguyên. Sửa resume event lấy version receipt thực. Generation
+fixture dùng quota archive 1024, giữ nguyên page/cache budget.
+
+Regression hiện **9/9**, ba group Debug owner/observer/gateway **3/3**,
+Owner contract ASan/UBSan **1/1**; cross-build Owner AArch64 đạt. Dùng lại
+source/journal tests không đổi. R4 đã đạt A→B/native confirmed B. Cold B ghi intent/plan nhưng
+original 500 ms hết trước effect; quiescent NOR vẫn khớp exact preimage,
+không có receipt/proof mới. Giữ fail closed, không cấp lại operation đó.
+
+Thêm option LAB `--operation-budget-ms=N` trong 10..1000, default 500 giữ
+nguyên. Root generation truyền 1000 ms trước tạo request mới; không đổi
+wire/Core options/schema và không gia hạn deadline cũ. Regression delay
+600 ms hợp lệ trong window 1000 ms, reject 9/1001 trước dispatch; Debug
+channel/Owner/observer **3/3**, ASan/UBSan channel/Owner **2/2** đạt. Hai
+executable cross-build AArch64 đạt; tạo gateway package mới pin updater ELF.
+R5 terminal fail sau bốn boot thực: A0 cài/activate B1, B1 confirm, cold B1
+confirm rồi cài/activate A2, A2 confirm. Host observer dự đoán sai source
+counter B=2, trong khi cold health đã đặt lại B=3 trước activation sang A.
+Sửa observer suy counter từ actual activation receipt/last-good; Python
+regression **10/10** đạt. Giữ source/hash observer cũ, status fail gốc và
+revalidate cả prefix bốn boot trước continuation trên đúng image đã quiesce.
+Cold A cuối vẫn fail trước receipt, không nhận đủ A→B→A/cold health pass.
+Command/status/log ở `build/evidence/ota-generation-v5/r5/`.
+Đã đối chiếu 72 input hash, các harness thực sự đã đóng gói, Owner note v5/
+tám format và hai ELF AArch64. Ba cache updater/Owner không còn build pending.
+Hai debug boot trên bản sao file riêng giữ nguyên slot/helper ELF và image
+gốc. Log guard rỗng; interpose exception chỉ trong môi trường debug xác định
+`main channel revoked before grant`. Chưa kết luận nguyên nhân timing cho đến
+khi đối chiếu original window với poll events. Debug không tính vào positive
+OTA evidence. Tiếp theo đo điểm thu hồi, sửa đúng phần nghẽn và kiểm lại.
+Retention, fallback sau confirm, storage fault, reader-first và COW vẫn mở.
+Source cục bộ trên `f3f402c`, chưa commit/push. Tunnel/board/HIL để sau.
+[Technical](docs/development/ota-install-generation-journal.md#runner-reciprocal-generation-trên-qemu).
+
+## RL09 — giảm quét journal lặp trước health grant (03/12/2026)
+
+Audit original R5 sau replay trên bản sao ext4: cold A pending có NOR khớp
+exact preimage, marker vẫn của boot A trước, không có receipt mới. Debug
+clone ghi request issued 24189/deadline 25189 ms và native denial đúng 25189;
+không quy lỗi input/config thành bằng chứng file đã thay khi window hết hạn.
+
+Thêm `Journal::snapshot()` theo giá trị, gộp các accessor liên tiếp dưới cùng
+lease trong native plan prepare/recovery, generation capture và activation.
+Giảm ba scan thừa trong prepare; giữ full validation, các gate trước ghi,
+request cap/fencing và payload/reader version. Không thêm cache persistent.
+Regression mới kiểm lifetime độc lập, publication mới và historical binding
+bị đổi sau snapshot.
+
+**138/138 Debug + 138/138 strict ASan/UBSan**, UID 65534; Owner contract **1/1**
+mỗi build. Ba helper cross-build AArch64, actual Owner note v5/tám format.
+72 source input SHA `3956fdea41abd096eb38c87eb3a1f9da2a1956c9f3198f051e6776d44571852a`;
+ba cache selected không còn pending. Log/artifact ở
+`build/evidence/ota-generation-v5/snapshot-scan/`. Không chạy full matrix.
+
+R6 trên `/var/tmp/sbk-edge-generation-v5-r6` terminal fail sau 895,466 giây:
+ba boot đầu được host xác minh, hai signed install/activation đạt. Health A
+thiếu receipt mới. Audit quiescent khớp exact preimage A0/B3, marker health
+vẫn của cold B; không suy ra đã có effect. Snapshot grouping chưa đủ giải
+quyết sequence. Evidence đã freeze, không nhận pass từ component tests.
+Đã dọn 4,59 GiB logical của các bản giải nén/staging tạo lại được ở R1–R4,
+giữ hash image/NOR/journal/log; không compact Windows VHDX. RL09 còn các gate
+retention, post-confirm fallback, storage fault, reader-first và COW migration.
+Chưa commit/push/CI mới; tunnel, board và HIL để sau.
+[Technical](docs/development/ota-install-generation-journal.md#snapshot-journal-cho-các-lượt-đọc-liên-tiếp).
+
+## RL09 — giảm validation record lặp trong request (03/12/2026)
+
+Memoize positive codec validation theo exact `(bytes, Kind)`, thread-local
+128 FIFO key × tối đa 4096 byte. Hit tạo JSON mới, không giữ DOM mutable hoặc
+cache file/native authority; file/reader/hash/deadline vẫn kiểm tại boundary.
+Kind lạ và byte mới bị validate đầy đủ; invalid không chiếm cache. Prepare
+dùng một fresh snapshot cho binding và revision, không nhận State của caller.
+
+**181/181 coverage Debug + 181/181 ASan/UBSan**: 33 parser, 139 source/journal,
+tám scope UID 65534 và một requester cần root chạy riêng. Owner contract 1/1
+mỗi build; strict sanitizer/leak detection. Năm helper AArch64, actual Owner
+v5/tám format; ba selected cache không pending. 72 source SHA
+`9d0fca002977619dba22cfd546ed73c3706078d8680c8a1d7348bfe373cfd836`.
+Log/hash/commands tại `build/evidence/ota-generation-v5/byte-validation/`.
+
+Benchmark corpus R6 mười biến thể/300 lượt: hit 63301 µs so với 758283 µs,
+giữ 26961 byte key. Đây là O2 harness/channel Debug trên host, không là timing
+QEMU/board. R7 trên `/var/tmp/sbk-edge-generation-v5-r7` terminal **0** sau
+954,803 giây, đủ năm process boots A0→B1→cold B1→A2→cold A2, RAM 256 MiB và hai
+WAN-LAN NIC. Hai signed install/activation, bốn native/Main confirmations và
+last-good chain qua hai cold boot đạt; original window 1000 ms giữ nguyên.
+Không dùng transport resume trong lượt này.
+
+Audit quiescent kiểm exact raw record/plan/proof, final image A2/B1, NOR A3/B3,
+order `A B` và marker/sector hash khớp last-good; không staging. Reference và
+identity digest đọc từ disk khớp report, original image không đổi. Minimum
+MemAvailable sampled 127648 KiB, maximum tổng PSS sampled 81840 KiB; không là
+peak hoặc board bound. Source overlay ZIP SHA
+`83204719b8179d5e8ffe5e2c90bf6396c35b0634b03c6dab3375cec66bc72ec0`
+giữ đủ 72 input theo baseline và đã kiểm round-trip. Evidence R7 chứa actual
+commands/status, từng boot, frozen records và hai audit. Không chạy lại build/
+CTest cho cập nhật Markdown hậu kiểm.
+
+Checkpoint positive đã đạt, chưa chốt RL09. Đã lập
+[kế hoạch post-confirm fallback](docs/development/ota-post-confirm-fallback-plan.md)
+trước GC/compaction, tách health của slot phục hồi với kết quả job candidate.
+[COW Manager config](docs/development/ota-config-cow-plan.md), storage reservation,
+reader-first, high-water/fault cuts và deliberate lost-reply giữ gate riêng.
+Chưa commit/push/CI mới, tunnel và board/HIL để sau.
+[Báo cáo checkpoint QEMU](docs/development/ota-reciprocal-qemu-checkpoint.md).
+[Technical](docs/development/ota-install-generation-journal.md#memoization-của-codec-lab-theo-exact-bytes).
+
+## RL09 — mô hình và journal observation cho post-confirm fallback (03/12/2026)
+
+Triển khai `rauc_fallback_record.hpp`, đối chiếu raw NOR/restore counter trong
+`rauc_install_nor.hpp`, opt-in history/last-good trong install journal và
+`rauc_fallback_journal.hpp` component publisher. Record pin full previous
+health/proof, install/activation, boot/slot/image và preimage; không cấp effect
+hoặc báo candidate thành công. Default policy reject, note v5/tám format và
+NativeSource chưa bật writer mới.
+
+Publisher giữ descriptor/lease, no-replace atomic inode và fsync; observation
+pending chặn install. Source boot phải giảm counter, chỉ observation thấp
+nhất còn pending được consume; không cho renew candidate để bỏ qua recovery.
+Source đã khỏe có thể cold boot và bắt đầu install generation tiếp. Các case
+đều là component/temp-file, không phải actual native fallback.
+
+Tái hiện thêm lỗi base codec nhận JSON + literal NUL/suffix trên binary R7 cũ.
+Đã thêm guard và regression direct/memoized parser; JSON hợp lệ không đổi
+wire/version. Model + hardening đạt 185 Debug ở checkpoint đầu; journal tiếp
+theo đạt **167/167 source Debug UID 65534**, dùng lại **34/34 codec** có input
+không đổi/no pending, tổng coverage hiện **201 Debug**. Kiểm publication cuts,
+lease/mode, immutable/reference, namespace, capacity-only fixture, pending,
+superseded counter, cold source và next install. Không chạy full matrix.
+
+Source/evidence ZIP/hash và logs ở `build/evidence/ota-post-confirm-fallback/`.
+ASan/ARM/native helpers chưa rebuild cho scope mới; R7 chỉ thuộc cohort đã
+đóng băng trước đó. Tiếp theo nối reader inventory/ELF floor, prepared plan
+và historical recovery khi đã fallback, NativeSource binding ổn định qua
+restart, event/job recovery incident rồi QEMU 256 MiB/hai WAN-LAN NIC. Không
+nới same-slot rule hoặc xóa staging để né proof thiếu. RL09 giữ mở; chưa
+commit/push/CI mới, tunnel và board/HIL để sau.
+[Kế hoạch](docs/development/ota-post-confirm-fallback-plan.md) ·
+[Technical](docs/development/ota-install-generation-journal.md#mô-hình-quan-sát-fallback-sau-confirm).
+
+## RL09 — prepared health và proof lịch sử khi đã fallback (03/12/2026)
+
+Tiếp tục phạm vi tự động đã ủy quyền, theo
+[kế hoạch fallback](docs/development/ota-post-confirm-fallback-plan.md).
+Plan owner/inventory dùng chung predecessor binding, full observation và
+exact preimage; policy mới opt-in mặc định reject. Pending source boot không
+cho candidate hoặc source boot đã supersede nhận plan/grant mới. Inventory
+đọc observation nhưng reader floor v5 hiện hành vẫn từ chối writer mới.
+
+Thêm historical NOR readback: marker/boot/operation và stable hash của effect
+gốc được kiểm sau khi planned slot hết attempt và bootloader chạy slot kia.
+Chỉ restore đúng other counter; giữ CRC/layout/tail/biến khác và image scope.
+Recovery lưu receipt/proof cho boot gốc, không effect dispatch mới hoặc
+current-boot health. Caller generation/native đã nối phép đo; event nêu
+origin slot và hai health flags riêng. Chưa đổi terminal install history.
+
+**192/192 Debug source/journal UID 65534**, gồm 15 cuts quanh prepared plan,
+receipt và historical proof; reuse **34/34 codec** có input không đổi/no
+pending, tổng coverage Debug 226. Owner build/contract **1/1** đạt. Đo actual
+Debug ELF sau strip vẫn note v5/tám format. Không chạy full matrix hoặc lặp
+test sau Markdown. 74 source input/archive round-trip; manifest
+`7e0bf4729daaf6226ccef25b6bf2580ede7a27f883e092ef20f580dbe72d1920`,
+evidence `build/evidence/ota-post-confirm-fallback/prepared/`.
+
+Mọi build/test session của checkpoint đã terminal success. Chưa ASan/ARM
+hoặc QEMU cho scope mới, không stage helper stale. Tiếp theo nối native
+observation publisher/admission/digest, reader note v6/ninth format và incident
+report rồi batch sanitizer/ARM/QEMU 256 MiB/hai WAN-LAN NIC. Reader-first/COW/
+GC/storage fault giữ gate riêng; RL09/P0 chưa đóng. Không commit/push/CI mới;
+tunnel và board/HIL để sau.
+[Technical](docs/development/ota-install-generation-journal.md#prepared-health-và-phục-hồi-proof-lịch-sử-sau-fallback).
+
+## RL09 — native fallback admission và reader floor v6 (03/12/2026)
+
+Tiếp tục scope tự động theo [plan](docs/development/ota-post-confirm-fallback-plan.md).
+Đã nối observation writer vào NativeSource/Owner dưới full image/process/
+config/data/reader gates. Recovery-only View không được tạo admission; Owner
+hoàn tất proof lịch sử, refresh, publish observation rồi freeze digest. View
+pin immutable current-boot observation trước latest-good, giữ binding qua
+publication/effect/proof/restart; kiểm exact preimage hoặc prepared readback.
+
+Install note v6 thêm format thứ chín; base sáu format/health v5/good-plan v1
+giữ nguyên. Parser nhận diện v1..5 nhưng writer mới từ chối peer thiếu range
+ngay cả inventory rỗng. Candidate/install/activation/health chọn inventory có
+fallback rõ ràng. Incident và recovery-health event giữ original target job/
+release riêng với running source image, không ghi lại terminal install history.
+
+**285 C++ coverage Debug +285 ASan/UBSan**: 197 source, 34 codec, 30 floor,
+tám scope và 14 candidate UID 65534, hai case cần root bổ sung riêng. Tám
+process/Python group coverage mỗi build; ASan batch đầu bảy pass/một lỗi thiếu
+hai executable. Đã giữ log lỗi, build đúng hai helper và focused 1/1 đạt;
+không lặp full/source matrix. Debug/ARM dry-run thấy hai helper stale, đã làm
+mới closure, Debug focused effect contract đạt lại.
+
+Bảy actual AArch64 helpers, actual Owner v6/chín install format, ba selected
+cache không pending. Host ASan stripped ELF quá packaging cap được reject
+đúng; chỉ kiểm bounded PT_NOTE, không tăng cap. ARM release đo đầy đủ.
+74 source input/ZIP round-trip, manifest
+`2e1dfaff60863def4158bc24b552cc6035fb2a30465e0d9d6885a28649241564`;
+evidence `build/evidence/ota-post-confirm-fallback/native/`. Mọi checkpoint
+build/test handle đã terminal; không có QEMU mới đang chạy.
+
+Đã lập [QEMU fallback plan](docs/development/ota-post-confirm-fallback-qemu-plan.md)
+11 boot: prefix A0→B1→A2/cold confirmations, ba intentional failed startup A2
+để U-Boot tự tiêu thụ attempts, B1 recovery/cold health rồi signed A3 install
+và actual boot. Tiếp theo triển khai fixture/observer theo plan này trên RAM
+256 MiB/hai WAN-LAN NIC. Chưa QEMU fallback/reader-first/COW/GC/storage-fault
+pass; RL09/P0 giữ mở, chưa commit/push/CI mới. Tunnel, board/HIL để sau.
+[Technical](docs/development/ota-install-generation-journal.md#native-observation-admission-và-reader-floor-v6).
+
+## RL09 — fixture 11 boot và sửa clock bootstrap (03/12/2026)
+
+Đã triển khai [QEMU fallback plan](docs/development/ota-post-confirm-fallback-qemu-plan.md)
+theo ủy quyền tự động: marker v2/schedule readonly, ba startup fault không có
+health/NOR effect, signed install A3 và observer raw ext4/NOR. Scenario v1 giữ
+nguyên. Python regression **25/25**, shell init kiểm cú pháp đạt. Bảy native
+helper giữ hash checkpoint trước; chưa chạy lại full matrix.
+
+R1 dừng trước boot do verifier chưa chấp nhận exact erased NOR. R2 dùng lại
+preparation đã chứng minh chưa boot; QEMU vào A0/256 MiB/hai NIC, file updater
+đạt probation rồi thoát 4 trong install action. Không có successful A0 hoặc
+fallback pass. R2 elapsed 90,067 s; manifest 76 input
+`efeb95fe4bfcdcde41c1ea03df204c38ec34a68fbf32bd25e184635a7115c7c6`.
+Mọi process R1/R2 đã terminal và không còn VM của chúng trước R3.
+
+Scope bổ sung clock đã lập trong plan trước source: private helper retry tối
+đa bốn bracket quá 2 ms; không tăng ngưỡng/suspend/deadline, không dùng sample
+cũ; lỗi syscall/timestamp/regression vẫn fail closed. **34/34 C++ mỗi Debug và
+ASan/UBSan**, gồm bảy clock regression; **2/2 process mỗi build** đạt. ARM64
+updater build và no-pending đạt. Evidence `build/evidence/ota-post-confirm-fallback/clock/`.
+
+R3 dùng package/disk sạch, chỉ đổi application updater; giữ helper hash và
+archive riêng. Manifest 78 input
+`d935564d477013855d2c3ee9b469df74a67d10883f534ce212c2b58521469536`.
+**Hai boot đầu qua raw audit**: A0 signed install/activate B1, B1 native health
+và last-good. Cold B1 tiếp theo đã có scoped confirmation, đang install A2;
+runner/VM được xác nhận còn sống. Chuỗi 11 boot chưa hoàn tất, chưa QEMU
+fallback pass, chưa đóng RL09/P0. Theo dõi `qemu-r3/run.log`/terminal status,
+không restart chỉ từ observation timeout. Tiếp theo nghiệm thu toàn chuỗi và
+raw audit, sửa lỗi phát hiện nếu có.
+Không commit/push/CI mới; reader-first/COW/GC/storage fault còn gate riêng,
+tunnel/board/HIL để sau. [Technical](docs/development/ota-install-generation-journal.md#fixture-fallback-11-boot-và-clock-bootstrap).
+
+## RL09 — R3 terminal và monitor source health (03/12/2026)
+
+R3 terminal fail sau 826,284 s, không còn VM/runner R3. Hai boot đầu đã raw
+audit; cold B1 native confirm/last-good g1 rev2 xong, install A2 mới có intent/
+disarm, chưa receipt/activation. Freeze 79 artifact/13 disk hash và 78 source
+archive ở `build/evidence/ota-post-confirm-fallback/qemu-r3/`; source manifest
+`d935564d477013855d2c3ee9b469df74a67d10883f534ce212c2b58521469536`.
+
+Private-copy ext4 replay xác nhận ba service ready/restarts=0, Manager/Runtime
+healthy, Connector `time_ready=false`; Manager time valid. Chưa kết luận lỗi
+RPC/clock sâu hơn. Plan bổ sung trước source theo ủy quyền tự động: bounded
+post-confirm monitor, cùng native-confirmed PID/restart, outage tối đa 6 giây,
+deadline không trượt, phải phục hồi trước action/boot completion, tối đa 16
+incident. Giữ native health/admission/window/reader gates và producer nguyên.
+
+Python **33/33**, tám ca mới cho recovery/deadline/quota/PID/exit; ba Python
+syntax và init shell đạt. C++/schema/flags/dependency không đổi; reuse Debug/
+ASan/ARM, không full matrix/build lại. Bổ sung bounded health/action diagnostic.
+R3 staged duplicates đã dọn sau freeze: 1.689.653.248 byte WSL thu hồi, 71
+top-level file giữ hash/size. Actual negative images/NOR/journal/log vẫn còn.
+
+R4 đã khởi chạy prepare fresh disk, dùng package/bảy helper R3 nguyên hash.
+Tiếp tục 11 boot trên RAM256 MiB/hai WAN-LAN NIC; chưa fallback pass, RL09/P0
+giữ mở. Không commit/push/CI mới; tunnel/board/HIL và các gate reader-first/
+COW/GC/storage fault còn riêng.
+[Technical](docs/development/ota-install-generation-journal.md#r3-partial-install-và-quan-sát-health-sau-confirmation).
+
+## RL09 — chuẩn bị old-reader artifact trong lúc R4 chạy (03/12/2026)
+
+R4 actual A0/B1/cold B1 đã qua raw audit (**3/11 boot**), signed install và
+activate A2 xong; đang chạy A2 trial. Runner/VM được kiểm còn sống.
+Cold B1 lần này không có health wait/recovered event, nên chưa dùng nó để
+kết luận nguyên nhân time fault R3 đã được khắc phục hoặc recovery path đã
+được kiểm trên QEMU; tám deterministic monitor regression vẫn ghi riêng.
+Không đổi frozen harness/binary/source cohort. Đã lập
+[reader-first rollout plan](docs/development/ota-reader-first-rollout-plan.md)
+từ current note parser/floor: cần bridge baseline/extension và actual peer
+gate cho writer mới, source fallback vẫn phải confirm được. Chưa code bridge.
+
+Pin readonly R7 image/actual ARM64 Owner v5 tám format, đối chiếu original
+inputs helper hash/size; image không đổi. Owner 21.147.232 byte SHA
+`cf6d6530e9149e8c54d661ba21a5e809560dce11621cd9c8e41f3c2c074a0901`.
+Evidence `build/evidence/ota-post-confirm-fallback/reader-first-old/`.
+Measurement lần đầu đúng thiết kế từ chối thiếu execute bit; đã xác minh byte
+gốc rồi đặt owner read/execute để đo. Không thực thi old ELF, không coi static
+measurement là rollout pass. R4 vẫn chưa đủ 11 boot, RL09/P0 giữ mở; không
+commit/push/CI hoặc test C++ mới cho phần chuẩn bị này.
+
+## Maintenance — dọn ổ C theo yêu cầu người dùng (03/12/2026)
+
+Windows C chỉ còn 0,99 GiB. Đã dọn đúng 16 old roots (generation-v5 R1–R6,
+signer riêng, ba debug clone, root-slot-reader R3), giữ frozen evidence trên
+D, source, bốn incremental build, current R4, positive R7/old-reader và các
+dependency/package đang dùng. Thu hồi **14,60 GiB allocated WSL**; archive 397
+public JSON/log, checksum disk và protected-input hash trước/sau khớp tại
+`build/evidence/wsl-cleanup-2026-12-03/`. Không build/CTest/commit/push.
+
+TRIM ext4 xong nhưng C vẫn khoảng 0,95–0,99 GiB, VHDX 58.684.604.416 byte.
+Get-VHD thiếu quyền Administrator. R4 đã tự terminal fail sau 1978,113 s,
+không còn VM; trước terminate Ubuntu đã freeze 293 artifact/13 disk hash/79
+source tại `qemu-r4/checkpoint.json`. Tám boot đã audit (năm tốt/ba fault);
+boot B1 fallback có observation nhưng chưa hoàn tất native health. Live probe
+chỉ chẩn đoán: time_ready true, archive_ready false; chưa có quiescent audit
+để kết luận nguyên nhân. Log cuối có pending intent thiếu health plan; cần
+kiểm tiếp preparation/window và archive, không coi fallback pass.
+
+Ubuntu đã sync và dừng để compact. UAC trả `operation was canceled by the
+user`, helper chưa chạy; không nâng quyền lại. **Chờ người dùng chạy script
+compact trong PowerShell Administrator; không tự bật WSL trong lúc chờ.**
+Script/result ở `build/evidence/wsl-cleanup-2026-12-03/compact-ubuntu.ps1` và
+`compact-status.json` khi chạy. Sau complete phải đo C, restart/verify ext4,
+caches và journal/NOR hashes, rồi mới tiếp tục OTA. Qua ba lượt liên tiếp,
+compact vẫn chưa chạy, C còn 0,97 GiB; không có helper sống để tiếp tục poll.
+Đặt goal `blocked` vì cần người dùng chạy bước Administrator đã chuẩn bị;
+không tự bật WSL hoặc thử lại UAC sau cancellation. Không commit/push/CI mới;
+RL09/P0 vẫn mở, có thể tiếp tục sau khi người dùng hoàn tất compact.
+[Chi tiết](docs/operations/wsl-disk-cleanup-2026-12-03.md).
+
+## Maintenance — compact xong và xác minh dữ liệu (03/12/2026)
+
+Người dùng báo đã chạy script Administrator; đã kiểm actual status complete.
+VHDX từ 58.684.604.416 xuống 45.396.000.768 byte, thu hồi **12,38 GiB Windows**.
+Ổ C còn **13,34 GiB**, D 67,28 GiB. Ubuntu khởi động lại, ext4 rw, **21 hash**
+đúng trước compact: bốn CMake cache, inputs/package, 13 image/NOR/journal R4
+và old-reader image R7. Evidence
+`build/evidence/wsl-cleanup-2026-12-03/post-compact-verification.json`.
+
+Điểm chặn Administrator/dung lượng đã được gỡ; không còn yêu cầu giữ Ubuntu
+dừng. Không build/CTest lại cho cleanup. Tiếp tục read-only audit R4: private
+copy ext4, raw pending health intent/plan và SQLite archive quota; chưa kết
+luận root cause hoặc sửa product source. Lượt đầu inspector dùng sai tên DB
+đã fail, bản sao tạm đã cleanup; sửa diagnostic theo path cấu hình thật
+`/state/gateway/deployment/archive/evn.db`, giữ kết quả lỗi gốc, chạy lại audit.
+RL09/P0 chưa đóng; không commit/push/CI mới.
+
+Audit R4 lần hai đã đạt: private-copy ext4 + actual configured
+`deployment/archive/evn.db`/WAL, original journal hash không đổi. Pending
+health intent a1a734... chưa plan/receipt; actual NOR đúng before, không đúng
+after. Request window còn 527 ms (issued30996/deadline31523); chưa kết luận
+nguyên nhân prepare. SQLite quick_check ok, 26/128 page, **1024/1024 sample**,
+cursor0/expired0. Archive quota đầy ở cuối lượt; không suy là lỗi DB hoặc
+nguyên nhân ban đầu. Bản sao disk/DB riêng đã xóa, chỉ giữ raw journal records
+và metadata an toàn. Technical ghi hướng tái hiện component trước sửa source,
+không tăng deadline/quota hoặc regrant old operation để ép pass.
+
+## RL09 — host probe và tối ưu same-call history (03/12/2026)
+
+Theo ủy quyền tự động và `ota-r4-health-plan-repro-plan.md`, đã tái hiện
+prepare_native từ 35 raw record R4 trên bản sao lease riêng; plan đúng byte,
+original NOR/source không đổi. Bỏ lượt scan history trùng trong cùng call,
+thêm bounded in-memory timing diagnostic cho native Owner sau return/unwind.
+Không đổi wire/reader note, original deadline, health/quota hoặc regrant.
+
+CP0 Debug incremental đạt 197/197 source/journal và Owner process contract
+1/1 (bốn Python case). Probe sau sửa vẫn đúng plan, tổng host 107,523 ms so
+baseline 108,734 ms; không nhận là benchmark hoặc QEMU timing. ASan/UBSan đạt
+cùng 197/197 và contract 1/1, ARM Owner incremental đạt/no-pending; evidence
+`build/evidence/ota-post-confirm-fallback/r4-timing/checkpoint.json`.
+Technical cập nhật `docs/development/ota-install-generation-journal.md`.
+Không commit/push/CI mới, RL09/P0 mở. Sau component checkpoint, kiểm helper
+closure thực sự pending rồi chọn fresh QEMU cohort, giữ frozen R4 negative.
+R5 đã khởi chạy trên fresh file images/keys riêng, nguyên package R3, RAM
+256 MiB/hai NIC; đang chuẩn bị/chạy, chưa có kết quả chuỗi 11 boot. Giữ
+frozen 79 source inputs, measured helper closure và negative R4; không đổi
+archive workload hoặc nới grant window. Ổ C còn 13,06 GiB trước cohort mới.
+R5 đo Owner ARM SHA `63e912960cdaa8ef80643b0f24dc90882e1d33c6712540c31a2b73c2d1ad7855`,
+six helper còn lại nguyên hash; source 79 input manifest
+`7da65995eb83f1d0bfae3bb427e4c375b019b4eb746cc866994f7e3f0ee2c72b`.
+Live diagnostic cuối đang cài slot đầu; chưa có raw-audited boot/report.
+Trong lúc chờ chỉ bổ sung thiết kế COW về stale ConfigVersion/lease sau fork
+và reset xuyên retained branches. Chưa code converter/barrier hoặc kiểm thử
+chúng; cần giữ old-reader gate và single persistent owner.
+Lượt tiếp tục đã xác minh handle 1935 và QEMU R5 còn sống: A0/B1 (index0/1)
+qua raw audit. Cold B1 đã native health commit và đang install A2, chưa có
+boot-complete/audit index2. Timing B1/cold B1 có receipt durable ở 346.179 và
+384.475 µs, window 942/1000 ms. Trace chạm cap 16 và `truncated=true`, nên
+không dùng mốc receipt làm tổng latency hoặc bằng chứng fallback đã pass.
+Lượt này chỉ read-only review source, thiết kế reader-first/COW, diagnostic
+observer và session; không sửa product source hoặc rebuild/test lại.
+Ngay cuối checkpoint, index2 cold B1 đã install/activate A2 và qua raw audit;
+R5 đạt ba boot đầu, còn chạy A2 và phần fault/fallback. Đây không là kết quả
+11 boot hoặc bằng chứng đã sửa nguyên nhân R4.
+
+## RL09 — R5 âm tính, sửa boot order fallback (03/12/2026)
+
+R5 đã raw-audit index0–7 (năm boot khỏe, ba startup fault); cold A2 có recovery
+đọc receipt, không regrant. Fallback B1 đã tạo observation nhưng prepare_health
+unwind trước plan durable. Đã đối chiếu exact launcher/child rồi dừng sớm có
+kiểm soát; exit -2/1.738,667 s, không natural-timeout hoặc pass. Freeze 293
+artifact/13 disk hash/79source; checkpoint `qemu-r5/checkpoint.json` và
+`controlled-stop.json`. Private quiescent audit: chưa plan/receipt, NOR đúng
+before, source image giữ nguyên; DB quick_check ok, cuối lượt 1024/1024 sample.
+
+Root cause đã đối chiếu raw after hash của **cả R4/R5**: fw_setenv giữ A B.
+Legacy healthy_boot_state giữ order, strict stamp cho running B đòi B A.
+Probe trước chỉ kiểm journal với after stamp tự giả định B A; đính chính:
+không phải đã kiểm native proposal đúng hoặc chứng minh tối ưu scan sửa R4.
+Không điều chỉnh deadline/quota theo giả thuyết timing trước đó.
+
+Theo scope bổ sung trong `ota-r4-health-plan-repro-plan.md`, đã nối policy từ
+native current-boot fallback observation qua Owner/guard/native expectation:
+chỉ promote current nếu peer đã exhausted=0, giữ default preserve và mọi
+counter/variable khác. Unit nối helper→sector bytes→strict stamp cho cả A/B,
+chặn peer còn bootable/policy lạ. Timing thêm total/entry time ngoài cap16.
+Technical `ota-install-generation-journal.md` cập nhật cùng source.
+
+CP1 Debug incremental đạt **198 source/journal + 11 scope**, ba contract
+Owner/limited-reader/effect đạt. ASan/UBSan đạt cùng 209 C++ case và ba contract;
+ARM helper group build/no-pending đạt. Checkpoint `order-fix/checkpoint.json`,
+chưa nhận QEMU pass. Dọn 20 staging dir tạo lại được của R4/R5, thu hồi 3.379.363.840 byte
+trong ext4; 89 file cấp cao mỗi cohort nguyên hash. Không compact hoặc suy
+Windows đã tăng chừng đó; C đo ~10,40 GiB. Evidence `order-fix/`.
+Chưa commit/push/CI, RL09/P0 mở. Sau CP1 đạt chạy fresh R6 đủ 11 boot, RAM
+256 MiB/hai WAN-LAN NIC, nguyên package R3; không resume/regrant old intent.
+R6 đã live (unified handle99814, launcher287/child389), package_ready và đúng
+256MiB/hai NIC; chưa có terminal report. Source79 manifest
+`414e007014069d33da47a3e7f975c5dbc375fb2cae14643abb3deea7bf72223a`,
+Owner SHA `91ecb76efeb78098133936e82841860de5bf2f8f5abaa5e64418356cf0ebd1fa`,
+sáu helper còn lại nguyên hash. C đo 10,26 GiB sau chuẩn bị. Theo dõi chính
+handle đang sống, không restart vì snapshot chậm; freeze/audit ở terminal.
+
+## RL09 — R6 thiếu window và admission full budget (03/12/2026)
+
+R6 natural exit1/1211,511s, tám boot raw-audit. Đã freeze293artifact/13diskhash/
+source79 trước sửa source. Private audit: có durable plan, chưa receipt, NOR
+đúng before. Proposal hash B A khớp chính xác, nên order fix đã qua native
+hook; lỗi mới là Main clip request còn438ms, Root nhận437ms và plan durable
+sau457,420ms. DB ok/897sample chưa quota. Không resume old R6 operation.
+
+Theo `ota-full-confirm-window-plan.md` đã thêm C++ option defaultfalse,
+native CLI exact flag và Root generation opt-in: thiếu toàn budget thì chờ
+proof mới trước dispatch, giữ cùng intent/probation. Không tăng1000ms hoặc
+gia hạn original request; pending/receipt không regrant. Public struct ABI
+đổi nên đã rebuild/link consumer cùng release; wire/record/schema không đổi.
+Technical `ota-confirmation-full-window.md` và generation journal đồng bộ.
+
+Debug+ASan đạt38owner/clock và4contract groups mỗi variant. Reuse gate phát
+hiện đúng hai consumer cần link lại, nên kiểm mới198source+11scope: **247case
+mỗi variant**. ARM all application/helper group/no-pending đạt. Không full
+matrix/TSan. Evidence `full-window/checkpoint.json`. Package mới337387.../updater
+78c203... đã validate, các application/closure khác và packageR3 nguyên byte.
+Prep đầu sai giả định boot.files chứa updater đã sửa theo schema; chưa có
+manifest/signature/job publish ở attempt lỗi, chỉ resume prepublication stage
+sau kiểm hash. Dọn10stagingdir R6 thu hồi1.689.690.112byte ext4,89topfile nguyên
+hash; không compact hoặc tính thành Windows reclaim.
+
+R7 live unifiedhandle**20963**, launcher293/child394; đúng256MiB/hai WAN-LAN
+NIC, fresh images và package mới, chưa terminalreport. Source manifest
+`69dbe628f3e8df4d75aeb8affdc623b61a4b7bd2aab7288f2234b6fa7e118a34`,
+OwnerSHA `f17cc37a3fc71f2460d435dba8da0eecbeae08565ad2508db55f3c4bc764d61c`.
+C đo8,57GiB sauprepare. Không sửa frozen source; pollhandle đang sống, freeze
+bằng collect_qemu.py7 ở terminal. Chưa commit/push/CI, RL09/P0 mở; sau gate
+fallback còn reader-first/COW/retention/reservation, chưa nghiệm thu board.
+Source R7 thực tế82 input. Live verify cuối: index0A0/index1B1 có completed
+audit.json; cold B1 đã native receipt và đang install A2, chưa audit index2.
+Hai confirmation nhận đủ1000ms budget, Root vào còn999/978ms; total380,410/
+445,090ms, không unwind. Đây là partial evidence, chưa phải fallback pass.
+
+## RL09 — budget archive cho fallback 11 boot (03/12/2026)
+
+R7 đã natural exit1/1492,210s. Native fallback/cold source đều commit với
+full1000ms, nhưng cold source chạm quota1024record, Connector archive_ready
+false quá6s trước install A3 xong. Freeze337artifact/13diskhash/source82;
+private quiescent audit DB ok,26/128page,cursor0,không pending health. Không
+nhận R7 là11boot pass; không reset health fault hoặc đổi production quota.
+
+Scope tự động `ota-fallback-archive-budget-plan.md`: exact v2 fixture dùng
+4096record, native readonly scope và rate200ms/flush100ms/page128/retention
+10ngày kiểm trước apply; legacy generation/recovery1024,ordinary512. Test
+real SQLite4096record đạt88page/360448byte, record4097 quota cả trước/sauACK
+và reopen; retention thu hồi đúng một, sequence/cursor tồn tại qua reopen.
+Debug+ASan mỗi18/18, Python35/35; Debug narrowing đầu đã sửa size_t và chạy
+lại cả hai variant trên source cuối. Technical generation/full-window đồng bộ;
+evidence `archive-budget/checkpoint.json`, không full matrix/TSan.
+
+Production nguồn và dependency không đổi, giữ kết quả247C++/4contracts mỗi
+variant theo checksum. ARM application/helper group dry-run no-work; cả bảy
+helper giữ hashR7, package vẫn337387.../updater78c203.... Dọn đúng10stagingdir
+R7, trả1.689.591.808byte ext4,89topfile nguyên hash; không compact hoặc suy
+Windows reclaim. ỔC sau chuẩn bịR8 đo7,04GiB, trước đó21protected hash đều khớp.
+
+Fresh R8 đã live unifiedhandle94393, launcher378/child382; quan sát QEMU1202
+RAM256/hai WAN-LAN NIC, chưa có completed raw audit ở thời điểm ghi.
+Source83 manifest87315c77b4a610629beeb351a2e43e9508aa78b4e20584236e42ad797cf0baf2.
+Không sửa frozen source hoặc restart vì chưa có output; tiếp tục poll exact
+handle/actual QEMU. Terminal mới freeze bằng collect_qemu.py8, audit DB cuối.
+Chưa commit/push/CI; RL09/P0 còn reader-first/COW/GC/reservation và board gate.
+
+Lượt tiếp tục kiểm handle94393 còn sống, QEMU1202 đã hoàn tất index0/install
+B1. Index1/native B1 cũng raw-audit xong, confirmation370,263ms/window1000ms,
+Root vào còn977ms, không unwind; actual QEMU1324 đang cold B1/index2. Chưa
+audit index2 hoặc kết quả11boot. Đã chuẩn bị `qemu-r8/audit_archive.py`, syntax
+đạt; script chỉ chạy sau terminal+frozen pass, dùng disposable journal/DB copy,
+kiểm quota/page/lineage và mọi original image hash. Chưa công bố audit DB cuối.
+
+Read-only review frozen source O/v5 chỉ ra strict stamp trước matches_boot
+có thể chặn source fallback khi BOOT_ORDER còn candidate-first. Đã bổ sung
+gate actual O executable/recovery trước codec bridge trong reader-first plan;
+đây là inference chưa là actual O test. Không sửa source83 đang đo ởR8 hoặc
+gọi note compatibility là recovery pass.
+
+## RL09 — R8 đạt CP2, đủ chuỗi11boot (03/12/2026)
+
+Unified94393 natural exit0 sau1872,426s, không còn QEMU sống củaR8. Đủ
+11raw audit/3signed install/7native confirmation/3startup fault có khai báo;
+actual fallback B1/cold source/installA3/confirmg3r1 đều đạt. Cùng packageR7/
+bảy helper byte nguyên, source83 manifest87315c77...; ZIPf6ce358f.... Collector
+41930 exit0, freeze452publicartifact/13diskhash; không sửa frozen source.
+
+Terminal archive audit trên disposable journalcopy fsck0, DBquick_checkok,
+1342/4096record/32/128page/131072byte, cursor0/expired0 và archive branch giữ
+nguyên. 13originalimage/NOR/journal nguyên hash; privatecopies đã xóa. Còn
+2754record/96page; không test history replay ACK trongcohort này. Sampled
+MemAvailable min126912KiB, processPSS max82125KiB, không phải true peak.
+Service-health incident0. A3 có **một transport recovery**, cùng completion sau
+window: sameoperation05f18502dd73e47f69d77bb5b08c406b, updater208→239,
+physical_dispatches_this_process0/physical_regrantfalse; host raw-audit receipt/
+plan/lastgoodg3r1. Không tính là deliberate lostreply test. Trace A3 total
+1065,532ms, receipt+994,602ms/cap16; originaleffectwindow1000ms không đổi.
+
+Technical checkpoint mới `ota-post-confirm-fallback-qemu-checkpoint.md` cùng
+generation/full-window/archive-budget/reader-first plans đã đồng bộ. Kiểm chỉ
+Markdown/link/diff sau QEMU, không rerun native matrix. C còn7,02GiB. RL09/P0
+vẫn mở: actualoldreader/recovery, reader-first, COW/GC/highwater/reservation,
+deliberatefault và board/HIL còn riêng; chưa commit/push/CI scope mới.
+
+`qemu-r8/transport-audit.json` đã chạy đạt bằng raw frozen records, so cả hai
+Owner-start/admission và một current-boot intent. Auditor đầu dùng field không
+có trong health_resume đã sửa đúng schema; không đổi cohort. Đã đọc source O
+main(): --reader-support chỉ in self support, không parse candidate. Bước kế
+phải chạy actual O --serve/native paired context; không tính query self note
+là đã đọc R/W hoặc đã phục hồi old source. Reader-first plan đã ghi gate này.
+
+## RL09 — legacy recovery bootstrap CP0 (03/12/2026)
+
+Theo ủy quyền tự động, đã trình `ota-legacy-recovery-spike-plan.md` trước code.
+Inventory read-only xác nhận old v5/R7 còn A0/B1/A2/payload/journal/boot/kernel;
+actual O --reader-support chỉ self text, không parse peer. Root cũ chưa được
+execute; không thay old helper/image hoặc Root admission để lấy pass.
+
+Đã thêm host bootstrap newc/gzip với cap/path/mode/atomic no-replace và boot
+script overlay riêng,7/7unit đọc độc lập bằng libarchive.so.13. Self-review
+chặn console subtree + directory-derived entry cap rồi rerun source cuối.
+Generation/health policy35/35 đạt. CMake thêm Python contract; target help
+reconfigure và CTest1/1 đạt, không compile C++/ARM hoặc full matrix. Evidence
+`build/evidence/ota-legacy-recovery/bootstrap/checkpoint.json` và logs.
+
+Technical bootstrap cùng reader-first/spike plan đã đồng bộ; CP0 chưa là
+old recovery hoặc actual candidate parse pass. Bước tiếp theo initrd guest
+wrapper + scoped harness + two fresh pre/post-confirm cohorts, giữ RAM256MiB/
+hai WAN-LAN NIC. R8/originalv5 evidence giữ nguyên; chưa commit/push/CI.
+RL09/P0 vẫn mở, không dừng mục tiêu tự động.
+
+## RL09 — legacy native harness CP1 và hai cohort (03/12/2026)
+
+Đã nối keyword-only callback/opt-in legacy QEMU, readonly initramfs/harness,
+actual old Owner CF...0901 không rebuild; original A0/B1/A2/payload/ABI giữ.
+Scenario sửa theo activation thực: trước confirm chỉ1trial attempt, sau
+native confirm mới3attempt. RTC lab dùng original public certificate validity,
+không bỏ signature/expiry check. State/fault metadata ngoài Root journal,
+source không fallback sang file health hoặc parser mới thay O.
+
+12unit bootstrap/selector/closure đạt, generation policy35/35; CTest bootstrap
+và default gateway-image-startup2/2 đạt, shell syntax đạt. Không compile C++/
+ARM hoặc full matrix. Technical/spike plan đã cập nhật cùng source.
+
+Pre-R1 boot kernel/old root nhưng thiếu nb03_iec104_master ởtests/qemu nên
+terminal1 trước Owner; frozen8artifact/5owned diskhash, originalinputs đúng
+hash. Manifest R1 thiếu common driver, supplement đo postterminal và ghi
+rõ giới hạn. Đã sửa AST transitive closureintegration/qemu, giữ directory,
+reject ambiguous/outside, bỏ old-test-module fallback; driver pin explicit.
+Không resumerun R1. Cleanup10stagingdir R8 sau13diskhash pass, thu hồi
+1.689.595.904byte ext4,97topfile nguyên hash; không compact/Windows reclaim.
+
+Fresh pre-R2 **live handle31283**, QEMU446/startticks37211 tại lần quan sát:
+rawaudit index0/1 (signedB1/fault); sourceA0 bootUUID
+a4b5f5a9-76f2-45a6-bfc5-9a11d47501e0, A1/B0/orderB A. Actual O đã chạy,
+native paired reader gate compatible/entries7 và Main214 start. Chưa
+confirmation/report, không suy recovery supported/unsupported từ wait.
+Observer `pre-r1/observe.py 2`; không sửa source frozen khi cohort sống.
+
+Fresh post-R1 **live handle9262** chạy độc lập trên own disk/NOR/journal,
+cùng closure source/actual O, RAM256MiB/haiNIC mỗiVM. Observer
+`pre-r1/observe.py 1 post`. Trước prepare C6,29GiB, WSL available6389MiB,
+swap0; đủ haiVM nhỏ, không shared writable disks. Poll exact handles,
+terminal mới freeze/audit; generic parser/clock failure không tính old recovery
+unsupported. Chưa commit/push/CI, RL09/P0 vẫn mở.
+
+Lần poll cuối cùng xác minh cả handle31283/9262 còn sống: pre QEMU446 CPU
+643,66s/sourceA0,2completed audit và chưa confirmation/report; post QEMU540
+startticks85023/CPU175,28s đang signed install B1, chưa completed audit/report.
+Không suy backend phase hoặc root cause từ việc serial chưa đổi. Nguồn của
+cả hai cohort frozen; chỉ cập nhật docs/observer, không sửa code khi đang đo.
 
 ## Mẫu cập nhật ở checkpoint sau
 

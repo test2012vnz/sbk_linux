@@ -39,9 +39,14 @@ bool binding_name(std::string_view name) {
 bool version_valid(const storage::ConfigVersion& v) {
     return parse_owner_id(v.store_id) && parse_owner_id(v.config_epoch) && parse_owner_id(v.generation_id) && binding_name(v.binding_id) && v.revision != 0;
 }
+bool branch_plan_action(OwnerAction action) { return action==OwnerAction::prepare_branch || action==OwnerAction::recover_branch; }
+bool maintenance_write(OwnerAction a) { return a==OwnerAction::hold_branch_source||a==OwnerAction::release_branch_source; }
+bool plan_payload(OwnerAction a) { return branch_plan_action(a)||maintenance_write(a); }
+bool maintenance_action(OwnerAction a) { return maintenance_write(a)||a==OwnerAction::query_branch_maintenance; }
 bool mutation(OwnerAction a) {
     return a == OwnerAction::save || a == OwnerAction::provision || a == OwnerAction::upgrade_metadata ||
-        a == OwnerAction::reconcile || a == OwnerAction::confirm || a == OwnerAction::factory_reset || a == OwnerAction::recover_network;
+        a == OwnerAction::reconcile || a == OwnerAction::confirm || a == OwnerAction::factory_reset || a == OwnerAction::recover_network ||
+        plan_payload(a) || a == OwnerAction::reconcile_branches;
 }
 bool covers_protected(const config::NetworkPolicyV2& before, const config::NetworkPolicyV2& after) {
     return std::ranges::all_of(before.protected_destinations, [&](const auto& prefix) {
@@ -53,6 +58,14 @@ bool covers_protected(const config::NetworkPolicyV2& before, const config::Netwo
 }
 bool grant_valid(const Authorization& a) {
     return a.lease && a.lease->valid() && storage::valid_change_context({a.actor_id, a.source, a.actor_id});
+}
+bool branch_grant(const Authorization& value) {
+    return value.branch_lease && value.branch_lease->valid() && value.branch_lease->registry_write_allowed();
+}
+bool plan_grant(const Authorization& grant,OwnerAction action,const storage::ConfigBranchForkPlan& plan) {
+    return branch_grant(grant)&&grant.branch_lease->permits(plan)&&
+        (action!=OwnerAction::hold_branch_source||grant.branch_lease->source_maintenance_allowed(plan))&&
+        (action!=OwnerAction::release_branch_source||grant.branch_lease->source_release_allowed(plan));
 }
 OwnerOutcome outcome(StoreOutcome value) {
     switch (value) {
@@ -134,6 +147,8 @@ struct ConfigOwner::Impl {
         Clock::time_point deadline{}; Clock::time_point apply_deadline{};
         std::size_t bytes{}; bool is_mutation{};
         bool storage_inventory{};
+        std::optional<storage::ConfigBranchForkPlan> branch_plan;
+        std::uint64_t branch_registry_revision{};
         std::shared_ptr<OperationHandle::State> completion;
         bool deferred{};
     };
@@ -204,6 +219,7 @@ struct ConfigOwner::Impl {
     std::optional<Authorization> authorize(const Job& job) const {
         AuthorizationScope scope{job.action, job.expected ? &*job.expected : nullptr, job.apply_id, apply.evidence};
         if (job.recovery_source) { scope.recovery_source = &*job.recovery_source; }
+        scope.branch_plan=job.branch_plan?&*job.branch_plan:nullptr; scope.branch_operation=job.operation;
         if (job.session) { scope.participant = job.session->participant; scope.participant_epoch = job.session->epoch; }
         if (job.receipt) {
             scope.participant = job.receipt->participant; scope.participant_epoch = job.receipt->session_epoch;
@@ -211,7 +227,10 @@ struct ConfigOwner::Impl {
         }
         auto grant = authority->authorize(job.auth, scope);
         if (!grant || !grant_valid(*grant) || grant->actor_id != id_text(job.actor) || grant->source != job.source ||
-            (job.recovery_source && !grant->network_recovery_allowed)) { return {}; }
+            (job.recovery_source && !grant->network_recovery_allowed) ||
+            ((plan_payload(job.action) || job.action==OwnerAction::reconcile_branches ||
+              (job.action==OwnerAction::factory_reset && options.branches)) && !branch_grant(*grant)) ||
+            (job.branch_plan && !plan_grant(*grant,job.action,*job.branch_plan))) { return {}; }
         return grant;
     }
     void clear_outbound() {
@@ -242,10 +261,13 @@ struct ConfigOwner::Impl {
         return changed_session;
     }
     bool reset_blocked() const noexcept { return reset_requests.load() != 0 || reset_fence.load(); }
+    bool branch_blocked{}; // Worker-owned; a registry barrier also fences normal writes/apply.
+    std::atomic<bool> source_fence{}; // Also read by submit/take_apply; never cleared by timeouts.
     void publish(std::shared_ptr<OwnerView> prepared, bool terminal = false) {
         if (status.revision == std::numeric_limits<std::uint64_t>::max()) { current.store(nullptr); return; }
         ++status.revision; status.lifecycle = lifecycle.load(); status.primary_error = primary.load(); status.worker_exited = terminal || exited.load();
         status.apply_phase = apply.phase; status.apply_reason = apply.reason; status.apply_id = apply.id; status.participants = apply.evidence;
+        status.source_maintenance=source_fence.load();
         status.published_at = Clock::now();
         prepared->status_ = status;
         if (!reset_blocked()) { prepared->snapshot_ = snapshot; prepared->bundle_ = bundle; prepared->retention_ = retained; }
@@ -297,13 +319,33 @@ struct ConfigOwner::Impl {
             }
             status.readiness = retained && retained->metadata_format >= 2 ? ConfigReadiness::ready : ConfigReadiness::metadata_upgrade_required;
         }
+        if ((branch_blocked||source_fence.load()) && status.readiness==ConfigReadiness::ready) { status.readiness=ConfigReadiness::maintenance; }
     }
     static void complete(Job& job, OwnerResult value) {
         { std::lock_guard lock(job.completion->mutex); job.completion->value = std::move(value); job.completion->done.store(true); }
         job.completion->changed.notify_all();
     }
+    void observe_registry(const storage::ConfigBranchRegistryResult& result) {
+        if (result.state&&snapshot) {
+            const auto& state=*result.state;
+            const bool held=state.maintenance&&!state.maintenance->release&&state.maintenance->branch_id==options.branches->active_branch_id();
+            source_fence.store(held);
+            branch_blocked=!options.branches->source_allowed(state,snapshot->version)||
+                (held&&state.maintenance->expected!=snapshot->version);
+            refresh({StoreOutcome::loaded,{}, {},store->current()});
+            if (branch_blocked) { status.readiness=state.barrier?ConfigReadiness::maintenance:ConfigReadiness::recovery_required; }
+        } else if (result.outcome!=StoreOutcome::not_initialized||source_fence.load()) {
+            // A lost/uncertain registry is never evidence that a hold ended.
+            branch_blocked=true; status.readiness=ConfigReadiness::recovery_required;
+        }
+        if (branch_blocked) {
+            clear_outbound();
+            if (apply.phase==ApplyPhase::applying) { apply.fail(ApplyReason::cancelled); }
+        }
+    }
     void release_job(Job& job) {
         for (auto& document : job.documents) { std::string{}.swap(document); }
+        job.branch_plan.reset();
         std::lock_guard lock(mutex);
         bytes -= job.bytes;
         if (!job.is_mutation) { --control_credits; }
@@ -564,6 +606,22 @@ struct ConfigOwner::Impl {
             snapshot = store->current(); retained = store->retention_view(); bundle = reset_work->catalog.defaults;
             status.readiness = ConfigReadiness::ready; apply.reset(ApplyPhase::unknown); apply.sessions.fill(std::nullopt); apply.lifetimes.fill(nullptr);
             reset_status(ResetRunPhase::completed); reset_backoff = std::chrono::seconds(1);
+            if (options.branches && branch_blocked) {
+                const auto grant=reset_work->job?authorize(*reset_work->job):std::nullopt;
+                const auto actual=store->verified_reset_state();
+                bool acknowledged=false;
+                if (grant && actual && actual->completed) {
+                    struct Guard { const Impl& owner; const Authorization& grant; } guard{*this,*grant};
+                    const storage::FileOperation op{reset_work->deadline,cancellation.get_token(),[](const void* p) noexcept {
+                        const auto& g=*static_cast<const Guard*>(p); return !g.owner.stop.load()&&g.grant.lease->valid()&&branch_grant(g.grant);
+                    },&guard};
+                    const auto registry=options.branches->complete_reset(*actual->completed,op);
+                    acknowledged=(registry.outcome==StoreOutcome::saved||registry.outcome==StoreOutcome::loaded)&&registry.state&&
+                        options.branches->source_allowed(*registry.state,snapshot->version);
+                }
+                branch_blocked=!acknowledged;
+                if (branch_blocked) { output.outcome=OwnerOutcome::recovery_required; status.readiness=ConfigReadiness::maintenance; reset_status(ResetRunPhase::blocked,ResetReason::storage); }
+            }
         } else if (pending) {
             snapshot.reset(); bundle.reset(); retained.reset(); status.readiness = ConfigReadiness::maintenance;
             reset_status(ResetRunPhase::blocked, reason);
@@ -736,9 +794,103 @@ struct ConfigOwner::Impl {
             output.outcome = job.is_mutation ? OwnerOutcome::cancelled : OwnerOutcome::busy; return;
         }
         if (job.is_mutation && apply.phase == ApplyPhase::applying) { output.outcome = OwnerOutcome::busy; return; }
+        if (source_fence.load()&&((job.is_mutation&&!plan_payload(job.action))||job.action==OwnerAction::start_apply)) {
+            output.outcome=OwnerOutcome::busy; return;
+        }
+        if (branch_blocked && job.is_mutation && !maintenance_write(job.action) && job.action!=OwnerAction::factory_reset && job.action!=OwnerAction::reconcile_branches && job.action!=OwnerAction::reconcile) {
+            output.outcome=OwnerOutcome::busy; return;
+        }
+        if (maintenance_action(job.action)) {
+            if (!options.branches) { output.outcome=OwnerOutcome::unsupported; return; }
+            if (job.action==OwnerAction::hold_branch_source&&job.branch_plan->source_branch_id!=options.branches->active_branch_id()) { output.outcome=OwnerOutcome::conflict; return; }
+            if (maintenance_write(job.action)&&(!snapshot||!bundle||store->state()!=storage::StoreState::ready||
+                !job.expected||*job.expected!=snapshot->version)) { output.outcome=OwnerOutcome::conflict; return; }
+            struct Guard { const Impl& owner; const Authorization& grant; const Job& job; } guard{*this,*grant,job};
+            const storage::FileOperation operation{job.deadline,cancellation.get_token(),[](const void* pointer) noexcept {
+                const auto& g=*static_cast<const Guard*>(pointer);
+                return !g.owner.stop.load()&&!g.owner.reset_blocked()&&g.grant.lease->valid()&&
+                    (!g.job.branch_plan||plan_grant(g.grant,g.job.action,*g.job.branch_plan));
+            },&guard};
+            storage::ConfigBranchRegistryResult result;
+            if (job.action==OwnerAction::hold_branch_source) {
+                // Refuse in-flight apply above; discard already-completed outbound
+                // handles before establishing a new persistent hold.
+                source_fence.store(true); clear_outbound();
+                result=options.branches->hold_source(*store,job.branch_registry_revision,*job.branch_plan,change_context(job),operation);
+            } else if (job.action==OwnerAction::release_branch_source) {
+                result=options.branches->release_source(*store,*job.branch_plan,id_text(job.operation),change_context(job),operation);
+            } else { result=options.branches->inspect(operation); }
+            observe_registry(result); publish(std::move(view));
+            output.outcome=outcome(result.outcome); output.store_outcome=result.outcome; output.file_error=result.file_error;
+            const auto final=authorize(job);
+            if (!final||Clock::now()>=job.deadline||stop.load()) { output.outcome=OwnerOutcome::cancelled; return; }
+            if (result.state) {
+                output.branch_registry_revision=result.state->revision;
+                if (result.state->maintenance) {
+                    const auto& hold=*result.state->maintenance;
+                    if (!final->audit_read_all&&(hold.context.actor_id!=final->actor_id||hold.context.source!=final->source)) { output.outcome=OwnerOutcome::denied; return; }
+                    output.branch_maintenance=hold;
+                    output.branch_active_id=options.branches->active_branch_id();
+                    if(snapshot){output.branch_active_version=snapshot->version;}
+                    output.branch_source_verified=!hold.release&&source_fence.load()&&!branch_blocked&&snapshot&&bundle&&
+                        store->state()==storage::StoreState::ready&&status.readiness==ConfigReadiness::maintenance&&
+                        hold.branch_id==output.branch_active_id&&hold.expected==snapshot->version;
+                }
+            }
+            output.branch_producer=status.instance; output.branch_sampled_at=Clock::now(); output.branch_admission=final->lease;
+            return;
+        }
+        if (branch_plan_action(job.action) || job.action==OwnerAction::query_branch || job.action==OwnerAction::reconcile_branches) {
+            if (!options.branches) { output.outcome=OwnerOutcome::unsupported; return; }
+            if (job.action!=OwnerAction::query_branch && (!snapshot || !job.expected || snapshot->version!=*job.expected)) { output.outcome=OwnerOutcome::conflict; return; }
+            struct BranchGuard { const Impl& owner; const Authorization& grant; const storage::ConfigBranchForkPlan* plan; bool writing; }
+                guard{*this,*grant,job.branch_plan?&*job.branch_plan:nullptr,job.action!=OwnerAction::query_branch};
+            const storage::FileOperation branch_op{job.deadline,cancellation.get_token(),[](const void* context) noexcept {
+                const auto& g=*static_cast<const BranchGuard*>(context);
+                return !g.owner.stop.load()&&!g.owner.reset_blocked()&&g.grant.lease->valid()&&
+                    (!g.writing || branch_grant(g.grant))&&(!g.plan || g.grant.branch_lease->permits(*g.plan));
+            },&guard};
+            if (job.action==OwnerAction::reconcile_branches) {
+                const auto actual=store->verified_reset_state();
+                if (!actual || actual->pending || !actual->completed) { output.outcome=OwnerOutcome::conflict; return; }
+                const auto reconciled=options.branches->complete_reset(*actual->completed,branch_op);
+                output.outcome=outcome(reconciled.outcome); output.file_error=reconciled.file_error;
+                if (reconciled.state && !reconciled.state->barrier && options.branches->source_allowed(*reconciled.state,snapshot->version)) {
+                    branch_blocked=false; status.readiness=ConfigReadiness::ready; publish(std::move(view));
+                }
+                return;
+            }
+            if (branch_plan_action(job.action) && ((status.readiness!=ConfigReadiness::ready&&
+                !(status.readiness==ConfigReadiness::maintenance&&source_fence.load()&&!branch_blocked)) || !job.branch_plan)) { output.outcome=OwnerOutcome::unavailable; return; }
+            if (job.action==OwnerAction::query_branch) {
+                const auto record=options.branches->record(id_text(job.operation),branch_op);
+                if (record.consumer_capacity) { output.outcome=OwnerOutcome::busy; return; }
+                if (record.job && !grant->audit_read_all && (record.job->context.actor_id!=grant->actor_id || record.job->context.source!=grant->source)) {
+                    output.outcome=OwnerOutcome::denied; return;
+                }
+            }
+            BranchPrepareResult prepared;
+            if (job.action==OwnerAction::prepare_branch) { prepared=options.branches->prepare(*store,*job.branch_plan,change_context(job),branch_op); }
+            else if (job.action==OwnerAction::recover_branch) { prepared=options.branches->recover(*store,*job.branch_plan,change_context(job),branch_op); }
+            else { prepared=options.branches->query(id_text(job.operation),branch_op); }
+            if (prepared.job && !grant->audit_read_all && (prepared.job->context.actor_id!=grant->actor_id || prepared.job->context.source!=grant->source)) {
+                output.outcome=OwnerOutcome::denied; return;
+            }
+            const auto final=authorize(job);
+            if (!final || !final->lease->valid() || Clock::now()>=job.deadline || stop.load() || reset_blocked()) { output.outcome=OwnerOutcome::cancelled; return; }
+            output.outcome=prepared.consumer_capacity?OwnerOutcome::busy:outcome(prepared.outcome); output.file_error=prepared.file_error;
+            output.store_outcome=prepared.outcome;
+            output.branch=prepared.job; output.branch_verified=prepared.actual_target_verified; output.branch_eligible=prepared.eligible;
+            if (store->state()!=storage::StoreState::ready) {
+                accept_store({prepared.outcome,prepared.file_error,{},store->current()},output); publish(std::move(view));
+            }
+            output.branch_producer=status.instance; output.branch_sampled_at=Clock::now(); output.branch_admission=final->lease;
+            return;
+        }
         if (job.action == OwnerAction::inspect_storage) {
             try {
-                if (store->state() != storage::StoreState::ready || status.readiness != ConfigReadiness::ready || !snapshot || !retained || !bundle ||
+                if (store->state() != storage::StoreState::ready || (status.readiness != ConfigReadiness::ready&&
+                    !(status.readiness==ConfigReadiness::maintenance&&source_fence.load()&&!branch_blocked)) || !snapshot || !retained || !bundle ||
                     snapshot->version != retained->active || snapshot->hardware_profile_digest != hardware->sha256()) { output.outcome = OwnerOutcome::unavailable; return; }
                 if (job.expected && *job.expected != snapshot->version) { output.outcome = OwnerOutcome::conflict; return; }
                 if (catalog_sequence == UINT64_MAX) { output.outcome = OwnerOutcome::revision_exhausted; return; }
@@ -776,6 +928,21 @@ struct ConfigOwner::Impl {
             } catch (const std::bad_alloc&) { output.catalog.reset(); output.outcome = OwnerOutcome::capacity; return; }
         }
         if (job.action == OwnerAction::factory_reset) {
+            if (options.branches) {
+                struct ResetBranchGuard { const Impl& owner; const Authorization& grant; } guard{*this,*grant};
+                const storage::FileOperation reset_op{job.deadline,cancellation.get_token(),[](const void* p) noexcept {
+                    const auto& g=*static_cast<const ResetBranchGuard*>(p); return !g.owner.stop.load()&&g.grant.lease->valid()&&branch_grant(g.grant);
+                },&guard};
+                const auto actual=store->verified_reset_state();
+                const bool known=actual&&actual->completed&&actual->completed->operation_id==id_text(job.operation);
+                const auto fenced=known?options.branches->complete_reset(*actual->completed,reset_op):
+                    options.branches->fence_reset({options.branches->active_branch_id(),std::string(id_text(job.operation)),*job.expected,change_context(job)},reset_op);
+                if (fenced.outcome!=StoreOutcome::saved && fenced.outcome!=StoreOutcome::loaded && fenced.outcome!=StoreOutcome::not_initialized) {
+                    branch_blocked=true; status.readiness=ConfigReadiness::maintenance; publish(std::move(view));
+                    output.outcome=outcome(fenced.outcome); output.file_error=fenced.file_error; return;
+                }
+                branch_blocked=fenced.state&&fenced.state->barrier.has_value();
+            }
             if (start_reset_work(&job, output)) { publish(std::move(view)); }
             return;
         }
@@ -967,6 +1134,13 @@ struct ConfigOwner::Impl {
             if (opened_reset && opened_reset->pending) { reset_status(ResetRunPhase::pending); reset_next = Clock::now(); }
             else if (opened_reset && opened_reset->completed) { reset_status(ResetRunPhase::completed); }
             else if (store->reset_state()) { reset_status(ResetRunPhase::blocked, ResetReason::storage); }
+            if (options.branches && snapshot) {
+                const auto registry=options.branches->inspect({Clock::now()+admission_timeout,cancellation.get_token()});
+                if (registry.outcome!=StoreOutcome::not_initialized && (!registry.state || !options.branches->source_allowed(*registry.state,snapshot->version))) {
+                    branch_blocked=true;
+                }
+                observe_registry(registry);
+            }
             if (opened.file_error != platform::FileError::none) { primary.store(outcome(opened.outcome)); }
             { std::lock_guard lock(mutex); if (!stop.load()) { lifecycle.store(OwnerLifecycle::running); accepting = true; } }
             publish(std::move(initial_view));
@@ -1046,6 +1220,7 @@ struct ConfigOwner::Impl {
         clear_outbound(); store.reset(); retained.reset();
         if (lifecycle.load() != OwnerLifecycle::failed) { lifecycle.store(OwnerLifecycle::stopped); }
         if (valid_owner_id(status.instance)) { publish(std::move(terminal_view), true); }
+        if (options.branches) { options.branches->detach(); }
         pool->attached.store(false);
         { std::lock_guard lock(mutex); exited.store(true); }
         changed.notify_all();
@@ -1066,9 +1241,10 @@ OwnerOutcome ConfigOwner::start() {
     if (impl_->lifecycle.load() != OwnerLifecycle::created) { return OwnerOutcome::invalid; }
     bool expected = false;
     if (!impl_->pool->attached.compare_exchange_strong(expected, true)) { return OwnerOutcome::busy; }
+    if (impl_->options.branches && !impl_->options.branches->attach()) { impl_->pool->attached.store(false); return OwnerOutcome::busy; }
     impl_->lifecycle.store(OwnerLifecycle::starting); impl_->exited.store(false);
     try { impl_->worker = std::jthread([p = impl_.get()] { p->run(); }); }
-    catch (...) { impl_->pool->attached.store(false); impl_->exited.store(true); impl_->lifecycle.store(OwnerLifecycle::failed); impl_->primary.store(OwnerOutcome::internal_error); return OwnerOutcome::internal_error; }
+    catch (...) { if (impl_->options.branches) { impl_->options.branches->detach(); } impl_->pool->attached.store(false); impl_->exited.store(true); impl_->lifecycle.store(OwnerLifecycle::failed); impl_->primary.store(OwnerOutcome::internal_error); return OwnerOutcome::internal_error; }
     return OwnerOutcome::accepted;
 }
 void ConfigOwner::request_stop() noexcept {
@@ -1095,6 +1271,8 @@ Submission ConfigOwner::factory_reset(const FactoryResetContext& context) {
 Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_entry) {
     auto& p = *impl_;
     if (request.storage_inventory && request.action != OwnerAction::inspect_storage) { return {OwnerOutcome::invalid, {}}; }
+    if (plan_payload(request.action)!=(request.branch_plan!=nullptr)||
+        (request.action==OwnerAction::hold_branch_source?!request.branch_registry_revision:request.branch_registry_revision!=0)) { return {OwnerOutcome::invalid,{}}; }
     const auto submitted_at = Clock::now();
     std::size_t reserved_bytes = 0; bool reserved = false; bool completion_credit = false;
     const bool is_mutation = mutation(request.action);
@@ -1105,7 +1283,7 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             (request.expected && !version_valid(*request.expected))) { return {OwnerOutcome::invalid, {}}; }
         const bool needs_expected = request.action == OwnerAction::save || request.action == OwnerAction::upgrade_metadata ||
             request.action == OwnerAction::start_apply || request.action == OwnerAction::confirm || request.action == OwnerAction::factory_reset ||
-            request.action == OwnerAction::recover_network;
+            request.action == OwnerAction::recover_network || plan_payload(request.action) || request.action==OwnerAction::reconcile_branches;
         if (needs_expected && !request.expected) { return {OwnerOutcome::invalid, {}}; }
         if ((request.action == OwnerAction::recover_network) != (request.recovery_source != nullptr) ||
             (request.recovery_source && !version_valid(*request.recovery_source))) { return {OwnerOutcome::invalid, {}}; }
@@ -1131,10 +1309,18 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             !valid_owner_id(request.receipt->manager_instance) || !valid_owner_id(request.receipt->apply_id) || !valid_owner_id(request.receipt->session_epoch) ||
             !version_valid(request.receipt->version))) { return {OwnerOutcome::invalid, {}}; }
         if (request.action == OwnerAction::read_view || request.action == OwnerAction::take_apply ||
-            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::inspect_storage)) { return {OwnerOutcome::invalid, {}}; }
+            static_cast<unsigned>(request.action) > static_cast<unsigned>(OwnerAction::query_branch_maintenance)) { return {OwnerOutcome::invalid, {}}; }
+        if (request.branch_plan) {
+            const auto encoded=storage::encode_config_branch_plan(*request.branch_plan);
+            if (!encoded || (request.action!=OwnerAction::release_branch_source&&
+                (request.branch_plan->operation_id!=id_text(request.operation_id)||request.branch_plan->expected_source!=*request.expected)) ||
+                (request.action==OwnerAction::release_branch_source&&request.branch_plan->operation_id==id_text(request.operation_id))) { return {OwnerOutcome::invalid,{}}; }
+            reserved_bytes=encoded->size();
+        }
         if (reset_entry) { reserved_bytes = reset_candidate_bytes; }
         AuthorizationScope scope{request.action, request.expected, request.apply_id, {}};
         scope.recovery_source = request.recovery_source;
+        scope.branch_plan=request.branch_plan; scope.branch_operation=request.operation_id;
         if (session) { scope.participant = request.session->participant; scope.participant_epoch = request.session->epoch; }
         if (request.action == OwnerAction::receive_receipt) { scope.participant = request.receipt->participant; scope.participant_epoch = request.receipt->session_epoch; scope.target = &request.receipt->version; scope.apply_id = request.receipt->apply_id; }
         if (!take(p.pool->completions, completion_limit)) { return {OwnerOutcome::busy, {}}; }
@@ -1142,6 +1328,7 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         {
             std::lock_guard lock(p.mutex);
             if (!p.accepting || p.stop.load()) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::unavailable, {}}; }
+            if (reset_entry&&p.source_fence.load()) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::busy,{}}; }
             if (p.reset_blocked() && request.action != OwnerAction::factory_reset &&
                 (is_mutation || request.action == OwnerAction::start_apply)) { p.pool->completions.fetch_sub(1); return {OwnerOutcome::busy, {}}; }
             if ((is_mutation && p.mutations.count + p.reservations >= mutation_limit) || (!is_mutation && p.control_credits >= control_limit) ||
@@ -1151,12 +1338,17 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         }
         auto state = std::make_shared<OperationHandle::State>(p.pool); completion_credit = false;
         auto grant = p.authority->authorize(request.auth, scope);
-        if (!grant || !grant_valid(*grant) || (request.recovery_source && !grant->network_recovery_allowed)) {
+        if (!grant || !grant_valid(*grant) || (request.recovery_source && !grant->network_recovery_allowed) ||
+            ((plan_payload(request.action) || request.action==OwnerAction::reconcile_branches ||
+             (request.action==OwnerAction::factory_reset && p.options.branches)) && !branch_grant(*grant)) ||
+            (request.branch_plan && !plan_grant(*grant,request.action,*request.branch_plan))) {
             { std::lock_guard lock(p.mutex); p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; } }
             reserved = false; p.changed.notify_all(); return {OwnerOutcome::denied, {}};
         }
         Impl::Job job; job.action = request.action; job.auth = request.auth; job.operation = request.operation_id; job.trace = request.trace_id;
         job.storage_inventory = request.storage_inventory;
+        job.branch_registry_revision=request.branch_registry_revision;
+        if (request.branch_plan) { job.branch_plan=*request.branch_plan; }
         job.actor = *parse_owner_id(grant->actor_id); job.source = grant->source; job.apply_id = request.apply_id;
         if (request.expected) { job.expected = *request.expected; }
         if (request.recovery_source) { job.recovery_source = *request.recovery_source; }
@@ -1164,11 +1356,13 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         if (session) { job.session = *request.session; job.session_lifetime = request.session_lifetime; }
         if (request.action == OwnerAction::receive_receipt) { job.receipt = *request.receipt; }
         const auto requested = request.deadline == Clock::time_point{} ? Clock::time_point::max() : request.deadline;
-        job.deadline = std::min(requested, submitted_at + admission_timeout); job.apply_deadline = std::min(requested, submitted_at + apply_timeout);
+        const auto window=branch_plan_action(request.action) || request.action==OwnerAction::query_branch?
+            std::chrono::duration_cast<Clock::duration>(storage::config_branch_prepare_max_window):std::chrono::duration_cast<Clock::duration>(admission_timeout);
+        job.deadline = std::min(requested, submitted_at + window); job.apply_deadline = std::min(requested, submitted_at + apply_timeout);
         job.bytes = reserved_bytes; job.is_mutation = is_mutation; job.completion = state;
         {
             std::lock_guard lock(p.mutex);
-            if (!p.accepting || p.stop.load() || (p.reset_blocked() && request.action != OwnerAction::factory_reset &&
+            if (!p.accepting || p.stop.load() || (reset_entry&&p.source_fence.load()) || (p.reset_blocked() && request.action != OwnerAction::factory_reset &&
                 (is_mutation || request.action == OwnerAction::start_apply))) {
                 p.bytes -= reserved_bytes; if (is_mutation) { --p.reservations; } else { --p.control_credits; }
                 reserved = false; p.changed.notify_all(); return {p.stop.load() ? OwnerOutcome::unavailable : OwnerOutcome::busy, {}};
@@ -1202,7 +1396,7 @@ ViewResult ConfigOwner::acquire_view(const AuthContext& auth) const {
 ApplyLease ConfigOwner::take_apply(const AuthContext& auth, ParticipantSession session) {
     ApplyLease lease;
     const auto index = detail::participant_index(session.participant);
-    if (!index || !valid_owner_id(session.epoch) || impl_->stop.load() || impl_->reset_blocked()) { return lease; }
+    if (!index || !valid_owner_id(session.epoch) || impl_->stop.load() || impl_->reset_blocked()||impl_->source_fence.load()) { return lease; }
     if (!take(impl_->pool->apply_reads, control_limit)) { return lease; }
     try {
         AuthorizationScope scope{OwnerAction::take_apply}; scope.participant = session.participant; scope.participant_epoch = session.epoch;
@@ -1211,7 +1405,7 @@ ApplyLease ConfigOwner::take_apply(const AuthContext& auth, ParticipantSession s
             std::lock_guard lock(impl_->outbound_mutex);
             auto& queued = impl_->outbound[*index];
             const auto now = Clock::now();
-            if (!impl_->stop.load() && impl_->lifecycle.load() == OwnerLifecycle::running && !impl_->reset_blocked() &&
+            if (!impl_->stop.load() && impl_->lifecycle.load() == OwnerLifecycle::running && !impl_->reset_blocked()&&!impl_->source_fence.load() &&
                 queued && queued->session_epoch() == session.epoch && now < queued->deadline() &&
                  detail::lifetimes_live(queued->lifetimes_, now)) {
                 lease.envelope_ = std::move(queued);
@@ -1223,7 +1417,8 @@ ApplyLease ConfigOwner::take_apply(const AuthContext& auth, ParticipantSession s
 }
 OwnerDiagnostics ConfigOwner::diagnostics() const {
     std::lock_guard lock(impl_->mutex);
+    const auto view=impl_->current.load();
     return {impl_->lifecycle.load(), impl_->primary.load(), impl_->exited.load(), impl_->mutations.count + impl_->reservations,
-        impl_->controls.count, impl_->bytes, impl_->pool->completions.load(), impl_->pool->views.load()};
+        impl_->controls.count, impl_->bytes, impl_->pool->completions.load(), impl_->pool->views.load(),view?view->status().instance:OwnerId{}};
 }
 }  // namespace sbk::edge::manager

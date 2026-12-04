@@ -7,10 +7,17 @@ import stat
 import struct
 
 NOTE_TYPE = 0x53424B52
+INSTALL_NOTE_TYPE = 0x53424B47
 NOTE_OWNER = b'SBKEDGE\0'
 FORMATS = ('sbk.edge.native-health-admission', 'sbk.edge.nor-guard-lab-intent',
            'sbk.edge.nor-guard-lab-receipt', 'sbk.edge.native-health-gc',
            'sbk.edge.nor-guard-lab-no-effect', 'uboot_signed_install')
+INSTALL_MODEL_FORMATS = ('sbk.edge.qemu.install-intent', 'sbk.edge.qemu.install-receipt')
+GUARDED_INSTALL_FORMATS = INSTALL_MODEL_FORMATS + ('sbk.edge.qemu.disarm-intent', 'sbk.edge.qemu.disarm-receipt')
+ACTIVATION_INSTALL_FORMATS = GUARDED_INSTALL_FORMATS + ('sbk.edge.qemu.activation-intent', 'sbk.edge.qemu.activation-receipt')
+LAST_GOOD_INSTALL_FORMATS = ACTIVATION_INSTALL_FORMATS + ('sbk.edge.qemu.last-good',)
+HEALTH_PLAN_INSTALL_FORMATS = LAST_GOOD_INSTALL_FORMATS + ('sbk.edge.qemu.health-plan',)
+INSTALL_FORMATS = HEALTH_PLAN_INSTALL_FORMATS + ('sbk.edge.qemu.fallback-observation',)
 MAX_DECLARATION = 4096
 MAX_NOTES = 65536
 MAX_ELF = 128 * 1024 * 1024  # Host debug ELF may be larger than the shipped helper.
@@ -40,7 +47,7 @@ def _range(value):
              and 1 <= value['min'] <= value['max'] <= 65535)
 
 
-def parse_support(raw):
+def _declaration(raw, declaration_format, versions):
     _require(type(raw) is bytes and 0 < len(raw) <= MAX_DECLARATION and b'\0' not in raw)
     try:
         value = json.loads(raw.decode('utf-8'), object_pairs_hook=_object,
@@ -48,14 +55,15 @@ def parse_support(raw):
     except (UnicodeError, ValueError, RecursionError) as error:
         raise ValueError('Root journal reader JSON') from error
     _exact(value, ('format', 'version', 'family', 'formats'))
-    _require(value['format'] == 'sbk.edge.qemu.root-journal-support'
-             and type(value['version']) is int and value['version'] == 1
+    _require(value['format'] == declaration_format
+             and type(value['version']) is int and value['version'] in versions
              and value['family'] == 'sbk.edge.qemu.nor-journal')
-    _require(type(value['formats']) is list and len(value['formats']) == len(FORMATS))
+    formats = versions[value['version']]
+    _require(type(value['formats']) is list and len(value['formats']) == len(formats))
     seen = set()
     for item in value['formats']:
         _exact(item, ('id', 'read', 'write'))
-        _require(type(item['id']) is str and item['id'] in FORMATS and item['id'] not in seen)
+        _require(type(item['id']) is str and item['id'] in formats and item['id'] not in seen)
         seen.add(item['id'])
         _range(item['read'])
         if item['write'] is not None:
@@ -64,7 +72,17 @@ def parse_support(raw):
     return value
 
 
-def _note(read_at, size, machine):
+def parse_support(raw):
+    return _declaration(raw, 'sbk.edge.qemu.root-journal-support', {1: FORMATS})
+
+
+def parse_install_support(raw):
+    return _declaration(raw, 'sbk.edge.qemu.install-journal-support',
+                        {1: INSTALL_MODEL_FORMATS, 2: GUARDED_INSTALL_FORMATS, 3: ACTIVATION_INSTALL_FORMATS,
+                         4: LAST_GOOD_INSTALL_FORMATS, 5: HEALTH_PLAN_INSTALL_FORMATS, 6: INSTALL_FORMATS})
+
+
+def _notes(read_at, size, machine, include_install):
     def read(offset, count):
         _require(0 <= offset <= size and 0 <= count <= size - offset)
         result = read_at(offset, count)
@@ -79,7 +97,10 @@ def _note(read_at, size, machine):
     ehsize, phsize, count = struct.unpack_from('<HHH', header, 52)
     _require(ehsize == 64 and phsize == 56 and 1 <= count <= 128 and offset >= 64 and offset % 8 == 0)
     headers = read(offset, count * 56)
-    found, total = None, 0
+    parsers = {NOTE_TYPE: parse_support}
+    if include_install:
+        parsers[INSTALL_NOTE_TYPE] = parse_install_support
+    found, total = {}, 0
     for index in range(count):
         at = index * 56
         if struct.unpack_from('<I', headers, at)[0] != 4:
@@ -97,13 +118,17 @@ def _note(read_at, size, machine):
             _require(padded_name + padded_body <= length - cursor - 12)
             name = cursor + 12
             description = name + padded_name
-            if names == 8 and segment[name:name + names] == NOTE_OWNER and note_type == NOTE_TYPE:
-                _require(found is None and 0 < body <= MAX_DECLARATION)
-                found = segment[description:description + body]
-                parse_support(found)
+            if names == 8 and segment[name:name + names] == NOTE_OWNER and note_type in parsers:
+                _require(note_type not in found and 0 < body <= MAX_DECLARATION)
+                found[note_type] = segment[description:description + body]
+                parsers[note_type](found[note_type])
             cursor = description + padded_body
-    _require(found is not None)
+    _require(NOTE_TYPE in found)
     return found
+
+
+def _note(read_at, size, machine):
+    return _notes(read_at, size, machine, False)[NOTE_TYPE]
 
 
 def note_from_bytes(data, machine=None):
@@ -116,7 +141,7 @@ def _fingerprint(info):
             info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def measure(path, machine=183):
+def measure(path, machine=183, *, include_install=False):
     """Hash the same regular file descriptor that supplies the note, without running it.
 
     This is content measurement only. The caller must authenticate the image and
@@ -129,7 +154,8 @@ def measure(path, machine=183):
         before = os.fstat(fd)
         _require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_mode & 0o111
                  and not before.st_mode & 0o022 and 64 <= before.st_size <= MAX_ELF)
-        raw = _note(lambda at, size: os.pread(fd, size, at), before.st_size, machine)
+        notes = _notes(lambda at, size: os.pread(fd, size, at), before.st_size, machine, include_install)
+        raw = notes[NOTE_TYPE]
         digest, offset = hashlib.sha256(), 0
         while offset < before.st_size:
             block = os.pread(fd, min(65536, before.st_size - offset), offset)
@@ -138,8 +164,13 @@ def measure(path, machine=183):
             offset += len(block)
         _require(_fingerprint(before) == _fingerprint(os.fstat(fd))
                  == _fingerprint(os.stat(path, follow_symlinks=False)))
-        return {'format': 'sbk.edge.qemu.root-reader-artifact', 'version': 1,
-                'helper': {'path': HELPER, 'bytes': before.st_size, 'sha256': digest.hexdigest()},
-                'note_sha256': hashlib.sha256(raw).hexdigest(), 'support': parse_support(raw)}
+        legacy = {'format': 'sbk.edge.qemu.root-reader-artifact', 'version': 1,
+                  'helper': {'path': HELPER, 'bytes': before.st_size, 'sha256': digest.hexdigest()},
+                  'note_sha256': hashlib.sha256(raw).hexdigest(), 'support': parse_support(raw)}
+        if not include_install:
+            return legacy
+        install = notes.get(INSTALL_NOTE_TYPE)
+        return {'artifact': legacy, 'install': None if install is None else {
+            'note_sha256': hashlib.sha256(install).hexdigest(), 'support': parse_install_support(install)}}
     finally:
         os.close(fd)

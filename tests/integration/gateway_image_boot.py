@@ -72,15 +72,30 @@ def process_files(gateway, client, expected):
     return result
 
 
-def composition(info, start, supervisor, updater, expected, actions=(), network_ready=None, memory=None):
+def composition(info, start, supervisor, updater, expected, actions=(), network_ready=None, memory=None,
+                *, generation_context=None, native_confirm=None):
     memory = memory or Memory()
+    generation = generation_context
+    if generation is None and network_ready is not None and Path('/etc/sbk-generation-lab.json').is_file():
+        from gateway_generation import scenario
+        generation = scenario()
     native_owner = bool(network_ready is not None and Path('/etc/sbk-health-owner').is_file())
-    initial_activation = native_owner and not Path('/state/nor-guard/signed-install-receipt.json').exists()
+    initial_activation = native_owner and (generation['generation'] == 0 if generation else
+        not Path('/state/nor-guard/signed-install-receipt.json').exists())
+    if generation and initial_activation:
+        # A0 is explicitly provisioned. No health marker may precede its
+        # bootstrap proof; this boot only exercises the file health gate.
+        native_owner = False
     settings_path = info['connector_settings']
     connector = json.loads(settings_path.read_text())
-    # Recovery adds two owner restarts and six boots. Give that scenario its
-    # bounded storage budget; keep ordinary four-boot/page/cache policies.
-    connector['iec104']['archive']['max_records'] = 1024 if Path('/etc/sbk-health-recovery').is_file() or Path('/etc/sbk-health-no-effect').is_file() else 512
+    # Recovery/repeated generation installs need the declared longer scenario
+    # budget; retain the same bounded SQLite page/cache and ordinary policy.
+    connector['iec104']['archive']['max_records'] = 1024 if generation or Path('/etc/sbk-health-recovery').is_file() or Path('/etc/sbk-health-no-effect').is_file() else 512
+    if generation:
+        marker = json.loads(Path('/etc/sbk-generation-lab.json').read_text())
+        if marker.get('version') == 2:
+            from gateway_generation_fallback import archive_record_limit
+            connector['iec104']['archive']['max_records'] = archive_record_limit(marker, connector['iec104']['archive'])
     settings_path.write_text(json.dumps(connector))
     gateway, _ = launch(info, start, supervisor, network_ready=network_ready, reset=True,
         provision_script=Path(supervisor).with_name('sbk-edge-provision.py'), health_reporting=True,
@@ -147,7 +162,7 @@ def composition(info, start, supervisor, updater, expected, actions=(), network_
         if reference.exists(): assert json.loads(reference.read_text()) == persistent, 'A/B persistent owner pair changed'
         else:
             reference.write_text(json.dumps(persistent, indent=2) + '\n'); reference.chmod(0o600)
-        if actions:
+        if actions and not (generation and not initial_activation):
             # Keep all services alive and refresh the main updater during RAUC.
             for action in actions:
                 name = action[0].name if isinstance(action, (list, tuple)) else action.name
@@ -170,14 +185,32 @@ def composition(info, start, supervisor, updater, expected, actions=(), network_
             # The old owner is fully reaped before the channel updater starts.
             client.stop(); client = None
             from gateway_rauc_health import confirm_gateway
-            native = confirm_gateway(gateway, info, settings, expected, memory, process_files)
+            native = (native_confirm or confirm_gateway)(gateway, info, settings, expected, memory, process_files)
             processes = native['processes']
+        if actions and generation and not initial_activation:
+            # The current generation is confirmed and its native Owner fully
+            # reaped before the next install acquires the same owner lease.
+            from gateway_action_health import InstalledHealth
+            monitor = InstalledHealth(gateway, memory,
+                lambda value: print(json.dumps(value, separators=(',', ':')), file=sys.stderr, flush=True),
+                {name: processes[name]['pid'] for name in ('manager', 'runtime', 'connector')},
+                failure_observer=time_failure_diagnostic)
+            if Path('/etc/sbk-preconfirm-lab.json').is_file():
+                from gateway_preconfirm_recovery import pre_action
+                pre_action()
+            elif Path('/payload/startup-fault.json').is_file():
+                from gateway_generation_fallback import pre_action
+                pre_action()
+            for action in actions:
+                run_action(action, monitor.tick)
+                monitor.settled()
         return {'event': 'uboot_gateway_health', 'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
             'slot': Path('/etc/sbk-slot').read_text().strip() if actions or native_owner else 'native',
             'processes': processes, 'supervisor_pid': gateway.child.pid, 'telemetry_kw': 2.5,
             'native_updater_confirmed': native['confirmed'] if native else True, 'file_backend_only': not native_owner, 'persistent_pair': persistent,
             'lan_gate_closed': bool(info.get('lan_gate_closed')), 'catalog_ready': True,
             'main_install_authority': False, 'rauc_health_grant_verified': native['root_gate_verified'] if native else False,
+            **({'generation_step': generation['step'], 'production_admission': False} if generation else {}),
             **({'native_confirmation': native, 'catalog_phase': 'before_owner_handoff',
                 'phase': 'activated' if initial_activation else ('confirmed' if native['confirmed'] else 'probation-failed')} if native else {}),
             'memory': memory.report(), 'time_backend': 'declared_virtual_fixture'}
@@ -193,9 +226,9 @@ def run_action(executable, tick):
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     streams = {process.stdout: bytearray(), process.stderr: bytearray()}
     budget = 60
-    if command == ['/bin/rauc-install-lab']:
+    if command in (['/bin/rauc-install-lab'], ['/bin/rauc-install-lab', '--install-generation']):
         policy = json.loads(Path('/etc/sbk-install-policy.json').read_text())
-        if policy.get('version') == 3: budget = 900
+        if policy.get('version') in (3, 4): budget = 900
     deadline = time.monotonic() + budget
     try:
         while streams:
@@ -216,6 +249,13 @@ def run_action(executable, tick):
                     elif body: print(body.decode(errors='replace'), file=sys.stderr)
             if process.poll() is not None and not streams: break
         assert process.wait(timeout=3) == 0, ('LAB action exit', process.returncode)
+    except BaseException:
+        print(json.dumps({'event': 'uboot_gateway_action_failure', 'command': Path(command[0]).name,
+            'returncode': process.poll(), 'output': [
+                {'stream': 'stdout' if stream is process.stdout else 'stderr', 'bytes': len(body),
+                 'tail': body[-4096:].decode(errors='replace')} for stream, body in streams.items()],
+            'production_admission': False}, separators=(',', ':')), file=sys.stderr, flush=True)
+        raise
     finally:
         if process.poll() is None: process.kill()
         process.wait(timeout=3)
@@ -231,6 +271,20 @@ def configure_network(gateway, info):
         subprocess.run(['/bin/busybox', 'ip', 'link', 'set', interface, 'up'], check=True, timeout=3)
         subprocess.run(['/bin/busybox', 'ip', 'addr', 'add', address, 'dev', interface], check=True, timeout=3)
     info['lan_gate_closed'] = True
+
+
+def time_failure_diagnostic(gateway):
+    """Post-decision LAB probes, two bounded metadata-only CLI replies."""
+    record = {'event': 'uboot_gateway_time_failure_diagnostic', 'probes': {}}
+    for name, command, event in (('manager', 'time-status', 'time_status'),
+            ('connector', '{"mode":"time_status"}', 'connector_time_status')):
+        try:
+            result = gateway.command(name, command, event, timeout=2)
+            allowed = ('status', 'ipc_clock_failure') if name == 'manager' else ('status', 'catalog')
+            record['probes'][name] = {key: result.get(key) for key in allowed}
+        except (OSError, ValueError, AssertionError, EOFError) as error:
+            record['probes'][name] = {'error': type(error).__name__}
+    print(json.dumps(record, separators=(',', ':')), file=sys.stderr, flush=True)
 
 
 def startup_diagnostic(gateway, info, updater):
@@ -277,10 +331,16 @@ print(json.dumps(result))
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', action='store_true')
+    parser.add_argument('--legacy-recovery-lab', action='store_true')
+    parser.add_argument('--preconfirm-recovery-lab', action='store_true')
     for name in ('manager', 'runtime', 'key-tool', 'connector', 'rtu', 'tcp', 'hardware', 'supervisor', 'updater'):
         parser.add_argument('--' + name, type=Path)
     args = parser.parse_args()
+    if args.legacy_recovery_lab and not args.qemu: parser.error('legacy recovery requires QEMU scope')
+    if args.preconfirm_recovery_lab and (not args.qemu or args.legacy_recovery_lab):
+        parser.error('preconfirm recovery requires QEMU without another scenario')
     if os.geteuid() != 0: return 77
+    scenario_fixture = None; generation_context = None
     if args.qemu:
         assert Path('/etc/sbk-gateway-boot.json').is_file() and os.uname().machine == 'aarch64'
         assert Path('/etc/sbk-trial-mode').read_text() in ('confirm\n', 'fallback\n')
@@ -290,8 +350,19 @@ def main():
         args.hardware, args.supervisor = Path('/lab/hardware.json'), Path('/lab/packaging/service/sbk-edge-supervisor.py')
         args.updater = Path('/bin/sbk-edge-update-lab')
         root = Path('/state/gateway'); root.mkdir(mode=0o755, exist_ok=True); root.chmod(0o755)
-        if Path('/etc/sbk-health-owner').is_file():
-            actions = [] if Path('/state/nor-guard/signed-install-receipt.json').exists() else [Path('/bin/rauc-install-lab'), [Path('/bin/rauc-trial-lab'), '--activate-only']]
+        if args.legacy_recovery_lab:
+            import gateway_legacy_recovery as scenario_fixture
+        elif args.preconfirm_recovery_lab:
+            import gateway_preconfirm_recovery as scenario_fixture
+        if scenario_fixture:
+            generation_context = scenario_fixture.scenario()
+            actions = generation_context['actions']
+        elif Path('/etc/sbk-health-owner').is_file():
+            if Path('/etc/sbk-generation-lab.json').is_file():
+                from gateway_generation import scenario
+                actions = scenario()['actions']
+            else:
+                actions = [] if Path('/state/nor-guard/signed-install-receipt.json').exists() else [Path('/bin/rauc-install-lab'), [Path('/bin/rauc-trial-lab'), '--activate-only']]
         else:
             actions = ([] if Path('/state/nor-guard/signed-install-receipt.json').exists() else [Path('/bin/rauc-install-lab')]) + [Path('/bin/rauc-trial-lab')]
         expected = {item['id']: item['sha256'] for item in json.loads(Path('/etc/sbk-image-integrity.json').read_text())['applications']}
@@ -312,9 +383,15 @@ def main():
                 setattr(args, name, binary)
         result = exercise(args.manager, args.runtime, args.key_tool, args.connector, args.rtu, args.tcp, args.hardware, root,
             bootstrap=lambda info, start: composition(info, start, args.supervisor, args.updater, expected, actions,
-                configure_network if args.qemu else None), profiles_override=profiles,
+                configure_network if args.qemu else None, generation_context=generation_context,
+                native_confirm=scenario_fixture.confirm_native if scenario_fixture else None), profiles_override=profiles,
             tcp_port=15020 if args.qemu else None, interface=interface, address=address)
         print(json.dumps(result, separators=(',', ':')), flush=True)
+        if scenario_fixture:
+            print(json.dumps(scenario_fixture.complete(result), separators=(',', ':')), flush=True)
+        elif args.qemu and Path('/etc/sbk-generation-lab.json').is_file():
+            from gateway_generation import complete
+            print(json.dumps(complete(result), separators=(',', ':')), flush=True)
     finally:
         if not args.qemu: temporary.cleanup()
     return 0

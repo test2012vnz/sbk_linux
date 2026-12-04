@@ -39,12 +39,90 @@ protected:
         ASSERT_EQ(::chmod((root/name).c_str(),mode),0);
     }
     void save() { write(source::metadata_path,metadata.dump(),0644); }
+    void append_note(std::string_view text,std::uint32_t type) {
+        const auto at=body.size();body.resize(at+20+((text.size()+3)&~std::size_t{3}));put(body,96,body.size()-120,8);
+        put(body,at,8,4);put(body,at+4,text.size(),4);put(body,at+8,type,4);
+        body.replace(at+12,8,std::string("SBKEDGE\0",8));body.replace(at+20,text.size(),text);
+        write(source::helper_path,body,0755);metadata["helper"]["bytes"]=body.size();metadata["helper"]["sha256"]=record::sha(body);save();
+    }
     source::FileView capture() { return {directory.get(),::geteuid(),::getegid()}; }
     std::filesystem::path root; Fd directory; std::string body; Json metadata;
 };
 TEST_F(Fixture, ActualFileBytesAndNoteMatchMetadataAndPinnedPaths) {
     const auto view=capture(); EXPECT_NO_THROW(view.check()); EXPECT_EQ(view.metadata(),metadata);
+    EXPECT_FALSE(view.dispatch_capacity_supported());
     EXPECT_EQ(view.support().values[3].read,(readers::Range{1,2})); EXPECT_EQ(source::hash_file(view.helper_fd(),body.size()),metadata["helper"]["sha256"].get<std::string>());
+}
+TEST_F(Fixture, InstallDeclarationIsBoundByWholeElfHashWithTheLegacyMetadataShape) {
+    EXPECT_FALSE(capture().install_support());
+    const std::string_view extension=readers::install_support_text;
+    const auto at=body.size();
+    body.resize(at+20+((extension.size()+3)&~std::size_t{3}));
+    put(body,96,body.size()-120,8);
+    put(body,at,8,4);
+    put(body,at+4,extension.size(),4);
+    put(body,at+8,readers::install_note_type,4);
+    body.replace(at+12,8,std::string("SBKEDGE\0",8));
+    body.replace(at+20,extension.size(),extension);
+    write(source::helper_path,body,0755);
+    metadata["helper"]["bytes"]=body.size();
+    save();
+    EXPECT_ANY_THROW(capture());
+    metadata["helper"]["sha256"]=record::sha(body);
+    save();
+    const auto measured=capture();
+    ASSERT_TRUE(measured.install_support());
+    EXPECT_EQ(measured.install_support()->values[3].write,(readers::Range{1,1}));
+    EXPECT_EQ(measured.install_note_sha256(),record::sha(extension));
+    EXPECT_EQ(measured.metadata(),metadata);
+}
+TEST(RootReaderElf, BuiltFixtureCarriesLegacyAndInstallNotes) {
+    const Fd executable(::open("/proc/self/exe",O_RDONLY|O_CLOEXEC));
+    ASSERT_GE(executable.get(),0);
+    const auto size=static_cast<std::uint64_t>(source::stat(executable.get()).st_size);
+    const auto read=[&](std::uint64_t at,std::span<unsigned char> bytes) {
+        return source::read_at(executable.get(),at,bytes);
+    };
+    EXPECT_EQ(readers::elf_note_read(size,read),readers::support_text);
+    const auto measured=readers::elf_notes_read(size,read);
+    ASSERT_TRUE(measured);
+    EXPECT_EQ(measured->base,readers::support_text);
+    EXPECT_EQ(measured->install,readers::install_support_text);
+    EXPECT_EQ(measured->dispatch_capacity,readers::dispatch_capacity_text);
+}
+TEST_F(Fixture, DispatchCapabilityIsBoundByTheActualHelperAndIsSeparateFromRecordRanges) {
+    append_note(readers::install_support_text,readers::install_note_type);
+    const auto bridge=capture();ASSERT_TRUE(bridge.install_support());EXPECT_FALSE(bridge.dispatch_capacity_supported());
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    EXPECT_ANY_THROW(bridge.check());const auto capacity=capture();EXPECT_TRUE(capacity.dispatch_capacity_supported());
+    ASSERT_TRUE(capacity.install_support());
+    for(std::size_t i=0;i<readers::install_formats.size();++i){
+        EXPECT_EQ(capacity.install_support()->values[i].read,bridge.install_support()->values[i].read);
+        EXPECT_EQ(capacity.install_support()->values[i].write,bridge.install_support()->values[i].write);
+    }
+    EXPECT_EQ(capacity.metadata().at("support"),metadata.at("support"));
+    EXPECT_EQ(capacity.metadata().size(),5U); // No new caller-supplied metadata authority.
+}
+TEST_F(Fixture, UnknownCapacityBodyNeverGrantsSupportAndLegacyBaseExtractionStillWorks) {
+    const auto original=body;
+    for(const auto& text:{std::string("sbk.edge.qemu.dispatch-capacity:2"),std::string(""),
+        std::string(readers::dispatch_capacity_text)+" ",std::string(readers::dispatch_capacity_text)+'\0'}){
+        body=original;append_note(text,readers::dispatch_capacity_note_type);
+        if(text.empty()){EXPECT_ANY_THROW(capture());continue;}
+        EXPECT_FALSE(capture().dispatch_capacity_supported());
+        const auto base=readers::elf_note({reinterpret_cast<const unsigned char*>(body.data()),body.size()});
+        EXPECT_EQ(base,readers::support_text);
+    }
+}
+TEST_F(Fixture, DuplicateCapacityNotesAreAmbiguousEvenWhenIdentical) {
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);EXPECT_ANY_THROW(capture());
+    EXPECT_EQ(readers::elf_note({reinterpret_cast<const unsigned char*>(body.data()),body.size()}),readers::support_text);
+}
+TEST_F(Fixture, CapacityNoteNeedsTheWholeHelperHashAndBoundedDescriptor) {
+    const auto original=metadata;append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    const auto bound=metadata;metadata=original;save();EXPECT_ANY_THROW(capture());metadata=bound;save();EXPECT_TRUE(capture().dispatch_capacity_supported());
+    body=elf();append_note(std::string(readers::max_declaration_bytes+1,'x'),readers::dispatch_capacity_note_type);EXPECT_ANY_THROW(capture());
 }
 TEST_F(Fixture, MissingMetadataAndLeafOrAncestorSymlinksAreRejected) {
     std::filesystem::rename(root/source::metadata_path,root/"saved"); EXPECT_ANY_THROW(capture());

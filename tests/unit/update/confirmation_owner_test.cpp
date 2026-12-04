@@ -38,7 +38,7 @@ public:
         return result;
     }
     BackendAction confirm(const TrialBinding& expected, const Identity& operation, const UpdateWindow& window) override {
-        ++confirm_calls; last_deadline = window.deadline_ms;
+        ++confirm_calls; last_deadline = window.deadline_ms; last_issued = window.issued.monotonic_ms;
         if (on_confirm) { return on_confirm(expected, operation, window); }
         if (!window.live() || info.binding != expected || info.current_boot != expected.boot || info.phase != BackendPhase::trial) { return BackendAction::rejected; }
         info.phase = BackendPhase::confirmed; info.operation = operation; ++effects;
@@ -54,7 +54,7 @@ public:
     Clock& clock;
     BackendObservation info;
     unsigned inspections{}, confirm_calls{}, rollback_calls{}, effects{};
-    std::int64_t last_deadline{};
+    std::int64_t last_deadline{}, last_issued{};
     bool stale{};
     std::function<void()> on_inspect;
     std::function<BackendAction(const TrialBinding&, const Identity&, const UpdateWindow&)> on_confirm, on_rollback;
@@ -159,6 +159,55 @@ TEST_F(ConfirmationTest, HealthExpiryDuringIntentIoPreventsEffectAndRequiresNewW
     faults->observe = {};
     EXPECT_EQ(healthy(8000).phase, Phase::confirmed);
     EXPECT_EQ(ids.calls, 1U);
+}
+TEST_F(ConfirmationTest, FullWindowWaitsAfterSlowInspectAndUsesFreshProofWithoutNewProbation) {
+    ConfirmationOptions options; options.operation_budget_ms = 1000; options.require_full_confirm_window = true;
+    restart(options); enroll(); bool delayed{};
+    backend.on_inspect = [&] {
+        if (!delayed && journal->current()->trial->phase == TrialPhase::confirm_intent) { delayed = true; clock.advance(600); }
+    };
+    const auto waiting = healthy();
+    EXPECT_EQ(waiting.phase, Phase::waiting_health); EXPECT_EQ(waiting.health.decision, TrialDecision::eligible);
+    EXPECT_EQ(backend.confirm_calls, 0U); EXPECT_EQ(backend.effects, 0U);
+    const auto operation = journal->current()->trial->operation;
+    EXPECT_EQ(sample(7200).phase, Phase::confirmed);
+    EXPECT_EQ(journal->current()->trial->operation, operation); EXPECT_EQ(ids.calls, 1U);
+    EXPECT_EQ(backend.confirm_calls, 1U); EXPECT_EQ(backend.last_deadline - backend.last_issued, 1000);
+}
+TEST_F(ConfirmationTest, FullWindowRechecksAfterIntentIoWhileProofRemainsEligible) {
+    ConfirmationOptions options; options.operation_budget_ms = 1000; options.require_full_confirm_window = true;
+    restart(options); enroll(); bool delayed{};
+    faults->observe = [&](auto method, auto, bool done) {
+        if (method == "replace" && done && !delayed) { delayed = true; clock.advance(600); }
+    };
+    EXPECT_EQ(healthy().phase, Phase::waiting_health); EXPECT_EQ(backend.confirm_calls, 0U);
+    ASSERT_TRUE(delayed); const auto operation = journal->current()->trial->operation;
+    EXPECT_EQ(sample(7200).phase, Phase::confirmed);
+    EXPECT_EQ(journal->current()->trial->operation, operation); EXPECT_EQ(ids.calls, 1U);
+    EXPECT_EQ(backend.last_deadline - backend.last_issued, 1000);
+}
+TEST_F(ConfirmationTest, DefaultPolicyStillAllowsAClippedLiveWindowAfterInspect) {
+    ConfirmationOptions options; options.operation_budget_ms = 1000;
+    restart(options); enroll(); bool delayed{};
+    backend.on_inspect = [&] {
+        if (!delayed && journal->current()->trial->phase == TrialPhase::confirm_intent) { delayed = true; clock.advance(600); }
+    };
+    EXPECT_EQ(healthy().phase, Phase::confirmed); EXPECT_EQ(backend.confirm_calls, 1U);
+    EXPECT_EQ(backend.last_deadline - backend.last_issued, 900);
+}
+TEST_F(ConfirmationTest, FullWindowNeverRegrantsAnAlreadyPendingOperation) {
+    ConfirmationOptions options; options.operation_budget_ms = 1000; options.require_full_confirm_window = true;
+    restart(options); enroll();
+    backend.on_confirm = [&](const auto&, const auto& operation, const auto&) {
+        backend.info.phase = BackendPhase::confirm_pending; backend.info.operation = operation;
+        return BackendAction::indeterminate;
+    };
+    EXPECT_EQ(healthy().phase, Phase::waiting_backend);
+    const auto deadline = backend.last_deadline;
+    const auto operation = backend.info.operation;
+    for (const auto ms : {6500, 7000, 7500, 8000}) { EXPECT_EQ(sample(ms).phase, Phase::waiting_backend); }
+    EXPECT_EQ(backend.confirm_calls, 1U); EXPECT_EQ(backend.last_deadline, deadline);
+    EXPECT_EQ(backend.info.operation, operation); EXPECT_EQ(ids.calls, 1U);
 }
 TEST_F(ConfirmationTest, ContextChangeAfterIntentPreventsEffect) {
     enroll(); bool changed = false;

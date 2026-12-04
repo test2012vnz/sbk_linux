@@ -37,7 +37,7 @@ def uimage_script(text):
     return struct.pack('!7I4B32s', fields[0], zlib.crc32(header), *fields[2:]) + payload
 
 
-def boot_script(paired_kernel=False):
+def boot_script(paired_kernel=False, *, transient_scratch=False):
     text = '''setenv sbk_selected
 for slot in ${BOOT_ORDER}; do
   if test "${slot}" = "B"; then
@@ -75,6 +75,15 @@ exit
         text = text.replace('setenv sbk_root /dev/vdb', 'setenv sbk_root /dev/vdb\n      setenv sbk_kernel_device 1:0')
         text = text.replace('if load virtio 0:0 ${kernel_addr_r} /Image; then', 'echo SBK_BOOT_KERNEL slot=${sbk_selected} device=${sbk_kernel_device}\n      if load virtio ${sbk_kernel_device} ${kernel_addr_r} /boot/Image; then')
         text = text.replace('    fi\n    echo SBK_BOOT_FAILED\n    exit\n  fi', '    else\n      echo SBK_BOOT_FAILED\n      exit\n    fi\n    echo SBK_SLOT_BOOT_FAILED slot=${sbk_selected}\n  fi')
+    if transient_scratch:
+        # Hush local assignments select this boot only. saveenv must persist
+        # counters/markers, never a different root/kernel scratch tuple after
+        # A/B selection. Keep the legacy script byte-for-byte by default.
+        for key, values in {'sbk_selected': ('A', 'B'), 'sbk_root': ('/dev/vdb', '/dev/vdc'),
+                            'sbk_kernel_device': ('1:0', '2:0')}.items():
+            for value in values:
+                text = text.replace('setenv ' + key + ' ' + value, key + '=' + value)
+        text = text.replace('setenv sbk_selected', 'sbk_selected=')
     return text
 
 

@@ -12,6 +12,7 @@ message HelloRequest {
   repeated string supported = 3;
   repeated string required = 4;
   optional Limits limits = 5;
+  optional uint32 branch_request_bytes = 6;
 }
 message HelloReply {
   optional uint32 selected_minor = 1;
@@ -305,6 +306,8 @@ message Envelope {
     ConfigCatalog config_catalog = 59;
     ArchiveCatalogQuery archive_catalog_query = 60;
     ArchiveCatalogReply archive_catalog_reply = 61;
+    BranchRequest branch_request = 62;
+    BranchReply branch_reply = 63;
   }
 }
 message TimeStatus { optional string document = 1; }
@@ -395,4 +398,96 @@ message ArchiveCatalogReply {
     ArchiveCatalogAck ack = 1;
     ArchiveCatalogData sample = 2;
   }
+}
+enum BranchAction {
+  BRANCH_ACTION_UNSPECIFIED = 0;
+  BRANCH_PREPARE = 1;
+  BRANCH_RECOVER = 2;
+  BRANCH_QUERY = 3;
+  BRANCH_HOLD_SOURCE = 4;
+  BRANCH_RELEASE_SOURCE = 5;
+  BRANCH_QUERY_MAINTENANCE = 6;
+}
+message BranchRequest {
+  optional BranchAction action = 1;
+  optional bytes operation = 2;
+  optional bytes trace = 3;
+  optional bytes canonical_plan = 4;
+  optional bytes plan_sha256 = 5;
+  optional uint64 registry_revision = 6;
+  optional Version active_expected = 7;
+}
+message BranchStorageLimits {
+  optional uint64 document_bytes = 1;
+  optional uint64 generation_bytes = 2;
+  optional uint64 manifest_bytes = 3;
+  optional uint64 record_bytes = 4;
+  optional uint64 journal_bytes = 5;
+  optional uint64 retained_generations = 6;
+  optional uint64 operation_records = 7;
+  optional uint64 quota_bytes = 8;
+  optional uint64 free_space_floor_bytes = 9;
+}
+message BranchPrepared {
+  optional bytes inventory_sha256 = 1;
+  optional uint64 reserved_bytes = 2;
+  optional BranchStorageLimits limits = 3;
+  repeated Version versions = 4;
+  optional bool recovered = 5;
+}
+message BranchRecord {
+  optional bytes job = 1;
+  optional bytes trace = 2;
+  optional bytes source_branch = 3;
+  optional bytes target_branch = 4;
+  optional bytes reset_epoch = 5;
+  optional uint64 reset_generation = 6;
+  optional bool eligible = 7;
+  optional bool verified = 8;
+  optional BranchPrepared prepared = 9;
+}
+enum BranchDisposition {
+  BRANCH_DISPOSITION_UNSPECIFIED = 0;
+  BRANCH_ADMITTED = 1;
+  BRANCH_OBSERVED = 2;
+  BRANCH_INDETERMINATE = 3;
+  BRANCH_UNKNOWN = 4;
+}
+message BranchReply {
+  optional BranchAction action = 1;
+  optional bytes operation = 2;
+  optional bytes producer_instance = 3;
+  optional uint64 sampled_mono_ns = 4;
+  optional BranchDisposition disposition = 5;
+  optional bytes plan_sha256 = 6;
+  optional BranchRecord record = 7;
+  optional uint64 registry_revision = 8;
+  optional BranchMaintenance maintenance = 9;
+}
+enum BranchChangeSource {
+  BRANCH_CHANGE_SOURCE_UNSPECIFIED = 0;
+  BRANCH_LOCAL_CLI = 1;
+  BRANCH_WEB = 2;
+  BRANCH_CLOUD = 3;
+  BRANCH_PROVISIONER = 4;
+  BRANCH_SERVICE = 5;
+}
+message BranchMaintenanceRelease {
+  optional bytes operation = 1;
+  optional bytes trace = 2;
+}
+message BranchMaintenance {
+  optional bytes operation = 1;
+  optional bytes job = 2;
+  optional bytes source_branch = 3;
+  optional Version expected = 4;
+  optional bytes actor = 5;
+  optional bytes trace = 6;
+  optional BranchChangeSource source = 7;
+  optional bytes reset_epoch = 8;
+  optional uint64 reset_generation = 9;
+  optional bytes active_branch = 10;
+  optional Version active = 11;
+  optional bool source_verified = 12;
+  optional BranchMaintenanceRelease release = 13;
 }

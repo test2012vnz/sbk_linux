@@ -35,7 +35,7 @@ public:
 private:
     std::string_view bytes_;
 };
-struct WireBudget { std::size_t fields{}, unknown{}; bool manager_config_catalog{}, manager_archive_catalog{}; };
+struct WireBudget { std::size_t fields{}, unknown{}; bool manager_config_catalog{}, manager_archive_catalog{}, manager_config_branch{}; };
 inline std::optional<CodecError> scan_wire(std::string_view bytes, const google::protobuf::Descriptor& descriptor,
                                          int depth, WireBudget& budget, bool strict = false) {
     using Field = google::protobuf::FieldDescriptor;
@@ -45,7 +45,10 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
     const bool archive = descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.ArchiveCatalogQuery" ||
         descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.ArchiveCatalogReply";
     budget.manager_archive_catalog = budget.manager_archive_catalog || archive;
-    strict = strict || catalog || archive || descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2";
+    const bool branch = descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.BranchRequest" ||
+        descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.BranchReply";
+    budget.manager_config_branch = budget.manager_config_branch || branch;
+    strict = strict || catalog || archive || branch || descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2";
     if (depth > limits::recursion || descriptor.field_count() > 64 || descriptor.oneof_decl_count() > 64) {
         return CodecError::resource_limit;
     }
@@ -72,6 +75,7 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ? 64U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ConfigCatalog.documents" ? 8U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ConfigStorageInventory.formats" ? 16U :
+                    field->full_name() == "sbk.edge.ipc.manager_config.v1.BranchPrepared.versions" ? 8U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2.protected_destinations" ? 16U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ? 4U : limits::features;
                 if (count > cap) { return CodecError::resource_limit; }
@@ -103,7 +107,9 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             } else if (field) {
                 const bool archive_id = field->type() == Field::TYPE_BYTES && field->full_name().starts_with("sbk.edge.ipc.manager_config.v1.Archive");
                 const bool archive_expected = field->type() == Field::TYPE_BYTES && field->full_name().starts_with("sbk.edge.ipc.manager_config.v1.GetArchiveCatalog.");
-                const auto cap = (field->full_name() == "sbk.edge.ipc.manager_config.v1.ArchiveCatalogData.hardware_sha256" ||
+                const auto cap = field->full_name() == "sbk.edge.ipc.manager_config.v1.BranchRequest.canonical_plan" ? 16U * 1024U :
+                    (field->full_name().starts_with("sbk.edge.ipc.manager_config.v1.Branch") && field->name().ends_with("sha256")) ? 32U :
+                    (field->full_name() == "sbk.edge.ipc.manager_config.v1.ArchiveCatalogData.hardware_sha256" ||
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ConfigStorageInventory.inventory_sha256") ? 32U :
                     (archive_id || archive_expected) ? 16U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.TimeStatus.document" ? 2048U :

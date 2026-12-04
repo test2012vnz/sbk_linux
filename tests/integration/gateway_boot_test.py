@@ -59,10 +59,10 @@ class Gateway:
     def health(self):
         return json.loads(self.state.read_text()).get("health", {}) if self.state.exists() else {}
 
-    def command(self, service, line, event):
+    def command(self, service, line, event, timeout=8):
         self.events.clear()
         self.send(service, line)
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + timeout
         while True:
             self.drain()
             for item in self.events:

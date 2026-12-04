@@ -2,7 +2,9 @@
 #include "rauc_effect_peer.hpp"
 #include "rauc_install_policy.hpp"
 #include "rauc_install_support.hpp"
+#include "rauc_install_guard.hpp"
 #include "rauc_candidate_reader.hpp"
+#include "rauc_health_capacity.hpp"
 #include <charconv>
 #include <grp.h>
 #include <memory>
@@ -22,8 +24,12 @@ namespace peer = sbk::edge::rauc_effect_peer;
 namespace record = sbk::edge::boot_effect_record;
 
 using sbk::edge::rauc_install_support::device_hash;
+namespace slot = sbk::edge::rauc_install_support;
 namespace candidate = sbk::edge::candidate_reader_lab;
 namespace candidate_wire = sbk::edge::candidate_reader_wire;
+namespace generation_record = sbk::edge::rauc_install_record;
+namespace generation_journal = sbk::edge::rauc_install_journal;
+namespace generation_guard = sbk::edge::rauc_install_guard;
 int mount_command(const std::string& operation,const std::string& which) {
     Clock clock; const auto q=candidate_wire::read_request(6); candidate_wire::live(q,clock);
     auto log=high(::open((peer::directory(operation)+"/reader-"+which+"-rauc.log").c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600));
@@ -88,13 +94,16 @@ void stop(Child& child) {
 }
 class Installer {
 public:
-    explicit Installer(int lease, const std::string& compatible) : lease_(lease), policy_(sbk::edge::boot_lab::load_policy("/etc/sbk-boot-source.json")) {
+    Installer(int lease, const std::string& compatible, sbk::edge::platform::linux::NorBootPolicy policy,
+              slot::SlotRoles slots, bool generation)
+        : lease_(lease), policy_(std::move(policy)), slots_(slots), write_(generation ? Write::waiting : Write::legacy) {
         std::array<unsigned char, 16> nonce{}; need(RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) == 1, "install nonce"); op_ = hs(nonce); root_ = peer::directory(op_);
-        need((!::mkdir("/run/rauc-gate", 0700) || errno == EEXIST) && !::mkdir(root_.c_str(), 0700) && !::mkdir((root_ + "/data").c_str(), 0700) && !::mkdir("/run/rauc-mount", 0700), "install directory");
+        need((!::mkdir("/run/rauc-gate", 0700) || errno == EEXIST) && !::mkdir(root_.c_str(), 0700) &&
+             !::mkdir((root_ + "/data").c_str(), 0700) && !::mkdir((root_ + "/mount").c_str(), 0700), "install directory");
         file("backend.sh", "#!/bin/sh\nexec /bin/rauc-boot-client-lab " + op_ + " \"$@\"\n", 0500);
-        file("system.conf", "[system]\ncompatible=" + compatible + "\nbootloader=custom\nbundle-formats=verity\nmountprefix=/run/rauc-mount\ndata-directory=" + root_ + "/data\nstatusfile=" + root_ + "/data/status.raucs\nactivate-installed=false\n"
+        file("system.conf", "[system]\ncompatible=" + compatible + "\nbootloader=custom\nbundle-formats=verity\nmountprefix=" + root_ + "/mount\ndata-directory=" + root_ + "/data\nstatusfile=" + root_ + "/data/status.raucs\nactivate-installed=false\n"
             "[keyring]\npath=/etc/rauc/lab-ca.pem\ncheck-purpose=codesign\nuse-bundle-signing-time=false\n[handlers]\nbootloader-custom-backend=" + root_ + "/backend.sh\n"
-            "[slot.rootfs.0]\ndevice=/dev/vdb\ntype=ext4\nbootname=A\nreadonly=true\n[slot.rootfs.1]\ndevice=/dev/vdc\ntype=ext4\nbootname=B\nreadonly=false\n", 0400);
+            + slot::rauc_slots(slots_), 0400);
         auto config = read_file("/etc/rauc-lab-dbus.conf", 8192); const std::string old_bus = "/run/rauc-lab/bus"; const auto at = config.find(old_bus); need(at != std::string::npos, "private bus template"); config.replace(at, old_bus.size(), root_ + "/bus.sock"); file("dbus.conf", config, 0400);
         listener_ = high(::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)); int yes = 1; need(!::setsockopt(listener_.get(), SOL_SOCKET, SO_PASSCRED, &yes, sizeof(yes)), "install peer credentials");
         sockaddr_un address{}; address.sun_family = AF_UNIX; const auto path = root_ + "/control.sock"; need(path.size() < sizeof(address.sun_path), "install socket path"); std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
@@ -112,7 +121,18 @@ public:
         throw std::runtime_error("installer startup");
     }
     void close() { stop(service_); stop(bus_); }
+    void allow_generation_install(generation_journal::Begin published) {
+        need(write_ == Write::waiting && published == generation_journal::Begin::published, "one durable generation install");
+        write_ = Write::ready;
+    }
     int command(const std::string& role, const std::string& log,int request=-1,int reply=-1) {
+        if (write_ != Write::legacy) {
+            need(role != "badca" && role != "tampered", "generation requires the signed candidate selector");
+            if (role == "install") {
+                need(write_ == Write::ready, "install dispatch requires a fresh generation intent");
+                write_ = Write::dispatched;
+            }
+        }
         Child child; launch(child, role, log,request,reply); last_child_=child.pid; const auto deadline = std::chrono::steady_clock::now() + 90s;
         auto next_sample = std::chrono::steady_clock::now();
         for (;;) {
@@ -141,6 +161,7 @@ public:
     std::uint64_t sampled_available() const { return min_available_; }
     pid_t last_child() const { return last_child_; }
 private:
+    enum class Write { legacy, waiting, ready, dispatched };
     void sample() {
         if (service_.pid<=0) { return; }
         for (const auto& [path, field] : std::array<std::pair<std::string, std::string>, 2>{{{"/proc/" + std::to_string(service_.pid) + "/smaps_rollup", "Pss:"}, {"/proc/meminfo", "MemAvailable:"}}}) {
@@ -177,29 +198,36 @@ private:
             const auto* control = CMSG_FIRSTHDR(&message); need(control && control->cmsg_level == SOL_SOCKET && control->cmsg_type == SCM_CREDENTIALS && control->cmsg_len == CMSG_LEN(sizeof(ucred)), "install message credentials"); ucred sender{}; std::memcpy(&sender, CMSG_DATA(control), sizeof(sender));
             pollfd alive[]{{peer_pidfd.get(), POLLIN, 0}, {service_pidfd_.get(), POLLIN, 0}}; need(sender.pid == identity.pid && sender.uid == identity.uid && sender.gid == identity.gid && ::poll(alive, 2, 0) == 0, "install requester alive");
             reason = "scope"; const auto args = peer::request({bytes.data(), static_cast<std::size_t>(count)}, op_); need(args.has_value(), "install peer grammar");
-            const auto operation = window(clock_); const auto captured = sbk::edge::platform::linux::capture_linux_nor_boot(policy_, operation); need(captured.boot != nullptr && captured.boot->facts().current_bootname == "A", "install boot context");
-            const auto state = variables(environment()); need(state.at("BOOT_ORDER") == "A B" && state.at("BOOT_B_LEFT") == "0", "inactive B must stay disabled");
-            if (*args == std::vector<std::string>{"get-current"} || *args == std::vector<std::string>{"get-primary"}) { value = "A"; }
-            else if (args->at(0) == "get-state") { need(args->at(1) == "A" || args->at(1) == "B", "install known slot"); value = args->at(1) == "A" ? "good" : "bad"; }
-            else { need(*args == std::vector<std::string>{"set-state", "B", "bad"}, "install cannot activate"); ++bad_; }
+            const auto operation = window(clock_); const auto captured = sbk::edge::platform::linux::capture_linux_nor_boot(policy_, operation);
+            need(captured.boot && slot::matches_root(captured.boot->facts(),policy_,slots_,slot::identity(slots_.source()),slot::identity(slots_.target())), "install boot context");
+            need(slot::target_disabled(variables(environment()),slots_), "inactive slot must stay disabled");
+            if (*args == std::vector<std::string>{"get-current"} || *args == std::vector<std::string>{"get-primary"}) { value = slots_.source().name; }
+            else if (args->at(0) == "get-state") {
+                need(args->at(1) == slots_.source().name || args->at(1) == slots_.target().name, "install known slot");
+                value = args->at(1) == slots_.source().name ? "good" : "bad";
+            }
+            else { need((write_ == Write::legacy || write_ == Write::dispatched) &&
+                        *args == std::vector<std::string>{"set-state", slots_.target().name, "bad"}, "install cannot activate"); ++bad_; }
             need(captured.boot->check(operation) == sbk::edge::platform::linux::ReleaseFilesError::none && ::poll(alive, 2, 0) == 0, "install context expired"); ok = true; reason.clear();
         } catch (...) {}
         const auto response = Json{{"version", 1}, {"ok", ok}, {"value", ok ? value : ""}, {"reason", reason}}.dump();
         need(::send(connection.get(), response.data(), response.size(), MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(response.size()), "install peer reply");
     }
-    int lease_; sbk::edge::platform::linux::NorBootPolicy policy_; Clock clock_; std::string op_, root_; Fd listener_, service_pidfd_; Child bus_, service_; pid_t last_child_{-1}; unsigned requests_{}, bad_{}; std::uint64_t max_pss_{}, min_available_{std::numeric_limits<std::uint64_t>::max()};
+    int lease_; sbk::edge::platform::linux::NorBootPolicy policy_; slot::SlotRoles slots_; Write write_; Clock clock_; std::string op_, root_; Fd listener_, service_pidfd_; Child bus_, service_; pid_t last_child_{-1}; unsigned requests_{}, bad_{}; std::uint64_t max_pss_{}, min_available_{std::numeric_limits<std::uint64_t>::max()};
 };
 
-Json candidate_gate(Installer& installer,const Json& settings,const std::string& raw_policy,const std::string& which,const std::string& active,const std::string& boot) {
+Json candidate_gate(Installer& installer,const Json& settings,const std::string& raw_policy,const std::string& which,
+                    const std::string& active,const std::string& boot,const std::optional<Json>& transaction={}) {
     namespace source=sbk::edge::root_reader_source;
     Fd payload(::open("/bundle",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)); const auto name=which+".raucb";
     const auto bundle=source::open_file(payload.get(),name.c_str()); const auto stamp=source::stat(bundle.get()); source::protected_file(stamp,0,0,256*1024*1024,false);
     const auto digest=source::hash_file(bundle.get(),static_cast<std::uint64_t>(stamp.st_size));
-    need(settings.at("reader_bundles").at(which)==digest,"candidate exact policy bundle");
+    need(sbk::edge::rauc_install_lab::expected_bundle(settings,which)==digest,"candidate exact policy bundle");
     Clock clock; const auto now=clock.now(); need(now.has_value(),"candidate original clock");
-    const Json q{{"format","sbk.edge.qemu.candidate-reader-request"},{"version",1},{"operation",installer.operation()},{"selector",which},{"boot",boot},
+    Json q{{"format","sbk.edge.qemu.candidate-reader-request"},{"version",transaction ? 2 : 1},{"operation",installer.operation()},{"selector",which},{"boot",boot},
         {"policy_sha256",record::sha(raw_policy)},{"active_sha256",active},{"bundle_sha256",digest},{"bundle_bytes",stamp.st_size},
         {"issued_monotonic_ms",now->monotonic_ms},{"issued_boottime_ms",now->boottime_ms},{"deadline_ms",now->monotonic_ms+candidate_wire::lifetime_ms}};
+    if (transaction) { q["transaction"]=*transaction; }
     auto request=candidate_wire::sealed_request(q); request=high(::fcntl(request.get(),F_DUPFD_CLOEXEC,10));
     auto response=candidate_wire::reply(); response=high(::fcntl(response.get(),F_DUPFD_CLOEXEC,10));
     const auto status=installer.command("reader-"+which,"reader-"+which,request.get(),response.get());
@@ -227,14 +255,137 @@ void receipt(int directory, const Json& value) {
 int main(int argc, char** argv) {
     try {
         need(::geteuid() == 0, "install Root only"); peer::lab_image();
-        if (argc != 1) { role_main(argc, argv); return 0; }
+        const bool preflight=argc==2 && std::string_view(argv[1])=="--candidate-only";
+        const bool generation_write=argc==2 && std::string_view(argv[1])=="--install-generation";
+        const bool generation=preflight || generation_write;
+        if (argc != 1 && !generation) { role_main(argc, argv); return 0; }
         need(!::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "install subreaper");
         const auto raw_policy=read_file("/etc/sbk-install-policy.json",4096); const auto parsed = sbk::edge::rauc_install_lab::policy(raw_policy); need(parsed.has_value(), "install policy");
+        need(generation== (parsed->at("version")==4),"generation policy requires an explicit mode");
         const auto slot_bytes = parsed->at("image_bytes").get<std::uint64_t>();
-        const auto boot = read_file("/proc/sys/kernel/random/boot_id", 64).substr(0, 36), active = device_hash("/dev/vdb", slot_bytes), initial = device_hash("/dev/vdc", slot_bytes), before = environment();
+        Fd journal(::open("/state/nor-guard", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        need(journal.get() >= 0, "install journal");
+        const auto lease = owner_lease(journal.get());
+        auto boot_policy=sbk::edge::boot_lab::load_policy("/etc/sbk-boot-source.json");
+        Clock boot_clock;
+        const auto boot_window=window(boot_clock);
+        const auto captured=sbk::edge::platform::linux::capture_linux_nor_boot(boot_policy,boot_window);
+        need(captured.boot!=nullptr,"install native boot context");
+        const auto slots=slot::roles(captured.boot->facts().current_bootname);
+        need(slots && (generation || slots->running==slot::Slot::a),"install source slot mode");
+        need(slot::matches_root(captured.boot->facts(),boot_policy,*slots,slot::identity(slots->source()),slot::identity(slots->target())),
+             "install source and target device scope");
+        const auto boot = read_file("/proc/sys/kernel/random/boot_id", 64).substr(0, 36), before = environment();
+        need((generation || slot::target_disabled(variables(before),*slots)) && captured.boot->check(boot_window)==sbk::edge::platform::linux::ReleaseFilesError::none,
+             "install boot sample and inactive slot scope");
+        const auto active=device_hash(slots->source().device,slot_bytes), initial=device_hash(slots->target().device,slot_bytes);
         const auto expected_image = parsed->at("image_sha256").get<std::string>();
-        need(initial != expected_image, "candidate must differ from old B"); const auto state = variables(before); need(state.at("BOOT_ORDER") == "A B" && state.at("BOOT_B_LEFT") == "0", "B disabled before install");
-        Fd journal(::open("/state/nor-guard", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)); need(journal.get() >= 0, "install journal"); auto lease = owner_lease(journal.get()); Installer installer(lease.get(), parsed->at("compatible").get<std::string>());
+        need(initial != expected_image, "candidate must differ from old target");
+        Installer installer(lease.get(), parsed->at("compatible").get<std::string>(),boot_policy,*slots,generation);
+        if (generation) {
+            namespace inventory=sbk::edge::root_reader_inventory;
+            const auto nor=sbk::edge::rauc_install_nor::stamp(before,*slots);
+            need(nor.source_attempts>0,"generation candidate source has no boot attempts");
+            const auto read_inventory=[&] { return inventory::capture(journal.get(),lease.get(),{},0,0,inventory::FormatSet::fallback_install); };
+            const auto snapshot=read_inventory();
+            need(snapshot.entries<=generation_journal::max_native_install_entries,"generation journal has no space for install and health");
+            need(snapshot.latest_generation<std::numeric_limits<std::uint32_t>::max(),"candidate next generation exhausted");
+            const Json transaction{{"generation",snapshot.latest_generation+1U},{"job",parsed->at("job")},
+                {"release_sha256",parsed->at("release_sha256")},{"source_slot",slots->source().name},{"target_slot",slots->target().name},
+                {"target_before_sha256",initial},{"inventory_sha256",snapshot.sha256}};
+            auto checked=candidate_gate(installer,*parsed,raw_policy,"valid",active,boot,transaction);
+            need(environment()==before && read_inventory().sha256==snapshot.sha256 &&
+                 device_hash(slots->source().device,slot_bytes)==active && device_hash(slots->target().device,slot_bytes)==initial,
+                 "generation candidate preflight changed durable state");
+            checked["event"]="uboot_generation_candidate_gate";
+            checked["persistent_unchanged"]=true;
+            checked["nor_sha256"]=nor.sector_sha256;
+            std::cout<<checked.dump()<<'\n'<<std::flush;
+            const bool compatible=checked.at("proof").at("decision")=="compatible";
+            if (preflight || !compatible) { return compatible ? 0 : 1; }
+
+            const generation_journal::Journal owner(journal.get(),lease.get(),generation_journal::DisarmPolicy::required,0,0,{},generation_journal::FallbackPolicy::supported);
+            const auto confirmed=[&] {
+                if (snapshot.latest_generation==0) {
+                    return generation_guard::bootstrap_confirmation(journal.get(),1,*slots,active,before);
+                }
+                const auto previous=owner.latest_good();
+                need(previous && previous->value.generation==snapshot.latest_generation && previous->value.source_sha256==active &&
+                     previous->value.other_sha256==initial && sbk::edge::rauc_last_good_record::matches_boot(previous->value,boot,slots->running,nor),
+                     "generation install needs current last-good proof");
+                return record::sha(previous->bytes);
+            }();
+            const auto& request=checked.at("request");
+            const auto check_devices=[&] {
+                const auto native_window=window(boot_clock);
+                const auto native=sbk::edge::platform::linux::capture_linux_nor_boot(boot_policy,native_window);
+                need(native.boot && generation_guard::boot_matches(native.boot->facts(),*slots,boot) &&
+                     slot::matches_root(native.boot->facts(),boot_policy,*slots,slot::identity(slots->source()),slot::identity(slots->target())),
+                     "generation dispatch device scope");
+            };
+            const auto check=[&] {
+                candidate_wire::live(request,boot_clock);
+                check_devices();
+            };
+            generation_record::Intent intent{snapshot.latest_generation+1U,parsed->at("job").get<std::string>(),
+                parsed->at("release_sha256").get<std::string>(),boot,slots->running,generation_record::read_slot(transaction.at("target_slot")),
+                slot_bytes,request.at("bundle_sha256").get<std::string>(),record::sha(raw_policy),snapshot.sha256,active,initial,expected_image,nor};
+            // Private sibling namespace: never add resource names to nor-guard's
+            // closed record inventory. Candidate-only returned before this point.
+            namespace health_capacity=sbk::edge::rauc_health_capacity;
+            const Fd state(::open("/state",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));need(state.get()>=0,"health resource state root");
+            const auto resource_name=health_capacity::Bank::directory_name(intent.generation);
+            const bool fresh=::mkdirat(state.get(),resource_name.c_str(),0700)==0;need(fresh||errno==EEXIST,"health resource directory create");
+            const Fd health_directory(::openat(state.get(),resource_name.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+            need(health_directory.get()>=0,"health resource directory open");
+            if(fresh){need(!::fchmod(health_directory.get(),0700),"health resource directory mode");}
+            const auto health_lease=owner_lease(health_directory.get());need(!::fsync(state.get()),"health resource parent sync");
+            auto health_bank=health_capacity::Bank::preallocate(owner,health_directory.get(),health_lease.get(),intent,health_capacity::Bank::max_sessions);
+            check();health_bank->check_pending();
+            std::cout<<Json{{"event","uboot_generation_health_capacity_ready"},{"boot",boot},{"generation",intent.generation},{"job",intent.job},
+                {"preallocation_sha256",health_bank->preallocation_sha256()},{"sessions",health_bank->sessions()},{"production_admission",false}}.dump()<<'\n'<<std::flush;
+            const auto disarmed=generation_guard::apply(owner,lease.get(),boot_policy,*slots,intent,confirmed,before,check);
+            std::cout<<Json{{"event","uboot_generation_target_disabled"},{"receipt",Json::parse(sbk::edge::rauc_disarm_record::encode(disarmed))},
+                {"nor_write_required",nor.target_attempts!=0},{"production_admission",false}}.dump()<<'\n'<<std::flush;
+
+            installer.start();
+            namespace source=sbk::edge::root_reader_source;
+            const Fd payload(::open("/bundle",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+            const auto bundle=source::open_file(payload.get(),"valid.raucb");
+            const auto bundle_stamp=source::stat(bundle.get());
+            struct statvfs bundle_volume{};
+            need(!::fstatvfs(bundle.get(),&bundle_volume) && (bundle_volume.f_flag&ST_RDONLY) && request.at("bundle_bytes")==bundle_stamp.st_size &&
+                 intent.bundle_sha256==source::hash_file(bundle.get(),static_cast<std::uint64_t>(bundle_stamp.st_size)) &&
+                 source::same(bundle_stamp,source::stat(bundle.get())),"generation dispatch artifact changed");
+            const auto observe=[&] {
+                const auto source_sha=device_hash(slots->source().device,slot_bytes), target_sha=device_hash(slots->target().device,slot_bytes);
+                return generation_record::Observation{boot,slots->running,slot_bytes,source_sha,target_sha,
+                    sbk::edge::rauc_install_nor::stamp(environment(),*slots)};
+            };
+            const auto preimage=observe();
+            check();
+            const auto admitted=owner.prepare(intent,preimage);
+            check();
+            const auto dispatch_bundle=source::open_file(payload.get(),"valid.raucb");
+            need(source::same(bundle_stamp,source::stat(dispatch_bundle.get())) &&
+                 intent.nor_before.sector_sha256==record::sha(environment()),"generation dispatch artifact/NOR changed");
+            candidate_wire::live(request,boot_clock);
+            health_bank->check_pending();
+            installer.allow_generation_install(admitted);
+            const auto status=installer.command("install","install");
+            installer.close();
+            const bool clean=status==0 && installer.bad_requests()>0;
+            const auto readback=observe();
+            check_devices();
+            const auto installed=owner.complete(intent.generation,readback,true,!clean);
+            need(clean && installed.outcome==generation_record::Readback::installed,"generation install result; inspect durable journal");
+            health_bank->seal_installed();
+            std::cout<<Json{{"event","uboot_generation_installed"},{"receipt",Json::parse(generation_record::encode_receipt(installed))},
+                {"boot_activation",false},{"production_admission",false},{"health_capacity_sessions",health_bank->sessions()},
+                {"max_sampled_rauc_pss_kib",installer.sampled_pss()},
+                {"min_sampled_mem_available_kib",installer.sampled_available()}}.dump()<<'\n'<<std::flush;
+            return 0;
+        }
         std::optional<Json> reader_admission;
         if (parsed->at("version")==3) {
             const auto inventory=sbk::edge::root_reader_inventory::capture(journal.get(),lease.get());
@@ -248,18 +399,18 @@ int main(int argc, char** argv) {
                     else { need(proof.at("stage")=="bundle" && log.find("verity")!=log.npos,"candidate verity reason"); }
                 } else if (std::string_view(which)=="unsupported") { need(proof.at("stage")=="policy" && proof.at("assessment")=="incompatible","candidate unsupported declaration reason"); }
                 else { need(proof.at("stage")=="reader","candidate metadata/legacy reason"); }
-                need(device_hash("/dev/vdc",slot_bytes)==initial && environment()==before && sbk::edge::root_reader_inventory::capture(journal.get(),lease.get()).sha256==inventory.sha256,"candidate denial changed persistent state");
+                need(device_hash(slots->target().device,slot_bytes)==initial && environment()==before && sbk::edge::root_reader_inventory::capture(journal.get(),lease.get()).sha256==inventory.sha256,"candidate denial changed persistent state");
                 auto event=checked; event["inactive_sha256"]=initial; event["nor_sha256"]=hs(hash(before.data(),before.size())); event["inventory_sha256"]=inventory.sha256;
                 event["persistent_unchanged"]=true; std::cout<<event.dump()<<'\n'<<std::flush;
             }
             reader_admission=candidate_gate(installer,*parsed,raw_policy,"valid",active,boot);
-            need(reader_admission->at("proof").at("decision")=="compatible" && device_hash("/dev/vdc",slot_bytes)==initial && environment()==before &&
+            need(reader_admission->at("proof").at("decision")=="compatible" && device_hash(slots->target().device,slot_bytes)==initial && environment()==before &&
                 sbk::edge::root_reader_inventory::capture(journal.get(),lease.get()).sha256==inventory.sha256,"candidate admission did not remain readonly");
             std::cout<<reader_admission->dump()<<'\n'<<std::flush;
         }
         installer.start();
         if (parsed->at("version")!=3) {
-            need(installer.command("badca", "badca") != 0, "wrong CA accepted"); const auto wrong = installer.log("badca"); need(wrong.find("signature") != wrong.npos && wrong.find("verification") != wrong.npos && device_hash("/dev/vdc", slot_bytes) == initial && environment() == before, "wrong CA failure reason/state");
+            need(installer.command("badca", "badca") != 0, "wrong CA accepted"); const auto wrong = installer.log("badca"); need(wrong.find("signature") != wrong.npos && wrong.find("verification") != wrong.npos && device_hash(slots->target().device, slot_bytes) == initial && environment() == before, "wrong CA failure reason/state");
             need(installer.command("tampered", "tampered") != 0, "tampered payload accepted"); const auto tampered = installer.log("tampered"); need(tampered.find("verity") != tampered.npos && environment() == before, "tampered payload reason/state");
         } else {
             Clock clock; candidate_wire::live(reader_admission->at("request"),clock);
@@ -271,7 +422,7 @@ int main(int argc, char** argv) {
                 {"sampled_monotonic_ms",now->monotonic_ms},{"deadline_ms",reader_admission->at("request").at("deadline_ms")},{"reader_quiesced",true},{"production_admission",false}}.dump()<<'\n'<<std::flush;
         }
         need(installer.command("install", "install") == 0 && installer.bad_requests() > 0, "signed RAUC install failed"); installer.close();
-        const auto after = device_hash("/dev/vdc", slot_bytes); need(after == expected_image && device_hash("/dev/vdb", slot_bytes) == active && environment() == before, "signed slot readback/fallback/NOR");
+        const auto after = device_hash(slots->target().device, slot_bytes); need(after == expected_image && device_hash(slots->source().device, slot_bytes) == active && environment() == before, "signed slot readback/fallback/NOR");
         Json result{{"event", "uboot_signed_install"}, {"version", sbk::edge::rauc_install_lab::receipt_version(*parsed)}, {"operation", installer.operation()}, {"boot", boot}, {"candidate_sha256", after}, {"active_sha256", active}, {"image_bytes", slot_bytes},
             {"wrong_ca_denied", true}, {"tamper_denied", true}, {"inactive_written", true}, {"readback_verified", true}, {"readback_mode", "direct"}, {"child_quiesced", true}, {"boot_activation", false}, {"production_admission", false}, {"max_sampled_rauc_pss_kib", installer.sampled_pss()}, {"min_sampled_mem_available_kib", installer.sampled_available()}};
         if (parsed->at("version") != 1) { for (const auto* field : {"layout", "kernel_sha256", "kernel_release"}) { result[field] = parsed->at(field); } }

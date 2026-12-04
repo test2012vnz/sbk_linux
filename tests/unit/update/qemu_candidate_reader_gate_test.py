@@ -8,7 +8,7 @@ import importlib.util
 import tempfile
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools/qemu'))
-from ota_candidate_reader_gate import SELECTORS, verify
+from ota_candidate_reader_gate import INSTALL_NOTES, PINNED_READERS, PINNED_REQUEST, SELECTORS, verify, verify_generation
 
 
 def fixture():
@@ -103,6 +103,79 @@ class CandidateObservations(unittest.TestCase):
         self.reject(lambda p, c, e: e[9]['readers'][0].update(image_sha256='f' * 64))
         self.reject(lambda p, c, e: e[9].update(actual_writers_declared=False))
         self.reject(lambda p, c, e: e[9].update(version=True))
+
+
+class GenerationObservations(unittest.TestCase):
+    def generation_fixture(self, source='B'):
+        _, _, items = fixture()
+        event = copy.deepcopy(items[6])
+        event.update(event='uboot_generation_candidate_gate', persistent_unchanged=True, nor_sha256='a' * 64)
+        transaction = {'generation': 2, 'job': 'a' * 32, 'release_sha256': 'b' * 64,
+                       'source_slot': source, 'target_slot': 'A' if source == 'B' else 'B',
+                       'target_before_sha256': 'c' * 64, 'inventory_sha256': event['proof']['inventory_sha256']}
+        event['request'].update(version=2, transaction=transaction)
+        event['proof'].update(version=2, transaction=copy.deepcopy(transaction),
+                              current_install_note_sha256='d' * 64, candidate_install_note_sha256='e' * 64)
+        self.bind(event)
+        measured = {key: copy.deepcopy(event['request'][key]) for key in PINNED_REQUEST}
+        measured.update({key: event['proof'][key] for key in PINNED_READERS | INSTALL_NOTES | {'image_sha256'}})
+        measured['nor_sha256'] = event['nor_sha256']
+        return event, measured
+
+    def bind(self, event):
+        canonical = json.dumps(event['request'], sort_keys=True, separators=(',', ':')).encode()
+        event['proof']['request_sha256'] = hashlib.sha256(canonical).hexdigest()
+
+    def test_both_roles_and_independent_expected_values(self):
+        for source in ('A', 'B'):
+            event, measured = self.generation_fixture(source)
+            self.assertEqual(verify_generation(event, measured), event)
+
+    def test_both_install_notes_must_match_independent_pins(self):
+        for key in sorted(INSTALL_NOTES):
+            with self.subTest(key=key):
+                event, measured = self.generation_fixture()
+                event['proof'][key] = 'f' * 64
+                with self.assertRaises(ValueError):
+                    verify_generation(event, measured)
+                del event['proof'][key]
+                with self.assertRaises(ValueError):
+                    verify_generation(event, measured)
+                event, measured = self.generation_fixture()
+                del measured[key]
+                with self.assertRaises(ValueError):
+                    verify_generation(event, measured)
+
+    def test_resealed_wrong_generation_manifest_inventory_job_or_slots_fail(self):
+        for field, new in (('generation', 3), ('release_sha256', 'f' * 64), ('job', 'f' * 32),
+                           ('target_before_sha256', 'f' * 64), ('inventory_sha256', 'f' * 64), ('source_slot', 'A')):
+            with self.subTest(field=field):
+                event, measured = self.generation_fixture()
+                event['request']['transaction'][field] = new
+                if field == 'source_slot':
+                    event['request']['transaction']['target_slot'] = 'B'
+                event['proof']['transaction'] = copy.deepcopy(event['request']['transaction'])
+                event['proof']['inventory_sha256'] = event['request']['transaction']['inventory_sha256']
+                self.bind(event)
+                with self.assertRaises(ValueError):
+                    verify_generation(event, measured)
+
+    def test_different_boot_false_unchanged_and_late_or_legacy_reply_fail(self):
+        for field, new in (('version', 1), ('sampled_monotonic_ms', 91600), ('actual_writers_declared', False),
+                           ('image_verified', False), ('candidate_note_sha256', 'f' * 64)):
+            event, measured = self.generation_fixture()
+            event['proof'][field] = new
+            with self.assertRaises(ValueError):
+                verify_generation(event, measured)
+        event, measured = self.generation_fixture()
+        event['request']['boot'] = event['proof']['boot'] = '11111111-1111-4111-8111-111111111112'
+        self.bind(event)
+        with self.assertRaises(ValueError):
+            verify_generation(event, measured)
+        event, measured = self.generation_fixture()
+        event['persistent_unchanged'] = False
+        with self.assertRaises(ValueError):
+            verify_generation(event, measured)
 
 
 class CandidatePayloadVolume(unittest.TestCase):

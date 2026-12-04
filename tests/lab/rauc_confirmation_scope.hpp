@@ -5,11 +5,18 @@
 
 namespace sbk::edge::rauc_confirmation_lab {
 using namespace sbk::edge::boot_effect_lab;
-inline Map healthy_boot_state(Map before, std::string_view current) {
+enum class HealthBootOrder { preserve, promote_exhausted_fallback };
+inline Map healthy_boot_state(Map before, std::string_view current, HealthBootOrder order = HealthBootOrder::preserve) {
     need(current == "A" || current == "B", "known healthy boot slot");
+    need(order == HealthBootOrder::preserve || order == HealthBootOrder::promote_exhausted_fallback, "known healthy boot order policy");
     need(before.at("BOOT_ORDER") == "A B" || before.at("BOOT_ORDER") == "B A", "closed boot order");
     for (const auto* name : {"BOOT_A_LEFT", "BOOT_B_LEFT"}) {
         const auto& value = before.at(name); need(value.size() == 1 && value[0] >= '0' && value[0] <= '3', "closed boot counter");
+    }
+    if (order == HealthBootOrder::promote_exhausted_fallback) {
+        const auto* other = current == "A" ? "B" : "A";
+        need(before.at(std::string("BOOT_") + other + "_LEFT") == "0", "fallback peer must be exhausted");
+        before["BOOT_ORDER"] = std::string(current) + ' ' + other;
     }
     before[std::string("BOOT_") + std::string(current) + "_LEFT"] = "3";
     return before;

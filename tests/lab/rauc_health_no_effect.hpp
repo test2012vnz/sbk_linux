@@ -59,7 +59,8 @@ public:
         need(!::syscall(SYS_renameat2, directory_.value, stage.c_str(), directory_.value, name.c_str(), RENAME_NOREPLACE));
         point("outcome_renamed"); sync(); point("directory_synced"); return out;
     }
-    unsigned recover_staging(const std::string& actual_boot, const std::string& sector_sha) {
+    unsigned recover_staging(const std::string& actual_boot, const std::string& sector_sha,
+                             const std::function<bool(std::string_view)>& validated_extra = {}) {
         const int descriptor = ::openat(directory_.value, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC); need(descriptor >= 0);
         using Directory = std::unique_ptr<DIR, int(*)(DIR*)>; Directory directory(::fdopendir(descriptor), ::closedir);
         if (!directory) { (void)::close(descriptor); need(false); }
@@ -72,7 +73,7 @@ public:
             need(++entries <= 256); std::smatch matched;
             if (std::regex_match(name, matched, pattern)) { operations.push_back(matched[1].str()); }
             else if (name == "health-gc.json" || name == "health-gc.next.json") { other_transaction = true; }
-            else if (!std::regex_match(name, known)) { unknown = true; }
+            else if (!std::regex_match(name, known) && !(validated_extra && validated_extra(name))) { unknown = true; }
         }
         need(operations.size() <= 1); // One serial operation; ambiguity is not GC.
         if (!operations.empty()) { need(!unknown && !other_transaction); }

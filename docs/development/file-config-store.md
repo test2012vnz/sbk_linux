@@ -82,6 +82,22 @@ Retry cùng operation ID sau lỗi trước intent có thể thu hồi đúng `s
 
 Descriptor walk no-follow mọi component, root identity/lock inode được kiểm lại. Ancestor group/world-writable bị từ chối trừ trusted sticky directory; final root 0700 đúng euid. Regular file 0600/euid/one link; store directory 0700. FIFO/device/symlink bị loại trước readable open. Read dùng O_PATH pin rồi mở descriptor đã xác minh; directory sync không dùng O_PATH.
 
+Sửa04/12/2026 tại [Manager branch IPC CP1](config-branch-ipc.md#cp1-stage2--04122026):
+process umask0177 cần cho socket có thể làm mkdir0700 thành0600. Sau successful
+exclusive mkdir, Linux mở directory no-follow, kiểm owner/type/private bits,
+fchmod0700 trên descriptor khi mode chưa đúng rồi revalidate parent/name/inode.
+Không đổi umask toàn process, không chmod path đã tồn tại; existing unsafe
+directory vẫn bị từ chối. fsync durability vẫn do transaction/caller thực hiện;
+lỗi giữa tạo/pin/chmod/recheck không trả success. Regression nested directories
+dưới umask0177 và non-root UID65534 đã đạt; không suy ra power-cut/eMMC pass.
+
+`DurableFiles::open_root` mở child single-leaf tương đối từ pinned parent FD.
+Create exclusive directory+owner.lock, sync child lock/directory và container
+lock/directory, recheck binding trước success. Existing không tạo/repair/chmod
+hoặc sync dữ liệu; mỗi root giữ flock riêng. Default unsupported cho adapter
+chưa hỗ trợ, không fallback ra absolute path. [Factory/ownership/checkpoint](config-branch-directory-factory.md)
+mô tả container namespace/quota và caller lifetime; đây chưa là boot selection.
+
 Short read/write và EINTR có retry hữu hạn 32 liên tiếp; zero write/unexpected EOF/oversize/sync/close error đều được kiểm. Close chỉ một lần, không retry FD Linux đã giải phóng. RAII giữ FD/DIR/lock; lock file không unlink. LinuxFileIo là seam cho fault tests, close override phải consume FD như Linux.
 
 Không sửa hardware loader cũ vốn cho phép symlink. Không hứa hard deadline cho fsync trong kernel; cancellation sau publish không biến saved thành chưa lưu. API không tự áp quyền IPC lab sang production UID/group policy.

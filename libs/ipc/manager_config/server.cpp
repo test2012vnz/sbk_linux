@@ -36,6 +36,10 @@ struct CompletedCredentialAck {
 bool has(const Peer& p, Role role) { return (p.roles & static_cast<unsigned>(role)) != 0; }
 struct Access { bool allowed; std::string_view feature; std::string_view additional_feature{}; };
 Access access(const Peer& p, const Payload& body) {
+    if (const auto* branch=std::get_if<BranchRequest>(&body)) {
+        return source_maintenance_action(branch->action)?Access{has(p,Role::source_maintenance_operator),source_maintenance_v1,config_branches_v1}:
+            Access{has(p,Role::branch_operator),config_branches_v1};
+    }
     if (const auto* query = std::get_if<ArchiveCatalogQuery>(&body)) {
         return {has(p, std::holds_alternative<ArchiveCatalogData>(query->action) ? Role::archive_publisher : Role::catalog_reader), archive_catalog_v1};
     }
@@ -66,7 +70,8 @@ public:
         : options(std::move(value)), clock(options.clock),
           low_memory_profile(options.resource_profile == ResourceProfile::low_memory_256_mib) {}
     void start() {
-        if (started || !options.handler || !negotiate(HelloRequest{}, options.build_id)) { throw std::invalid_argument("manager_ipc_options"); }
+        if (started || !options.handler || !negotiate(HelloRequest{}, options.build_id)||
+            (options.enable_source_maintenance&&!options.enable_config_branches)) { throw std::invalid_argument("manager_ipc_options"); }
         started = true;
         std::promise<void> ready;
         auto future = ready.get_future();
@@ -74,6 +79,7 @@ public:
         future.get();
     }
     void stop() noexcept { worker.request_stop(); if (worker.joinable()) { worker.join(); } }
+    ClockFailure clock_failure() const noexcept { return clock.failure(); }
 private:
     ServerOptions options;
     Clock clock;
@@ -175,23 +181,24 @@ private:
         }
     }
     void receive(zmq::socket_t& socket, std::int64_t now) {
-        Credit scratch(process_budget(), request_cap);
+        const auto receive_cap=options.enable_config_branches?branch_request_cap:request_cap;
+        Credit scratch(process_budget(), receive_cap);
         if (!scratch) { return; }
         zmq::message_t route, body;
         SecretMessageWiper wipe_body(body);
         if (!socket.recv(route, zmq::recv_flags::dontwait)) { return; }
         if (!route.more() || !socket.recv(body, zmq::recv_flags::dontwait)) { throw std::runtime_error("manager_ipc_framing"); }
         if (body.more()) {
-            const auto remaining = body.size() <= request_cap ? request_cap - body.size() : 0U;
+            const auto remaining = body.size() <= receive_cap ? receive_cap - body.size() : 0U;
             if (!drain_and_wipe(socket, true, remaining)) { throw std::runtime_error("manager_ipc_framing"); }
             return;
         }
-        if (route.size() == 0 || route.size() > 64 || body.size() > request_cap) { return; }
+        if (route.size() == 0 || route.size() > 64 || body.size() > receive_cap) { return; }
         const char* user = ::zmq_msg_gets(body.handle(), "User-Id");
         const auto who = std::find_if(options.peers.begin(), options.peers.end(), [&](const Peer& p) { return user && p.principal == user; });
         if (who == options.peers.end()) { return; }
         const auto principal = static_cast<std::size_t>(who - options.peers.begin());
-        auto decoded = decode(view(body), MessageKind::request);
+        auto decoded = decode(view(body), MessageKind::request,Limits{receive_cap,legacy_reply_cap});
         const auto sampled = clock.check();
         if (!decoded.successful() || !sampled || !fresh(decoded.value->header, clock, *sampled)) { return; }
         auto& req = *decoded.value;
@@ -206,7 +213,9 @@ private:
                 options.enable_config_catalog && has(*who, Role::catalog_reader),
                 options.enable_archive_catalog && (has(*who, Role::archive_publisher) || has(*who, Role::catalog_reader)),
                 options.enable_time_policy_catalog && has(*who, Role::catalog_reader),
-                options.enable_storage_inventory && has(*who, Role::catalog_reader));
+                options.enable_storage_inventory && has(*who, Role::catalog_reader),
+                options.enable_config_branches && (has(*who, Role::branch_operator)||has(*who,Role::source_maintenance_operator)),
+                options.enable_source_maintenance&&has(*who,Role::source_maintenance_operator));
             if (!choice) { send(socket, address, req, Error{ErrorCode::unsupported_feature}, {}); return; }
             if (low_memory_profile && !selected(*choice, credential_delivery_v1)) {
                 choice->limits.reply = std::min(choice->limits.reply, low_memory::regular_reply_bytes);
@@ -275,7 +284,8 @@ private:
             constexpr auto known_roles = static_cast<unsigned>(Role::status_reader) |
                 static_cast<unsigned>(Role::site_reader) | static_cast<unsigned>(Role::network_owner) |
                 static_cast<unsigned>(Role::credential_consumer) | static_cast<unsigned>(Role::runtime_owner) |
-                static_cast<unsigned>(Role::time_reader) | static_cast<unsigned>(Role::catalog_reader) | static_cast<unsigned>(Role::archive_publisher);
+                static_cast<unsigned>(Role::time_reader) | static_cast<unsigned>(Role::catalog_reader) | static_cast<unsigned>(Role::archive_publisher) |
+                static_cast<unsigned>(Role::branch_operator)|static_cast<unsigned>(Role::source_maintenance_operator);
             for (const auto& p : options.peers) {
                 if (!p.roles || (p.roles & ~known_roles)) { throw std::invalid_argument("manager_ipc_role"); }
                 keys.push_back({p.public_key, p.principal, true});
@@ -285,7 +295,7 @@ private:
             platform::linux::IpcEndpoint endpoint(options.directory);
             Zap zap(*context, peers, std::string_view(manager_domain));
             ReadListeners listener(*context, endpoint, options.secret_key, manager_domain,
-                4);
+                4,options.enable_config_branches?branch_request_cap:request_cap);
             instance = uuid();
             if (!clock.check()) { throw std::runtime_error("manager_ipc_clock"); }
             ready.set_value(); signaled = true;
@@ -372,4 +382,5 @@ Server::Server(ServerOptions options) : impl_(std::make_unique<Impl>(std::move(o
 Server::~Server() { stop(); }
 void Server::start() { impl_->start(); }
 void Server::stop() noexcept { impl_->stop(); }
+ClockFailure Server::clock_failure() const noexcept { return impl_->clock_failure(); }
 }

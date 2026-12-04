@@ -27,6 +27,7 @@ public:
     explicit Impl(ClientOptions value) : options(std::move(value)), clock(options.clock),
         worker([this](std::stop_token stop) { run(stop); }) {}
     ~Impl() { stop(); }
+    ClockFailure clock_failure() const noexcept { return clock.failure(); }
     void stop() noexcept {
         worker.request_stop();
         changed.notify_all();
@@ -57,15 +58,16 @@ public:
         const auto now = Steady::now();
         if (deadline <= now || deadline > now + 5s) { return fail_call(CodecError::deadline_expired, credential); }
         const auto index = payload.index();
+        const bool branch=std::holds_alternative<BranchRequest>(payload);
         const bool regular = (index < 14 && index % 2 == 0) || std::holds_alternative<GetPollingConfig>(payload) ||
             std::holds_alternative<SubmitPollingReceipt>(payload) || std::holds_alternative<GetTimeStatus>(payload) ||
-            std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ArchiveCatalogQuery>(payload);
+            std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ArchiveCatalogQuery>(payload) || branch;
         const bool credential_ack = std::holds_alternative<CredentialBundleAckRequest>(payload);
         const bool credential_request = std::holds_alternative<CredentialBundleRequest>(payload);
         if ((!regular && !credential_ack && !credential_request) || credential != credential_request) {
             return fail_call(CodecError::invalid_message, credential);
         }
-        Call job{std::move(payload), credential ? deadline : std::min(deadline, now + 500ms), {}, liveness, credential};
+        Call job{std::move(payload), (credential || branch) ? deadline : std::min(deadline, now + 500ms), {}, liveness, credential};
         const auto expiry = job.deadline;
         auto result = job.completion.get_future();
         {
@@ -238,6 +240,10 @@ private:
                             if (options.offer_config_catalog) { offer.supported.emplace_back(config_catalog_read_v1); }
                             if (options.offer_time_policy_catalog) { offer.supported.emplace_back(time_policy_catalog_v1); }
                             if (options.offer_storage_inventory) { offer.supported.emplace_back(storage_inventory_v1); }
+                            if (options.offer_config_branches) {
+                                offer.supported.emplace_back(config_branches_v1); offer.branch_request_bytes=branch_request_cap;
+                                if(options.offer_source_maintenance){offer.supported.emplace_back(source_maintenance_v1);}
+                            }
                             offer.limits.reply = requested_reply_cap;
                             offer.required = options.required_features;
                             result = exchange(*socket, offer, job->deadline, client, {}, effective, stop);
@@ -246,7 +252,9 @@ private:
                                     const bool consistent = std::all_of(hello->features.begin(), hello->features.end(), [&](const auto& f) {
                                         return std::find(offer.supported.begin(), offer.supported.end(), f) != offer.supported.end();
                                     }) && std::all_of(offer.required.begin(), offer.required.end(), [&](const auto& f) { return selected(*hello, f); });
-                                    if (consistent && hello->limits.request <= offer.limits.request && hello->limits.reply <= offer.limits.reply) {
+                                    const auto request_limit=selected(*hello,config_branches_v1)&&offer.branch_request_bytes?
+                                        *offer.branch_request_bytes:offer.limits.request;
+                                    if (consistent && hello->limits.request <= request_limit && hello->limits.reply <= offer.limits.reply) {
                                         server = result.value->header.server_instance;
                                         negotiated_features = std::move(hello->features);
                                         effective = hello->limits; negotiated = true; delay = 250ms;
@@ -256,9 +264,14 @@ private:
                         }
                         if (negotiated) {
                             const auto* catalog = std::get_if<GetConfigCatalog>(&job->payload);
-                            if (catalog && ((catalog->owner == CatalogOwner::time_policy &&
+                            const auto* branch=std::get_if<BranchRequest>(&job->payload);
+                            if ((std::holds_alternative<BranchRequest>(job->payload) &&
+                                std::find(negotiated_features.begin(),negotiated_features.end(),config_branches_v1)==negotiated_features.end()) ||
+                                (branch&&source_maintenance_action(branch->action)&&
+                                std::find(negotiated_features.begin(),negotiated_features.end(),source_maintenance_v1)==negotiated_features.end()) ||
+                                (catalog && ((catalog->owner == CatalogOwner::time_policy &&
                                 std::find(negotiated_features.begin(), negotiated_features.end(), time_policy_catalog_v1) == negotiated_features.end()) ||
-                                (catalog->storage_inventory && std::find(negotiated_features.begin(), negotiated_features.end(), storage_inventory_v1) == negotiated_features.end()))) {
+                                (catalog->storage_inventory && std::find(negotiated_features.begin(), negotiated_features.end(), storage_inventory_v1) == negotiated_features.end())))) {
                                 local_feature_rejected = true;
                                 result = fail(CodecError::unsupported_feature);
                             } else {
@@ -323,4 +336,5 @@ Result<Message> Client::acknowledge_credential_bundle(CredentialBundleDelivery& 
     } catch (...) { return {{}, CodecError::allocation_failed}; }
 }
 void Client::stop() noexcept { impl_->stop(); }
+ClockFailure Client::clock_failure() const noexcept { return impl_->clock_failure(); }
 }

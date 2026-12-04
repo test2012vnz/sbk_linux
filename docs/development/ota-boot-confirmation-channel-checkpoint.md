@@ -71,3 +71,26 @@ handoff lease được kiểm chứng. Preflight image hash có thể chậm; b�
 hoặc nới original500ms thành5s. Sau đó mới fault/reboot A/B trên QEMU256MiB/hai NIC
 và independent raw audit. Các hạng mục main target/admission, first image-write
 gate, reciprocal update/data rollback và C3 vẫn giữ nguyên phạm vi.
+
+## Bổ sung generation LAB ngày 03/12/2026
+
+Native channel mode nhận tùy chọn `--operation-budget-ms=N` với số nguyên
+10..1000, tối đa một lần, cùng `--enroll` tùy chọn. Bỏ tùy chọn giữ 500 ms.
+Budget được đặt trước khi tạo issued/deadline cho từng request; không gia hạn
+request đã phát, không đổi wire version hoặc trần 1000 ms của channel.
+File-backend mode và default `ConfirmationOptions` giữ nguyên.
+
+Root launcher của generation config v4 truyền đúng budget 1000 ms; legacy
+launcher giữ default 500 ms. QEMU R4 đã chứng minh cold health có thể hết
+500 ms sau intent/plan và bị guard chặn trước erase: NOR thực vẫn đúng
+preimage. Đây là cấu hình window mới cho pipeline có durable plan/proof,
+không biến operation cũ hết hạn thành quyền ghi mới.
+
+Regression channel có ca trả lời hợp lệ chậm 600 ms trong original window
+1000 ms và từ chối budget ngoài contract trước dispatch; các ca default
+500 ms, lost reply, ACK-only và resume/no-regrant vẫn chạy. Group Debug
+channel/Owner/observer đạt **3/3**, ASan/UBSan channel/Owner **2/2**. Updater
+và Owner cross-build AArch64 đạt, gateway package mới pin updater ELF đã
+strip. Log tại `build/evidence/ota-generation-v5/r4/`. Fresh R5 đang kiểm
+actual cold boot và reciprocal install; chưa là nghiệm thu board/production.
+[Technical generation](ota-install-generation-journal.md#ngân-sách-request-của-generation-lab).

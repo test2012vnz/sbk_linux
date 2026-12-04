@@ -77,22 +77,30 @@ def bundle(output, source_image, tool_json, private, compatible='sbk.edge.qemu.s
     return payload
 
 
-def exercise(output, prepared, trial=None, cold=False, cold_index=None):
+def boot_prefix(cold, cold_index, generation):
+    prefix = 'cold' if cold else 'install'
+    if cold_index is not None:
+        if not cold or type(cold_index) is not int or not 2 <= cold_index <= (10 if generation else 4):
+            raise ValueError('bounded recovery cold index')
+        prefix += '-' + str(cold_index)
+    return prefix
+
+
+def exercise(output, prepared, trial=None, cold=False, cold_index=None, *, generation=False):
+    prefix = boot_prefix(cold, cold_index, generation)
     args = [prepared['qemu'], '-machine', 'virt', '-accel', 'tcg,thread=single', '-cpu', 'cortex-a53', '-smp', '2', '-m', '256', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
         '-bios', prepared['firmware'], '-drive', 'if=pflash,format=raw,index=1,file=' + prepared['envstore'], '-device', 'virtio-rng-pci,addr=0x7']
     if prepared.get('gateway_clock_model') == 'instruction': args += ['-icount', 'shift=0,sleep=off']
+    if prepared.get('legacy_recovery'): args += ['-rtc', 'base=' + prepared['legacy_rtc']]
     for index, disk in enumerate(prepared['disks']):
         readonly = 'on' if disk.get('readonly', True) else 'off'; address = 4 + index if index < 3 else 5 + index
         args += ['-drive', f"file={disk['file']},format=raw,if=none,id=disk{index},readonly={readonly}", '-device', f"virtio-blk-pci,drive=disk{index},addr={hex(address)},serial={disk['serial']}"]
     for index, mac in enumerate(MACS):
         args += ['-netdev', f'user,id=net{index},restrict=on,net=' + ('192.0.2.0/24' if index == 0 else '198.51.100.0/24'), '-device', f'virtio-net-device,netdev=net{index},mac={mac}']
-    prefix = 'cold' if cold else 'install'
-    if cold_index is not None:
-        if not cold or not isinstance(cold_index, int) or not 2 <= cold_index <= 4: raise ValueError('bounded recovery cold index')
-        prefix += '-' + str(cold_index)
     (output / (prefix + '-command.json')).write_text(json.dumps(args, indent=2) + '\n')
     commands = [b'setenv kernel_addr_r 0x40200000', b'setenv scriptaddr 0x4b000000', b'setenv BOOT_ORDER A B', b'setenv BOOT_A_LEFT 3', b'setenv BOOT_B_LEFT 0',
         b"setenv bootcmd 'virtio scan; load virtio 0:0 ${scriptaddr} /boot.scr; source ${scriptaddr}'", b'run bootcmd']
+    if prepared.get('legacy_recovery'): commands.insert(2, b'setenv ramdisk_addr_r 0x48000000')
     child = subprocess.Popen(args, env=prepared['environment'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, start_new_session=True)
     selector = selectors.DefaultSelector(); selector.register(child.stdout, selectors.EVENT_READ); started = time.monotonic(); pending = bytearray(); total = 0; interrupted = False; index = 0; events = []; selections = []; kernels = []
     boot_started = started; native_boots = set()
@@ -101,7 +109,7 @@ def exercise(output, prepared, trial=None, cold=False, cold_index=None):
         if not cold: child.stdin.write(b' ' * 32); child.stdin.flush()
         with (output / (prefix + '-serial.log')).open('xb') as log:
             while True:
-                budget = 900 if prepared.get('candidate_reader_gate') and not cold and len(native_boots) <= 1 else 300 if prepared.get('gateway_boot') else 180
+                budget = 900 if generation or (prepared.get('candidate_reader_gate') and not cold and len(native_boots) <= 1) else 300 if prepared.get('gateway_boot') else 180
                 if time.monotonic() - (boot_started if prepared.get('gateway_boot') else started) > budget: raise TimeoutError('signed install guest deadline')
                 if not selector.select(0.1): continue
                 chunk = os.read(child.stdout.fileno(), 4096)
@@ -131,6 +139,10 @@ def exercise(output, prepared, trial=None, cold=False, cold_index=None):
     finally:
         if child.poll() is None: os.killpg(child.pid, signal.SIGKILL)
         child.wait(timeout=3); selector.close(); child.stdin.close(); child.stdout.close()
+    if generation:
+        if len(selections) != 1 or len(kernels) != 1:
+            raise ValueError('one actual boot per generation VM process required')
+        return {'events': events, 'selections': selections, 'kernels': kernels}
     if trial:
         expected = (['SBK_BOOT_SELECTION slot=B A=3 B=2'] if cold and trial == 'confirm' else
             ['SBK_BOOT_SELECTION slot=A A=2 B=0'] if cold else
@@ -161,7 +173,27 @@ def main():
     parser.add_argument('--legacy-reader', type=Path, help='Pinned historical ARM64 helper without a reader note')
     parser.add_argument('--health-recovery', action='store_true', help='Explicit LAB owner crash/reply-loss plus four cold boots')
     parser.add_argument('--health-no-effect', action='store_true', help='Explicit LAB precommit expiry, two no-regrant resumes, metadata denial and fallback')
+    parser.add_argument('--generation-lab', action='store_true', help='Private versioned A0 -> B1 -> A2 real boot/health LAB')
+    parser.add_argument('--generation-fallback', action='store_true', help='Eleven-boot post-confirm fallback fixture with three real failed startups')
+    parser.add_argument('--generation-preconfirm', action='store_true', help='Five-boot pre-confirm source recovery and next signed install')
+    parser.add_argument('--generation-health-capacity', action='store_true', help='Require preinstalled original-inode health resources in the five-boot generation LAB')
+    parser.add_argument('--prepare-only', action='store_true', help='Build generation LAB images without starting QEMU')
     args = parser.parse_args(); os.umask(0o077); output = args.output.resolve()
+    if args.generation_health_capacity and (not args.generation_lab or args.generation_fallback or args.generation_preconfirm):
+        parser.error('generation-health-capacity requires the standard five-boot generation LAB')
+    if args.prepare_only and not args.generation_lab: parser.error('prepare-only requires generation LAB')
+    if args.generation_fallback and not args.generation_lab: parser.error('generation-fallback requires generation LAB')
+    if args.generation_preconfirm and (not args.generation_lab or args.generation_fallback):
+        parser.error('generation-preconfirm requires generation LAB without another startup fault scenario')
+    if args.generation_lab:
+        if not all((args.gateway_package_json, args.health_owner, args.trial_lab, args.guard_launcher)) or args.health_recovery or args.health_no_effect or args.limited_reader or args.legacy_reader or args.trial:
+            parser.error('generation LAB requires gateway/native helpers, without legacy trial/fault/reader fixtures')
+        if args.generation_preconfirm:
+            from ota_preconfirm_recovery import run
+        else:
+            from ota_generation_lab import run
+        run(args, trust=trust, rebuild=rebuild, exercise=exercise)
+        return
     if bool(args.trial) != bool(args.trial_lab) or bool(args.trial) != bool(args.guard_launcher): parser.error('trial mode requires both trial helpers')
     if args.gateway_package_json and not args.trial: parser.error('paired gateway mode requires trial')
     if args.gateway_clock_model != 'wall' and not args.gateway_package_json: parser.error('instruction clock requires explicit gateway package')
