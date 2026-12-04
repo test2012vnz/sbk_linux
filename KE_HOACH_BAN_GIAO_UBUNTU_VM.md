@@ -2,6 +2,8 @@
 
 Ngày04/12/2026. File này là điểm bắt đầu cho người/agent tiếp quản máy mới.
 Máy mới đã được xác nhận: **Windows host, chạy Ubuntu bằng VMware**.
+**Project/Git working copy chính nằm trên Windows**, ví dụ
+`D:\Project\code_linux_v2`; Ubuntu chỉ giữ bản sao phục vụ build/test.
 Chỉ bàn giao và khôi phục môi trường ở lượt này; phát triển tính năng vẫn
 tạm dừng theo yêu cầu. Không tự coi việc đọc file này là lệnh triển khai tiếp.
 
@@ -33,8 +35,8 @@ tiếp tục giữ RAM256MiB, tối đa hai Ethernet: một WAN, một LAN.
 | Mốc | Công việc | Điều kiện hoàn thành |
 | --- | --- | --- |
 | M0 | Giữ source Git và sao lưu artifact cần thiết từ máy cũ | Remote chứa checkpoint; có manifest/hash của gói sao lưu; không xóa dữ liệu cũ |
-| M1 | Dựng Ubuntu VM và workspace trên filesystem Linux | Ubuntu24.04/x86_64, đủ disk/RAM, Internet Git/dependency hoạt động |
-| M2 | Clone và khôi phục dependency archives | Đúng main/checkpoint; lock giữ nguyên; không dùng CMakeCache/object cũ |
+| M1 | Dựng Ubuntu VM, SSH/shared folder và build mirror trên ext4 | Ubuntu24.04/x86_64, đủ disk/RAM; Windows vẫn là source chính |
+| M2 | Clone trên Windows, đồng bộ một chiều và khôi phục dependency archives | Mirror khớp source Windows; lock giữ nguyên; không dùng CMakeCache/object cũ |
 | M3 | Build/test native đầu tiên trên máy mới | Có toolchain/evidence mới và focused tests đạt; không nhận pass máy cũ là pass máy mới |
 | M4 | Khôi phục gateway component environment | RTU/TCP/IEC104/archive configure/build đúng option, dependency root mới |
 | M5 | Chuẩn bị lại ARM64/QEMU inputs | Sysroot/toolchain/kernel/U-Boot/RAUC/protoc có manifests/hash và path mới hợp lệ |
@@ -48,14 +50,14 @@ thay VMware bằng QEMU và không cấp Ubuntu VM chỉ256MiB RAM.
 
 | Nơi chạy | Công việc |
 | --- | --- |
-| Windows | Mở VMware, quản lý virtual disk, dùng terminal SSH/editor remote và chuyển gói bàn giao |
-| Ubuntu trong VMware | Clone Git, giữ source chuẩn, CMake/Ninja/GCC, native tests, cross-build, đóng gói và chạy QEMU |
+| Windows | Giữ project/Git chính, chỉnh sửa source, commit/push; mở VMware và điều khiển build qua SSH |
+| Ubuntu trong VMware | Nhận source mirror từ Windows; CMake/Ninja/GCC, native tests, cross-build, đóng gói và chạy QEMU |
 | Guest QEMU ARM64 | DUT256MiB/hai Ethernet WAN-LAN, kiểm service/boot/OTA theo scope được duyệt |
 
-Source chuẩn ở `~/work/sbk_linux` trong Ubuntu. Windows có thể thao tác qua
-terminal SSH hoặc editor hỗ trợ remote workspace. Không mặc định source ở
-Windows và Ubuntu là hai bản độc lập có thể sửa luân phiên; nếu muốn editor
-chỉ làm việc với ổ Windows, cần chốt quy trình đồng bộ một chiều trước.
+Source chuẩn ở Windows. `~/work/sbk_linux` trong Ubuntu là **build mirror**,
+không phải nơi chỉnh sửa/commit độc lập. Đồng bộ một chiều Windows→Ubuntu trước
+checkpoint; binary/cache/evidence ở Ubuntu. Không build một bản clone VM cũ rồi
+nhận nó là test cho những chỉnh sửa mới ở Windows.
 
 Dùng **Ubuntu24.04 LTS x86_64** để gần môi trường WSL và GitHub CI hiện tại;
 đây là baseline dự án, không phải tuyên bố phiên bản Ubuntu mới nhất. Nếu VM
@@ -71,9 +73,10 @@ Máy8GiB bắt đầu build `-j2`; chỉ tăng parallel khi đã quan sát RAM/d
   Theo dõi cả free space host và `df` trong Ubuntu: thin virtual disk còn trống
   trong guest không đồng nghĩa host còn chỗ. Chừa khoảng40GiB free trong VM
   trước đợt build/QEMU lớn, dùng ngân sách riêng cho mỗi cohort.
-- Source/build/cache ở ext4 bên trong Ubuntu, ví dụ `~/work/sbk_linux`;
-  không đặt build đang chạy trên `/mnt/hgfs`, shared folder hoặc ổ Windows mount.
-  Shared folder/SSH/USB chỉ dùng để chuyển file. Không kỳ vọng VM luôn nhanh
+- Source chính ở Windows; bản source mirror/build/cache ở ext4 Ubuntu, ví dụ
+  `~/work/sbk_linux`. Shared folder chỉ đọc như `/mnt/hgfs/sbk_project` cấp
+  source đầu vào để đồng bộ, không đặt build đang chạy trên đó.
+  Không kỳ vọng VM luôn nhanh
   hơn máy cũ: CPU/RAM/SSD và cold dependency build vẫn quyết định thời gian.
 - Một NIC NAT của Ubuntu VM đủ để clone/download. Hai NIC WAN/LAN là hai NIC
   của **guest QEMU**; không cần gán vai trò WAN/LAN cho hai NIC thật của host.
@@ -120,14 +123,87 @@ trực tiếp vào PowerShell chưa kết nối. Có thể gọi một lệnh bu
 ssh ubuntu_user@192.168.100.128 'cd ~/work/sbk_linux && cmake --build --preset linux-debug --parallel 2 --target sbk-edge-root-reader-source-tests'
 ```
 
-SSH từ Windows vào Ubuntu và quyền clone private GitHub repo là hai bước đăng
-nhập khác nhau. Không chép token Git Windows vào source. Shared folder VMware
-`/mnt/hgfs` dùng chuyển tar/ZIP; giải nén và build trên ext4 Ubuntu. Khi lấy
+Quyền SSH vào Ubuntu và quyền GitHub trên Windows là hai bước đăng nhập khác
+nhau. Không chép token Git Windows vào source. Shared folder VMware cấp source
+đầu vào và chuyển tar/ZIP; source mirror/build thực đặt trên ext4. Khi lấy
 artifact về Windows, giữ manifest/hash đi cùng; không chuyển build directory
 thành workspace Windows rồi dùng lại CMakeCache.
 
 Hướng dẫn chính thức: [Ubuntu OpenSSH server](https://documentation.ubuntu.com/server/how-to/security/openssh-server/),
 [Windows SSH client](https://learn.microsoft.com/en-us/windows/terminal/tutorials/ssh).
+
+### Đồng bộ source Windows → Ubuntu
+
+Trong VMware Shared Folders, chia sẻ **project Windows chính** với tên ví dụ
+`sbk_project`, đặt read-only đối với Ubuntu. Xác nhận đường dẫn mount thật;
+`/mnt/hgfs/sbk_project` dưới đây chỉ là ví dụ, không phải mount đã được cấu hình.
+Không đổi vai trò WAN/LAN của DUT để làm shared folder hoạt động.
+
+Lần đầu, sau khi clone project trên Windows ở mục5, tạo mirror độc lập trên
+ext4 từ Git local của project Windows. Không hardlink object với nguồn:
+
+```bash
+SRC=/mnt/hgfs/sbk_project
+test -d "$SRC/.git" && test -f "$SRC/CMakeLists.txt"
+mkdir -p "$HOME/work"
+git clone --no-hardlinks "$SRC" "$HOME/work/sbk_linux"
+git -C "$HOME/work/sbk_linux" config core.filemode false
+```
+
+Ubuntu mirror có origin trỏ shared source local, không cần chép credential
+Windows hoặc push từ mirror. Nếu Git báo ownership không tin cậy, xác minh
+đúng shared project rồi chỉ cho phép đúng path đó; không tắt kiểm tra toàn cục.
+
+Mỗi checkpoint phải tạm ngừng chỉnh sửa Windows trong lúc snapshot/sync.
+Ghi lại `git rev-parse HEAD` và `git status --short` trên Windows. Source đã
+commit có thể được fetch từ Windows; source chưa commit cần đồng bộ cả file
+mới/sửa/xóa. Trong Ubuntu, chỉ sau khi xác minh đây là **mirror dùng riêng**:
+
+Khối sau chạy trong subshell: lỗi kiểm path dừng cả khối, không làm tiếp tới
+reset/sync. Fetch/reset chỉ cập nhật **index/HEAD của mirror** theo Git Windows;
+`--dry-run` áp dụng riêng cho bước rsync, không có nghĩa Git metadata không đổi.
+
+```bash
+(
+  set -euo pipefail
+  SRC=$(realpath -e /mnt/hgfs/sbk_project)
+  MIRROR=$(realpath -e "$HOME/work/sbk_linux")
+  test "$MIRROR" = "$HOME/work/sbk_linux"
+  test "$SRC" != "$MIRROR"
+  test -d "$SRC/.git"
+  test -d "$MIRROR/.git"
+  test -f "$SRC/CMakeLists.txt"
+  test "$(git -C "$MIRROR" remote get-url origin)" = "$SRC"
+  git -C "$MIRROR" fetch origin HEAD
+  git -C "$MIRROR" reset --mixed FETCH_HEAD
+  rsync -a --no-owner --no-group --checksum --delete --dry-run --itemize-changes \
+    --exclude='/.git/' --exclude='/build/' --exclude='/.cache/' --exclude='/out/' \
+    --exclude='node_modules/' --exclude='__pycache__/' --exclude='*.pyc' \
+    --exclude='dist/' --exclude='coverage/' --exclude='test-results/' \
+    --exclude='playwright-report/' --exclude='.env*' --exclude='*.key' \
+    --exclude='*.db*' --exclude='*.log' --exclude='*.img' \
+    --exclude='*.qcow2' --exclude='*.raucb' \
+    "$SRC/" "$MIRROR/"
+)
+```
+
+Lệnh reset chỉ dùng cho mirror phái sinh đã xác minh, không chạy trên project
+chính Windows. Nếu đã chỉnh sửa riêng ở mirror, lưu lại và xử lý trước; không
+dùng quy trình này để bỏ thay đổi của người dùng. Không bỏ qua guard khi sai path.
+
+Đọc dry-run: mọi deletion chỉ được ở source mirror, build/cache/evidence phải
+được giữ. Khi đúng, chạy lại cùng khối lệnh bỏ `--dry-run`; không dùng
+`--delete-excluded`. Đây là quy trình đề xuất để setup trên máy mới, **chưa
+có script đồng bộ tự động được triển khai hoặc kiểm trên VMware mới**.
+
+Sau sync, kiểm `git status`/HEAD ở mirror so với Windows và đối chiếu hash các
+source thay đổi; chỉ build khi snapshot khớp. Các file bị loại không được là
+input source cần cho build. Nếu native dependency/include tree đã đổi, để
+CMake reconfigure theo source mới. Không sync khi build/test đang chạy.
+Artifact ghi source commit cùng dirty/file manifest nếu kiểm working tree.
+Trước đóng gói/frozen QEMU, chốt commit Windows, sync lại và dùng source sạch.
+
+Ngữ nghĩa dry-run/deletion/exclude theo [rsync manual](https://download.samba.org/pub/rsync/rsync.1).
 
 ## 4. Những gì chuyển bằng Git và những gì sao lưu riêng
 
@@ -174,8 +250,31 @@ cần giữ đã được copy/đối chiếu hash xong.
 
 ## 5. M1–M3: dựng native environment và kiểm đầu tiên
 
-Các lệnh sau **chưa chạy trên máy mới**. Chạy bằng user thường trong Ubuntu;
-chỉ `apt` dùng sudo. Không build toàn project bằng root.
+Các lệnh sau **chưa chạy trên máy mới**. Clone project chính trong **Windows
+PowerShell**, tại path người dùng chọn; ví dụ:
+
+```powershell
+New-Item -ItemType Directory -Force D:\Project | Out-Null
+Set-Location D:\Project
+git clone --config core.autocrlf=false https://github.com/test2012vnz/sbk_linux.git code_linux_v2
+Set-Location D:\Project\code_linux_v2
+git switch main
+git pull --ff-only
+git merge-base --is-ancestor 8660759e885b01fae10d0e746addcd9787d42904 HEAD
+git status --short
+git log -2 --oneline
+```
+
+Nếu project đã clone, dùng directory đó thay vì tạo bản thứ hai. Sau đó setup
+shared folder/mirror theo mục3. Package/build/test sau chạy bằng user thường
+trong **Ubuntu**; chỉ `apt` dùng sudo. Không build toàn project bằng root.
+
+Giữ source text, đặc biệt `.sh`/`.py`, ở UTF-8/LF trong editor Windows để không
+đồng bộ CRLF sang Linux rồi lỗi shell/shebang. Tùy chọn clone ở trên được ghi
+vào config repo trước checkout, theo [Git clone](https://git-scm.com/docs/git-clone).
+Với clone đã tồn tại, kiểm `git ls-files --eol -- '*.sh' '*.py'` trước; chỉ đổi
+core.autocrlf không tự sửa bytes đang có. Không reset/clean hoặc format toàn
+source để chữa line endings khi còn thay đổi của người dùng.
 
 ```bash
 sudo apt-get update
@@ -184,12 +283,7 @@ sudo apt-get install -y --no-install-recommends \
   python3-venv libssl-dev openssl autoconf automake libtool pkg-config \
   rsync unzip zip zstd jq time
 
-mkdir -p "$HOME/work"
-cd "$HOME/work"
-git clone https://github.com/test2012vnz/sbk_linux.git
-cd sbk_linux
-git switch main
-git pull --ff-only
+cd "$HOME/work/sbk_linux"
 git merge-base --is-ancestor 8660759e885b01fae10d0e746addcd9787d42904 HEAD
 git status --short
 git log -2 --oneline
@@ -205,8 +299,8 @@ df -h .
 free -h
 ```
 
-Repo có thể cần đăng nhập GitHub do quyền truy cập. Dùng credential/SSH của
-người dùng trên máy mới, không chép token vào URL hoặc file kế hoạch.
+Project Windows có thể cần đăng nhập GitHub. Ubuntu mirror lấy source qua
+shared folder read-only; không chép token vào URL, source hoặc file kế hoạch.
 
 Nếu đã sao lưu dependency archives, đặt lại vào `.cache/dependencies/` trước
 configure. Không tự nâng dependency; [dependencies.lock.json](dependencies.lock.json)
@@ -305,10 +399,11 @@ của VM. VM mới chưa nghiệm thu được chỉ bằng copy report.json cũ
 
 ## 9. Nội dung mở chat ở máy mới
 
-> Dự án sbk-edge-linux tại workspace Ubuntu mới. Đọc AGENTS.md, SESSION.md và
+> Dự án sbk-edge-linux có project/Git chính trên Windows. Đọc AGENTS.md, SESSION.md và
 > KE_HOACH_BAN_GIAO_UBUNTU_VM.md. Máy host Windows chạy VMware Ubuntu; source
-> chuẩn nằm trong Ubuntu, build/test/cross-build/QEMU thực hiện trong Ubuntu,
-> có thể điều khiển qua SSH từ Windows. Source checkpoint8660759 đã push, RL09/P0 chưa
+> chuẩn nằm trên Windows, đồng bộ một chiều sang build mirror trên ext4 Ubuntu;
+> build/test/cross-build/QEMU trong Ubuntu, điều khiển qua SSH từ Windows.
+> Source checkpoint8660759 đã push, RL09/P0 chưa
 > hoàn tất. Trước mắt kiểm M1–M3 và xác nhận head/toolchain/artifacts; không
 > reuse CMakeCache/object/inode bindings máy cũ, không ghi block device host.
 > Báo kết quả và trình phạm vi tiếp tục theo AGENTS trước khi sửa mã nguồn.
