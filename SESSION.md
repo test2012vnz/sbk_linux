@@ -18,6 +18,11 @@ tiếp quản. Source CI [run47342786311](https://github.com/test2012vnz/sbk_lin
 riêng với skip-ci vì chỉ Markdown; không nhận docs head là một source CI run mới.
 Goal phát triển tính năng vẫn tạm dừng, không tự triển khai global owner/COW
 hoặc tunnel. Không di chuyển/xóa evidence hoặc cache máy cũ ở lượt bàn giao.
+Người dùng xác nhận máy mới là Windows host + VMware Ubuntu. File bàn giao
+đã bổ sung phân vai Windows/Ubuntu/QEMU và SSH: source chuẩn/build/cache nằm
+trên ext4 trong Ubuntu; Windows điều khiển qua console/SSH/editor remote,
+shared folder chỉ chuyển artifact. Đây chỉ là cập nhật Markdown, không cài
+SSH hoặc đổi mạng trên máy cũ/máy mới ở lượt này.
 
 **ĐÃ TẠM DỪNG theo yêu cầu người dùng, sau checkpoint dispatch2 — 04/12/2026.**
 Không có build/test/VM đang chạy cần resume. Không tự bắt đầu scope tiếp theo

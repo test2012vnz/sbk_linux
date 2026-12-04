@@ -1,6 +1,7 @@
 # Kế hoạch bàn giao sbk-edge-linux sang máy mới có Ubuntu VM
 
 Ngày04/12/2026. File này là điểm bắt đầu cho người/agent tiếp quản máy mới.
+Máy mới đã được xác nhận: **Windows host, chạy Ubuntu bằng VMware**.
 Chỉ bàn giao và khôi phục môi trường ở lượt này; phát triển tính năng vẫn
 tạm dừng theo yêu cầu. Không tự coi việc đọc file này là lệnh triển khai tiếp.
 
@@ -41,6 +42,21 @@ tiếp tục giữ RAM256MiB, tối đa hai Ethernet: một WAN, một LAN.
 
 ## 3. Cấu hình Ubuntu VM và nơi đặt source
 
+Mô hình cụ thể: **Windows → VMware → Ubuntu → QEMU ARM64**. VMware chạy
+Ubuntu phát triển x86_64; QEMU bên trong Ubuntu mô phỏng board ARM64. Không
+thay VMware bằng QEMU và không cấp Ubuntu VM chỉ256MiB RAM.
+
+| Nơi chạy | Công việc |
+| --- | --- |
+| Windows | Mở VMware, quản lý virtual disk, dùng terminal SSH/editor remote và chuyển gói bàn giao |
+| Ubuntu trong VMware | Clone Git, giữ source chuẩn, CMake/Ninja/GCC, native tests, cross-build, đóng gói và chạy QEMU |
+| Guest QEMU ARM64 | DUT256MiB/hai Ethernet WAN-LAN, kiểm service/boot/OTA theo scope được duyệt |
+
+Source chuẩn ở `~/work/sbk_linux` trong Ubuntu. Windows có thể thao tác qua
+terminal SSH hoặc editor hỗ trợ remote workspace. Không mặc định source ở
+Windows và Ubuntu là hai bản độc lập có thể sửa luân phiên; nếu muốn editor
+chỉ làm việc với ổ Windows, cần chốt quy trình đồng bộ một chiều trước.
+
 Dùng **Ubuntu24.04 LTS x86_64** để gần môi trường WSL và GitHub CI hiện tại;
 đây là baseline dự án, không phải tuyên bố phiên bản Ubuntu mới nhất. Nếu VM
 hiện có là bản/kiến trúc khác, ghi lại và kiểm toolchain trước, không dùng
@@ -68,6 +84,50 @@ Máy8GiB bắt đầu build `-j2`; chỉ tăng parallel khi đã quan sát RAM/d
 Tham khảo cài hệ điều hành: [Ubuntu Desktop](https://ubuntu.com/tutorials/install-ubuntu-desktop).
 Phân biệt virtualisation/emulation: [QEMU accelerators](https://www.qemu.org/docs/master/system/introduction.html).
 Không chạy lệnh flash hoặc ghi block device máy thật khi phục hồi lab.
+
+### Kết nối Windows với Ubuntu VM
+
+Trong VMware, giữ NIC của Ubuntu ở NAT cho Internet. Thử SSH từ Windows tới
+IP của NIC Ubuntu trên mạng VMware; nếu không tới được, kiểm VMnet adapter,
+địa chỉ và firewall trước, không đổi topology WAN/LAN của bài QEMU để chữa SSH.
+
+Chạy trong console **Ubuntu**:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y openssh-server
+sudo systemctl enable --now ssh
+ip -brief address
+```
+
+Chọn IP của NIC VMware (thường ens33/ens160), không lấy loopback hoặc TAP của
+QEMU. Nếu UFW đang bật, chỉ cho SSH từ Windows host/mạng VMware cần thiết;
+không mở port22 ra Internet. Tên user và IP sau đây chỉ là ví dụ, phải thay
+bằng user/IP thực của VM.
+
+Chạy trong **Windows PowerShell/Terminal**:
+
+```powershell
+Get-Command ssh
+ssh ubuntu_user@192.168.100.128
+```
+
+Nếu Windows thiếu `ssh`, bật OpenSSH Client trong Optional features. Sau khi
+đăng nhập, chạy các lệnh Linux ở mục5–7 trong terminal SSH, không dán chúng
+trực tiếp vào PowerShell chưa kết nối. Có thể gọi một lệnh build từ Windows:
+
+```powershell
+ssh ubuntu_user@192.168.100.128 'cd ~/work/sbk_linux && cmake --build --preset linux-debug --parallel 2 --target sbk-edge-root-reader-source-tests'
+```
+
+SSH từ Windows vào Ubuntu và quyền clone private GitHub repo là hai bước đăng
+nhập khác nhau. Không chép token Git Windows vào source. Shared folder VMware
+`/mnt/hgfs` dùng chuyển tar/ZIP; giải nén và build trên ext4 Ubuntu. Khi lấy
+artifact về Windows, giữ manifest/hash đi cùng; không chuyển build directory
+thành workspace Windows rồi dùng lại CMakeCache.
+
+Hướng dẫn chính thức: [Ubuntu OpenSSH server](https://documentation.ubuntu.com/server/how-to/security/openssh-server/),
+[Windows SSH client](https://learn.microsoft.com/en-us/windows/terminal/tutorials/ssh).
 
 ## 4. Những gì chuyển bằng Git và những gì sao lưu riêng
 
@@ -246,7 +306,9 @@ của VM. VM mới chưa nghiệm thu được chỉ bằng copy report.json cũ
 ## 9. Nội dung mở chat ở máy mới
 
 > Dự án sbk-edge-linux tại workspace Ubuntu mới. Đọc AGENTS.md, SESSION.md và
-> KE_HOACH_BAN_GIAO_UBUNTU_VM.md. Source checkpoint8660759 đã push, RL09/P0 chưa
+> KE_HOACH_BAN_GIAO_UBUNTU_VM.md. Máy host Windows chạy VMware Ubuntu; source
+> chuẩn nằm trong Ubuntu, build/test/cross-build/QEMU thực hiện trong Ubuntu,
+> có thể điều khiển qua SSH từ Windows. Source checkpoint8660759 đã push, RL09/P0 chưa
 > hoàn tất. Trước mắt kiểm M1–M3 và xác nhận head/toolchain/artifacts; không
 > reuse CMakeCache/object/inode bindings máy cũ, không ghi block device host.
 > Báo kết quả và trình phạm vi tiếp tục theo AGENTS trước khi sửa mã nguồn.
