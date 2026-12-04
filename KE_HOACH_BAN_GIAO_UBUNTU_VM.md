@@ -1,0 +1,256 @@
+# Kế hoạch bàn giao sbk-edge-linux sang máy mới có Ubuntu VM
+
+Ngày04/12/2026. File này là điểm bắt đầu cho người/agent tiếp quản máy mới.
+Chỉ bàn giao và khôi phục môi trường ở lượt này; phát triển tính năng vẫn
+tạm dừng theo yêu cầu. Không tự coi việc đọc file này là lệnh triển khai tiếp.
+
+## 1. Mốc Git và tình trạng phần mềm
+
+- Repository: <https://github.com/test2012vnz/sbk_linux>, nhánh `main`.
+- Source checkpoint đã push: **8660759e885b01fae10d0e746addcd9787d42904**.
+  Commit tài liệu bàn giao nằm sau source checkpoint trên cùng nhánh.
+- Bao gồm mã OTA/Manager/IPC/storage/time recovery và các thiết kế Web,
+  ảnh/PDF/manual người dùng đã yêu cầu đưa vào Git.
+- CI source: [Native Linux run47342786311](https://github.com/test2012vnz/sbk_linux/actions/runs/47342786311).
+  Đang chạy khi khởi tạo file; phải kiểm kết quả cuối, không suy push=CI pass.
+- [SESSION.md](SESSION.md) ghi checkpoint và việc đã làm; [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md)
+  là backlog; [AGENTS.md](AGENTS.md) là quy tắc làm việc.
+
+Đã kiểm host cho dispatch2:371native,37subset UID/GID65534 và278ASan/UBSan,
+không skip/diagnostic. [Technical dispatch2](docs/development/native-fixed-slot-dispatch.md)
+giữ artifact/source/flag hashes. QEMU R2 trước đó đạt5boot, hai signed installs
+và bốn native health confirmations trên256MiB/hai NIC. **Source R2 cũ hơn
+dispatch2**; không lấy kết quả R2 làm pass cho profile mới.
+
+**RL09/P0 chưa hoàn thành.** Native fixed-slot dispatch là component storage;
+chưa enable mapped foreground/COW, chưa có đủ global Root owner+Manager broker,
+chưa nghiệm thu power-cut/board/HIL hoặc production. Tunnel để sau. Target
+tiếp tục giữ RAM256MiB, tối đa hai Ethernet: một WAN, một LAN.
+
+## 2. Các mốc chuyển máy
+
+| Mốc | Công việc | Điều kiện hoàn thành |
+| --- | --- | --- |
+| M0 | Giữ source Git và sao lưu artifact cần thiết từ máy cũ | Remote chứa checkpoint; có manifest/hash của gói sao lưu; không xóa dữ liệu cũ |
+| M1 | Dựng Ubuntu VM và workspace trên filesystem Linux | Ubuntu24.04/x86_64, đủ disk/RAM, Internet Git/dependency hoạt động |
+| M2 | Clone và khôi phục dependency archives | Đúng main/checkpoint; lock giữ nguyên; không dùng CMakeCache/object cũ |
+| M3 | Build/test native đầu tiên trên máy mới | Có toolchain/evidence mới và focused tests đạt; không nhận pass máy cũ là pass máy mới |
+| M4 | Khôi phục gateway component environment | RTU/TCP/IEC104/archive configure/build đúng option, dependency root mới |
+| M5 | Chuẩn bị lại ARM64/QEMU inputs | Sysroot/toolchain/kernel/U-Boot/RAUC/protoc có manifests/hash và path mới hợp lệ |
+| M6 | Tiếp tục RL09 khi người dùng yêu cầu | Duyệt scope theo AGENTS; global owner/foreground/reader-first rồi mới nghiệm thu QEMU mới |
+
+## 3. Cấu hình Ubuntu VM và nơi đặt source
+
+Dùng **Ubuntu24.04 LTS x86_64** để gần môi trường WSL và GitHub CI hiện tại;
+đây là baseline dự án, không phải tuyên bố phiên bản Ubuntu mới nhất. Nếu VM
+hiện có là bản/kiến trúc khác, ghi lại và kiểm toolchain trước, không dùng
+nguyên cross-toolchain x86_64 trên ARM64 host.
+
+Cấu hình tham chiếu do dự án đề xuất:4–8vCPU,8–16GiB RAM, SSD virtual disk
+150–200GiB. Đây là ngân sách build/development, **khác RAM256MiB của DUT**;
+điều chỉnh theo tài nguyên máy vật lý và chừa RAM/CPU cho hệ điều hành host.
+Máy8GiB bắt đầu build `-j2`; chỉ tăng parallel khi đã quan sát RAM/disk.
+
+- Đặt VMDK/virtual disk trên ổ SSD host còn đủ chỗ, tránh lặp lại ổ C đầy.
+  Theo dõi cả free space host và `df` trong Ubuntu: thin virtual disk còn trống
+  trong guest không đồng nghĩa host còn chỗ. Chừa khoảng40GiB free trong VM
+  trước đợt build/QEMU lớn, dùng ngân sách riêng cho mỗi cohort.
+- Source/build/cache ở ext4 bên trong Ubuntu, ví dụ `~/work/sbk_linux`;
+  không đặt build đang chạy trên `/mnt/hgfs`, shared folder hoặc ổ Windows mount.
+  Shared folder/SSH/USB chỉ dùng để chuyển file. Không kỳ vọng VM luôn nhanh
+  hơn máy cũ: CPU/RAM/SSD và cold dependency build vẫn quyết định thời gian.
+- Một NIC NAT của Ubuntu VM đủ để clone/download. Hai NIC WAN/LAN là hai NIC
+  của **guest QEMU**; không cần gán vai trò WAN/LAN cho hai NIC thật của host.
+- QEMU ARM64 trên x86_64 dùng TCG trong bài hiện tại. Không coi bật nested
+  virtualization là tăng tốc ARM64 bằng KVM. Instruction-clock result chỉ là
+  kiểm chức năng, không benchmark thời gian thực.
+
+Tham khảo cài hệ điều hành: [Ubuntu Desktop](https://ubuntu.com/tutorials/install-ubuntu-desktop).
+Phân biệt virtualisation/emulation: [QEMU accelerators](https://www.qemu.org/docs/master/system/introduction.html).
+Không chạy lệnh flash hoặc ghi block device máy thật khi phục hồi lab.
+
+## 4. Những gì chuyển bằng Git và những gì sao lưu riêng
+
+| Nhóm | Nguồn máy cũ | Cách xử lý |
+| --- | --- | --- |
+| Source/config/schema/docs/Web/manual | Repository Git | Clone main; đã có trong source checkpoint |
+| Dependency source archives | `.cache/dependencies/` (~28MiB lúc kiểm) | Có thể copy để giảm tải; CMake vẫn kiểm SHA theo lock |
+| ARM/host `.deb` input packages | `build/qemu-arm64/` (~210MiB), `build/vp01-qemu/debs/` (~21MiB) | Copy cùng manifests; giải nén/toolchain lại trong VM |
+| Evidence/checkpoint/log/seal | `build/evidence/` (~3,1GiB) | Sao lưu riêng, giữ báo cáo đỏ lẫn xanh; không có trên Git |
+| Baseline/archive đã giữ | `build/archives/` (~6GiB) | Giữ như forensic/reference; không restore thành build cache đang dùng |
+| Frozen QEMU R1/R2/R9 | `/var/tmp/sbk-edge-health-capacity-r1`, `...-r2`, `/var/tmp/sbk-edge-generation-fallback-r9` (~3/3/1,8GiB) | Copy nếu cần giữ bằng chứng raw; không resume/relabel cohort cũ |
+| R2 service package | `/var/tmp/sbk-edge-time-recovery-package-r2` (~131MiB) | Giữ hashes/reference; không gọi đó là package của source mới |
+| Native/ASan/TSan/ARM build trees | `/var/tmp/sbk-edge-*linux-*`, `/var/tmp/sbk-edge-arm64-wan-lan-release` | Rebuild; không copy CMakeCache, object, Ninja state hoặc protoc cũ để dùng trực tiếp |
+| VHDX WSL nguyên khối | Windows WSL distribution | Không cần chuyển cho cách dựng sạch này; không xóa trước khi xác nhận bàn giao |
+
+Ưu tiên giữ `build/evidence/fixed-slot-dispatch`, `root-journal-slots`,
+`root-job-records`, `time-client-recovery`, `qemu-health-capacity` và evidence
+R9 được SESSION dẫn. Các wrapper trong build/evidence bị ignore, vì vậy clone
+Git không tự mang chúng sang. Lệnh build/test chuẩn vẫn nằm trong repo.
+
+Rootfs/toolchain/boot-chain input cũ còn dùng các metadata như U-Boot/RAUC/
+env-tools JSON và kernel extra modules. Xem **đúng đường dẫn và argv đã dùng**
+trong `build/evidence/time-client-recovery/prepare1/preflight.json`,
+`build-context.json`, `gateway-package.json`, source ZIP và `sources.sha256`.
+Các `/mnt/d/...` và `/var/tmp/...` ở đó là lịch sử máy cũ, không phải cấu hình
+phải hard-code vào source máy mới.
+
+Sao lưu bằng tar/rsync có hỗ trợ sparse files, permissions và symlink; giữ
+manifest SHA256 của file/gói đã chuyển. Với dữ liệu root-owned, lưu metadata
+owner/mode; không chown/sửa manifest để làm verifier pass. File tar chuyển qua
+shared folder được, nhưng chỉ giải nén artifact thực thi vào ext4 riêng.
+Không đẩy lab private keys, credential, raw image hoặc build cache lên Git.
+Lab mới tạo signing keys riêng; không dùng khóa sản phẩm để chạy lab.
+
+**Inode/lease binding:** copy một thư mục store sang filesystem mới không giữ
+host device/inode. Không mở lại binding store cũ như job đang hoạt động và
+không chỉnh IDs trong manifest. Raw disk image có thể giữ bytes/inodes *bên
+trong image*, nhưng host files, ownership, paths và device mapping vẫn phải
+được kiểm riêng. Frozen cohort chỉ giữ để audit; bài kiểm mới tạo output mới,
+resources/binding/keys mới trên VM, không overwrite cohort đã chạy.
+
+Không xóa source/evidence/WSL máy cũ cho tới khi M0–M3 đã đạt và gói artifact
+cần giữ đã được copy/đối chiếu hash xong.
+
+## 5. M1–M3: dựng native environment và kiểm đầu tiên
+
+Các lệnh sau **chưa chạy trên máy mới**. Chạy bằng user thường trong Ubuntu;
+chỉ `apt` dùng sudo. Không build toàn project bằng root.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential cmake ninja-build git ca-certificates curl python3 \
+  python3-venv libssl-dev openssl autoconf automake libtool pkg-config \
+  rsync unzip zip zstd jq time
+
+mkdir -p "$HOME/work"
+cd "$HOME/work"
+git clone https://github.com/test2012vnz/sbk_linux.git
+cd sbk_linux
+git switch main
+git pull --ff-only
+git merge-base --is-ancestor 8660759e885b01fae10d0e746addcd9787d42904 HEAD
+git status --short
+git log -2 --oneline
+
+uname -a
+uname -m
+g++ --version
+cmake --version
+ninja --version
+python3 --version
+openssl version
+df -h .
+free -h
+```
+
+Repo có thể cần đăng nhập GitHub do quyền truy cập. Dùng credential/SSH của
+người dùng trên máy mới, không chép token vào URL hoặc file kế hoạch.
+
+Nếu đã sao lưu dependency archives, đặt lại vào `.cache/dependencies/` trước
+configure. Không tự nâng dependency; [dependencies.lock.json](dependencies.lock.json)
+là nguồn URL/version/SHA. CMake tối thiểu3.25; Ubuntu24.04 package phù hợp.
+
+```bash
+mkdir -p build/evidence/new-machine-native
+git rev-parse HEAD > build/evidence/new-machine-native/commit.txt
+cmake --preset linux-debug
+cmake --build --preset linux-debug --parallel 2 --target \
+  sbk-edge-root-reader-source-tests sbk-edge-root-job-record-tests
+./build/linux-debug/tests/sbk-edge-root-reader-source-tests \
+  --gtest_output=xml:build/evidence/new-machine-native/journal.xml
+./build/linux-debug/tests/sbk-edge-root-job-record-tests \
+  --gtest_output=xml:build/evidence/new-machine-native/store.xml
+```
+
+Đây là acceptance môi trường ban đầu, không toàn P0. Giữ XML/toolchain/source
+commit và phân biệt skip với pass. UID65534 subset cần runner/permissions phù
+hợp: không chỉ chạy `sudo` rồi gọi đó là test không đặc quyền. Sau native đạt,
+chọn checkpoint sanitizer theo [testing-checkpoints](docs/development/testing-checkpoints.md),
+không build full Debug/Release/ASan/TSan sau mỗi chỉnh sửa. Fresh configure đầu
+có thể build Protobuf/Abseil/ZeroMQ và chậm hơn các lượt incremental sau.
+
+## 6. M4: khôi phục gateway build options
+
+Phần này cần thiết khi nối lại polling/telemetry/IEC104; không mặc định mọi
+lab đã bật chỉ vì preset development configure thành công. Đường dẫn dưới
+đây là **ví dụ máy mới**, truyền bằng tham số, không hard-code vào source.
+
+```bash
+DEPS_ROOT="$HOME/work/sbk-gateway-deps-v1"
+bash tools/ci/prepare-gateway-dependencies.sh "$DEPS_ROOT"
+cmake --preset linux-debug \
+  -DSBK_EDGE_ENABLE_RTU_LAB=ON -DSBK_EDGE_ENABLE_TCP_LAB=ON \
+  -DSBK_EDGE_ENABLE_IEC104_LAB=ON -DSBK_EDGE_ENABLE_IEC104_ARCHIVE_LAB=ON \
+  -DSBK_EDGE_RTU_LAB_DEPENDENCY_ROOT="$DEPS_ROOT/root"
+cmake --build --preset linux-debug --parallel 2 --target \
+  sbk-edge-manager-config-lab sbk-edge-runtime-service sbk-edge-connector \
+  sbk-edge-update-lab sbk-edge-ipc-lab
+```
+
+Dependency preparation yêu cầu directory mới; không chạy lại trên directory
+đã có root/source. Configure sau tiếp tục dùng cùng option/cache. IPsec/tunnel
+không bật trong bài phục hồi này. Web hiện có bản tĩnh/mockup; không tự chạy
+npm hoặc nhận có Vue production app khi chưa có scope/frontend dependency.
+
+## 7. M5: ARM64 và QEMU
+
+Chỉ bắt đầu sau native/gateway environment đã ổn và đã kiểm đủ input packages.
+Không lấy binary/image máy cũ làm artifact deploy mới hoặc flash board thật.
+
+- Dựng host tools theo scripts thực trong `tools/ota/`: `prepare-rauc-host.py`,
+  `prepare-rauc-target.py`, `build-qemu-uboot.py`, `build-qemu-uboot-env.py`,
+  `build-guarded-uboot-env.py`; đọc `--help` và technical checkpoint tương ứng.
+  Các JSON output phải được tạo/kiểm lại cho paths/runtime của VM.
+- Khôi phục `build/qemu-arm64/{toolchain-debs,userspace-debs,debs,rtu-debs}` và
+  các checksum manifests, host QEMU packages, kernel/modules đúng version.
+  APT QEMU trên VM không tự thay thế bộ pinned inputs của runner cũ.
+- Native Protobuf build tạo host protoc từ locked version. Chọn đúng binary
+  đã build (thường dưới `build/linux-debug/_deps/protobuf-build/`), kiểm
+  `--version` và SHA256; không dùng đại system protoc khác version.
+- [Toolchain](cmake/toolchains/qemu-arm64.cmake) và
+  [QEMU README](tools/qemu/README.md) là nguồn lệnh build/run. Ví dụ builder
+  hiện có hỗ trợ `--manager-runtime-polling BUILD HOST_PROTOC HOST_PROTOC_SHA256`;
+  đó là gateway baseline, không tự bao gồm global COW writer mới.
+- `prepare-gateway-ota-package.py` đóng gói ARM services; generation runner
+  nhận U-Boot/kernel/RAUC/env-tools/package metadata qua tham số. Tham chiếu
+  argv R2 trong preflight lịch sử để lập input mới, không chạy mù lại paths cũ.
+- Cohort mới ở `/var/tmp/sbk-edge-<tên-mới>`,256MiB, đúng hai Ethernet WAN/LAN;
+  dùng isolated/frozen harness và instruction clock cho bài chức năng đã chốt.
+  Không sửa/tiếp tục cohort failed/completed hoặc nhận cold reboot là power-cut.
+
+Kết quả mới lưu riêng với commit/profile/package/dependency/checksum/toolchain
+của VM. VM mới chưa nghiệm thu được chỉ bằng copy report.json cũ.
+
+## 8. M6: điểm tiếp tục phát triển sau bàn giao
+
+Đọc trước [global owner composition](docs/development/ota-global-root-owner-composition-plan.md),
+[dispatch2](docs/development/native-fixed-slot-dispatch.md),
+[Root record store](docs/development/root-job-record-store.md),
+[native boot](docs/development/config-branch-native-boot.md) và
+[health QEMU](docs/development/health-capacity-qemu-integration.md).
+
+1. Compose actual install/journal/dispatch/health/Root metadata resources với
+   source maintenance, reset fences và reader holds trước effect đầu tiên.
+   Không tạo fake lease/always-true grant để có positive test.
+2. Nối native issuer, Manager bootstrap và authenticated local Root broker;
+   giữ file config là nguồn persistent, không mở lại source mặc định khi
+   COW selection/proof thiếu hoặc sai.
+3. Nối profile2 vào foreground sau đủ reader declarations/actual measured
+   current-candidate-fallback floor, theo rollout reader trước writer.
+4. Nghiệm thu COW/confirm/rollback/fallback/cancellation/retention/rollover và
+   fault matrix trên QEMU256MiB/hai WAN-LAN. Chỉ gạch RL09 khi toàn tiêu chí
+   trong kế hoạch tổng có evidence đúng phạm vi; board/HIL và tunnel để sau.
+
+## 9. Nội dung mở chat ở máy mới
+
+> Dự án sbk-edge-linux tại workspace Ubuntu mới. Đọc AGENTS.md, SESSION.md và
+> KE_HOACH_BAN_GIAO_UBUNTU_VM.md. Source checkpoint8660759 đã push, RL09/P0 chưa
+> hoàn tất. Trước mắt kiểm M1–M3 và xác nhận head/toolchain/artifacts; không
+> reuse CMakeCache/object/inode bindings máy cũ, không ghi block device host.
+> Báo kết quả và trình phạm vi tiếp tục theo AGENTS trước khi sửa mã nguồn.
+
+Đường dẫn Windows `D:\Project\code_linux_v2` và các session/process IDs cũ
+không phải môi trường đang chạy trên VM. Sau bàn giao cập nhật SESSION bằng
+path/checkpoint/commit/CI thực của máy mới; không xóa lịch sử đỏ/xanh hiện có.

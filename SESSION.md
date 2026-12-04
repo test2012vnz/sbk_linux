@@ -4,14 +4,20 @@ Ngày cập nhật 04/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md
 
 ## Trạng thái hiện tại
 
-**Bàn giao máy mới — 04/12/2026, đang commit/push theo yêu cầu:**
+**Bàn giao máy mới — 04/12/2026, source đã commit/push:**
 Người dùng cho đưa cả thiết kế Web (`web_ui/gateway-design`, `web_ui/web.html`)
 và tài liệu sử dụng/reference vào Git cùng phần OTA/Manager/IPC đã triển khai.
 Rà candidate files không có file>50MiB hoặc token/private-key pattern được
 kiểm; build/cache/image/evidence local vẫn theo `.gitignore`, không tự đẩy lên.
-Commit/push và kiểm CI được thực hiện ở lượt này; kế hoạch chuyển sang Ubuntu
-VM được viết sau source push và sẽ đưa lên Git để máy mới đọc được. Goal phát
-triển tính năng vẫn tạm dừng, không tự triển khai global owner/COW hoặc tunnel.
+Source commit **8660759e885b01fae10d0e746addcd9787d42904** đã push origin/main,
+gồm261files thay đổi và nhóm Web/manual được yêu cầu. Đã tạo sau source push:
+[KE_HOACH_BAN_GIAO_UBUNTU_VM.md](KE_HOACH_BAN_GIAO_UBUNTU_VM.md), có inventory
+artifact không nằm trên Git, bootstrap Ubuntu VM và M0–M6/checkpoint/prompt
+tiếp quản. Source CI [run47342786311](https://github.com/test2012vnz/sbk_linux/actions/runs/47342786311)
+đang build khi ghi mục này, chưa nhận là pass. Tài liệu/SESSION được commit
+riêng với skip-ci vì chỉ Markdown; không nhận docs head là một source CI run mới.
+Goal phát triển tính năng vẫn tạm dừng, không tự triển khai global owner/COW
+hoặc tunnel. Không di chuyển/xóa evidence hoặc cache máy cũ ở lượt bàn giao.
 
 **ĐÃ TẠM DỪNG theo yêu cầu người dùng, sau checkpoint dispatch2 — 04/12/2026.**
 Không có build/test/VM đang chạy cần resume. Không tự bắt đầu scope tiếp theo
