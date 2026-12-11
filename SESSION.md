@@ -2,6 +2,116 @@
 
 Ngày cập nhật 04/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
 
+## Horus · Sửa UUID rootfs bị ghi đè từ resource FIT (11/12/2026)
+
+Người dùng duyệt bỏ `root=` khỏi DTB vendor trong resource của hai
+FIT. COM9 cho thấy A và `/data` chạy được sau khi sửa GPT/env, nhưng
+kernel nhận tiền tố UUID dùng chung của A/B. Đã tìm đúng token này
+trong `rk-kernel.dtb` ở resource và sửa riêng khâu đóng gói DTS.
+
+CP1/CP2 Ubuntu VMware đạt 60/60 native và readback hai FIT. Giữ bảng
+mục và offset, cập nhật checksum SHA-1 của DTB vendor và SHA-256 của
+FIT. So byte với `compact-ab-dts-01` cho thấy chỉ hai FIT đổi. Repack
+kiểm GPT/filesystem và smoke ARM64 user-mode. Nguồn dùng working tree
+trên base `3a1c988`, có SHA source snapshot trong evidence. Lượt thử
+đầu phát hiện manifest cha cũ thiếu trường hash resource riêng. Recipe
+dùng checksum toàn FIT cha đã pin và kiểm checksum từng mục khi đọc.
+Lượt build sau đã qua.
+
+Gói handoff có hai file nạp riêng và bằng chứng, `boot.img` tại
+`0x0000A000`, `boot_b.img` tại `0x00026000`, mỗi file đọc lại
+`0x0000A874` sector. Chờ người dùng ghi bằng RKDevTool Windows.
+Gate board cần COM9 chứng minh A mount p5, B boot thử trong RAM mount
+p7 và `/data` từ userdata trên cả hai lượt. Rollback chạy sau gate
+này. [Hướng dẫn bench](docs/boards/sbk-edge-horus/compact-ab.md#horus-r1--uuid-rootfs-trong-resource-fit) ·
+[Manifest](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-r1/handoff.json).
+
+### Gói RKFW đầy đủ cho bản sửa resource FIT (11/12/2026)
+
+Theo yêu cầu người dùng, xuất `horus-r1-boot-resource-root-fix-full-r1/update.img`
+bằng hai FIT đã nghiệm thu và các payload còn lại từ ảnh
+`compact-ab-dts-01` đã pin. Mở lại RKFW kiểm SHA từng thành phần,
+đối chiếu đúng hai FIT bàn giao, kiểm mô hình GPT và payload trên đĩa
+file. Container đóng gói lại có SHA riêng. File dài 201.914.954 byte,
+SHA-256 `30fb543649c1ef4cb0d856ac2ede15a30c1b556d6fd4535ab52acb9e82bca6c3`.
+Đã dọn scratch VMware. Kết quả nạp full và rollback trên Horus chờ
+bench. [Manifest full](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-r1/build-manifest.json) ·
+[Bằng chứng đóng gói](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-r1/evidence/package.log).
+
+### Horus · Gói RKFW đầy đủ chọn đúng nhánh GPT (11/12/2026)
+
+Lượt Upgrade của gói full trước ghi `Gpt=0`. COM9 boot qua FIT A
+với PARTUUID đầy đủ nhưng Linux chờ root. Readback khớp GPT chuẩn
+từng byte ngoài LBA 0 bị xóa trắng. Thử trên file với công cụ BSP
+tái hiện nhánh đặc biệt khi tên mục package-file là `env`.
+Đóng bản `full-gpt-r2` với tên mục `ENV`; afptool ghi địa chỉ
+`0x6000` và parameter tiếp tục khai báo nhãn GPT `env`.
+
+Đã mở lại RKFW, đối chiếu byte cả loader và mọi payload. Công cụ
+programmer báo `gpt=1` và xuất PMBR hợp lệ, CRC GPT chính đạt,
+UUID rootfs A/B và layout khớp; đọc lại 9 payload ở đúng LBA đã qua.
+SHA-256 trên Windows
+`1a436afb92abc2d09e58fc29aba3e85f26151ee319dafd75a8e607573a74f3e5`.
+Đã dọn tệp thử và ảnh trung gian. Chờ nạp trên RKDevTool Windows,
+đọc lại GPT trên eMMC rồi kiểm COM9. [Manifest](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/build-manifest.json) ·
+[Bằng chứng](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/package-and-programmer.log).
+
+Lượt bench lúc 14:56 ngày 11/12/2026 đã nạp `full-gpt-r2` bằng
+RKDevTool Windows, log có `Gpt=1` và `Download Firmware Success`.
+COM9 xác nhận Linux thấy p1–p9 trên eMMC, boot qua `SBK_STABLE slot=A`
+với PARTUUID A đầy đủ, rootfs SquashFS chỉ đọc trên p5 và userdata
+ext4 trên p8. Console lên tới shell. Đã xác nhận `/data` mount ext4
+`rw` từ đúng `userdata` trên p8. Bước kế tiếp là kiểm B một lượt
+từ U-Boot, xác minh root p7 và `/data` trước lượt rollback. [COM9 slot A](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-full-gpt-r2-slot-a.log) ·
+[Readback mount slot A](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-slot-a-data-mount.txt) ·
+[Log RKDevTool](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/rkdevtool-full-gpt-r2-upgrade.log).
+
+Đã kiểm B bằng một lượt boot FIT trực tiếp từ U-Boot. Cmdline có
+`sbk.slot=B` và PARTUUID đầy đủ kết thúc `54aa`. Root thực là p7 và
+`/data` vẫn ext4 `rw` trên p8. Lượt kiểm tay có `sbk.trial=` rỗng,
+khác lượt thử bằng ticket. A và B đều đạt kiểm rootfs và mount;
+bước tiếp theo là boot lại A ổn định, arm B với marker từ chối LAB
+và ghi COM9 cho hai lượt B tự reboot rồi fallback A. [Readback slot B](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-slot-b-direct-boot.txt).
+
+Rollback thử trên Horus với `full-gpt-r2` đã đạt trong log COM9 lúc
+15:38 ngày 11/12/2026. Hai ticket B đều boot FIT B, dùng PARTUUID
+đầy đủ và mount rootfs p7. Health check từ chối xác nhận trong ca có
+marker LAB và board tự reboot sau mỗi lượt. Lượt kế tiếp chọn A,
+mount rootfs trên eMMC, với `running=A trial=0 stable=A generation=1
+attempts_left=0` và `/data` ext4 `rw` trên p8. Đã lưu log đủ chuỗi.
+Người dùng xác nhận đã dọn marker LAB. PL02 và PL10 chờ log I/O thật,
+watchdog và Web trên Horus. Ca B khỏe tự xác nhận và boot ổn định B
+chờ log riêng. [COM9 B → B → A](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-rollback-b-b-a.log) ·
+[Các bước kiểm PL02 và PL10](docs/boards/sbk-edge-horus/compact-ab.md#bàn-giao-một-lượt-kiểm-horus).
+
+COM9 sau dọn marker xác nhận A ổn định và `/data` p8. Mốc PL02 ghi
+`eth1` có link, DHCP và route mặc định, cùng node hai UART, RTC và
+watchdog. Ở lượt sau, `eth0` lên `1Gbps/Full`. Ping `192.168.3.1` trên
+từng interface đều đạt 3/3. Đồng thời hai interface có DHCP và default
+route qua cùng gateway. Metric 100 ưu tiên `eth0` so với metric 200 của
+`eth1`. Khi rút dây, `eth0` mất carrier và `eth1` giữ link. Cắm lại,
+`eth0` lên link và ping gateway đạt 3/3. Còn ghi nhãn jack và log rút/cắm
+`eth1`. Có thể chuyển sang kiểm RS485 từ UART2, RTC, PL10 và watchdog
+cuối lượt.
+[Mốc COM9 PL02](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-inventory-after-marker-cleanup.txt) ·
+[Truyền nhận Ethernet](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-ethernet-gateway.txt).
+
+Chuẩn bị RS485: đã build `mbpoll` v1.5.4 và `libmodbus` 3.1.10 bằng SDK
+R1 GCC 12.4.0. Native và gói ARM64 qua QEMU user-mode với rootfs Horus
+đạt 3/3 ca đọc, timeout 0,5 giây và đọc lại. Đã kiểm SHA-256 gói,
+nguồn và bằng chứng trên Windows, rồi dọn thư mục build tạm trên VM.
+Ca UART2 trên board chờ peer RTU và log COM9.
+[Gói và hướng dẫn kiểm UART2](docs/boards/sbk-edge-horus/pl02-uart2-bench.md) ·
+[Biên nhận dọn tạm](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/cleanup.txt).
+
+RTC trên Horus đọc được từ RX8010 qua `rtc0`. Đã lưu đầu ra COM9 ban
+đầu và sau lượt bật lại. Người chạy xác nhận đọc RTC ngay khi đăng nhập
+sau khi cấp nguồn. RTC tăng 15 phút 21 giây giữa hai mốc. Slot A ổn định
+và `/data` mount ext4 `rw` từ p8. Kernel lấy giờ `09:33:52 UTC` từ RX8010
+ở giây thứ 5,5. Ca giữ giờ qua mất nguồn đạt, chưa đo độ lệch UTC tuyệt
+đối. PL02 còn RS485, hồ sơ jack Ethernet và watchdog. [Mốc RTC đầu](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-rtc-initial.txt) ·
+[Mốc RTC sau bật lại](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-rtc-after-power-cycle.txt).
+
 ## Trạng thái hiện tại
 
 **Bàn giao máy mới — 04/12/2026, source đã commit/push:**

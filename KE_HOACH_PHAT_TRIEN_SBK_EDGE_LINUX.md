@@ -735,6 +735,13 @@ Vai trò: LX = Linux/C++; INT = tích hợp thiết bị; FE = Web; NET = mạng
 
 Gạch ngang riêng giá trị ở cột ID khi hạng mục đã đạt tiêu chí trong phạm vi được ghi ở [SESSION.md](SESSION.md), ví dụ `~~PL05~~`. Các hạng mục mới hoàn thành một phần hoặc còn thiếu nghiệm thu board, HIL hay production giữ nguyên ID.
 
+Horus R1 `full-gpt-r2` đã boot A/p5 và B/p7, tự rollback B → B → A và
+gắn lại `/data` ext4 `rw` từ p8 trên board thật ngày 11/12/2026. PL02
+đã kiểm ping gateway trên hai interface Ethernet và RTC giữ giờ qua mất
+nguồn. Còn hồ sơ ánh xạ jack, RS485 và watchdog. PL10 chờ đối chiếu
+trạng thái cổng thật, quyền HTTPS và phục hồi Runtime qua Web.
+[Biên bản và checklist Horus](docs/boards/sbk-edge-horus/compact-ab.md#bàn-giao-một-lượt-kiểm-horus).
+
 | ID | Epic | Loại | Công việc và mục đích | Tiêu chí hoàn thành | Vai trò | SP |
 | --- | --- | --- | --- | --- | --- | --- |
 | PL01 | Nền tảng | Spike/research | Xác minh ABI/toolchain/image khi bắt đầu tích hợp board; không chặn phát triển host | Manifest target có version/hash, hướng dẫn deploy/build và blocker | LX/HW | 3 |
