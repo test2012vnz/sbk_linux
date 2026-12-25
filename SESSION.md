@@ -8,6 +8,18 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## MX03 · Đã đóng phần mềm inventory DI/DO/AI/CAN trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm `MX03` (GAP03 / `MKT-T03`) ngày 25/12/2026, giữ nguyên tương thích ngược `hardware.schema.json` v1 và IPC wire v1 (`domain::ResourceKind` `1..7`).
+- **CP0 đạt:** đối chiếu `schemas/hardware.schema.json` (`maxItems: 0` v1), `hardware_loader.cpp`, `ResourceKind` và chốt contract schema opt-in v2 + adapter allowlist + guard `MKT-T03`.
+- **CP1 & kiểm thử đạt trên Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, CMake 3.28.3, Ninja 1.11.1, `-Werror`):**
+  - Thêm `schemas/hardware-v2.schema.json`, `libs/domain/io_inventory.{hpp,cpp}`, `libs/config/io_hardware_loader.{hpp,cpp}` (`sbk::edge::io_config`), `configs/lab/lab-io-extended-v2.hardware.json` và `sbk-edge-io-inventory-tests` (label `mx03`).
+  - Kết quả: Debug **49/49** (`6/6` `mx03` `0,06 s` + `43/43` hồi quy v1 `0,37 s`), ASan/UBSan **49/49** (`6/6` `0,29 s` + `43/43` `1,82 s`), Release **49/49** (`6/6` `0,04 s` + `43/43` `0,14 s`).
+  - Đã đối chiếu SHA-256 9/9 tệp Windows ↔ VMware, xóa sạch `/dev/shm/mx03-work` (`VMWARE_MX03_CLEANED`) cùng tệp scratch Windows, cập nhật tài liệu kỹ thuật và roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Driver phần cứng thật (`libgpiod`, Linux IIO, SocketCAN), nối endpoint production và kiểm thử HIL trên board có I/O/CAN thuộc mốc tích hợp phần cứng riêng.
+[Đặc tả kỹ thuật](docs/development/mx03-io-inventory.md) ·
+[Bằng chứng](build/evidence/mx03-io-inventory-vmware/report.md).
+
 ## ~~MX07~~ · Đã chốt spike Fleet Desired/Reported, Template & Config Job trên Ubuntu VMware
 
 Đã duyệt và hoàn tất spike `MX07` (GAP08 / `MKT-T07`) ngày 25/12/2026.

@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "profile_id": "lab-io-extended-v2",
+  "profile_revision": 1,
+  "environment": "lab",
+  "board": {
+    "model": "qemu-arm64-lab",
+    "revision": "2.0",
+    "update_platform_id": "qemu-arm64-virt-ab-v1"
+  },
+  "rs485_ports": [
+    {
+      "id": "rs485_1",
+      "device": "/dev/sbk-edge/mock-rs485-1",
+      "adapter": "mock_rs485",
+      "required": true,
+      "direction": { "backend": "mock", "rts_active_high": true }
+    }
+  ],
+  "ethernet_ports": [
+    { "id": "eth_wan", "match": { "name": "eth0" }, "required": true },
+    { "id": "eth_lan", "match": { "name": "eth1" }, "required": true }
+  ],
+  "wifi": { "present": false },
+  "bluetooth": { "present": false },
+  "cellular": { "present": false },
+  "rtc": { "present": true, "required": false, "device": "/dev/rtc0" },
+  "watchdog": { "present": true, "required": false, "device": "/dev/watchdog0" },
+  "digital_inputs": [
+    {
+      "id": "di_acb_status",
+      "device": "/dev/gpiochip0",
+      "line": 4,
+      "adapter": "mock_di",
+      "active_high": true,
+      "debounce_ms": 50,
+      "required": true
+    }
+  ],
+  "digital_outputs": [
+    {
+      "id": "do_alarm_relay",
+      "device": "/dev/gpiochip0",
+      "line": 12,
+      "adapter": "mock_do",
+      "active_high": false,
+      "boot_state": false,
+      "safe_state": false,
+      "timeout_ms": 2000,
+      "required": true
+    }
+  ],
+  "analog_inputs": [
+    {
+      "id": "ai_irradiance",
+      "device": "/dev/iio:device0",
+      "channel": 0,
+      "adapter": "mock_ai",
+      "unit": "mA",
+      "min_value": 4.0,
+      "max_value": 20.0,
+      "required": false
+    }
+  ],
+  "can_ports": [
+    {
+      "id": "can_bms_1",
+      "interface": "can0",
+      "adapter": "mock_can",
+      "bitrate": 500000,
+      "protocol_profile": "bms.can-v1",
+      "required": true
+    }
+  ],
+  "resource_limits": {
+    "max_configured_devices": 60,
+    "max_tcp_connections": 32,
+    "max_pending_control_requests": 128
+  }
+}

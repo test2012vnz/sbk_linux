@@ -46,3 +46,20 @@ target_include_directories(sbk_edge_fleet_config PUBLIC "${CMAKE_CURRENT_SOURCE_
 target_compile_features(sbk_edge_fleet_config PUBLIC cxx_std_20)
 target_link_libraries(sbk_edge_fleet_config
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
+
+set(hardware_v2_schema_file "${PROJECT_SOURCE_DIR}/schemas/hardware-v2.schema.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hardware_v2_schema_file}")
+file(READ "${hardware_v2_schema_file}" SBK_EDGE_HARDWARE_V2_SCHEMA)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/hardware_v2_schema.hpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hardware_v2_schema.hpp" @ONLY)
+
+add_library(sbk_edge_io_config STATIC src/io_hardware_loader.cpp)
+add_library(sbk::edge::io_config ALIAS sbk_edge_io_config)
+target_include_directories(sbk_edge_io_config
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_features(sbk_edge_io_config PUBLIC cxx_std_20)
+target_link_libraries(sbk_edge_io_config
+  PUBLIC sbk::edge::domain sbk::edge::config
+  PRIVATE sbk_edge_build_options sbk::edge::platform nlohmann_json::nlohmann_json
+          nlohmann_json_schema_validator::validator)
