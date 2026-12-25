@@ -7,6 +7,15 @@ bool empty(const IpsecObservation& state) {
     return !state.connection_present && !state.negotiating && !state.loaded && !state.child && !state.kernel_path;
 }
 
+bool has_nonzero_binding(const std::array<unsigned char, 32>& digest) noexcept {
+    for (const auto b : digest) {
+        if (b != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool verified_child(const IpsecObservation& state) {
     if (!state.child) { return !state.kernel_path; }
     const auto& child = *state.child;
@@ -66,7 +75,11 @@ bool IpsecTransaction::verify(const OperationWindow& window) {
     const auto state = observe(window);
     if (!state || !state->policy_and_routes_verified) { return false; }
     const bool enabled = plan_.policy.ipsec && plan_.policy.ipsec->enabled;
-    if (enabled ? (!state->connection_present || state->loaded != plan_.key || !verified_child(*state)) : !empty(*state)) {
+    const bool binding_ok = !has_nonzero_binding(plan_.credential_binding_digest) ||
+        (state->loaded_credential_binding == plan_.credential_binding_digest &&
+         state->stamp.credential_binding_digest == plan_.credential_binding_digest);
+    if (enabled ? (!state->connection_present || state->loaded != plan_.key || !binding_ok || !verified_child(*state))
+                : !empty(*state)) {
         return false;
     }
     verified_ = state->stamp;

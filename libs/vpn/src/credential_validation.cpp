@@ -34,6 +34,7 @@ constexpr std::chrono::sys_seconds latest_x509_utc{
 constexpr std::string_view pem_prefix = "-----BEGIN ";
 constexpr std::string_view pem_end_line_prefix = "\n-----END ";
 constexpr std::string_view certificate_begin = "-----BEGIN CERTIFICATE-----";
+constexpr std::string_view crl_begin = "-----BEGIN X509 CRL-----";
 constexpr std::string_view private_key_begin = "-----BEGIN PRIVATE KEY-----";
 constexpr std::string_view encrypted_key_begin = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
 
@@ -204,7 +205,54 @@ std::optional<Error> decode_der(std::string_view input, OpenSslPtr<T, Free>& obj
 }
 
 using Certificate = OpenSslPtr<X509, X509_free>;
+using Crl = OpenSslPtr<X509_CRL, X509_CRL_free>;
 using PrivateKey = OpenSslPtr<EVP_PKEY, EVP_PKEY_free>;
+
+std::optional<Error> decode_crl(std::string_view input, Crl& crl) {
+    DecodedPem pem;
+    if (input.starts_with(pem_prefix)) {
+        if (pem_begin_line(input) != crl_begin) {
+            return Error::malformed_certificate;
+        }
+        if (const auto error = decode_pem(input, pem, Error::malformed_certificate)) {
+            return error;
+        }
+        input = pem.bytes;
+    }
+    return decode_der<X509_CRL, X509_CRL_free, d2i_X509_CRL>(
+        input, crl, Error::malformed_certificate);
+}
+
+std::optional<Error> check_asn1_validity(
+    const ASN1_TIME* not_before, const ASN1_TIME* not_after,
+    std::chrono::sys_seconds trusted_utc, std::chrono::sys_seconds& valid_until_out) {
+    if (!not_before || !not_after) {
+        return Error::malformed_certificate;
+    }
+    const auto utc_seconds = static_cast<std::time_t>(trusted_utc.time_since_epoch().count());
+    const OpenSslPtr<ASN1_TIME, ASN1_TIME_free> at{ASN1_TIME_set(nullptr, utc_seconds)};
+    if (!at) {
+        return Error::internal_error;
+    }
+    int days = 0;
+    int seconds = 0;
+    if (ASN1_TIME_diff(&days, &seconds, not_before, at.get()) != 1) {
+        return Error::malformed_certificate;
+    }
+    if (days < 0 || seconds < 0) {
+        return Error::certificate_not_yet_valid;
+    }
+    days = 0;
+    seconds = 0;
+    if (ASN1_TIME_diff(&days, &seconds, at.get(), not_after) != 1) {
+        return Error::malformed_certificate;
+    }
+    if (days < 0 || seconds < 0 || (days == 0 && seconds == 0)) {
+        return Error::certificate_expired;
+    }
+    valid_until_out = trusted_utc + std::chrono::days{days} + std::chrono::seconds{seconds};
+    return std::nullopt;
+}
 
 std::optional<Error> decode_certificate(std::string_view input, Certificate& certificate) {
     DecodedPem pem;
@@ -500,6 +548,166 @@ CredentialValidationResult validate_credential(const CredentialMaterialView& mat
         return Error::malformed_private_key;
     }
     return result;
+}
+
+RemoteTrustValidationResult validate_remote_trust(
+    const RemoteTrustMaterialView& trust, std::optional<std::chrono::sys_seconds> trusted_utc) {
+    if (trust.remote_cas.size() > CredentialLimits::ca_count_per_group ||
+        trust.remote_crls.size() > CredentialLimits::ca_count_per_group) {
+        return Error::input_limit;
+    }
+    if (trust.remote_cas.empty() || (trust.require_crl && trust.remote_crls.empty())) {
+        return Error::missing_trust_anchors;
+    }
+    if (!trusted_utc || *trusted_utc < std::chrono::sys_seconds{} ||
+        *trusted_utc > latest_x509_utc ||
+        !std::in_range<std::time_t>(trusted_utc->time_since_epoch().count())) {
+        return Error::untrusted_time;
+    }
+
+    std::size_t total = 0;
+    for (const auto group : {trust.remote_cas, trust.remote_crls}) {
+        for (const auto item : group) {
+            if (item.size() > CredentialLimits::certificate_bytes) {
+                return Error::input_limit;
+            }
+            if (item.empty()) {
+                return Error::malformed_certificate;
+            }
+            total += item.size();
+        }
+    }
+    if (total > CredentialLimits::total_bytes) {
+        return Error::input_limit;
+    }
+
+    const ScopedOpenSslErrors errors;
+    ValidatedRemoteTrust validated{};
+    validated.valid_until_utc = latest_x509_utc;
+    std::array<Certificate, CredentialLimits::ca_count_per_group> cas;
+
+    for (std::size_t i = 0; i < trust.remote_cas.size(); ++i) {
+        if (const auto error = load_issuer(trust.remote_cas[i], cas[i])) {
+            return *error;
+        }
+        std::chrono::sys_seconds ca_until{};
+        if (const auto error = check_asn1_validity(
+                X509_get0_notBefore(cas[i].get()), X509_get0_notAfter(cas[i].get()),
+                *trusted_utc, ca_until)) {
+            return *error;
+        }
+        validated.valid_until_utc = std::min(validated.valid_until_utc, ca_until);
+        unsigned int size = 0;
+        if (X509_digest(cas[i].get(), EVP_sha256(), validated.ca_sha256[i].data(), &size) != 1 ||
+            size != validated.ca_sha256[i].size()) {
+            return Error::internal_error;
+        }
+        ++validated.ca_count;
+    }
+
+    for (std::size_t i = 0; i < trust.remote_crls.size(); ++i) {
+        Crl crl;
+        if (const auto error = decode_crl(trust.remote_crls[i], crl)) {
+            return *error;
+        }
+        std::chrono::sys_seconds crl_until{};
+        if (const auto error = check_asn1_validity(
+                X509_CRL_get0_lastUpdate(crl.get()), X509_CRL_get0_nextUpdate(crl.get()),
+                *trusted_utc, crl_until)) {
+            return *error;
+        }
+        bool signed_by_ca = false;
+        for (std::size_t c = 0; c < validated.ca_count; ++c) {
+            EVP_PKEY* ca_key = X509_get0_pubkey(cas[c].get());
+            if (ca_key && X509_CRL_verify(crl.get(), ca_key) == 1) {
+                signed_by_ca = true;
+                break;
+            }
+        }
+        if (!signed_by_ca) {
+            return Error::untrusted_chain;
+        }
+        validated.valid_until_utc = std::min(validated.valid_until_utc, crl_until);
+        unsigned int size = 0;
+        if (X509_CRL_digest(crl.get(), EVP_sha256(), validated.crl_sha256[i].data(), &size) != 1 ||
+            size != validated.crl_sha256[i].size()) {
+            return Error::internal_error;
+        }
+        ++validated.crl_count;
+    }
+    return validated;
+}
+
+std::optional<std::string> normalize_certificate_der(std::string_view input) {
+    if (input.empty() || input.size() > CredentialLimits::certificate_bytes) {
+        return std::nullopt;
+    }
+    const ScopedOpenSslErrors errors;
+    Certificate cert;
+    if (decode_certificate(input, cert)) {
+        return std::nullopt;
+    }
+    const int len = i2d_X509(cert.get(), nullptr);
+    if (len <= 0 || static_cast<std::size_t>(len) > CredentialLimits::certificate_bytes) {
+        return std::nullopt;
+    }
+    std::string der(static_cast<std::size_t>(len), '\0');
+    auto* ptr = reinterpret_cast<unsigned char*>(der.data());
+    if (i2d_X509(cert.get(), &ptr) != len) {
+        return std::nullopt;
+    }
+    return der;
+}
+
+std::optional<std::string> normalize_crl_der(std::string_view input) {
+    if (input.empty() || input.size() > CredentialLimits::certificate_bytes) {
+        return std::nullopt;
+    }
+    const ScopedOpenSslErrors errors;
+    Crl crl;
+    if (decode_crl(input, crl)) {
+        return std::nullopt;
+    }
+    const int len = i2d_X509_CRL(crl.get(), nullptr);
+    if (len <= 0 || static_cast<std::size_t>(len) > CredentialLimits::certificate_bytes) {
+        return std::nullopt;
+    }
+    std::string der(static_cast<std::size_t>(len), '\0');
+    auto* ptr = reinterpret_cast<unsigned char*>(der.data());
+    if (i2d_X509_CRL(crl.get(), &ptr) != len) {
+        return std::nullopt;
+    }
+    return der;
+}
+
+bool normalize_private_key_der(
+    std::string_view input, std::span<char> output, std::size_t& written) noexcept {
+    written = 0;
+    if (input.empty() || input.size() > CredentialLimits::private_key_bytes) {
+        return false;
+    }
+    const ScopedOpenSslErrors errors;
+    DecodedPem pem;
+    if (input.starts_with(pem_prefix)) {
+        if (pem_begin_line(input) != private_key_begin) {
+            return false;
+        }
+        if (decode_pem(input, pem, Error::malformed_private_key)) {
+            return false;
+        }
+        input = pem.bytes;
+    }
+    OpenSslPtr<PKCS8_PRIV_KEY_INFO, PKCS8_PRIV_KEY_INFO_free> info;
+    if (decode_der<PKCS8_PRIV_KEY_INFO, PKCS8_PRIV_KEY_INFO_free, d2i_PKCS8_PRIV_KEY_INFO>(
+            input, info, Error::malformed_private_key)) {
+        return false;
+    }
+    if (input.size() > output.size()) {
+        return false;
+    }
+    std::copy(input.begin(), input.end(), output.begin());
+    written = input.size();
+    return true;
 }
 
 }  // namespace sbk::edge::vpn

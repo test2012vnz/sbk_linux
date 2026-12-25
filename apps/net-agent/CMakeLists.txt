@@ -1,6 +1,6 @@
 find_package(Threads REQUIRED)
 
-add_library(sbk_edge_net_agent STATIC network_apply.cpp network_participant.cpp ipsec_lifecycle.cpp)
+add_library(sbk_edge_net_agent STATIC network_apply.cpp network_participant.cpp ipsec_lifecycle.cpp ipsec_credential_coordinator.cpp)
 add_library(sbk::edge::net_agent ALIAS sbk_edge_net_agent)
 target_include_directories(sbk_edge_net_agent PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_net_agent PUBLIC sbk::edge::manager_config sbk::edge::domain

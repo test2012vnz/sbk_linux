@@ -98,3 +98,9 @@ add_library(sbk::edge::time_owner ALIAS sbk_edge_time_owner)
 target_include_directories(sbk_edge_time_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_time_owner PUBLIC sbk::edge::time_policy_store sbk::edge::config_owner
   PRIVATE sbk_edge_build_options sbk::edge::platform_linux Threads::Threads)
+
+add_library(sbk_edge_credential_owner STATIC credential_owner.cpp)
+add_library(sbk::edge::credential_owner ALIAS sbk_edge_credential_owner)
+target_include_directories(sbk_edge_credential_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_credential_owner PUBLIC sbk::edge::vpn sbk::edge::config_owner sbk::edge::manager_config_transport
+  PRIVATE sbk_edge_build_options OpenSSL::Crypto Threads::Threads)

@@ -592,6 +592,27 @@ target_link_libraries(sbk-edge-vpn-credential-store-tests PRIVATE sbk_edge_build
 gtest_discover_tests(sbk-edge-vpn-credential-store-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 15 LABELS vpn_credential_store)
 
+add_executable(sbk-edge-vpn-credential-v2-tests unit/vpn/credential_store_v2_test.cpp)
+target_include_directories(sbk-edge-vpn-credential-v2-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-vpn-credential-v2-tests PRIVATE sbk_edge_build_options sbk::edge::vpn
+  sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
+gtest_discover_tests(sbk-edge-vpn-credential-v2-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 15 LABELS "vp03;vp03_v2;vpn_credential_store")
+
+add_executable(sbk-edge-credential-owner-tests unit/manager/credential_owner_test.cpp)
+target_include_directories(sbk-edge-credential-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-credential-owner-tests PRIVATE sbk_edge_build_options sbk::edge::credential_owner
+  sbk::edge::ipc_transport sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
+gtest_discover_tests(sbk-edge-credential-owner-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 30 LABELS "vp03;vp03_owner;concurrency")
+
+add_executable(sbk-edge-ipsec-credential-lifecycle-tests unit/net_agent/ipsec_credential_lifecycle_test.cpp)
+target_include_directories(sbk-edge-ipsec-credential-lifecycle-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-ipsec-credential-lifecycle-tests PRIVATE sbk_edge_build_options
+  sbk::edge::credential_owner sbk::edge::net_agent sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
+gtest_discover_tests(sbk-edge-ipsec-credential-lifecycle-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 20 LABELS "vp03;vp03_lifecycle;net_agent")
+
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
 target_link_libraries(sbk-edge-vpn-credential-lab PRIVATE sbk_edge_build_options sbk::edge::vpn

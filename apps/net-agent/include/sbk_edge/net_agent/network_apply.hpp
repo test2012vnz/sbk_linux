@@ -35,6 +35,7 @@ struct NetworkV2Plan {
     NetworkPlan ethernet;
     ipc::manager_config::DeliveryKey key;
     config::NetworkPolicyV2 policy;
+    std::array<unsigned char, 32> credential_binding_digest{};
 };
 
 [[nodiscard]] std::optional<NetworkV2Plan> build_network_v2_plan(

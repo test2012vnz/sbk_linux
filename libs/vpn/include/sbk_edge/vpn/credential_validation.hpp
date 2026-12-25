@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -60,9 +61,37 @@ struct ValidatedCredential {
 
 using CredentialValidationResult = std::variant<ValidatedCredential, CredentialValidationError>;
 
+// Remote peer trust bundle validated independently from local issuer anchors.
+struct RemoteTrustMaterialView {
+    std::span<const std::string_view> remote_cas;
+    std::span<const std::string_view> remote_crls;
+    bool require_crl{true};
+};
+
+struct ValidatedRemoteTrust {
+    std::size_t ca_count{};
+    std::size_t crl_count{};
+    std::array<std::array<unsigned char, 32>, CredentialLimits::ca_count_per_group> ca_sha256{};
+    std::array<std::array<unsigned char, 32>, CredentialLimits::ca_count_per_group> crl_sha256{};
+    // Earliest notAfter (CA) or nextUpdate (CRL), exclusive.
+    std::chrono::sys_seconds valid_until_utc;
+};
+
+using RemoteTrustValidationResult = std::variant<ValidatedRemoteTrust, CredentialValidationError>;
+
 // Validates the local gateway identity against caller-selected issuer trust.
 // Results contain no certificate, private material or crypto library diagnostics.
 [[nodiscard]] CredentialValidationResult validate_credential(
     const CredentialMaterialView& material, const CredentialValidationPolicy& policy);
+
+// Validates remote peer CA certificates and optional/strict CRLs against trusted UTC.
+[[nodiscard]] RemoteTrustValidationResult validate_remote_trust(
+    const RemoteTrustMaterialView& trust, std::optional<std::chrono::sys_seconds> trusted_utc);
+
+// Normalizes a PEM or DER object into canonical DER without leaking diagnostics.
+[[nodiscard]] std::optional<std::string> normalize_certificate_der(std::string_view input);
+[[nodiscard]] std::optional<std::string> normalize_crl_der(std::string_view input);
+[[nodiscard]] bool normalize_private_key_der(
+    std::string_view input, std::span<char> output, std::size_t& written) noexcept;
 
 }  // namespace sbk::edge::vpn

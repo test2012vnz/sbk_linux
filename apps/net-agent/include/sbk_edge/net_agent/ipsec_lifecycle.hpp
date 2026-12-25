@@ -2,6 +2,7 @@
 
 #include <sbk_edge/net_agent/network_apply.hpp>
 
+#include <array>
 #include <cstdint>
 
 namespace sbk::edge::net_agent {
@@ -9,6 +10,7 @@ namespace sbk::edge::net_agent {
 struct IpsecObservationStamp {
     std::uint64_t socket_epoch{};
     std::uint64_t generation{};
+    std::array<unsigned char, 32> credential_binding_digest{};
     bool operator==(const IpsecObservationStamp&) const = default;
 };
 
@@ -33,6 +35,8 @@ struct IpsecObservation {
     std::optional<IpsecPath> kernel_path;
     // Match against the supplied plan, including policy and peer underlay.
     bool policy_and_routes_verified{}, peer_and_selectors_verified{};
+    // Verified credential binding digest for VP03 credential-only rotation.
+    std::array<unsigned char, 32> loaded_credential_binding{};
 };
 
 enum class IpsecCommandResult { acknowledged, rejected, indeterminate };

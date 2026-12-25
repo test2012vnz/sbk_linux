@@ -8,6 +8,22 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~VP03~~ · Đã chốt vòng đời credential IPsec và phân quyền VICI trên Ubuntu VMware
+
+Đã duyệt và hoàn tất trọn vẹn **`VP03`** (`VP03.4` CP1a → CP1b → CP2 trên nền `VP03.1–VP03.3B.2` và `VP03.4 CP0–CP0.3`) ngày 25/12/2026.
+- **CP1a đạt:** mở rộng `libs/vpn/credential_validation.{hpp,cpp}` (`validate_remote_trust` CA + strict CRL + trusted UTC, chuẩn hóa DER), nâng `libs/vpn/credential_store.{hpp,cpp}` & `credential_manifest.{hpp,cpp}` lên format v1+v2 (migration tường minh, `staged → trial → active`/`previous`, remote CA/CRL, revocation tombstone bền, `binding_digest`, `purge_all_site_credentials`, OTA reader gate) và tạo `apps/manager/credential_owner.{hpp,cpp}` (`sbk::edge::credential_owner`) triển khai `CredentialBundleSource` (bundle `SBKC` v1 + `OPENSSL_cleanse`) và `ResetParticipant` (`credential_owner`/`vpn.credentials`).
+- **CP1b đạt:** gắn `credential_binding_digest` vào `NetworkV2Plan`/`IpsecObservationStamp`/`IpsecObservation`, thêm `apps/net-agent/ipsec_credential_coordinator.{hpp,cpp}` và 3 bộ test (`sbk-edge-vpn-credential-v2-tests`, `sbk-edge-credential-owner-tests` qua ZeroMQ+CURVE thật, `sbk-edge-ipsec-credential-lifecycle-tests`).
+- **CP2 đạt trên Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **6/6** `vp03` (`0,22 s`), **31/31** hồi quy `VP03.1+VP03.2` (`0,40 s`), **46/46** hồi quy `net_agent` (`45 passed`, `1 live-PCI skipped`, `4,77 s`).
+  - ASan/UBSan: **6/6** `vp03` (`0,99 s`), **31/31** (`1,39 s`), **46/46** (`7,30 s`).
+  - TSan (`setarch x86_64 -R` cho kernel 6.8): **6/6** `vp03` (`0,70 s`, 0 data race).
+  - Release: **6/6** `vp03` (`0,16 s`), **31/31** (`0,34 s`), **46/46** (`4,56 s`).
+  - Đối chiếu SHA-256 17/17 tệp Windows ↔ VMware, xóa sạch `/dev/shm/vp03-work` (`VMWARE_VP03_CLEANED`) cùng scratch Windows, cập nhật tài liệu kỹ thuật và gạch ngang `~~VP03~~` trên roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Nghiệm thu daemon `charon` trên board Horus & peer công trình thuộc `VP01`/`VP04`, UI Web thuộc `VP05`, key-at-rest eMMC và PKCS#11/TPM nằm ngoài phạm vi `VP03`.
+[Store & Owner](docs/development/vp03-credential-store.md) ·
+[VP03.4](docs/development/vp03-credential-activation-plan.md) ·
+[Bằng chứng](build/evidence/vp03-closeout-vmware/report.md).
+
 ## MX03 · Đã đóng phần mềm inventory DI/DO/AI/CAN trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm `MX03` (GAP03 / `MKT-T03`) ngày 25/12/2026, giữ nguyên tương thích ngược `hardware.schema.json` v1 và IPC wire v1 (`domain::ResourceKind` `1..7`).

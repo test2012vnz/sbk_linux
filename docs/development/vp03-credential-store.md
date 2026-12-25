@@ -74,3 +74,24 @@ Giới hạn: issuer trust anchor được truyền vào validator lúc stage nh
 - Toolchain/input và log checksum được ghi tại `environment.txt`, `checkpoint-inputs.sha256` và `checkpoint-logs.sha256`.
 
 QEMU là proof lab x86_64, không phải board/HIL hoặc production readiness. Chưa có hosted CI cho worktree này.
+
+## Mở rộng format v2, CredentialOwner và chốt VP03.4 (25/12/2026)
+
+`CredentialStore` bổ sung manifest **format v2** (tương thích đọc v1, nâng cấp tường minh qua `migrate_to_v2(expected)` với CAS) để quản lý đầy đủ vòng đời credential và remote trust:
+- **Các slot bền:** `staged_v2`, `active`, `previous` (tối đa 3 generation + kiểm quota dung lượng và trần bundle 128 KiB), `trial` intent journal và danh sách `revocations` (tối đa 16 tombstone bền có độ ưu tiên cao hơn rollback).
+- **File layout mỗi generation `g-<rev>`:** tối đa 14 tệp (`leaf`, `key`, `intermediate-1..4`, `remote-ca-1..4`, `remote-crl-1..4`), kiểm SHA-256 1-1 từng tệp trên `reopen()` và `read_material()`.
+- **Binding digest độc lập:** mỗi slot có `binding_digest` (SHA-256 toàn bộ metadata + digest từng file); đổi riêng credential luôn sinh digest mới dù `network.json` giữ nguyên.
+- **Validation remote trust & DER normalization:** `validate_remote_trust` trong `libs/vpn/credential_validation.{hpp,cpp}` kiểm CA remote + strict CRL (`X509_CRL_verify` và `lastUpdate <= trusted_utc < nextUpdate`).
+- **`CredentialOwner` (`apps/manager/credential_owner.{hpp,cpp}`):** owner tuần tự duy nhất trong Manager, nhận `IssuerPolicyProvider` và `UtcTimeProvider` read-only, cung cấp:
+  - `ipc::manager_config::CredentialBundleSource` đóng gói binary bundle `SBKC` v1 (entries theo type `1..5`, CA/CRL sắp xếp tăng dần theo SHA-256 DER) với backing `shared_ptr` tự `OPENSSL_cleanse` khi nhả `pin`.
+  - `ResetParticipant` (`credential_owner` / namespace `vpn.credentials`) thực thi `quiesce → purge → verify` mà không chạm issuer fixture bên ngoài store.
+  - `check_ota_reader_admission(candidate_format, rollback_format)` chặn slot cũ chỉ đọc v1 khi store đã ở v2.
+- **`IpsecCredentialCoordinator` (`apps/net-agent/ipsec_credential_coordinator.{hpp,cpp}`):** gắn `credential_binding_digest` vào `NetworkV2Plan` và `IpsecObservationStamp`, điều phối `run_trial`, `handle_revocation` và `reconcile_after_restart` dưới guard đóng.
+
+### Bằng chứng CP2 chốt VP03 (Ubuntu VMware, 25/12/2026)
+
+- **Debug:** `6/6` `vp03` (`0,22 s`), `31/31` hồi quy `VP03.1 + VP03.2` (`0,40 s`), `46/46` hồi quy `net_agent` (`45 passed`, `1 live-PCI skipped`, `4,77 s`).
+- **ASan/UBSan:** `6/6` `vp03` (`0,99 s`), `31/31` `VP03.1 + VP03.2` (`1,39 s`), `46/46` `net_agent` (`7,30 s`).
+- **TSan (`setarch x86_64 -R`):** `6/6` `vp03` (`0,70 s`, 0 data race).
+- **Release:** `6/6` `vp03` (`0,16 s`), `31/31` `VP03.1 + VP03.2` (`0,34 s`), `46/46` `net_agent` (`4,56 s`).
+- Chi tiết SHA-256 17/17 tệp và giới hạn xem tại [bằng chứng chốt VP03](../../build/evidence/vp03-closeout-vmware/report.md).
