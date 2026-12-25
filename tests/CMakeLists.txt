@@ -613,6 +613,12 @@ target_link_libraries(sbk-edge-ipsec-credential-lifecycle-tests PRIVATE sbk_edge
 gtest_discover_tests(sbk-edge-ipsec-credential-lifecycle-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 20 LABELS "vp03;vp03_lifecycle;net_agent")
 
+add_executable(sbk-edge-uplink-failover-tests unit/net_agent/uplink_failover_test.cpp)
+target_link_libraries(sbk-edge-uplink-failover-tests PRIVATE sbk_edge_build_options
+  sbk::edge::net_agent nlohmann_json::nlohmann_json GTest::gtest_main)
+gtest_discover_tests(sbk-edge-uplink-failover-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 20 LABELS "nt05;net_agent;concurrency")
+
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
 target_link_libraries(sbk-edge-vpn-credential-lab PRIVATE sbk_edge_build_options sbk::edge::vpn

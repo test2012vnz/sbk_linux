@@ -8,6 +8,20 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~NT05~~ · Đã chốt failover uplink và trạng thái mạng trên Ubuntu VMware
+
+Đã duyệt và hoàn tất **`NT05`** (`5 SP` · Story back-end) ngày 25/12/2026.
+- **Triển khai:** thêm `apps/net-agent/uplink_failover.{hpp,cpp}` (`UplinkFailoverController`: 5 lớp health check, hysteresis lỗi/phục hồi, cooldown chống flap, ưu tiên uplink cấu hình, đo 4 giai đoạn monotonic) và `apps/net-agent/uplink_switch_coordinator.{hpp,cpp}` (`UplinkSwitchCoordinator`: đóng VPN guard trước đổi route, vô hiệu phiên TCP cũ theo `uplink_epoch`, bảo toàn LAN/polling `lan_reset_count == 0`, fallback `local_only` fail-closed và `format_network_status_json`), cùng bộ test `tests/unit/net_agent/uplink_failover_test.cpp` (label `nt05`).
+- **Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **6/6** `nt05` (`0,03 s`), **46/46** hồi quy `net_agent` (`45 passed`, `1 live-PCI skipped`, `4,78 s`).
+  - ASan/UBSan: **6/6** `nt05` (`0,15 s`), **46/46** `net_agent` (`7,16 s`).
+  - TSan (`setarch x86_64 -R`): **6/6** `nt05` (`0,10 s`, 0 data race).
+  - Release: **6/6** `nt05` (`0,03 s`), **46/46** `net_agent` (`4,56 s`).
+  - Đối chiếu SHA-256 5/5 tệp Windows ↔ VMware, xóa sạch `/dev/shm/nt05-work` (`VMWARE_NT05_CLEANED`) cùng scratch Windows, cập nhật tài liệu kỹ thuật và gạch ngang `~~NT05~~` trên roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Driver module Wi-Fi/4G vật lý thuộc `NT04`, peer VPN thật thuộc `VP04`, UI Web thuộc `VP05`.
+[Đặc tả kỹ thuật](docs/development/nt05-uplink-failover.md) ·
+[Bằng chứng](build/evidence/nt05-failover-vmware/report.md).
+
 ## ~~VP03~~ · Đã chốt vòng đời credential IPsec và phân quyền VICI trên Ubuntu VMware
 
 Đã duyệt và hoàn tất trọn vẹn **`VP03`** (`VP03.4` CP1a → CP1b → CP2 trên nền `VP03.1–VP03.3B.2` và `VP03.4 CP0–CP0.3`) ngày 25/12/2026.
