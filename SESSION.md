@@ -8,6 +8,18 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## OP06 + MX01 · Đã đóng phần mềm back-end commissioning, scan có giới hạn, gate và báo cáo có hash trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm back-end `OP06` (`8 SP`) + `MX01` (`8 SP`, GAP01) ngày 25/12/2026.
+- **Triển khai:** thư viện mới `libs/commissioning/` (`sbk::edge::commissioning`, chỉ phụ thuộc `domain`, `nlohmann_json`, `OpenSSL::Crypto`, `Threads`): `BoundedScanner` (rate-limit monotonic, timeout, trần thời lượng, cancel bằng `stop_token`, chặn rỗng/vượt/trùng đích, probe qua `ScanProbeBackend` của bus owner) và `CommissioningEngine` (`set_bindings` giao dịch fail-closed với `binding_digest` SHA-256 chuẩn hóa, preflight gate, shadow gate, `control_enable_eligible()` cần đủ 3 gate trên cùng digest, đổi binding làm gate `invalidated` với lý do `binding_changed`, `export_report_json` + `verify_commissioning_report_hash` so khớp hằng thời gian). Bộ test `tests/unit/commissioning/commissioning_test.cpp` (`sbk-edge-commissioning-tests`, nhãn `op06;mx01;concurrency`, 6 ca).
+- **Lưu ý build:** `gtest_discover_tests(... LABELS "a;b")` chỉ giữ nhãn đầu của danh sách; `tests/CMakeLists.txt` gắn lại đủ 3 nhãn bằng file include riêng cho target này (các target cũ dùng cùng cú pháp vẫn chỉ có nhãn đầu, chưa sửa vì ngoài phạm vi).
+- **Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **6/6** `op06` và **6/6** `mx01` (`0,55 s`), ASan/UBSan: **6/6** (`1,14 s`), TSan (`setarch x86_64 -R`): **6/6** (`1,36 s`, 0 data race), Release: **6/6** (`0,45 s`); 0 warning.
+  - Đối chiếu SHA-256 8/8 tệp Windows ↔ VMware, xóa sạch `/dev/shm/op06-mx01-work` (`VMWARE_OP06_MX01_CLEANED`) cùng scratch Windows, cập nhật tài liệu kỹ thuật và roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Web UI wizard (FE), nối `ScanProbeBackend` vào bus owner của Runtime, lưu bền binding/báo cáo qua Manager và kiểm thử thiết bị thật/HIL thuộc bước riêng trước khi đóng trọn Story full-stack `OP06`/`MX01`. Báo cáo có hash bảo đảm toàn vẹn, chưa phải chữ ký xác thực nguồn.
+[Đặc tả kỹ thuật](docs/development/op06-mx01-commissioning.md) ·
+[Bằng chứng](build/evidence/op06-mx01-commissioning-vmware/report.md).
+
 ## ~~RL06~~ · Đã chốt downloader, staging, quota và dọn gói dở trên Ubuntu VMware
 
 Đã duyệt và hoàn tất nghiệm thu đóng **`RL06`** (`8 SP` · Story back-end) ngày 25/12/2026 trên nền `ArtifactStaging` (`platform/linux/ota_staging.{hpp,cpp}`), `ota_ingress.{hpp,cpp}`, `ota_transfer_main.cpp` và bằng chứng HTTPS/Web local T04/T15 QEMU ARM64 đã có ở `RL10` LAB.

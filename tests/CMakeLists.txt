@@ -636,6 +636,20 @@ target_link_libraries(sbk-edge-mx10-support-session-tests PRIVATE sbk_edge_build
 gtest_discover_tests(sbk-edge-mx10-support-session-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 30 LABELS "mx10;concurrency")
 
+add_executable(sbk-edge-commissioning-tests unit/commissioning/commissioning_test.cpp)
+target_link_libraries(sbk-edge-commissioning-tests PRIVATE sbk_edge_build_options
+  sbk::edge::commissioning sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
+# gtest_discover_tests làm phẳng danh sách trong LABELS (chỉ nhãn đầu được giữ), nên nhãn
+# op06, mx01 và concurrency được gắn lại cho từng ca đã phát hiện bằng file include riêng.
+gtest_discover_tests(sbk-edge-commissioning-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  TEST_LIST sbk_edge_commissioning_discovered PROPERTIES TIMEOUT 60 LABELS op06)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake"
+  "foreach(sbk_edge_case IN LISTS sbk_edge_commissioning_discovered)\n"
+  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"op06;mx01;concurrency\")\n"
+  "endforeach()\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake")
+
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
 target_link_libraries(sbk-edge-vpn-credential-lab PRIVATE sbk_edge_build_options sbk::edge::vpn
