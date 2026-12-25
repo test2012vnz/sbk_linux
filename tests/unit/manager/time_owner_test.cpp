@@ -203,6 +203,28 @@ TEST_F(TimeWorker, SaveIsPendingRestartAndReconcileDoesNotPretendToApply) {
     owner.reset(); start(options(false)); EXPECT_EQ(owner->policy_status()->phase, TimePolicyPhase::ready);
     EXPECT_EQ(owner->policy_status()->applied_version, pending->persisted_version); EXPECT_NE(owner->policy_status()->applied_sha256, before->applied_sha256);
 }
+TEST_F(TimeWorker, CollectionKeepsTheAppliedGenerationUntilRestart) {
+    ready();
+    const auto applied = current();
+    const auto original = root.path / "generations" / applied.generation_id / "time.json";
+    const auto bytes = get(original);
+    for (unsigned i = 0; i < 6; ++i) {
+        const auto saved = result(owner->save(policy(600 + static_cast<int>(i)), current(), identifier(4 + i), change(), request()));
+        ASSERT_EQ(saved.outcome, TimePolicyOutcome::saved);
+        EXPECT_EQ(owner->policy_status()->phase, TimePolicyPhase::pending_restart);
+        EXPECT_EQ(owner->policy_status()->applied_version, applied);
+        EXPECT_EQ(get(original), bytes);
+    }
+    const auto persisted = current();
+    owner.reset(); start(options(false));
+    EXPECT_EQ(owner->policy_status()->applied_version, persisted);
+    for (unsigned i = 0; i < 4; ++i) {
+        ASSERT_EQ(result(owner->save(policy(700 + static_cast<int>(i)), current(), identifier(20 + i), change(), request())).outcome,
+            TimePolicyOutcome::saved);
+    }
+    EXPECT_FALSE(std::filesystem::exists(original));
+    EXPECT_EQ(owner->policy_status()->applied_version, persisted);
+}
 TEST_F(TimeWorker, OrdinarySaveCannotChangeBackendExecutablePortOrFixtureEpoch) {
     ready(); const auto version = current();
     for (int field = 0; field < 4; ++field) {

@@ -86,4 +86,11 @@ TEST(RaucPairedPolicy, RequiresAllActualApplicationFilesWithoutTraversalOrDuplic
 TEST(RaucPairedPolicy, RejectsDuplicateManifestKeysAndOversizedData) {
     using sbk::edge::rauc_image_lab::manifest; auto text = image_manifest().dump(); text.insert(1, "\"version\":1,"); EXPECT_FALSE(manifest(text)); EXPECT_FALSE(manifest(std::string(8193, ' ')));
 }
+TEST(RaucPairedPolicy, MapsUpdaterApplicationToSignedReleaseComponent) {
+    using sbk::edge::rauc_image_lab::release_component_id_for_application;
+    EXPECT_EQ(release_component_id_for_application("updater"), "update-agent");
+    EXPECT_EQ(release_component_id_for_application("runtime"), "runtime");
+    EXPECT_EQ(release_component_id_for_application("manager"), "manager");
+    EXPECT_EQ(release_component_id_for_application("connector"), "connector");
+}
 }

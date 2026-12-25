@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <poll.h>
 #include <stdexcept>
 #include <sys/random.h>
@@ -19,6 +20,19 @@ namespace {
 using namespace update;
 using namespace update::development;
 void require(bool ok) { if (!ok) { throw std::runtime_error("confirmation_channel_unavailable"); } }
+class DeadlineExpired final : public std::runtime_error {
+public:
+    DeadlineExpired() : std::runtime_error("confirmation_channel_deadline") {}
+};
+bool continuous(ClockPair first, ClockPair current, std::int64_t tolerance) {
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max() / 4;
+    if (current.monotonic_ms < first.monotonic_ms || current.monotonic_ms > maximum ||
+        current.boottime_ms < first.boottime_ms || current.boottime_ms > maximum ||
+        current.boottime_ms - current.monotonic_ms < -2) { return false; }
+    const auto elapsed = current.monotonic_ms - first.monotonic_ms;
+    const auto awake = current.boottime_ms - first.boottime_ms;
+    return awake >= elapsed - tolerance && awake <= elapsed + tolerance;
+}
 class Fd {
 public:
     explicit Fd(int value = -1) : value_(value) {}
@@ -75,20 +89,28 @@ public:
     void fence() noexcept {
         if (endpoint.get() >= 0) { (void)::shutdown(endpoint.get(), SHUT_RDWR); endpoint.reset(); }
     }
-    void live(const UpdateWindow& window) const {
-        require(endpoint.get() >= 0 && window.live());
+    ClockPair live(const UpdateWindow& window) const {
+        // Classify expiry only after cancellation, clock continuity and the
+        // authenticated peer/context have passed. None of these checks grants
+        // a new effect window or changes the deadline sent to Root.
+        require(endpoint.get() >= 0 && window.contains(window.issued));
         pollfd process{peer_pidfd->get(), POLLIN, 0}; require(::poll(&process, 1, 0) == 0);
+        const auto now = window.clock.now();
+        require(now && continuous(window.issued, *now, window.suspend_ms));
         const auto host = LinuxHostClock{}.sample();
         require(host && host->boot == actual_boot && host->monotonic_after_ns >= host->monotonic_before_ns &&
             host->monotonic_after_ns - host->monotonic_before_ns <= 5000000);
-        require(window.contains({host->monotonic_before_ns / 1000000, host->boottime_ns / 1000000}) &&
-            window.contains({host->monotonic_after_ns / 1000000, host->boottime_ns / 1000000}));
+        const ClockPair before{host->monotonic_before_ns / 1000000, host->boottime_ns / 1000000};
+        const ClockPair after{host->monotonic_after_ns / 1000000, host->boottime_ns / 1000000};
+        require(continuous(window.issued, before, window.suspend_ms) && continuous(window.issued, after, window.suspend_ms));
         require(ns == namespaces(::getpid()));
+        if (now->monotonic_ms >= window.deadline_ms || after.monotonic_ms >= window.deadline_ms) { throw DeadlineExpired{}; }
+        return *now;
     }
     void wait(short event, const UpdateWindow& window) const {
         for (;;) {
-            live(window); const auto now = window.sample(); require(now.has_value());
-            const auto remaining = std::min<std::int64_t>(10, window.deadline_ms - now->monotonic_ms);
+            const auto now = live(window);
+            const auto remaining = std::min<std::int64_t>(10, window.deadline_ms - now.monotonic_ms);
             pollfd descriptors[]{{endpoint.get(), event, 0}, {peer_pidfd->get(), POLLIN, 0}};
             const auto result = ::poll(descriptors, 2, static_cast<int>(remaining));
             if (result < 0 && errno == EINTR) { continue; }
@@ -99,7 +121,14 @@ public:
         }
     }
     ConfirmationResponse exchange(ConfirmationRequest request, const UpdateWindow& window) {
-        live(window); require(sequence < confirmation_max_sequence && window.deadline_ms - window.issued.monotonic_ms <= 1000);
+        live(window);
+        if (pending) {
+            require(reconcile_only && request.method == ConfirmationMethod::inspect);
+            // Authenticate and consume exactly the outstanding response. Its
+            // ACK/observation is never the result of this new read-only call.
+            (void)receive(window);
+        }
+        live(window); require(!pending && sequence < confirmation_max_sequence && window.deadline_ms - window.issued.monotonic_ms <= 1000);
         request.session = session; request.sequence = ++sequence; request.boot = actual_boot;
         request.issued = window.issued; request.deadline_ms = window.deadline_ms; request.suspend_ms = window.suspend_ms;
         const auto body = encode_confirmation_request(request);
@@ -107,8 +136,17 @@ public:
             live(window); const auto count = ::send(endpoint.get(), body.data(), body.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
             if (count < 0 && errno == EINTR) { continue; }
             if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { wait(POLLOUT, window); continue; }
-            require(count == static_cast<ssize_t>(body.size())); break;
+            require(count == static_cast<ssize_t>(body.size()));
+            pending = request;
+            if (request.method == ConfirmationMethod::confirm) { reconcile_only = true; }
+            break;
         }
+        auto response = receive(window);
+        if (response.observation) { admitted = response.observation; reconcile_only = false; }
+        return response;
+    }
+    ConfirmationResponse receive(const UpdateWindow& window) {
+        require(pending.has_value());
         wait(POLLIN, window);
         std::array<char, confirmation_frame_bytes + 1> buffer{};
         alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(ucred)) + CMSG_SPACE(4 * sizeof(int))> control{};
@@ -129,31 +167,41 @@ public:
             } else { foreign = true; }
         }
         require(count > 0 && static_cast<std::size_t>(count) <= confirmation_frame_bytes && !(message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) && credentials == 1 && !foreign);
-        live(window); auto response = decode_confirmation_response({buffer.data(), static_cast<std::size_t>(count)});
-        require(response && response->session == session && response->sequence == sequence && response->method == request.method);
+        auto response = decode_confirmation_response({buffer.data(), static_cast<std::size_t>(count)});
+        require(response && response->session == session && response->sequence == pending->sequence && response->method == pending->method);
         if (response->observation) {
-            const auto& value = *response->observation; const auto now = window.sample(); require(now.has_value());
-            require(value.current_boot == actual_boot && value.sampled_ms >= window.issued.monotonic_ms && value.sampled_ms <= now->monotonic_ms);
+            const auto& value = *response->observation;
+            require(value.current_boot == actual_boot && value.sampled_ms >= pending->issued.monotonic_ms && value.sampled_ms < pending->deadline_ms);
             if (admitted) { require(value.binding == admitted->binding && value.policy == admitted->policy && value.begin == admitted->begin && value.max_attempts == admitted->max_attempts); }
-            admitted = value;
         }
-        live(window); return *response;
+        // Clear the consumed frame before checking the waiter's deadline: an
+        // expiry at this boundary must not leave a phantom response to drain.
+        pending.reset();
+        const auto now = live(window);
+        if (response->observation) { require(response->observation->sampled_ms <= now.monotonic_ms); }
+        return *response;
     }
     Fd endpoint; std::unique_ptr<Fd> peer_pidfd; ucred peer{}; Identity actual_boot{}, session{};
     Namespaces ns{}; std::uint64_t sequence{}; std::optional<BackendObservation> admitted;
+    std::optional<ConfirmationRequest> pending;
+    bool reconcile_only{};
 };
 ConfirmationChannelBackend::ConfirmationChannelBackend(int channel, const UpdateWindow& window) : impl_(std::make_unique<Impl>(channel, window)) {}
 ConfirmationChannelBackend::~ConfirmationChannelBackend() = default;
 BackendObservation ConfirmationChannelBackend::inspect(const UpdateWindow& window) {
     try { return impl_->exchange({}, window).observation.value_or(BackendObservation{}); }
+    catch (const DeadlineExpired&) { if (!impl_->reconcile_only) { impl_->fence(); } return {}; }
     catch (...) { impl_->fence(); return {}; }
 }
 BackendAction ConfirmationChannelBackend::confirm(const TrialBinding& binding, const Identity& operation, const UpdateWindow& window) {
     if (!impl_->admitted || impl_->admitted->binding != binding || impl_->admitted->phase == BackendPhase::not_applied || !present(operation)) { return BackendAction::rejected; }
     try {
+        impl_->live(window);
+        if (impl_->reconcile_only) { return BackendAction::indeterminate; }
         ConfirmationRequest request; request.method = ConfirmationMethod::confirm; request.binding = binding; request.operation = operation;
         return impl_->exchange(request, window).action.value_or(BackendAction::indeterminate);
-    } catch (...) { impl_->fence(); return BackendAction::indeterminate; }
+    } catch (const DeadlineExpired&) { if (!impl_->reconcile_only) { impl_->fence(); } return BackendAction::indeterminate; }
+    catch (...) { impl_->fence(); return BackendAction::indeterminate; }
 }
 BackendAction ConfirmationChannelBackend::request_rollback(const TrialBinding&, const Identity&, const UpdateWindow&) { return BackendAction::rejected; }
 const Identity& ConfirmationChannelBackend::boot() const noexcept { return impl_->actual_boot; }

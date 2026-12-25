@@ -1,0 +1,5 @@
+# name uid group gid password home shell groups comment
+sbk-manager 1101 sbk-manager 1101 * - /bin/false - SBK_Manager
+sbk-runtime 1102 sbk-runtime 1102 * - /bin/false - SBK_Runtime
+sbk-connector 1103 sbk-connector 1103 * - /bin/false - SBK_Connector
+sbk-maint 1104 sbk-maint 1104 * /home/sbk-maint /bin/sh - SBK_Maintenance

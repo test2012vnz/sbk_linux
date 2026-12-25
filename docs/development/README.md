@@ -2,9 +2,14 @@
 
 Hướng dẫn môi trường Linux, build/test, dependency, simulator/QEMU và đóng góp theo quy tắc duyệt kế hoạch.
 
+[PL10 Manager HTTPS](pl10-manager-https.md) mô tả login, quyền đọc capabilities,
+TLS/provision và giới hạn loopback; [biên bản native](pl10-software-native.md)
+ghi bằng chứng phần mềm riêng với gate board/HIL.
+
 [Cấu trúc repository và quy ước module](repository-layout.md) mô tả các thư mục đã dựng và phần dự kiến khi triển khai.
 
 - [Build và kiểm thử Linux](linux-build.md).
+- [Build image theo board](../boards/README.md).
 - [Checkpoint kiểm thử](testing-checkpoints.md): vòng nhỏ focused, full matrix tại milestone; [SESSION](../../SESSION.md) lưu trạng thái bàn giao.
 - [Kế hoạch G0.3 IPC chỉ đọc](g0.3-ipc-plan.md): [contract 1.3](../architecture/ipc-contract.md), [mở rộng service/OTA](../architecture/service-evolution-ota.md), [A ZAP spike](g0.3.2a-zap-spike-plan.md), [technical codec B](ipc-codec.md), [query G0.3.3](ipc-query-transport.md) và [status subscription G0.3.4](ipc-status-subscription.md) theo [scope đã duyệt](g0.3.4-status-subscription-plan.md). G0.3 đã chốt CP3 native/lab ở G0.3.5.
 - [Chốt G0.3.5 ở CP3](g0.3.5-native-closeout-plan.md): [R1–R6/O1–O2](g0.3.5-preclose-review.md) đã duyệt/sửa, [báo cáo cuối G0.3](../releases/g0.3-native.md) ghi Debug coverage 386, Release/ASan 386/386, TSan 220/220 và giới hạn native/lab.

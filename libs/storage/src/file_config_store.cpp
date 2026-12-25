@@ -135,7 +135,9 @@ bool cancelled(const FileOperation& op) {
            (op.admitted && !op.admitted(op.admission_context));
 }
 void check_admission(const FileOperation& op) {
-    if (cancelled(op)) { throw Fault{StoreOutcome::cancelled}; }
+    if (cancelled(op) || op.stop.stop_requested() || std::chrono::steady_clock::now() >= op.deadline) {
+        throw Fault{StoreOutcome::cancelled};
+    }
 }
 bool temp_name(std::string_view s, std::string_view prefix) {
     return s.size() == prefix.size() + 37 && s.starts_with(prefix) && s[prefix.size()] == '.' &&
@@ -663,13 +665,14 @@ struct FileConfigStore::Impl {
                 (f == 3 && (!reset->completed || !matches(*reset->completed)))) { invalid(StoreOutcome::recovery_required); }
         } else if (!reset->completed || !matches(*reset->completed)) { invalid(StoreOutcome::recovery_required); }
     }
-    void verify_current() {
+    void verify_current(bool repair_reset_temps = true) {
         try {
             root_layout();
             const auto control = read_json("store.json", limits.record_bytes);
             const auto [disk_format, disk_context] = control_format(control);
             reset_linkage(control);
-            reconcile_reset_temps();
+            if (repair_reset_temps) { reconcile_reset_temps(); }
+            else if (!reset_atomic_temps.empty()) { throw Fault{StoreOutcome::maintenance}; }
             if (disk_format != format || disk_context != format_context || str(control, "store_id") != store_id || str(control, "config_epoch") != epoch ||
                 (disk_format == 3 && str(control, "last_reset_id") != last_reset_id) ||
                 encode_binding(load_binding(selected)) != encode_binding(binding)) { invalid(StoreOutcome::recovery_required); }
@@ -829,11 +832,16 @@ struct FileConfigStore::Impl {
             if (journal.size() == limits.operation_records) { journal.erase(journal.begin()); }
             journal.push_back({operation_id, request_hash, selected, initial ? std::optional<Ref>{} : std::optional<Ref>{binding.active}, next, "intent", change});
             intent_attempted = true; write_journal();
-            if (cancelled(op)) {
+            Atomic publish;
+            try {
+                if (cancelled(op)) { throw Fault{StoreOutcome::cancelled}; }
+                publish = atomic("bindings/" + selected + ".json", binding_json, limits.record_bytes,
+                    &binding_attempted, op.admitted ? op : FileOperation{});
+            } catch (const Fault& fault) {
+                if (fault.outcome != StoreOutcome::cancelled || binding_attempted) { throw; }
                 journal.back().phase = "not_committed"; write_journal();
                 return result(StoreOutcome::cancelled);
             }
-            const auto publish = atomic("bindings/" + selected + ".json", binding_json, limits.record_bytes, &binding_attempted);
             io_check({publish.error});
             durable = true;
             current = std::move(prepared); retained = std::move(prepared_retention); binding = std::move(updated); state = StoreState::ready;
@@ -1157,26 +1165,75 @@ struct FileConfigStore::Impl {
           catch (const Fault& f) { return f.outcome == StoreOutcome::cancelled ? reset_result(ResetOutcome::pending) : reset_fault(f, true); }
           catch (...) { return reset_fault({StoreOutcome::io_failed, FileError::io}, true); }
     }
+    std::set<std::string> generation_references(const FileOperation& op = {}) {
+        std::set<std::string> keep;
+        std::size_t count = 0;
+        for (const auto& e : entries("bindings")) {
+            check_admission(op);
+            if (e.directory) { invalid(); }
+            if (!e.name.ends_with(".json")) {
+                const auto marker = e.name.find(".json.");
+                if (marker == e.name.npos || !binding_id(e.name.substr(0, marker)) ||
+                    !temp_name(e.name, e.name.substr(0, marker + 5))) { invalid(); }
+                continue;
+            }
+            const auto name = e.name.substr(0, e.name.size() - 5);
+            if (++count > max_bindings) { throw Fault{StoreOutcome::capacity}; }
+            const auto b = load_binding(name);
+            auto retain = [&](const Ref& r) {
+                (void)load_snapshot(r, name, {}, 0, true, {}, op);
+                keep.insert(r.generation);
+            };
+            retain(b.active);
+            visit_additional_refs(b, retain);
+        }
+        return keep;
+    }
+    StoreResult gc_generations(const ConfigVersion& expected, const ConfigVersion* applied, const FileOperation& op) {
+        if (state != StoreState::ready || !current) { return result(StoreOutcome::recovery_required); }
+        if (expected != current->version) { return result(StoreOutcome::conflict); }
+        if (applied && (applied->store_id != expected.store_id || applied->config_epoch != expected.config_epoch ||
+                applied->binding_id != expected.binding_id || !applied->revision || applied->revision > expected.revision ||
+                !id(applied->generation_id))) { return result(StoreOutcome::conflict); }
+        bool removing = false;
+        try {
+            check_admission(op);
+            io_check(fs->check_root()); verify_current(false);
+            const auto disk = decode_journal(read_json("operations.json", limits.journal_bytes));
+            if (!disk.entries.empty() && disk.entries.back().phase == "intent") { throw Fault{StoreOutcome::maintenance}; }
+            if (disk.entries != journal) { invalid(StoreOutcome::recovery_required); }
+            auto keep = generation_references(op);
+            if (applied && *applied != expected) {
+                check_admission(op);
+                const auto manifest = read("generations/" + applied->generation_id + "/manifest.json", limits.manifest_bytes);
+                (void)load_snapshot({applied->revision, applied->generation_id, digest(manifest)}, selected,
+                    {}, 0, true, {}, op, manifest);
+                keep.insert(applied->generation_id);
+            }
+            const auto generations = entries("generations");
+            for (const auto& e : generations) { if (!e.directory || !id(e.name)) { invalid(); } }
+            for (const auto& e : generations) {
+                if (keep.contains(e.name)) { continue; }
+                check_admission(op);
+                removing = true;
+                remove_generation("generations", e.name, op);
+                removing = false;
+            }
+            check_admission(op);
+            return result(StoreOutcome::saved);
+        } catch (const Fault& f) {
+            if (f.outcome != StoreOutcome::cancelled || removing) { state = StoreState::recovery_required; }
+            return result(f.outcome == StoreOutcome::invalid_input ? StoreOutcome::recovery_required : f.outcome, f.error);
+        } catch (...) {
+            state = StoreState::recovery_required;
+            return result(StoreOutcome::recovery_required);
+        }
+    }
     StoreResult gc() {
         if (state != StoreState::ready) { return result(StoreOutcome::recovery_required); }
         try {
             io_check(fs->check_root()); verify_current();
-            std::set<std::string> keep;
-            std::size_t count = 0;
-            for (const auto& e : entries("bindings")) {
-                if (e.directory) { invalid(); }
-                if (!e.name.ends_with(".json")) {
-                    const auto marker = e.name.find(".json.");
-                    if (marker == e.name.npos || !binding_id(e.name.substr(0, marker)) || !temp_name(e.name, e.name.substr(0, marker + 5))) { invalid(); }
-                    continue;
-                }
-                const auto name = e.name.substr(0, e.name.size() - 5);
-                if (++count > max_bindings) { throw Fault{StoreOutcome::capacity}; }
-                const auto b = load_binding(name);
-                auto retain = [&](const Ref& r) { (void)load_snapshot(r, name); keep.insert(r.generation); };
-                retain(b.active);
-                visit_additional_refs(b, retain);
-            }
+            const auto keep = generation_references();
             for (const std::string parent : {"staging", "generations"}) {
                 for (const auto& e : entries(parent)) {
                     if (!e.directory || !id(e.name)) { invalid(); }
@@ -1343,6 +1400,10 @@ ConfirmedConfigRead FileConfigStore::load_confirmed(const ConfigVersion& active,
 StoreResult FileConfigStore::pin(const ConfigVersion& v) { return impl_->retention(v, 1); }
 StoreResult FileConfigStore::unpin(const ConfigVersion& v) { return impl_->retention(v, -1); }
 StoreResult FileConfigStore::collect_garbage() { return impl_->gc(); }
+StoreResult FileConfigStore::collect_unreferenced_generations(const ConfigVersion& expected,
+    const ConfigVersion* applied, FileOperation operation) {
+    return impl_->gc_generations(expected, applied, operation);
+}
 ConfigInventoryResult FileConfigStore::inspect_storage(const ConfigVersion& expected, FileOperation operation) {
     auto& p = *impl_;
     if (p.reset && p.reset->pending) { return {StoreOutcome::maintenance, FileError::none, {}}; }

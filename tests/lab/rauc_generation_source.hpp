@@ -5,9 +5,11 @@
 #include "rauc_health_plan_journal.hpp"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace sbk::edge::rauc_generation_source {
 namespace install = rauc_install_record;
@@ -23,8 +25,22 @@ struct View {
     std::optional<rauc_fallback_record::Record> fallback_observation{};
     bool recovery_only{};
     bool preconfirm_fallback{};
+    bool source_fallback_readback{};
 
     bool promotes_source() const { return fallback_observation.has_value() || preconfirm_fallback; }
+    bool proves_source_fallback(install::Slot running) const {
+        return running == installed.source && (promotes_source() || source_fallback_readback);
+    }
+    bool historical_target_terminal(const rauc_health_plan_record::Plan& plan,
+                                    const rauc_health_plan_record::Observation& actual) const {
+        const auto& expected=plan.expected;
+        if (!proves_source_fallback(actual.running) || expected.running!=installed.target ||
+            expected.boot==actual.boot || expected.generation!=installed.generation ||
+            expected.install_sha256!=install_sha256 || expected.activation_sha256!=activation_sha256) { return false; }
+        const auto result=rauc_health_plan_record::classify(plan,actual,true);
+        return result==rauc_health_plan_record::Readback::historical_confirmed ||
+               result==rauc_health_plan_record::Readback::no_effect;
+    }
 
     std::array<std::string, 2> images() const {
         return installed.source == install::Slot::a ? std::array{installed.source_sha256, installed.candidate_sha256} :
@@ -92,9 +108,10 @@ inline std::string read(int directory, const std::string& name, unsigned uid, un
 // Component capture from an owned measurement. NativeSource supplies live boot,
 // native device scope and actual NOR; this helper alone grants no authority.
 inline View capture_sector(int directory, int lease, std::string_view boot, install::Slot running,
-                           std::string_view sector, unsigned uid=0, unsigned gid=0) {
+                           std::string_view sector, unsigned uid=0, unsigned gid=0,
+                           std::shared_ptr<rauc_record_publication::Publisher> publication={}) {
     need(record::uuid(boot) && install::valid_slot(running) && sector.size()==SBK_LAB_ERASE_BYTES,"generation measurement scope");
-    const journal::Journal owner(directory, lease, journal::DisarmPolicy::required, uid, gid, {}, journal::FallbackPolicy::supported);
+    const journal::Journal owner(directory, lease, journal::DisarmPolicy::required, uid, gid, {}, journal::FallbackPolicy::supported,publication);
     const auto history = owner.snapshot();
     const auto& installed = history.latest;
     const auto& active = history.latest_activation;
@@ -103,17 +120,37 @@ inline View capture_sector(int directory, int lease, std::string_view boot, inst
     auto view = bind(*installed, *active);
     const slots::SlotRoles original{view.installed.source};
     const auto state = variables(sector);
-    const auto raw = [&](const std::string& leaf) { return read(directory,leaf,uid,gid); };
-    const auto observation_name=rauc_fallback_record::name(view.installed.generation,boot); struct stat observation_file{};
-    if (!::fstatat(directory,observation_name.c_str(),&observation_file,AT_SYMLINK_NOFOLLOW)) {
+    const auto mapped=publication?publication->logical_records():rauc_record_publication::Records{};
+    const auto raw=[&](const std::string& leaf){
+        const auto found=mapped.find(leaf);
+        return found==mapped.end()?read(directory,leaf,uid,gid):found->second;
+    };
+    const auto exists=[&](const std::string& leaf){
+        struct stat named{};
+        const bool physical=!::fstatat(directory,leaf.c_str(),&named,AT_SYMLINK_NOFOLLOW);
+        need(physical||errno==ENOENT,"generation journal lookup");
+        const bool logical=mapped.contains(leaf);
+        need(!physical||!logical,"generation journal duplicate record");
+        return physical||logical;
+    };
+    const auto observation_name=rauc_fallback_record::name(view.installed.generation,boot);
+    if (exists(observation_name)) {
         const auto value=rauc_fallback_record::decode(raw(observation_name));
         need(value && value->boot==boot && value->running==running && value->generation==view.installed.generation &&
              rauc_fallback_record::encode(*value)==raw(observation_name),"generation immutable observation binding");
-        const auto reference=journal::fallback_reference(*value,raw);
-        need(rauc_fallback_record::bound(*value,reference.evidence()),"generation observation references");
+        const auto health=publication?publication->committed_health_checkpoint():std::nullopt;
+        const bool anchored=health&&health->boundary.witnesses().contains(observation_name);
+        if(anchored){
+            const auto& completed=health->boundary.state().latest_good->value;
+            need(health->boundary.witnesses().at(observation_name)==raw(observation_name)&&completed.boot==value->boot&&
+                 completed.running==value->running&&completed.previous_sha256==value->previous_sha256,
+                 "generation checkpoint observation references");
+        }else{
+            const auto reference=journal::fallback_reference(*value,raw);
+            need(rauc_fallback_record::bound(*value,reference.evidence()),"generation observation references");
+        }
         view.fallback_observation=*value;
     } else {
-        need(errno==ENOENT,"generation observation lookup");
         if (last_good && last_good->value.running!=running) {
             const auto prefix="healthy-"+last_good->value.operation+'-';
             const auto receipt=raw(journal::Leaf{view.installed.generation,journal::Kind::receipt}.name());
@@ -124,12 +161,13 @@ inline View capture_sector(int directory, int lease, std::string_view boot, inst
     }
     if (view.fallback_observation && view.fallback_observation->before.sector_sha256==record::sha(sector)) { return view; }
     if (state.contains("SBK_HEALTH_OP") && record::hex(state.at("SBK_HEALTH_OP"),32)) {
-        const auto leaf = rauc_health_plan_journal::name(state.at("SBK_HEALTH_OP")); struct stat named{};
-        if (!::fstatat(directory,leaf.c_str(),&named,AT_SYMLINK_NOFOLLOW)) {
+        const auto leaf = rauc_health_plan_journal::name(state.at("SBK_HEALTH_OP"));
+        if (exists(leaf)) {
             const auto parsed=rauc_health_plan_record::decode(raw(leaf));
             need(parsed.has_value(),"generation health plan decode");
             if (parsed->expected.generation==view.installed.generation) {
-                const auto plan=rauc_health_plan_journal::Journal(directory,lease,uid,gid,{},journal::FallbackPolicy::supported).load(state.at("SBK_HEALTH_OP"));
+                const auto plan=rauc_health_plan_journal::Journal(directory,lease,uid,gid,{},journal::FallbackPolicy::supported,
+                    publication.get()).load(state.at("SBK_HEALTH_OP"));
                 need(plan.has_value(),"generation health plan binding");
                 const auto images=view.images(); const auto index=plan->expected.running==install::Slot::a?0U:1U;
                 rauc_health_plan_record::Observation actual{std::string(boot),running,images[index],images[1U-index],
@@ -147,10 +185,17 @@ inline View capture_sector(int directory, int lease, std::string_view boot, inst
                 if (result!=rauc_health_plan_record::Readback::unresolved) {
                     view.recovery_only=result==rauc_health_plan_record::Readback::historical_confirmed ||
                         (last_good && last_good->value.running!=running);
+                    if (running==view.installed.source) {
+                        // Resume source health from its durable exhausted-trial preimage, or
+                        // recover the earlier target confirmation before observing fallback.
+                        view.source_fallback_readback=result==rauc_health_plan_record::Readback::historical_confirmed ||
+                            (result==rauc_health_plan_record::Readback::confirmed &&
+                             activation::classify(active->intent,boot,running,plan->before)==activation::Readback::activated);
+                    }
                     return view;
                 }
             }
-        } else { need(errno==ENOENT,"generation health plan lookup"); }
+        }
     }
     need(!view.fallback_observation,"generation fallback changed without its prepared health readback");
     if (last_good && last_good->value.running==running) {
@@ -176,9 +221,7 @@ inline View capture_sector(int directory, int lease, std::string_view boot, inst
         need(state.contains("SBK_HEALTH_OP") && state.contains("SBK_HEALTH_BOOT") && state.at("SBK_HEALTH_BOOT") == boot &&
              matches_markers(view, state), "generation health boot lineage");
         const auto prefix = "healthy-" + state.at("SBK_HEALTH_OP") + '-';
-        struct stat existing{};
-        const bool has_receipt = !::fstatat(directory, (prefix + "receipt.json").c_str(), &existing, AT_SYMLINK_NOFOLLOW);
-        need(has_receipt || errno == ENOENT, "generation health receipt lookup");
+        const bool has_receipt=exists(prefix+"receipt.json");
         const auto kind = has_receipt ? record::Kind::receipt : record::Kind::intent;
         const auto evidence = record::parse(raw(prefix + (has_receipt ? "receipt.json" : "intent.json")),kind);
         need(evidence && health_binding(view, *evidence, boot, running, kind) && evidence->at("after") == record::sha(sector),
@@ -187,7 +230,8 @@ inline View capture_sector(int directory, int lease, std::string_view boot, inst
     return view;
 }
 
-inline View capture(int directory, int lease, std::string_view boot, install::Slot running) {
-    return capture_sector(directory,lease,boot,running,environment());
+inline View capture(int directory, int lease, std::string_view boot, install::Slot running,
+                    std::shared_ptr<rauc_record_publication::Publisher> publication={}) {
+    return capture_sector(directory,lease,boot,running,environment(),0,0,std::move(publication));
 }
 }  // namespace sbk::edge::rauc_generation_source

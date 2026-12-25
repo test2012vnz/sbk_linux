@@ -15,11 +15,13 @@ public:
     };
     PollingApply(std::shared_ptr<const domain::HardwareProfile>, domain::RuntimeEpoch,
         std::shared_ptr<const config::PollingProfileCatalog>, std::vector<config::PollingPortBinding>,
-        ipc::manager_config::ClientOptions);
+        ipc::manager_config::ClientOptions, config::PollingFormat = config::PollingFormat::v1,
+        DevicePolling::SnapshotSink = {});
     ~PollingApply();
     void tick(EvnTelemetrySlot&);
     void stop(EvnTelemetrySlot&) noexcept;
     [[nodiscard]] Report report() const noexcept;
+    [[nodiscard]] std::vector<DevicePolling::Observation> lab_observations() const;
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;

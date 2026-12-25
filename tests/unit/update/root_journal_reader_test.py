@@ -112,6 +112,19 @@ class ElfBoundary(unittest.TestCase):
 
 
 class FileMeasurement(unittest.TestCase):
+    def test_b8_preflight_requires_exact_single_note_and_preserves_metadata_shape(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'input'
+            companion = note(readers.B8_NOTE, kind=readers.B8_NOTE_TYPE)
+            path.write_bytes(elf(note() + companion))
+            path.chmod(0o755)
+            self.assertEqual(readers.measure(path, require_b8=True), readers.measure(path))
+            for invalid in (b'', companion + companion,
+                            note(b'sbk.config.branch-abandonment:2', kind=readers.B8_NOTE_TYPE)):
+                path.write_bytes(elf(note() + invalid))
+                with self.assertRaises(ValueError):
+                    readers.measure(path, require_b8=True)
+
     def test_install_note_has_separate_schema_and_same_whole_elf_binding(self):
         extension = {'format': 'sbk.edge.qemu.install-journal-support', 'version': 6,
                      'family': 'sbk.edge.qemu.nor-journal', 'formats': [

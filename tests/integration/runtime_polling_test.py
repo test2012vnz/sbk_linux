@@ -173,6 +173,15 @@ def exercise(runtime_binary, connector_binary, rtu_binary, tcp_binary, hardware,
             assert time.monotonic() < deadline, production
             time.sleep(0.05)
         phase("live")
+        if not external:
+            # Three 325 ms replies cannot complete under the old 700 ms device deadline.
+            assert command(rtu, "pcc-slow", "simulator_timing")["slow_replies"] == 0
+            deadline = time.monotonic() + 6
+            while command(rtu, "pcc-timing", "simulator_timing")["slow_replies"] < 6:
+                assert time.monotonic() < deadline, "three-block RTU scans did not finish"
+                time.sleep(0.05)
+            wait_power((2.5, 0))
+            phase("three_slow_blocks")
         command(rtu, "pcc-fault", "simulator_changed")
         wait_power((0, 0x80))
         phase("fault")

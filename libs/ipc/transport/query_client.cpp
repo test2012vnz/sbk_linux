@@ -26,6 +26,13 @@ public:
     mutable std::mutex status_mutex; std::optional<StatusState> status; ConsumerMetrics status_report;
     std::jthread thread; // join before any state/mutex dies on constructor failure
     explicit Impl(QueryClientOptions o) : options(std::move(o)), clock(options.clock) {
+        if (options.require_production_uart && !options.require_production_ports) {
+            throw std::invalid_argument("ipc_uart_requires_production_ports");
+        }
+        if (options.require_production_ports &&
+            (options.require_linux_ports || options.require_telemetry || options.status_subscription)) {
+            throw std::invalid_argument("ipc_production_requires_query_only");
+        }
         if (options.resource_profile == ResourceProfile::low_memory_256_mib && options.status_subscription) {
             throw std::invalid_argument("ipc_profile_requires_polling");
         }
@@ -99,7 +106,9 @@ public:
                 sub->connect(platform::linux::ipc_endpoint_uri(options.endpoint_directory, platform::linux::IpcChannel::status));
             }
             // SUB auth/filter/connect precedes every first Hello/Snapshot.
-            auto local_offer = offer(options.status_subscription, options.status_subscription, options.require_telemetry);
+            auto local_offer = offer(options.status_subscription, options.status_subscription,
+                                     options.require_telemetry, options.require_linux_ports,
+                                     options.require_production_ports, options.require_production_uart);
             if (options.require_telemetry) { local_offer.required_features.emplace_back(feature_id::telemetry_evn_read); }
             if (options.resource_profile == ResourceProfile::low_memory_256_mib) {
                 local_offer.frame_limits.reply_bytes = low_memory::regular_reply_bytes;
@@ -185,6 +194,11 @@ public:
                                 else if (options.status_subscription && operation == Query::snapshot && error->code == ErrorCode::view_unavailable) {
                                     std::lock_guard lock(status_mutex); status->rpc_error(error->code);
                                 }
+                            }
+                            if (const auto* snapshot = std::get_if<Snapshot>(&decoded.value->payload);
+                                snapshot && (snapshot->linux_observer != options.require_linux_ports ||
+                                             snapshot->production_ports != options.require_production_ports)) {
+                                return {{}, QueryFailure::protocol_error};
                             }
                             return {std::move(*decoded.value), {}};
                         }

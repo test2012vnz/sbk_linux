@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sbk-edge:horus-web-ota:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "listen_port", "lan", "origin", "session_ttl_seconds",
+    "session_idle_seconds", "tls_cert_file", "tls_key_file", "auth_file", "ota_upload"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "listen_port": { "const": 443 },
+    "lan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "interface"],
+      "properties": {
+        "address": { "type": "string", "format": "ipv4" },
+        "interface": { "type": "string", "minLength": 1, "maxLength": 15 }
+      }
+    },
+    "origin": { "type": "string", "pattern": "^https://[0-9.]+$" },
+    "session_ttl_seconds": { "type": "integer", "minimum": 2, "maximum": 900 },
+    "session_idle_seconds": { "type": "integer", "minimum": 1, "maximum": 900 },
+    "tls_cert_file": { "$ref": "#/$defs/absolute_path" },
+    "tls_key_file": { "$ref": "#/$defs/absolute_path" },
+    "auth_file": { "$ref": "#/$defs/absolute_path" },
+    "ota_upload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["socket", "uid"],
+      "properties": {
+        "socket": { "const": "/run/horus/web-ota/ingress.sock" },
+        "uid": { "const": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "absolute_path": { "type": "string", "pattern": "^/" }
+  }
+}

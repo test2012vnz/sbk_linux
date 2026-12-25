@@ -155,14 +155,19 @@ std::optional<StorageCatalogSettings> parse_storage_catalog_settings(std::string
     } catch (...) { return {}; }
 }
 namespace {
-StartupInventory startup_document(const Json& value, const ServiceContext& parsed_context) {
+StartupInventory startup_document(const Json& value, const ServiceContext& parsed_context,
+                                  const std::optional<Digest>& fallback_source_plan = {}) {
         need(number(value.at("schema_version"), 1) == 1 && value.at("maintenance").is_null());
         const auto& services = value.at("services"); need(services.is_object() && services.size() <= 8);
         StartupInventory out; out.supervisor = unhex<Identity>(value.at("supervisor_instance")); out.context = parsed_context;
         out.sampled_ms = static_cast<std::int64_t>(number(value.at("sampled_ms"), std::numeric_limits<std::int64_t>::max() / 4));
         for (std::size_t i = 0; i < components.size(); ++i) {
             const auto& service = services.at(components[i]); const auto& startup = service.at("startup"); const auto& health = service.at("health");
-            need(service.at("ready") == true && service.at("ready").is_boolean() && service.at("paused") == false && service.at("paused").is_boolean() && health.at("state") == "healthy");
+            const bool held_source = components[i] == std::string_view("manager") && fallback_source_plan &&
+                health.at("state") == "degraded" && health.at("scope").contains("held_source_plan") &&
+                unhex<Digest>(health.at("scope").at("held_source_plan")) == *fallback_source_plan;
+            need(service.at("ready") == true && service.at("ready").is_boolean() && service.at("paused") == false &&
+                 service.at("paused").is_boolean() && (health.at("state") == "healthy" || held_source));
             need(startup.is_object() && startup.size() == 3 && startup.contains("schema_id") && startup.contains("schema_version") && startup.contains("sha256"));
             out.services[i] = {std::string(components[i]), static_cast<std::uint32_t>(number(service.at("pid"), INT32_MAX)),
                 {startup.at("schema_id").get<std::string>(), static_cast<std::uint32_t>(number(startup.at("schema_version"), 65535)), startup.at("sha256").get<std::string>()}};
@@ -252,7 +257,7 @@ platform::linux::ReleaseFilesError SupervisorStartupView::check(const UpdateWind
 platform::linux::ReleaseFilesError SupervisorStartupView::match_current(const platform::linux::VerifiedReleaseFiles& current, const UpdateWindow& window) const noexcept {
     using Error = platform::linux::ReleaseFilesError;
     if (const auto error = check(window); error != Error::none) { return error; }
-    if (current.reference().reference().role != InstallationRole::current) { return Error::installation_pair; }
+    if (current.role() != InstallationRole::current) { return Error::installation_pair; }
     for (const auto& process : impl_->processes) {
         if (const auto error = current.match_executable(process.component, process.image, window); error != Error::none) { return error; }
     }
@@ -260,7 +265,8 @@ platform::linux::ReleaseFilesError SupervisorStartupView::match_current(const pl
     return check(window);
 }
 SupervisorCapture capture_supervised_startup(const StartupFilePaths& paths,
-    std::shared_ptr<const platform::linux::ObservedLinuxSystem> system, const UpdateWindow& window) noexcept {
+    std::shared_ptr<const platform::linux::ObservedLinuxSystem> system, const UpdateWindow& window,
+    std::optional<Digest> fallback_source_plan) noexcept {
     using Error = platform::linux::ReleaseFilesError;
     try {
         if (!paths.supervisor || !system) { return {Error::invalid_policy, {}}; }
@@ -269,7 +275,7 @@ SupervisorCapture capture_supervised_startup(const StartupFilePaths& paths,
         if (!loaded.publication) { return {loaded.error, {}}; }
         const auto bytes = loaded.publication->bytes(); const auto value = parse(bytes);
         const auto context = service_context(bytes); need(context.has_value());
-        auto p = std::make_unique<SupervisorStartupView::Impl>(); p->startup = startup_document(value, *context);
+        auto p = std::make_unique<SupervisorStartupView::Impl>(); p->startup = startup_document(value, *context, fallback_source_plan);
         p->publication = std::move(loaded.publication); p->system = std::move(system);
         const auto& proof = value.at("process_evidence");
         exact_fields(proof, {"version", "sequence", "pid", "birth", "boot", "namespaces", "sampled_ms", "sampled_boottime_ms"});

@@ -18,6 +18,13 @@ namespace sbk::edge::manager {
 namespace {
 using Clock = std::chrono::steady_clock;
 using storage::StoreOutcome;
+constexpr std::array<std::string_view, 3> site_document_names{"site.json", "network.json", "storage.json"};
+constexpr std::array site_document_schema_ids{"sbk.config.site", "sbk.config.network", "sbk.config.storage"};
+constexpr std::array site_document_limits{
+    config::site_document_max_bytes, config::network_document_max_bytes, config::storage_document_max_bytes};
+std::size_t document_index(std::string_view name) {
+    return static_cast<std::size_t>(std::ranges::find(site_document_names, name) - site_document_names.begin());
+}
 constexpr std::size_t mutation_limit = 4;
 constexpr std::size_t control_limit = 8;
 constexpr std::size_t completion_limit = 16;
@@ -140,13 +147,15 @@ struct ConfigOwner::Impl {
         storage::ChangeSource source{};
         std::optional<storage::ConfigVersion> expected;
         std::optional<storage::ConfigVersion> recovery_source;
-        std::array<std::string, 2> documents;
+        std::array<std::string, site_document_names.size()> documents;
+        bool has_storage{};
         std::optional<ParticipantSession> session;
         std::shared_ptr<const detail::ParticipantLifetime> session_lifetime;
         std::optional<ApplyReceipt> receipt;
         Clock::time_point deadline{}; Clock::time_point apply_deadline{};
         std::size_t bytes{}; bool is_mutation{};
         bool storage_inventory{};
+        bool restore_site_storage{};
         std::optional<storage::ConfigBranchForkPlan> branch_plan;
         std::uint64_t branch_registry_revision{};
         std::shared_ptr<OperationHandle::State> completion;
@@ -218,8 +227,11 @@ struct ConfigOwner::Impl {
 
     std::optional<Authorization> authorize(const Job& job) const {
         AuthorizationScope scope{job.action, job.expected ? &*job.expected : nullptr, job.apply_id, apply.evidence};
+        scope.restore_site_storage = job.restore_site_storage;
         if (job.recovery_source) { scope.recovery_source = &*job.recovery_source; }
         scope.branch_plan=job.branch_plan?&*job.branch_plan:nullptr; scope.branch_operation=job.operation;
+        scope.branch_trace=job.trace;
+        scope.branch_registry_revision=job.branch_registry_revision;
         if (job.session) { scope.participant = job.session->participant; scope.participant_epoch = job.session->epoch; }
         if (job.receipt) {
             scope.participant = job.receipt->participant; scope.participant_epoch = job.receipt->session_epoch;
@@ -292,18 +304,20 @@ struct ConfigOwner::Impl {
             bundle.reset(); status.readiness = ConfigReadiness::profile_mismatch;
         } else {
             if (!bundle) {
-                if (snapshot->files.size() != 2) { status.readiness = ConfigReadiness::unsupported; return; }
-                std::array<config::SiteConfigInput, 2> inputs;
-                for (std::size_t i = 0; i < inputs.size(); ++i) {
+                const auto count = snapshot->files.size();
+                if (count < 2 || count > site_document_names.size()) { status.readiness = ConfigReadiness::unsupported; return; }
+                std::array<config::SiteConfigInput, site_document_names.size()> inputs;
+                for (std::size_t i = 0; i < count; ++i) {
                     const auto& file = snapshot->files[i];
-                    const auto label = file.name == "site.json" ? "sbk.config.site" : file.name == "network.json" ? "sbk.config.network" : "";
+                    const auto index = document_index(file.name);
                     const bool v2 = file.name == "network.json" && file.schema_version == "2" && options.allow_network_v2_lab;
-                    if (file.schema_id != label || (file.schema_version != "1" && !v2)) {
+                    if (index == inputs.size() || file.schema_id != site_document_schema_ids[index] ||
+                        (file.schema_version != "1" && !v2)) {
                         status.readiness = ConfigReadiness::unsupported; return;
                     }
                     inputs[i] = {file.name, file.bytes};
                 }
-                auto validated = loader.load(inputs, hardware);
+                auto validated = loader.load(std::span{inputs}.first(count), hardware);
                 if (!validated.valid()) {
                     status.readiness = validated.outcome == config::SiteConfigOutcome::unsupported ? ConfigReadiness::unsupported : ConfigReadiness::recovery_required;
                     return;
@@ -326,6 +340,7 @@ struct ConfigOwner::Impl {
         job.completion->changed.notify_all();
     }
     void observe_registry(const storage::ConfigBranchRegistryResult& result) {
+        status.held_source_plan_sha256.clear();
         if (result.state&&snapshot) {
             const auto& state=*result.state;
             const bool held=state.maintenance&&!state.maintenance->release&&state.maintenance->branch_id==options.branches->active_branch_id();
@@ -334,6 +349,11 @@ struct ConfigOwner::Impl {
                 (held&&state.maintenance->expected!=snapshot->version);
             refresh({StoreOutcome::loaded,{}, {},store->current()});
             if (branch_blocked) { status.readiness=state.barrier?ConfigReadiness::maintenance:ConfigReadiness::recovery_required; }
+            if (held && !branch_blocked && status.readiness==ConfigReadiness::maintenance &&
+                store->state()==storage::StoreState::ready && bundle && retained && snapshot &&
+                snapshot->version==state.maintenance->expected) {
+                status.held_source_plan_sha256=state.maintenance->plan_sha256;
+            }
         } else if (result.outcome!=StoreOutcome::not_initialized||source_fence.load()) {
             // A lost/uncertain registry is never evidence that a hold ended.
             branch_blocked=true; status.readiness=ConfigReadiness::recovery_required;
@@ -369,6 +389,26 @@ struct ConfigOwner::Impl {
             output.outcome = status.readiness == ConfigReadiness::unsupported ? OwnerOutcome::unsupported : OwnerOutcome::unavailable;
         }
     }
+    bool cow_wan_allowed(const storage::ConfigVersion* version) const noexcept {
+        if (!options.branches) { return true; }
+        const auto& grant = options.cow_wan_write;
+        return grant && grant->lease && version && grant->branch_id == options.branches->active_branch_id() &&
+            grant->store_id == version->store_id && grant->binding_id == version->binding_id &&
+            grant->config_epoch == version->config_epoch && grant->lease->valid();
+    }
+    bool cow_wan_allowed() const noexcept { return cow_wan_allowed(snapshot ? &snapshot->version : nullptr); }
+    struct NetworkWriteBoundary {
+        const Impl& owner;
+        const AdmissionLease& lease;
+        bool network_v2;
+        static bool allowed(const void* value) noexcept {
+            const auto& check = *static_cast<const NetworkWriteBoundary*>(value);
+            return check.lease.valid() && !check.owner.stop.load() && !check.owner.reset_blocked() &&
+                !check.owner.source_fence.load() && !check.owner.branch_blocked &&
+                (!check.network_v2 || check.owner.cow_wan_allowed());
+        }
+    };
+
     void recover_network(const Job& job, const Authorization& admission, OwnerResult& output) {
         if (status.readiness != ConfigReadiness::ready || !snapshot || !bundle || !retained || !retained->confirmed) {
             output.outcome = OwnerOutcome::unavailable;
@@ -382,11 +422,9 @@ struct ConfigOwner::Impl {
         const auto& previous = bundle->network().policy_v2;
         if (!previous || !admission.network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
 
-        struct Boundary { const Impl& owner; const AdmissionLease& lease; } boundary{*this, *admission.lease};
-        auto operation = storage::FileOperation{job.deadline, cancellation.get_token(), [](const void* value) noexcept {
-            const auto& check = *static_cast<const Boundary*>(value);
-            return check.lease.valid() && !check.owner.reset_blocked();
-        }, &boundary};
+        const NetworkWriteBoundary boundary{*this, *admission.lease, true};
+        if (!NetworkWriteBoundary::allowed(&boundary)) { output.outcome = OwnerOutcome::unavailable; return; }
+        auto operation = storage::FileOperation{job.deadline, cancellation.get_token(), NetworkWriteBoundary::allowed, &boundary};
         const auto loaded = store->load_confirmed(*job.expected, *job.recovery_source, operation);
         if (!loaded.confirmed) {
             if (store->state() == storage::StoreState::recovery_required) {
@@ -405,8 +443,11 @@ struct ConfigOwner::Impl {
             output.outcome = OwnerOutcome::conflict;
             return;
         }
-        const std::array inputs{config::SiteConfigInput{live->name, live->bytes}, config::SiteConfigInput{old->name, old->bytes}};
-        const auto recovered = loader.load(inputs, hardware);
+        const auto policy = std::ranges::find(snapshot->files, "storage.json", &storage::ConfigFile::name);
+        std::array inputs{config::SiteConfigInput{live->name, live->bytes}, config::SiteConfigInput{old->name, old->bytes},
+            config::SiteConfigInput{}};
+        if (policy != snapshot->files.end()) { inputs[2] = {policy->name, policy->bytes}; }
+        const auto recovered = loader.load(std::span{inputs}.first(policy == snapshot->files.end() ? 2 : 3), hardware);
         if (!recovered.valid() || !recovered.bundle->network().policy_v2 ||
             !covers_protected(*previous, *recovered.bundle->network().policy_v2)) {
             output.outcome = OwnerOutcome::conflict;
@@ -415,7 +456,7 @@ struct ConfigOwner::Impl {
         const auto commit_grant = authorize(job);
         if (!commit_grant) { output.outcome = OwnerOutcome::denied; return; }
         if (!commit_grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
-        const Boundary commit_boundary{*this, *commit_grant->lease};
+        const NetworkWriteBoundary commit_boundary{*this, *commit_grant->lease, true};
         operation.admission_context = &commit_boundary;
         accept_store(store->commit_audited(candidate(*recovered.bundle), *job.expected, std::string(id_text(job.operation)),
             change_context(job), operation), output, recovered.bundle);
@@ -816,9 +857,11 @@ struct ConfigOwner::Impl {
                 // Refuse in-flight apply above; discard already-completed outbound
                 // handles before establishing a new persistent hold.
                 source_fence.store(true); clear_outbound();
-                result=options.branches->hold_source(*store,job.branch_registry_revision,*job.branch_plan,change_context(job),operation);
+                result=options.branches->hold_source(*store,job.branch_registry_revision,*job.branch_plan,change_context(job),operation,
+                    grant->branch_lease->registry_fence());
             } else if (job.action==OwnerAction::release_branch_source) {
-                result=options.branches->release_source(*store,*job.branch_plan,id_text(job.operation),change_context(job),operation);
+                result=options.branches->release_source(*store,*job.branch_plan,id_text(job.operation),change_context(job),operation,
+                    grant->branch_lease->registry_fence());
             } else { result=options.branches->inspect(operation); }
             observe_registry(result); publish(std::move(view));
             output.outcome=outcome(result.outcome); output.store_outcome=result.outcome; output.file_error=result.file_error;
@@ -870,8 +913,10 @@ struct ConfigOwner::Impl {
                 }
             }
             BranchPrepareResult prepared;
-            if (job.action==OwnerAction::prepare_branch) { prepared=options.branches->prepare(*store,*job.branch_plan,change_context(job),branch_op); }
-            else if (job.action==OwnerAction::recover_branch) { prepared=options.branches->recover(*store,*job.branch_plan,change_context(job),branch_op); }
+            if (job.action==OwnerAction::prepare_branch) { prepared=options.branches->prepare(*store,*job.branch_plan,change_context(job),branch_op,
+                grant->branch_lease->registry_fence()); }
+            else if (job.action==OwnerAction::recover_branch) { prepared=options.branches->recover(*store,*job.branch_plan,change_context(job),branch_op,
+                grant->branch_lease->registry_fence()); }
             else { prepared=options.branches->query(id_text(job.operation),branch_op); }
             if (prepared.job && !grant->audit_read_all && (prepared.job->context.actor_id!=grant->actor_id || prepared.job->context.source!=grant->source)) {
                 output.outcome=OwnerOutcome::denied; return;
@@ -959,15 +1004,18 @@ struct ConfigOwner::Impl {
             if ((initial && !initial_retry && status.readiness != ConfigReadiness::uninitialized) || (!initial && status.readiness != ConfigReadiness::ready)) {
                 output.outcome = status.readiness == ConfigReadiness::metadata_upgrade_required ? OwnerOutcome::unsupported : OwnerOutcome::unavailable; return;
             }
-            const std::array inputs{config::SiteConfigInput{"site.json", job.documents[0]}, config::SiteConfigInput{"network.json", job.documents[1]}};
-            auto validated = loader.load(inputs, hardware);
+            std::array<config::SiteConfigInput, site_document_names.size()> inputs;
+            for (std::size_t i = 0; i < inputs.size(); ++i) { inputs[i] = {site_document_names[i], job.documents[i]}; }
+            auto validated = loader.load(std::span{inputs}.first(job.has_storage ? 3 : 2), hardware);
             if (!validated.valid()) {
                 output.outcome = validated.outcome == config::SiteConfigOutcome::unsupported ? OwnerOutcome::unsupported :
                     validated.outcome == config::SiteConfigOutcome::capacity ? OwnerOutcome::capacity :
                     validated.outcome == config::SiteConfigOutcome::internal_error ? OwnerOutcome::internal_error : OwnerOutcome::invalid; return;
             }
             if (!initial && !known && (job.expected != std::optional{snapshot->version} ||
-                (bundle->site().site_id && bundle->site().site_id != validated.bundle->site().site_id))) { output.outcome = OwnerOutcome::conflict; return; }
+                (bundle->site().site_id && bundle->site().site_id != validated.bundle->site().site_id) ||
+                (!job.has_storage && std::ranges::find(bundle->documents(), "storage.json", &config::SiteConfigDocument::name) !=
+                    bundle->documents().end()))) { output.outcome = OwnerOutcome::conflict; return; }
             if (initial && !initial_retry && (validated.bundle->site().site_id || job.source != storage::ChangeSource::provisioner)) { output.outcome = OwnerOutcome::invalid; return; }
             const auto& network_v2 = validated.bundle->network().policy_v2;
             if (!initial && !known && bundle->network().policy_v2) {
@@ -976,16 +1024,23 @@ struct ConfigOwner::Impl {
                 }
             }
             auto c = candidate(*validated.bundle); auto context = change_context(job);
+            if (job.restore_site_storage) {
+                const auto live = std::ranges::find(snapshot->files, "network.json", &storage::ConfigFile::name);
+                const auto requested = std::ranges::find(c.files, "network.json", &storage::ConfigFile::name);
+                if (live == snapshot->files.end() || requested == c.files.end() || *live != *requested) {
+                    output.outcome = OwnerOutcome::conflict; return;
+                }
+            }
             grant = authorize(job);
             if (!grant) { output.outcome = OwnerOutcome::denied; return; }
-            if (network_v2 && !grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+            if (network_v2 && (!grant->network_v2_compatible || !cow_wan_allowed())) { output.outcome = OwnerOutcome::unavailable; return; }
+            std::optional<NetworkWriteBoundary> boundary;
             const auto guarded_operation = [&](const Authorization& admission) {
                 auto bounded = operation;
-                if (network_v2) {
-                    bounded.admitted = [](const void* lease) noexcept {
-                        return static_cast<const AdmissionLease*>(lease)->valid();
-                    };
-                    bounded.admission_context = admission.lease.get();
+                if (network_v2 || job.restore_site_storage) {
+                    boundary.emplace(*this, *admission.lease, network_v2.has_value());
+                    bounded.admitted = NetworkWriteBoundary::allowed;
+                    bounded.admission_context = &*boundary;
                 }
                 return bounded;
             };
@@ -999,12 +1054,13 @@ struct ConfigOwner::Impl {
             } else {
                 auto saved = store->commit_audited(c, *job.expected, std::string(id_text(job.operation)), context, guarded_operation(*grant));
                 if (saved.outcome == StoreOutcome::capacity && store->state() == storage::StoreState::ready &&
+                    (!network_v2 || cow_wan_allowed()) &&
                     !store->operation_info(id_text(job.operation)) && Clock::now() < job.deadline && !stop.load()) {
                     auto gc = store->collect_garbage();
                     if (gc.outcome == StoreOutcome::saved && Clock::now() < job.deadline && !stop.load()) {
                         grant = authorize(job);
                         if (!grant) { output.outcome = OwnerOutcome::denied; return; }
-                        if (network_v2 && !grant->network_v2_compatible) { output.outcome = OwnerOutcome::unavailable; return; }
+                        if (network_v2 && (!grant->network_v2_compatible || !cow_wan_allowed())) { output.outcome = OwnerOutcome::unavailable; return; }
                         saved = store->commit_audited(std::move(c), *job.expected, std::string(id_text(job.operation)),
                             std::move(context), guarded_operation(*grant));
                     } else if (gc.outcome != StoreOutcome::saved) { saved = std::move(gc); }
@@ -1062,11 +1118,14 @@ struct ConfigOwner::Impl {
         if (job.action == OwnerAction::start_apply) {
             if (status.readiness != ConfigReadiness::ready) { output.outcome = OwnerOutcome::unavailable; return; }
             if (*job.expected != snapshot->version) { output.outcome = OwnerOutcome::conflict; return; }
+            const bool network_v2 = bundle->network().policy_v2.has_value();
+            const NetworkWriteBoundary boundary{*this, *grant->lease, network_v2};
+            if (network_v2 && !NetworkWriteBoundary::allowed(&boundary)) { output.outcome = OwnerOutcome::unavailable; return; }
             const auto sessions_live = apply.sessions_live(Clock::now());
             if (apply.phase == ApplyPhase::applying && sessions_live) { output.outcome = OwnerOutcome::busy; return; }
             clear_outbound();
             const auto& network_session = apply.lifetimes[*detail::participant_index(Participant::network)];
-            if (bundle->network().policy_v2 && (!network_session || !network_session->supports_network_v2())) {
+            if (network_v2 && (!network_session || !network_session->supports_network_v2())) {
                 apply.reset(ApplyPhase::unavailable); apply.reason = ApplyReason::missing_session;
                 output.outcome = OwnerOutcome::unavailable; publish(std::move(view)); return;
             }
@@ -1094,7 +1153,9 @@ struct ConfigOwner::Impl {
                     now >= job.deadline || now >= next.deadline) {
                     output.version.reset(); output.outcome = OwnerOutcome::cancelled; return;
                 }
-                if (!next.sessions_live(now)) { output.version.reset(); output.outcome = OwnerOutcome::unavailable; return; }
+                if (!next.sessions_live(now) || (network_v2 && !NetworkWriteBoundary::allowed(&boundary))) {
+                    output.version.reset(); output.outcome = OwnerOutcome::unavailable; return;
+                }
                 apply = std::move(next);
                 outbound = std::move(prepared);
             }
@@ -1111,12 +1172,11 @@ struct ConfigOwner::Impl {
             if (!grant->confirmation_allowed) { output.outcome = OwnerOutcome::unavailable; return; }
             if (Clock::now() >= job.deadline || Clock::now() >= apply.deadline || stop.load()) { output.outcome = OwnerOutcome::cancelled; return; }
             if (!apply.sessions_live(Clock::now()) || reset_blocked()) { output.outcome = OwnerOutcome::unavailable; return; }
-            struct Confirmation { const Impl& owner; const AdmissionLease& lease; } confirmation{*this, *grant->lease};
+            const NetworkWriteBoundary confirmation{*this, *grant->lease, bundle->network().policy_v2.has_value()};
             const storage::FileOperation confirm_op{std::min(job.deadline, apply.deadline), cancellation.get_token(),
                 [](const void* context) noexcept {
-                    const auto& check = *static_cast<const Confirmation*>(context);
-                    return !check.owner.stop.load() && !check.owner.reset_blocked() && check.lease.valid() &&
-                        check.owner.apply.sessions_live(Clock::now());
+                    const auto& check = *static_cast<const NetworkWriteBoundary*>(context);
+                    return NetworkWriteBoundary::allowed(context) && check.owner.apply.sessions_live(Clock::now());
                 }, &confirmation};
             accept_store(store->mark_confirmed(*job.expected, confirm_op), output); publish(std::move(view)); return;
         }
@@ -1192,6 +1252,7 @@ struct ConfigOwner::Impl {
                         if (remaining == 0 && !reset_fence.load() && view && !stop.load()) { publish(std::move(view)); }
                     }
                     result.store_state = store->state(); result.readiness = status.readiness;
+                    if (options.completion_observer) { options.completion_observer->observe(result); }
                     complete(*job, std::move(result)); release_job(*job);
                 }
             }
@@ -1271,6 +1332,7 @@ Submission ConfigOwner::factory_reset(const FactoryResetContext& context) {
 Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_entry) {
     auto& p = *impl_;
     if (request.storage_inventory && request.action != OwnerAction::inspect_storage) { return {OwnerOutcome::invalid, {}}; }
+    if (request.restore_site_storage && request.action != OwnerAction::save) { return {OwnerOutcome::invalid, {}}; }
     if (plan_payload(request.action)!=(request.branch_plan!=nullptr)||
         (request.action==OwnerAction::hold_branch_source?!request.branch_registry_revision:request.branch_registry_revision!=0)) { return {OwnerOutcome::invalid,{}}; }
     const auto submitted_at = Clock::now();
@@ -1289,16 +1351,17 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
             (request.recovery_source && !version_valid(*request.recovery_source))) { return {OwnerOutcome::invalid, {}}; }
         if (request.action == OwnerAction::provision && request.expected) { return {OwnerOutcome::invalid, {}}; }
         const bool docs = request.action == OwnerAction::save || request.action == OwnerAction::provision;
-        std::array<std::string_view, 2> input;
+        std::array<std::string_view, site_document_names.size()> input;
+        std::array<bool, site_document_names.size()> seen{};
         if (docs) {
-            if (request.documents.size() != 2) { return {OwnerOutcome::invalid, {}}; }
-            std::array<bool, 2> seen{};
+            if (request.documents.size() < 2 || request.documents.size() > input.size()) { return {OwnerOutcome::invalid, {}}; }
             for (const auto& document : request.documents) {
-                const std::size_t i = document.name == "site.json" ? 0 : document.name == "network.json" ? 1 : 2;
-                if (i == 2 || seen[i]) { return {OwnerOutcome::invalid, {}}; }
-                if (document.bytes.size() > (i == 0 ? config::site_document_max_bytes : config::network_document_max_bytes)) { return {OwnerOutcome::capacity, {}}; }
+                const auto i = document_index(document.name);
+                if (i == input.size() || seen[i]) { return {OwnerOutcome::invalid, {}}; }
+                if (document.bytes.size() > site_document_limits[i]) { return {OwnerOutcome::capacity, {}}; }
                 seen[i] = true; input[i] = document.bytes; reserved_bytes += document.bytes.size();
             }
+            if (!seen[0] || !seen[1]) { return {OwnerOutcome::invalid, {}}; }
         } else if (!request.documents.empty()) { return {OwnerOutcome::invalid, {}}; }
         const bool session = request.action == OwnerAction::register_session || request.action == OwnerAction::revoke_session;
         if (session && (!request.session || !detail::participant_index(request.session->participant) || !valid_owner_id(request.session->epoch))) { return {OwnerOutcome::invalid, {}}; }
@@ -1319,8 +1382,11 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         }
         if (reset_entry) { reserved_bytes = reset_candidate_bytes; }
         AuthorizationScope scope{request.action, request.expected, request.apply_id, {}};
+        scope.restore_site_storage = request.restore_site_storage;
+        scope.branch_registry_revision=request.branch_registry_revision;
         scope.recovery_source = request.recovery_source;
         scope.branch_plan=request.branch_plan; scope.branch_operation=request.operation_id;
+        scope.branch_trace=request.trace_id;
         if (session) { scope.participant = request.session->participant; scope.participant_epoch = request.session->epoch; }
         if (request.action == OwnerAction::receive_receipt) { scope.participant = request.receipt->participant; scope.participant_epoch = request.receipt->session_epoch; scope.target = &request.receipt->version; scope.apply_id = request.receipt->apply_id; }
         if (!take(p.pool->completions, completion_limit)) { return {OwnerOutcome::busy, {}}; }
@@ -1347,12 +1413,14 @@ Submission ConfigOwner::submit_request(const OwnerRequest& request, bool reset_e
         }
         Impl::Job job; job.action = request.action; job.auth = request.auth; job.operation = request.operation_id; job.trace = request.trace_id;
         job.storage_inventory = request.storage_inventory;
+        job.restore_site_storage = request.restore_site_storage;
         job.branch_registry_revision=request.branch_registry_revision;
         if (request.branch_plan) { job.branch_plan=*request.branch_plan; }
         job.actor = *parse_owner_id(grant->actor_id); job.source = grant->source; job.apply_id = request.apply_id;
         if (request.expected) { job.expected = *request.expected; }
         if (request.recovery_source) { job.recovery_source = *request.recovery_source; }
         for (std::size_t i = 0; i < input.size(); ++i) { if (docs) { job.documents[i] = input[i]; } }
+        job.has_storage = seen[2];
         if (session) { job.session = *request.session; job.session_lifetime = request.session_lifetime; }
         if (request.action == OwnerAction::receive_receipt) { job.receipt = *request.receipt; }
         const auto requested = request.deadline == Clock::time_point{} ? Clock::time_point::max() : request.deadline;
@@ -1407,7 +1475,8 @@ ApplyLease ConfigOwner::take_apply(const AuthContext& auth, ParticipantSession s
             const auto now = Clock::now();
             if (!impl_->stop.load() && impl_->lifecycle.load() == OwnerLifecycle::running && !impl_->reset_blocked()&&!impl_->source_fence.load() &&
                 queued && queued->session_epoch() == session.epoch && now < queued->deadline() &&
-                 detail::lifetimes_live(queued->lifetimes_, now)) {
+                detail::lifetimes_live(queued->lifetimes_, now) &&
+                (!queued->bundle_->network().policy_v2 || impl_->cow_wan_allowed(&queued->version()))) {
                 lease.envelope_ = std::move(queued);
             }
         }

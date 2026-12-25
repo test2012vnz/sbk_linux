@@ -12,16 +12,26 @@ struct ProtectedFileLocation {
     std::string path;
     std::uint32_t authority_uid{};
 };
+// Binding selected by the privileged caller from the install context or job.
+// Paths and the expected identity cannot come from the installed document.
+struct InstalledSlotFilesPolicy {
+    std::filesystem::path component_root;
+    std::string slot;
+    update::Digest manifest{};
+    update::InstalledSlotLineage lineage;
+    std::optional<update::Digest> record_sha256{};
+};
 struct ReleaseFilesPolicy {
     ProtectedFileLocation record;
     update::InstallationRole expected_role{update::InstallationRole::current};
     std::uint64_t maximum_component_bytes{128U * 1024U * 1024U};
     std::uint64_t maximum_total_bytes{512U * 1024U * 1024U};
     std::int64_t maximum_wall_ms{30000};
+    std::optional<InstalledSlotFilesPolicy> installed_slot;
 };
 enum class ReleaseFilesError { none, invalid_policy, unsafe, io, changed, window_closed,
     invalid_document, manifest_mismatch, bundle_mismatch, component_set, component_hash, limit, signature_unavailable, capacity, installation_pair, startup_mismatch,
-    process_unavailable, process_identity_mismatch };
+    process_unavailable, process_identity_mismatch, reader_unsupported };
 struct ExecutableFileIdentity {
     std::uint64_t device{}, inode{}, bytes{};
     std::uint32_t uid{}, gid{}, mode{}, links{};
@@ -43,6 +53,14 @@ struct ProtectedPlatformResult {
 struct ReleaseFilesResult {
     ReleaseFilesError error{ReleaseFilesError::none};
     std::shared_ptr<const VerifiedReleaseFiles> files;
+};
+struct ConfigBranchSlotDevice {
+    std::uint32_t major{}, minor{};
+    bool operator==(const ConfigBranchSlotDevice&) const = default;
+};
+struct ConfigBranchSlotReaderResult {
+    ReleaseFilesError error{ReleaseFilesError::none};
+    std::optional<ConfigBranchSlotDevice> device;
 };
 [[nodiscard]] ProtectedPlatformResult load_platform_deployment(const ProtectedFileLocation&, const update::UpdateWindow&) noexcept;
 [[nodiscard]] ReleaseFilesResult verify_release_files(const ReleaseFilesPolicy&,
@@ -75,6 +93,7 @@ public:
     VerifiedReleaseFiles(const VerifiedReleaseFiles&) = delete;
     VerifiedReleaseFiles& operator=(const VerifiedReleaseFiles&) = delete;
     [[nodiscard]] const update::InstalledReferenceDocument& reference() const noexcept;
+    [[nodiscard]] update::InstallationRole role() const noexcept;
     [[nodiscard]] const std::shared_ptr<const SignatureVerifiedRelease>& release() const noexcept;
     [[nodiscard]] update::ClockPair sampled() const noexcept;
     [[nodiscard]] std::int64_t valid_until_ms() const noexcept;
@@ -83,6 +102,12 @@ public:
     // Supervisor evidence; a caller DTO alone never proves a running image.
     [[nodiscard]] ReleaseFilesError match_executable(std::string_view component, const ExecutableFileIdentity&,
         const update::UpdateWindow&) const noexcept;
+    // Reads the requested Manager PT_NOTE capabilities from its signed, pinned executable.
+    [[nodiscard]] ReleaseFilesError check_config_branch_reader(const update::UpdateWindow&,bool require_registry_v3=false,
+        bool require_abandonment=false) const noexcept;
+    // Requires the complete read-only slot filesystem and the fixed signed
+    // Manager path for the selected platform profile.
+    [[nodiscard]] ConfigBranchSlotReaderResult config_branch_slot_reader(const update::UpdateWindow&) const noexcept;
 private:
     friend ReleaseFilesResult verify_release_files(const ReleaseFilesPolicy&, std::shared_ptr<const SignatureVerifiedRelease>, const update::UpdateWindow&) noexcept;
     friend InstalledPairResult verify_installed_pair(const ReleaseFilesPolicy&, std::shared_ptr<const SignatureVerifiedRelease>,
@@ -99,6 +124,7 @@ public:
     VerifiedInstalledPair& operator=(const VerifiedInstalledPair&) = delete;
     [[nodiscard]] const VerifiedReleaseFiles& current() const noexcept { return *files_[0]; }
     [[nodiscard]] const VerifiedReleaseFiles& fallback() const noexcept { return *files_[1]; }
+    [[nodiscard]] std::shared_ptr<const VerifiedReleaseFiles> retain_current() const noexcept { return files_[0]; }
     [[nodiscard]] std::int64_t valid_until_ms() const noexcept;
     [[nodiscard]] ReleaseFilesError check(const update::UpdateWindow&) const noexcept;
 private:

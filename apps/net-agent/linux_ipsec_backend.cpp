@@ -1,4 +1,5 @@
 #include "linux_ipsec_backend.hpp"
+#include "production_ethernet.hpp"
 
 #include "nftables_lab.hpp"
 
@@ -214,8 +215,10 @@ bool verify_metadata(const ln::XfrmMetadata& actual, const DaemonState& daemon, 
 
 struct LinuxIpsecBackend::Impl {
     Impl(const LabNamespace& value, IpsecLabConfig settings, WanLeaseReader reader)
-        : scope(value), config(std::move(settings)), routes(scope.target), vici(scope.target, config.socket),
-          firewall(scope, config.nft, config.nft_library_directory, interface_name), alias("sbk-vp02:" + scope.tag),
+        : scope(value), config(std::move(settings)), routes(scope.target),
+          vici(scope.target, config.socket, {config.managed_daemon_pid, config.managed_daemon_pidfd}),
+          firewall(scope, config.nft, config.nft_library_directory, interface_name, config.verify_boot_guard),
+          alias("sbk-vp02:" + scope.tag),
           name("sbk-" + scope.tag), child_name(name + "-child"), read_wan_lease(std::move(reader)) {
         if (config.interface_id == 0 || config.credential_ref.empty() || config.trust_ref.empty() ||
             !config.certificate.is_absolute() || !config.authority.is_absolute()) { throw std::runtime_error("ipsec_lab_scope"); }
@@ -333,22 +336,25 @@ struct LinuxIpsecBackend::Impl {
         return true;
     }
 
-    auto find_port(const ln::NetworkState& state, std::string_view selector) const {
-        return std::ranges::find_if(state.links, [&](const auto& item) {
+    const ln::Link* find_port(const ln::NetworkState& state, const domain::EthernetPort& binding) const {
+        if (scope.physical) { return scope.physical->resolve(state, binding); }
+        const auto found = std::ranges::find_if(state.links, [&](const auto& item) {
             const auto& id = item.identity;
-            return id.name == selector && id.kind == "veth" && id.alias == "sbk-net-agent:" + scope.tag + ":" + id.name;
+            return id.name == binding.selector && id.kind == "veth" && id.alias == "sbk-net-agent:" + scope.tag + ":" + id.name;
         });
+        return found == state.links.end() ? nullptr : &*found;
     }
 
     std::optional<BoundPolicy> compile(const NetworkV2Plan& plan, const ln::NetworkState& state, Tunnel& target,
                                       std::optional<dhcp_lab::BootTime>& deadline) const {
+        if (scope.physical && !scope.physical->admits(plan.ethernet)) { return {}; }
         std::vector<FirewallPort> ports;
         std::vector<BoundPort> bindings;
         ports.reserve(plan.ethernet.size());
         bindings.reserve(plan.ethernet.size());
         for (const auto& port : plan.ethernet) {
-            const auto link = find_port(state, port.binding.selector);
-            if (link == state.links.end()) { return {}; }
+            const auto* link = find_port(state, port.binding);
+            if (!link) { return {}; }
             const auto& id = link->identity;
             const auto role = port.desired.role;
             const bool dhcp = std::holds_alternative<mc::Dhcp>(port.desired.ipv4);
@@ -440,7 +446,8 @@ struct LinuxIpsecBackend::Impl {
                 return link.identity == expected->identity;
             });
             if (current == state->links.end() || !current->up) { continue; }
-            if (reason == LanRestriction::wan_unverified && zone.ifindex == baseline.rules.dhcp_wan_ifindex) {
+            if (reason == LanRestriction::wan_unverified && zone.ifindex == baseline.rules.dhcp_wan_ifindex &&
+                (!scope.physical || scope.physical->ready(*state))) {
                 policy.zones.push_back(zone);
                 policy.dhcp_wan_ifindex = zone.ifindex;
             }
@@ -604,7 +611,8 @@ struct LinuxIpsecBackend::Impl {
 };
 
 LinuxIpsecBackend::LinuxIpsecBackend(const LabNamespace& scope, IpsecLabConfig settings, WanLeaseReader reader)
-    : impl_(std::make_unique<Impl>(scope, std::move(settings), std::move(reader))) {}
+    : impl_(std::make_unique<Impl>(scope, std::move(settings), std::move(reader))),
+      lifecycle_(*this, impl_->config.managed_daemon_pid != 0) {}
 LinuxIpsecBackend::~LinuxIpsecBackend() = default;
 
 IpsecObservationStamp LinuxIpsecBackend::current_stamp() const noexcept {
@@ -652,6 +660,14 @@ bool LinuxIpsecBackend::close_guard(const NetworkV2Plan& plan, const OperationWi
             return false;
         }
     }
+    if (b.scope.physical && !plan.ethernet.empty()) {
+        const auto state = b.routes.read(b.live(w));
+        if (!b.scope.physical->admits(plan.ethernet) || !state || !b.scope.physical->ready(*state)) {
+            (void)b.firewall.close(w);
+            b.fault("physical_wan_binding");
+            return false;
+        }
+    }
     auto protected_ranges = protected_prefix_union(b.protected_union, plan.policy.protected_destinations);
     if (!protected_ranges) {
         (void)b.firewall.close(w);
@@ -664,8 +680,8 @@ bool LinuxIpsecBackend::close_guard(const NetworkV2Plan& plan, const OperationWi
         if (port.desired.role != mc::EthernetRole::wan || !std::holds_alternative<mc::Dhcp>(port.desired.ipv4)) { continue; }
         const auto state = b.routes.read(b.live(w));
         if (state) {
-            const auto link = b.find_port(*state, port.binding.selector);
-            if (link != state->links.end()) {
+            const auto* link = b.find_port(*state, port.binding);
+            if (link) {
                 guard.dhcp_wan_ifindex = link->identity.index;
                 guard.zones.push_back({port.binding.id, link->identity.name, link->identity.index, FirewallZone::wan});
             }
@@ -675,6 +691,10 @@ bool LinuxIpsecBackend::close_guard(const NetworkV2Plan& plan, const OperationWi
     }
     if (!b.firewall.stage(guard, w)) { b.fault("guard_stage"); return false; }
     if (!b.firewall.verify(w, false)) { b.fault("guard_verify"); return false; }
+    if (b.config.hand_over_boot_guard && !b.config.hand_over_boot_guard(w)) {
+        b.fault("boot_guard_handoff");
+        return false;
+    }
     b.protected_union = std::move(guard.protected_destinations);
     b.firewall_state = FirewallState::guard;
     return true;
@@ -860,6 +880,24 @@ void LinuxIpsecBackend::commit(const mc::Version& version) noexcept {
     b.rollback_baseline.reset();
     b.committed = true;
     b.due = Clock::now();
+}
+
+std::optional<bool> LinuxIpsecBackend::observe_committed(const mc::Version& version, const OperationWindow& window) {
+    auto& backend = *impl_;
+    if (!backend.committed || !backend.installed || backend.installed->key.version != version ||
+        !backend.closed_policy || backend.recovering_lan) { return {}; }
+    const auto observed = observe(*backend.installed, window);
+    if (!observed || !window.live() || !observed->ownership_verified || !observed->policy_and_routes_verified) {
+        return {};
+    }
+    if (!backend.tunnel) {
+        if (observed->guard_closed && backend.firewall_state == FirewallState::vpn_closed) { return false; }
+        return {};
+    }
+    if (backend.firewall_state != FirewallState::vpn_open || observed->loaded != backend.installed->key ||
+        !observed->peer_and_selectors_verified || !observed->child || observed->kernel_path != observed->child->path ||
+        backend.open_path != observed->child->path) { return {}; }
+    return true;
 }
 
 Clock::time_point LinuxIpsecBackend::maintenance_deadline() const noexcept { return impl_->due; }

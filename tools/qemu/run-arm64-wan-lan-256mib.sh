@@ -7,6 +7,8 @@ carrier_probe=0
 pty_probe=0
 rtu_probe=0
 dv01=0
+dv01_manager_fleet=0
+mx02=0
 dv02=0
 dv03=0
 dv04=0
@@ -41,6 +43,8 @@ while (( $# )); do
         --pty-probe) pty_probe=1 ;;
         --rtu-probe) pty_probe=1; rtu_probe=1 ;;
         --dv01) dv01=1 ;;
+        --dv01-manager-fleet) dv01=1; dv01_manager_fleet=1; wall_clock=1 ;;
+        --mx02-profile-package) dv01=1; mx02=1; wall_clock=1 ;;
         --dv02) dv01=1; dv02=1 ;;
         --dv03) dv01=1; dv02=1; dv03=1 ;;
         --dv04) dv01=1; dv02=1; dv03=1; dv04=1 ;;
@@ -90,6 +94,11 @@ if (( archive_crash && ! nb03_iec104_archive )); then
     echo 'The crash probe requires --nb03-iec104-archive' >&2
     exit 2
 fi
+if (( (dv01_manager_fleet || mx02) && (direct || carrier_probe || pty_probe || rtu_probe || dv02 || nb03) ||
+      (dv01_manager_fleet && mx02) )); then
+    echo 'Select the DV01 Manager fleet or MX02 checkpoint separately from other probes' >&2
+    exit 2
+fi
 build=$(realpath -e -- "$1")
 kver=$2
 evidence=$(realpath -m -- "$3")
@@ -110,6 +119,17 @@ mkdir -- "$stage" "$host" "$kernel"
 kernel_debs=("$packages"/debs/{linux-image,linux-modules}-"$kver"_*.deb)
 qemu_debs=("$host_debs"/*.deb "$packages"/debs/{qemu-system-arm,zstd}_*.deb)
 user_debs=("$packages"/userspace-debs/*.deb "$packages"/debs/busybox-static_*_arm64.deb)
+arm_runtime_override=
+if (( dv01_manager_fleet )); then arm_runtime_override=${SBK_DV01_ARM_RUNTIME:-}; fi
+if (( mx02 )); then arm_runtime_override=${SBK_MX02_ARM_RUNTIME:-}; fi
+if [[ -n $arm_runtime_override ]]; then
+    arm_runtime=$(realpath -e -- "$arm_runtime_override")
+    cp -a -- "$arm_runtime/lib" "$arm_runtime/usr" "$stage/"
+    runtime_manifest=dv01-runtime-files.sha256
+    if (( mx02 )); then runtime_manifest=mx02-runtime-files.sha256; fi
+    (cd -- "$arm_runtime" && find lib usr -type f -print0 | sort -z | xargs -0 sha256sum) > "$evidence/$runtime_manifest"
+    user_debs=("$packages"/debs/busybox-static_*_arm64.deb)
+fi
 for deb in "${qemu_debs[@]}"; do dpkg-deb -x "$deb" "$host"; done
 for deb in "${kernel_debs[@]}"; do dpkg-deb -x "$deb" "$kernel"; done
 for deb in "${user_debs[@]}"; do
@@ -117,7 +137,7 @@ for deb in "${user_debs[@]}"; do
 done
 mkdir -p "$stage"/{bin,dev,proc,sys,run,tmp,store,modules,fixtures/2,checkpoint}
 chmod 1777 "$stage/tmp"
-ln -s usr/lib "$stage/lib"
+if [[ ! -e $stage/lib ]]; then ln -s usr/lib "$stage/lib"; fi
 test -e "$stage/lib/ld-linux-aarch64.so.1"
 ln -s /usr/bin/busybox "$stage/bin/busybox"
 ln -s busybox "$stage/bin/sh"
@@ -157,17 +177,26 @@ done
 for fixture in dhcp_event.py dhcp-2eth.json; do
     install -D -m 0644 "tests/fixtures/config/net-agent/$fixture" "$stage/tests/fixtures/config/net-agent/$fixture"
 done
-install -D -m 0755 "$stage/usr/bin/busybox" "$stage/n3/busybox/usr/bin/busybox"
-install -D -m 0755 "$stage/usr/sbin/dnsmasq" "$stage/n3/dnsmasq/usr/sbin/dnsmasq"
+if (( ! dv01_manager_fleet && ! mx02 )); then
+    install -D -m 0755 "$stage/usr/bin/busybox" "$stage/n3/busybox/usr/bin/busybox"
+    install -D -m 0755 "$stage/usr/sbin/dnsmasq" "$stage/n3/dnsmasq/usr/sbin/dnsmasq"
+fi
+mkdir -p "$stage/etc"
 printf 'root:x:0:0:root:/:/bin/sh\n' > "$stage/etc/passwd"
 printf 'root:x:0:\n' > "$stage/etc/group"
 
 install -m 0755 "$build/apps/runtime/sbk-edge-runtime" "$stage/bin/hardware-validate"
-install -m 0755 "$build/apps/runtime/sbk-edge-ipc-lab" "$stage/bin/runtime-lab"
-install -m 0755 "$build/tests/sbk-edge-manager-config-lab" "$stage/bin/manager-lab"
-install -m 0755 "$build/tests/sbk-edge-net-agent-lab" "$stage/bin/net-agent-lab"
-install -m 0755 "$build/tests/sbk-edge-qemu-wan-lan-load" "$stage/bin/wan-lan-load"
-apps=("$stage"/bin/{hardware-validate,runtime-lab,manager-lab,net-agent-lab,wan-lan-load})
+apps=("$stage/bin/hardware-validate")
+if (( ! mx02 )); then
+    install -m 0755 "$build/apps/runtime/sbk-edge-ipc-lab" "$stage/bin/runtime-lab"
+    install -m 0755 "$build/tests/sbk-edge-manager-config-lab" "$stage/bin/manager-lab"
+    apps+=("$stage"/bin/{runtime-lab,manager-lab})
+fi
+if (( ! dv01_manager_fleet && ! mx02 )); then
+    install -m 0755 "$build/tests/sbk-edge-net-agent-lab" "$stage/bin/net-agent-lab"
+    install -m 0755 "$build/tests/sbk-edge-qemu-wan-lan-load" "$stage/bin/wan-lan-load"
+    apps+=("$stage"/bin/{net-agent-lab,wan-lan-load})
+fi
 cross="$build/toolchain"
 rtu_debs=()
 if (( rtu_probe || dv01 )) || readelf -d "$build/apps/runtime/sbk-edge-ipc-lab" | grep -Fq 'Shared library: [libmodbus.so.5]'; then
@@ -189,6 +218,34 @@ fi
 if (( dv01 )); then
     install -m 0755 "$build/libs/protocols/modbus/sbk-edge-dv01-rtu-lab" "$stage/bin/dv01-rtu-lab"
     apps+=("$stage/bin/dv01-rtu-lab")
+fi
+if (( dv01_manager_fleet )); then
+    baseline=$(realpath -e -- "${SBK_DV01_V1_BIN:?Set SBK_DV01_V1_BIN to the pinned ARM64 v1 binaries}")
+    install -m 0755 "$build/sbk-edge-runtime-service" "$stage/bin/sbk-edge-runtime-service"
+    for app in sbk-edge-manager-config-lab sbk-edge-runtime-service; do
+        install -D -m 0755 "$baseline/$app" "$stage/baseline/$app"
+    done
+    apps+=("$stage/bin/sbk-edge-runtime-service" "$stage/baseline/"*)
+    install -m 0644 tests/integration/dv01_manager_fleet_test.py "$stage/checkpoint/dv01_manager_fleet_test.py"
+    install -m 0644 configs/device-profiles/sungrow-sg33cx-v1.json "$stage/checkpoint/sg33cx.json"
+    sha256sum "$baseline/"{sbk-edge-manager-config-lab,sbk-edge-runtime-service} \
+        "$build/tests/sbk-edge-manager-config-lab" "$build/sbk-edge-runtime-service" \
+        tests/integration/dv01_manager_fleet_test.py configs/device-profiles/sungrow-sg33cx-v1.json \
+        schemas/polling-{v1,v2}.schema.json > "$evidence/dv01-fleet-inputs.sha256"
+fi
+if (( mx02 )); then
+    for app in sbk-edge-mx02-profile-package-lab sbk-edge-modbus-profile-package-tests; do
+        install -m 0755 "$build/tests/$app" "$stage/bin/$app"
+        apps+=("$stage/bin/$app")
+    done
+    install -m 0644 tests/integration/mx02_profile_package_test.py "$stage/checkpoint/mx02_profile_package_test.py"
+    mx02_inputs=(configs/device-profiles/{schneider-pm5300-v1,sungrow-sg33cx-v1,eh12-emu-v1}.json
+        configs/lab/lab-1rs485-1eth.hardware.json tests/fixtures/profiles/sg33cx-mx02-rev2.json)
+    for input in "${mx02_inputs[@]}"; do install -D -m 0644 "$input" "$stage/checkpoint/mx02/$input"; done
+    sha256sum "${mx02_inputs[@]}" schemas/device-modbus-{read-v1,read-v2,read-v3,profile-package-v1}.schema.json \
+        tests/integration/mx02_profile_package_test.py tests/qemu/mx02-profile-package-lab.cpp \
+        tests/fixtures/profiles/{pm5300,sg33cx,eh12,mx02}_golden.hpp tests/unit/profiles/modbus_profile_package_test.cpp \
+        libs/profiles/src/modbus_profile_package.cpp > "$evidence/mx02-inputs.sha256"
 fi
 if (( dv02 )); then
     install -m 0755 "$build/libs/protocols/modbus/sbk-edge-dv02-tcp-lab" "$stage/bin/dv02-tcp-lab"
@@ -310,10 +367,12 @@ for app in "${apps[@]}"; do
     readelf -h "$app" | grep -Eq 'Machine:[[:space:]]*AArch64'
     readelf -l "$app" | grep -Fq '/lib/ld-linux-aarch64.so.1'
     readelf -h -l -d "$app" >> "$evidence/elf-abi.log"
-    if [[ "${app##*/}" != sbk-edge-connector ]]; then strip_apps+=("$app"); fi
+    if (( ! dv01_manager_fleet && ! mx02 )) && [[ "${app##*/}" != sbk-edge-connector ]]; then strip_apps+=("$app"); fi
 done
-env "LD_LIBRARY_PATH=$cross/usr/lib/x86_64-linux-gnu" \
-    "$cross/usr/bin/aarch64-linux-gnu-strip" --strip-all "${strip_apps[@]}"
+if (( ${#strip_apps[@]} )); then
+    env "LD_LIBRARY_PATH=$cross/usr/lib/x86_64-linux-gnu" \
+        "$cross/usr/bin/aarch64-linux-gnu-strip" --strip-all "${strip_apps[@]}"
+fi
 if (( nb03_iec104_connector )); then
     cmp -- "$connector_stage/bin/sbk-edge-connector" "$stage/bin/sbk-edge-connector"
 fi
@@ -322,10 +381,14 @@ env "LD_LIBRARY_PATH=$cross/usr/lib/x86_64-linux-gnu" \
     --validate-hardware --hardware-config "$stage/fixtures/2/lab-2eth.hardware.json" --profile-256-mib \
     > "$evidence/abi-smoke.log" 2>&1 || { cat "$evidence/abi-smoke.log"; exit 1; }
 
-depmod -b "$kernel" "$kver" 2> "$evidence/depmod.log"
-for name in veth udp_diag; do
-    modprobe -d "$kernel" -S "$kver" --show-depends "$name"
-done > "$evidence/modules.txt"
+if (( dv01_manager_fleet || mx02 )); then
+    : > "$evidence/modules.txt"
+else
+    depmod -b "$kernel" "$kver" 2> "$evidence/depmod.log"
+    for name in veth udp_diag; do
+        modprobe -d "$kernel" -S "$kver" --show-depends "$name"
+    done > "$evidence/modules.txt"
+fi
 : > "$stage/modules/load-order"
 while read -r action module _; do
     [[ $action == insmod ]] || continue
@@ -497,7 +560,7 @@ timing=(-accel tcg,thread=single)
 if (( ! wall_clock )); then timing+=(-icount shift=0,sleep=off); fi
 qmp_args=()
 store_snapshot=on
-if (( manager_polling )); then store_snapshot=off; fi
+if (( manager_polling || dv01_manager_fleet || mx02 )); then store_snapshot=off; fi
 if (( carrier_probe )); then qmp_args=(-qmp "unix:$scratch/carrier.qmp,server=on,wait=off"); fi
 qemu_args=(-machine virt "${timing[@]}" -cpu cortex-a53 -smp 2 -m 256
     -L "$host/usr/share/qemu" -display none -monitor none -serial stdio -no-reboot
@@ -520,6 +583,45 @@ if (( time_service )); then host_timeout=360s; fi
 # Keep this outer host budget below the peer's 600s DHCP lease; guest deadlines
 # and original catalog validity remain unchanged.
 if (( ota_confirmation )); then host_timeout=540s; fi
+if (( dv01_manager_fleet || mx02 )); then
+    phases=(apply reopen rollback)
+    marker=DV01_CP2
+    phase_key=sbk_dv01_phase
+    if (( mx02 )); then
+        phases=(apply rollback reopen)
+        marker=MX02_CP2
+        phase_key=sbk_mx02_phase
+    fi
+    for phase in "${phases[@]}"; do
+        qemu_args[-1]="$boot_args $phase_key=$phase"
+        printf '%q ' "${qemu[@]}" "${qemu_args[@]}" > "$evidence/$phase.qemu-command.txt"
+        printf '\n' >> "$evidence/$phase.qemu-command.txt"
+        serial="$evidence/$phase.serial.log"
+        status=0
+        timeout --kill-after=5s 300s "${qemu[@]}" "${qemu_args[@]}" < /dev/null > "$serial" 2>&1 || status=$?
+        printf '%s\n' "$status" > "$evidence/$phase.qemu-exit"
+        sha256sum "$store_disk" > "$evidence/$phase.store.sha256"
+        if (( status )) || ! grep -q '^WAN_LAN_GUEST_EXIT=0' "$serial"; then
+            tail -n 35 "$serial"
+            exit 1
+        fi
+        grep "^${marker}_RAM " "$serial" | tr -d '\r' > "$evidence/$phase.memory.log"
+        grep "^${marker}_RESULT " "$serial" | cut -d ' ' -f 2- | tr -d '\r' > "$evidence/$phase.json"
+        python3 - "$evidence/$phase.json" "$phase" "$marker" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as report:
+    result = json.load(report)
+    expected = {sys.argv[2]}
+    if sys.argv[3] == "MX02_CP2":
+        expected.add("memory_checks")
+        assert result["memory_checks"]
+    assert set(result) == expected
+PY
+    done
+    exit 0
+fi
 if (( carrier_probe )); then
     # The observer tails a live file. Keep concurrent reads/writes on Linux fs.
     carrier_serial="$scratch/carrier-serial.log"

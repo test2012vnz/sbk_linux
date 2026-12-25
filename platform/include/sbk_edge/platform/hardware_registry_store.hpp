@@ -3,6 +3,7 @@
 #include <sbk_edge/domain/resource_status.hpp>
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 
 namespace sbk::edge::platform {

@@ -12,6 +12,8 @@ using namespace sbk::edge::boot_effect_lab;
 namespace peer = sbk::edge::rauc_effect_peer;
 namespace record = sbk::edge::boot_effect_record;
 
+enum class HealthCheckStage { preflight, prepared_grant };
+
 inline void role(Child& child, const std::string& name, const std::string& op, const std::string& log_name) {
     auto log = high(::open(log_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)); SpawnActions actions;
     auto parent_reference = high(static_cast<int>(::syscall(SYS_pidfd_open, ::getpid(), 0)));
@@ -119,10 +121,12 @@ public:
         need(command(mark_role(), root_ + "/duplicate.log") == 0 && writes_ == 1 && duplicates_ == 1, "duplicate Mark wrote again");
         need(command("status", root_ + "/post-status.log") == 0, "post-Mark status");
     }
-    Json mark_scoped(const Json& context, int requester_pidfd, std::function<void(const update::UpdateWindow&)> native_check,
+    std::optional<Json> mark_scoped(const Json& context, int requester_pidfd, std::function<void(const update::UpdateWindow&, HealthCheckStage)> native_check,
                      bool crash_after_readback = false, bool crash_before_commit = false,
                      LabBinding::Prepare prepare_health = {}, LabBinding::Persist persist_health = {},
-                     rauc_confirmation_lab::HealthBootOrder order = rauc_confirmation_lab::HealthBootOrder::preserve) {
+                     rauc_confirmation_lab::HealthBootOrder order = rauc_confirmation_lab::HealthBootOrder::preserve,
+                     const rauc_record_publication::Publisher* health_records = nullptr,
+                     bool rolling_grant = false, LabBinding::Timing grant_timing = {}, std::stop_token grant_stop = {}) {
         need(scoped() && !issued_ && writes_ == 0 && static_cast<bool>(native_check), "one scoped confirmation");
         const auto request = update::development::decode_confirmation_request(context.at("request").get<std::string>());
         need(request && request->binding && request->binding->slot == confirmation_slot(), "scoped current slot");
@@ -130,7 +134,7 @@ public:
         Json probe{{"context", context}, {"action", binding_.action}, {"operation", hs(request->operation)}, {"boot", boot_},
             {"issued_monotonic_ms", request->issued.monotonic_ms}, {"issued_boottime_ms", request->issued.boottime_ms}, {"deadline_ms", deadline}};
         record::confirmation_context(probe);
-        const update::UpdateWindow original{clock_, request->issued, deadline, request->suspend_ms, {}};
+        const update::UpdateWindow original{clock_, request->issued, deadline, request->suspend_ms, grant_stop};
         need(original.live(), "original main window expired");
         const auto source = platform::linux::capture_linux_nor_boot(policy_, original);
         need(source.boot && source.boot->facts().current_bootname == confirmation_slot() && hs(source.boot->facts().boot) == hs(request->boot), "native confirmation boot mismatch");
@@ -141,6 +145,21 @@ public:
         binding_.crash_after_readback = crash_after_readback;
         binding_.crash_before_commit = crash_before_commit;
         need(static_cast<bool>(prepare_health) == static_cast<bool>(persist_health), "paired planned health hooks");
+        need(!health_records || prepare_health, "mapped records require planned health");
+        struct ScopedCallbacks {
+            LabBinding& binding;
+            ~ScopedCallbacks() {
+                binding.before_grant = {};
+                binding.prepare_health = {};
+                binding.persist_health = {};
+                binding.grant_timing = {};
+                binding.grant_stop = {};
+            }
+        } callbacks{binding_};
+        binding_.health_records = health_records;
+        binding_.rolling_grant = rolling_grant ? &rolling_grant_ : nullptr;
+        binding_.grant_timing = std::move(grant_timing);
+        binding_.grant_stop = grant_stop;
         if (prepare_health) {
             binding_.journal_version = 5; binding_.prepare_health = std::move(prepare_health); binding_.persist_health = std::move(persist_health);
         }
@@ -148,21 +167,29 @@ public:
         binding_.order = confirmed.at("BOOT_ORDER");
         binding_.reset_a = effect_ == Effect::healthy_a; binding_.reset_b = effect_ == Effect::healthy_b ? 3U : 0U;
         binding_.cancellation = original_requester_.get();
-        binding_.before_grant = [this, check = std::move(native_check)](const update::UpdateWindow& w) {
+        const auto check = [this, native = std::move(native_check)](const update::UpdateWindow& w, HealthCheckStage stage) {
             sbk::edge::rauc_confirmation_lab::check_requester(original_requester_.get(), binding_.context->at("requester"));
-            check(w);
+            native(w, stage);
             sbk::edge::rauc_confirmation_lab::check_requester(original_requester_.get(), binding_.context->at("requester"));
         };
-        binding_.before_grant(original); issued_ = true;
-        need(command("confirm", root_ + "/scoped-mark.log") == 0 && writes_ == 1, "scoped RAUC confirmation not complete");
-        const auto intent = load_record(journal_, binding_.prefix + "intent.json", record::Kind::intent);
-        const auto receipt = load_record(journal_, binding_.prefix + "receipt.json", record::Kind::receipt);
+        check(original, HealthCheckStage::preflight);
+        binding_.before_grant = [check](const update::UpdateWindow& w) { check(w, HealthCheckStage::prepared_grant); };
+        issued_ = true;
+        const auto status = command("confirm", root_ + "/scoped-mark.log");
+        if (rolling_grant) {
+            need(rolling_grant_.readback().has_value(), "rolling RAUC confirmation has no exact readback");
+            return std::nullopt;
+        }
+        need(status == 0 && writes_ == 1, "scoped RAUC confirmation not complete");
+        const auto intent = load_record(journal_, binding_.prefix + "intent.json", record::Kind::intent, binding_.health_records);
+        const auto receipt = load_record(journal_, binding_.prefix + "receipt.json", record::Kind::receipt, binding_.health_records);
         const auto readback = environment();
         need(record::same_operation(intent, receipt) && receipt.at("context") == context &&
             (receipt.at("observed_exit") == 0 || (binding_.journal_version == 5 && receipt.at("reconciled") == true)) &&
             receipt.at("after") == hs(hash(readback.data(), readback.size())), "scoped durable readback receipt");
         return receipt;
     }
+    const std::optional<RollingNorReadback>& rolling_readback() const noexcept { return rolling_grant_.readback(); }
     const std::string& op() const { return op_; } unsigned uid() const { return uid_; }
 private:
     bool scoped() const { return effect_ == Effect::healthy_a || effect_ == Effect::healthy_b; }
@@ -199,10 +226,14 @@ private:
             } else {
                 const auto expected = effect_ == Effect::confirm_b || scoped() ? std::vector<std::string>{"set-state", scoped() ? confirmation_slot() : "B", "good"} : std::vector<std::string>{"set-primary", effect_ == Effect::primary_a ? "A" : "B"};
                 need(*args == expected, "unsupported write action");
-                if (writes_ > 0) { (void)reconcile(journal_, binding_.prefix, boot_); ++duplicates_; }
+                if (writes_ > 0) {
+                    if (!binding_.rolling_grant) { (void)reconcile(journal_, binding_.prefix, boot_, binding_.health_records); }
+                    ++duplicates_;
+                }
                 else {
                     reason = "expired"; const auto now = clock_.now();
                     if (!issued_ || !now || now->monotonic_ms >= binding_.deadline_ms) { ++expired_denials_; throw std::runtime_error("original Mark expired"); }
+                    need(!binding_.rolling_grant || !binding_.rolling_grant->attempted(), "rolling health grant already attempted");
                     reason = "unavailable"; need(::poll(alive, 2, 0) == 0, "requester exited");
                     if (scoped()) { need(binding_.context.has_value() && static_cast<bool>(binding_.before_grant), "scoped writer context missing"); sbk::edge::rauc_confirmation_lab::check_requester(original_requester_.get(), binding_.context->at("requester")); }
                     else { binding_.cancellation = peer_pidfd.get(); }
@@ -215,6 +246,6 @@ private:
         if (::send(connection.get(), response.data(), response.size(), MSG_NOSIGNAL | MSG_DONTWAIT) != static_cast<ssize_t>(response.size())) { ++lost_replies_; }
     }
     int journal_, lease_; Clock& clock_; const sbk::edge::platform::linux::NorBootPolicy& policy_; std::string boot_, op_, root_; unsigned uid_{}, requests_{}, peer_denials_{}, expired_denials_{}, writes_{}, duplicates_{}, lost_replies_{};
-    LabBinding binding_; Effect effect_; bool issued_{}, closed_{}; Fd listener_, service_pidfd_, original_requester_; Child bus_, service_;
+    LabBinding binding_; RollingGrant rolling_grant_; Effect effect_; bool issued_{}, closed_{}; Fd listener_, service_pidfd_, original_requester_; Child bus_, service_;
 };
 }

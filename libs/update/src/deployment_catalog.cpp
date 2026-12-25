@@ -8,16 +8,16 @@
 #include <stdexcept>
 
 namespace sbk::edge::update {
-namespace {
-using Json = nlohmann::json;
-struct Fault { DeploymentParseError error{DeploymentParseError::invalid_document}; };
-void need(bool value) { if (!value) { throw Fault{}; } }
-bool id(std::string_view value) {
+bool deployment_id(std::string_view value) noexcept {
     const auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
     return !value.empty() && value.size() <= 64 && alpha(value.front()) && std::all_of(value.begin(), value.end(), [&](char c) {
         return alpha(c) || c == '.' || c == '-' || c == '_';
     });
 }
+namespace {
+using Json = nlohmann::json;
+struct Fault { DeploymentParseError error{DeploymentParseError::invalid_document}; };
+void need(bool value) { if (!value) { throw Fault{}; } }
 Json parse(std::string_view bytes) {
     if (bytes.empty() || bytes.size() > deployment_document_max_bytes) { throw Fault{DeploymentParseError::size_limit}; }
     need(bytes.find('\0') == bytes.npos);
@@ -36,24 +36,42 @@ void exact(const Json& value, std::initializer_list<std::string_view> fields) {
     for (auto field : fields) { need(value.contains(std::string(field))); }
 }
 std::string text(const Json& value) { need(value.is_string()); return value.get<std::string>(); }
-std::string token(const Json& value) { auto result = text(value); need(id(result)); return result; }
+std::string token(const Json& value) { auto result = text(value); need(deployment_id(result)); return result; }
 std::uint32_t number(const Json& value) {
     need(value.is_number_unsigned() && value <= std::numeric_limits<std::uint32_t>::max()); return value.get<std::uint32_t>();
 }
-std::uint64_t revision(const Json& value) {
-    const auto bytes = text(value); need(!bytes.empty() && bytes.size() <= 20 && bytes.front() != '0');
+std::uint64_t decimal(const Json& value) {
+    const auto bytes = text(value); need(!bytes.empty() && bytes.size() <= 20 && (bytes.size() == 1 || bytes.front() != '0'));
     std::uint64_t result{}; const auto parsed = std::from_chars(bytes.data(), bytes.data() + bytes.size(), result);
-    need(parsed.ec == std::errc{} && parsed.ptr == bytes.data() + bytes.size() && result > 0); return result;
+    need(bytes.front() >= '0' && bytes.front() <= '9' && parsed.ec == std::errc{} && parsed.ptr == bytes.data() + bytes.size());
+    return result;
 }
-Digest digest(const Json& value) {
-    const auto bytes = text(value); need(bytes.size() == 64 && bytes.find_first_not_of('0') != bytes.npos);
+std::uint64_t revision(const Json& value) {
+    const auto result = decimal(value); need(result > 0); return result;
+}
+template<class Bytes> Bytes hex_value(const Json& value) {
+    Bytes result{};
+    const auto bytes = text(value); need(bytes.size() == result.size() * 2 && bytes.find_first_not_of('0') != bytes.npos);
     const auto digit = [](char c) -> unsigned {
         if (c >= '0' && c <= '9') { return static_cast<unsigned>(c - '0'); }
         if (c >= 'a' && c <= 'f') { return static_cast<unsigned>(c - 'a' + 10); } throw Fault{};
     };
-    Digest result{};
     for (std::size_t i = 0; i < result.size(); ++i) { result[i] = static_cast<std::uint8_t>((digit(bytes[2*i]) << 4U) | digit(bytes[2*i+1])); }
     return result;
+}
+Digest digest(const Json& value) { return hex_value<Digest>(value); }
+InstalledSlotArchive installed_slot_archive(const Json& value) {
+    const auto generation = decimal(value.at("install_generation"));
+    const auto& operation = value.at("install_operation_id");
+    const auto& job = value.at("job_id");
+    InstalledSlotLineage lineage{generation, {}, {}};
+    if (generation == 0) {
+        need(operation.is_null() && job.is_null());
+    } else {
+        lineage.install_operation = hex_value<Identity>(operation);
+        lineage.job = hex_value<Identity>(job);
+    }
+    return {std::move(lineage), hex_value<Identity>(value.at("archive_job")), revision(value.at("bundle_bytes"))};
 }
 Digest hash(std::string_view bytes) {
     Digest result{}; unsigned size{};
@@ -105,10 +123,22 @@ DeploymentParseResult<PlatformDeploymentDocument> parse_platform_deployment(std:
 DeploymentParseResult<InstalledReferenceDocument> parse_installed_reference(std::string_view bytes) noexcept {
     try {
         const auto j = parse(bytes);
-        exact(j, {"format", "format_version", "revision", "role", "slot", "release_id", "manifest_sha256", "bundle_sha256", "components"});
-        format(j, "sbk.edge.installed-release"); const auto role = text(j.at("role")); need(role == "current" || role == "fallback");
-        InstalledReleaseReference result{revision(j.at("revision")), role == "current" ? InstallationRole::current : InstallationRole::fallback,
-            token(j.at("slot")), token(j.at("release_id")), digest(j.at("manifest_sha256")), digest(j.at("bundle_sha256")), {}};
+        need(text(j.at("format")) == "sbk.edge.installed-release");
+        const auto version = number(j.at("format_version"));
+        InstalledReleaseReference result;
+        if (version == 1) {
+            exact(j, {"format", "format_version", "revision", "role", "slot", "release_id", "manifest_sha256", "bundle_sha256", "components"});
+            const auto role = text(j.at("role")); need(role == "current" || role == "fallback");
+            result.role = role == "current" ? InstallationRole::current : InstallationRole::fallback;
+        } else {
+            need(version == 2);
+            exact(j, {"format", "format_version", "revision", "slot", "release_id", "manifest_sha256", "bundle_sha256", "components",
+                "install_generation", "install_operation_id", "job_id", "archive_job", "bundle_bytes"});
+            result.installed_slot = installed_slot_archive(j);
+        }
+        result.revision = revision(j.at("revision"));
+        result.slot = token(j.at("slot")); result.release_id = token(j.at("release_id"));
+        result.manifest = digest(j.at("manifest_sha256")); result.bundle = digest(j.at("bundle_sha256"));
         const auto& components = j.at("components"); need(components.is_array() && !components.empty() && components.size() <= 32);
         std::set<std::string> seen, paths;
         for (const auto& item : components) {

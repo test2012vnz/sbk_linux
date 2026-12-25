@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +13,8 @@ namespace sbk::edge::config {
 
 inline constexpr std::size_t site_document_max_bytes = 4U * 1024U;
 inline constexpr std::size_t network_document_max_bytes = 64U * 1024U;
-inline constexpr std::size_t site_bundle_max_bytes = site_document_max_bytes + network_document_max_bytes;
+inline constexpr std::size_t storage_document_max_bytes = 4U * 1024U;
+inline constexpr std::size_t site_bundle_max_bytes = site_document_max_bytes + network_document_max_bytes + storage_document_max_bytes;
 inline constexpr int site_config_max_depth = 16;
 inline constexpr std::size_t site_config_max_events = 16384;
 inline constexpr std::size_t site_config_max_string_bytes = 512;
@@ -100,6 +100,13 @@ struct NetworkConfig {
     // Present for a validated network v2 document, including deny-only policy.
     std::optional<NetworkPolicyV2> policy_v2;
 };
+enum class StorageVolume { sd_data, emmc_userdata };
+struct StorageConfig {
+    StorageVolume history{StorageVolume::sd_data};
+    StorageVolume outbox{StorageVolume::sd_data};
+    StorageVolume journal{StorageVolume::emmc_userdata};
+    bool operator==(const StorageConfig&) const = default;
+};
 struct SiteConfigDocument {
     std::string name;
     std::string schema_id;
@@ -113,14 +120,16 @@ class ValidatedSiteBundle final {
 public:
     [[nodiscard]] const SiteConfig& site() const noexcept { return site_; }
     [[nodiscard]] const NetworkConfig& network() const noexcept { return network_; }
-    [[nodiscard]] const std::array<SiteConfigDocument, 2>& documents() const noexcept { return documents_; }
+    [[nodiscard]] const StorageConfig& storage() const noexcept { return storage_; }
+    [[nodiscard]] const std::vector<SiteConfigDocument>& documents() const noexcept { return documents_; }
     [[nodiscard]] const std::string& hardware_profile_digest() const noexcept { return hardware_profile_digest_; }
 private:
-    ValidatedSiteBundle(SiteConfig site, NetworkConfig network,
-                        std::array<SiteConfigDocument, 2> documents, std::string hardware_profile_digest);
+    ValidatedSiteBundle(SiteConfig site, NetworkConfig network, StorageConfig storage,
+                        std::vector<SiteConfigDocument> documents, std::string hardware_profile_digest);
     const SiteConfig site_;
     const NetworkConfig network_;
-    const std::array<SiteConfigDocument, 2> documents_;
+    const StorageConfig storage_;
+    const std::vector<SiteConfigDocument> documents_;
     const std::string hardware_profile_digest_;
     friend class SiteConfigLoader;
 };

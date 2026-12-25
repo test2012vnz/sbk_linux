@@ -1,0 +1,34 @@
+/dts-v1/;
+/plugin/;
+
+/* Horus has no camera or touch controller on this hardware profile. */
+&{/i2c@ffa00000/gt928@5d} { status = "disabled"; };
+&{/i2c@ffa00000/ft5x06@38} { status = "disabled"; };
+&{/i2c@ffa00000/cam2_ov5645@3c} { status = "disabled"; };
+&{/i2c@ffa00000/cam1_tp2855@44} { status = "disabled"; };
+&{/i2c@ffa00000/cam1_dw9763@c} { status = "disabled"; };
+&{/i2c@ffa00000/cam1_ov13855@36} { status = "disabled"; };
+&{/i2c@ffa00000/cam1_ov13850@10} { status = "disabled"; };
+&{/i2c@ffa00000/cam1_imx415@37} { status = "disabled"; };
+&{/i2c@ffa30000/cam3_ov5645@3c} { status = "disabled"; };
+
+/* Dedicated camera capture paths enabled in the vendor resource tree. */
+&{/csi2-dphy0} { status = "disabled"; };
+&{/csi2-dphy4} { status = "disabled"; };
+&{/csi2-dphy5} { status = "disabled"; };
+&{/csi2-dphy0-hw@ff3c0000} { status = "disabled"; };
+&{/csi2-dphy1-hw@ff3d0000} { status = "disabled"; };
+&{/mipi0-csi2} { status = "disabled"; };
+&{/mipi2-csi2} { status = "disabled"; };
+&{/mipi3-csi2} { status = "disabled"; };
+&{/mipi0-csi2-hw@ff380000} { status = "disabled"; };
+&{/mipi1-csi2-hw@ff390000} { status = "disabled"; };
+&{/mipi2-csi2-hw@ff3a0000} { status = "disabled"; };
+&{/mipi3-csi2-hw@ff3b0000} { status = "disabled"; };
+&{/rkcif@ff3e0000} { status = "disabled"; };
+&{/rkcif-mipi-lvds} { status = "disabled"; };
+&{/rkcif-mipi-lvds2} { status = "disabled"; };
+&{/rkcif-mipi-lvds3} { status = "disabled"; };
+&{/rkcif-mipi-lvds-sditf} { status = "disabled"; };
+&{/isp@ff3f0000} { status = "disabled"; };
+&{/rkisp-vir0} { status = "disabled"; };

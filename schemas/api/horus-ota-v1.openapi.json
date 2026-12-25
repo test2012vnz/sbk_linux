@@ -1,0 +1,75 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Horus LAN Web OTA API",
+    "version": "1.0.0",
+    "description": "Horus compact OTA service. Authenticate through the PL10 session endpoint on the same provisioned HTTPS LAN origin. Mutations require the exact Origin and an admin session."
+  },
+  "security": [{"WebSession": []}],
+  "paths": {
+    "/api/v1/ota/upload": {"post": {
+      "operationId": "uploadHorusBundle",
+      "description": "Upload a raw RAUC bundle of at most 52428800 bytes. Empty query. Send application/octet-stream and an exact Content-Length. Content and transfer encodings are rejected. Staging completes before the owner verifies the signed bundle.",
+      "parameters": [
+        {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/Job"},
+        {"name": "X-OTA-SHA256", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+        {"name": "Content-Length", "in": "header", "required": true, "schema": {"type": "integer", "minimum": 1, "maximum": 52428800}}
+      ],
+      "requestBody": {"required": true, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+      "responses": {
+        "201": {"description": "Transfer staged. Poll the same job for verification.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/State"}}}},
+        "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"},
+        "403": {"$ref": "#/components/responses/Error"}, "408": {"$ref": "#/components/responses/Error"},
+        "409": {"$ref": "#/components/responses/Error"}, "413": {"$ref": "#/components/responses/Error"},
+        "422": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"},
+        "503": {"$ref": "#/components/responses/Error"}, "507": {"$ref": "#/components/responses/Error"}
+      }
+    }},
+    "/api/v1/ota/status": {"get": {
+      "operationId": "readHorusJob",
+      "description": "Read the job by its original ID, including after restart. Empty query and body. Origin is optional and must match when supplied. A 200 can carry a failed job state.",
+      "parameters": [{"$ref": "#/components/parameters/Job"}, {"name": "Origin", "in": "header", "schema": {"type": "string"}}],
+      "responses": {
+        "200": {"$ref": "#/components/responses/JobState"},
+        "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"},
+        "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"},
+        "409": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"},
+        "500": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}
+      }
+    }},
+    "/api/v1/ota/install": {"post": {
+      "operationId": "installHorusJob",
+      "description": "Request install of a verified job. Empty query and body. The OTA owner makes the install decision. Poll status with the same job to reconcile a lost response and track boot confirmation or rollback.",
+      "parameters": [{"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/Job"}],
+      "responses": {
+        "200": {"$ref": "#/components/responses/JobState"},
+        "202": {"description": "Job is installing. Poll status.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/State"}}}},
+        "400": {"$ref": "#/components/responses/Error"}, "401": {"$ref": "#/components/responses/Error"},
+        "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"},
+        "409": {"$ref": "#/components/responses/Error"}, "429": {"$ref": "#/components/responses/Error"},
+        "500": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}
+      }
+    }}
+  },
+  "components": {
+    "securitySchemes": {"WebSession": {"type": "apiKey", "in": "cookie", "name": "__Host-sbk_session"}},
+    "parameters": {
+      "Origin": {"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}},
+      "Job": {"name": "X-OTA-Job", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
+    },
+    "schemas": {
+      "State": {"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"type": "string"}}},
+      "AccessError": {"type": "object", "additionalProperties": false, "required": ["error"], "properties": {"error": {"type": "string"}}}
+    },
+    "responses": {
+      "JobState": {
+        "description": "No-store state from the owner, including staged, verifying, verified, installing, installed, trial, confirmed, rolled_back, verification_failed or install_failed.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/State"}}}
+      },
+      "Error": {
+        "description": "Backend or admission error. Read the response state/error and reconcile by job ID. Errors from the HTTP parser may have a framework-generated body.",
+        "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/State"}, {"$ref": "#/components/schemas/AccessError"}]}}}
+      }
+    }
+  }
+}

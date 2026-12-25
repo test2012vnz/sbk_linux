@@ -6,6 +6,54 @@ custom handler chỉ đọc. Native/ARM build và actual RAUC/private D-Bus trê
 đã đạt [checkpoint U3D3](ota-rauc-target-checkpoint.md). Root effect grant còn mở;
 status/Mark-denied không chứng minh signed inactive install hoặc health confirm.
 
+## Cross-build ngoại tuyến trên Ubuntu VMware
+
+Ngày 05/12/2026, RAUC 1.15.2 build thành công trên Noble x86_64 với source lock,
+27 gói đích, cùng role và cờ Meson của recipe target. Bản recipe tạm giữ
+`needs_exe_wrapper=true`, bỏ `exe_wrapper` và bước chạy `rauc --version`.
+Đối chiếu version từ Meson và `config.h`. SHA của binary RAUC trùng artefact
+ARM64 R2. Recipe guest dùng `rauc --version` để xác nhận trên ARM64.
+[Meson cross compilation](https://mesonbuild.com/Cross-compilation.html).
+
+Đối chiếu `DT_NEEDED`, interpreter, SHA và các yêu cầu GNU symbol-version của
+RAUC/D-Bus bằng `readelf`. Thêm tám gói thư viện ARM64 vào sysroot LAB theo chỉ
+mục APT đã ký, gồm các phụ thuộc của `libsystemd` và `dbus-daemon`. Sau khi bổ
+sung, RAUC có 16 file ELF trong closure và D-Bus có 17, mỗi nhóm gồm binary và
+interpreter. Kiểm khớp 37 và 39 quan hệ version tương ứng.
+[Báo cáo ABI](../../build/evidence/native-arm64-rauc-offline/attempt1/version-needs.json).
+
+Metadata `sbk.edge.rauc-target-offline` tách riêng với format guest. Cache
+`~/work/sbk-arm64-rauc-offline` trên VM giữ ELF, sysroot, gói bổ sung và báo
+cáo. `target_version_run`, `guest_service_verified`, `effect_grant_verified`
+và `install_authority` đều là `false`. Còn kiểm chạy trên ARM64, D-Bus trong
+guest, boot/NOR và cài/rollback thực tế.
+[Manifest evidence](../../build/evidence/native-arm64-rauc-offline/attempt1/reports.sha256).
+
+## Artifact Manager registry v3 trên VMware
+
+Checkpoint ngày 05/12/2026 build Release ARM64 bằng toolchain compile-only
+đã có, với overlay CMake riêng được lưu trong evidence. Bộ LAB current,
+fallback và candidate có Manager đã strip giữ cả reader v1/v2 và note
+độc lập `sbk.config.branch-registry:3`. Các helper Root giữ note lineage
+checkpoint v2 và lệnh thu hồi của cùng source snapshot.
+
+Audit giải nén bốn ảnh ký, đối chiếu raw hash, kernel, BOM, executable và
+metadata reader. Probe native kiểm chữ ký, component thực trong bản sao
+private và reader v3 của cặp current/fallback. Đảo vai trò slot vẫn dùng
+cùng hai reference generation 0 ngoài raw image. Fallback âm tính gỡ riêng
+note v3 vẫn qua chữ ký và component, rồi dừng ở gate reader.
+
+Fixture dùng UID 1000 sau khi xóa capability, kho staging 0700 và CA
+0600. Mode bản sao executable loại bit ghi nhóm/khác, SHA component giữ
+khớp ảnh đã ký. Các lần đầu bị từ chối do quyền của fixture được lưu cùng
+bằng chứng. Chứng thư ký LAB hết hạn 14:26:13 UTC ngày 06/12/2026.
+Signed boot/NOR, service ARM64 và toàn luồng thu hồi/confirm/rollback trên
+target vẫn cần nghiệm thu theo BSP/profile/layout tương ứng.
+[Báo cáo](../../build/evidence/native-arm64-rl09-manager-v3/report.json),
+[proof native](../../build/evidence/native-arm64-rl09-manager-v3/signed-report.json).
+
+## Recipe cho guest ARM64
+
 Target policy `rauc_qemu_service` tham chiếu source pin RAUC1.15.2, role riêng
 readonly-service; giữ historical source policy của host verifier để không phá
 metadata đã pin.27 Ubuntu ARM64 dependencies khóa exact version/hash trong
@@ -42,7 +90,8 @@ trước đọc profile/device. Vẫn chưa Root publication/bootstrap productio
 ## Guest service và giới hạn quyền
 
 `qemu-rauc-system.conf` khai báo custom backend, rootfs.0/A/vdb và rootfs.1/B/vdc,
-readonly=true cho cả hai; activate-installed=false. Data/status ở /run tmpfs2MiB,
+readonly=true cho cả hai; activate-installed=false. Data/status ở /run tmpfs2MiB (chỉ LAB: mất sau reboot; bản production phải đặt statusfile trên phân vùng bền),
+`bundle-formats=verity` như mọi cấu hình phía host, nên daemon không nhận bundle plain,
 public CA riêng tại /etc/rauc/lab-ca.pem. Rootfs/boot images đều QEMU readonly.
 `qemu-rauc-dbus.conf` chỉ private Unix socket, EXTERNAL auth, bounded connections/
 messages/FDs, mặc định deny và chỉ UID0 được dùng. Không bind TCP/public bus.

@@ -3,6 +3,9 @@
 #include <sbk_edge/manager/polling_owner.hpp>
 #include <sbk_edge/config/site_config_loader.hpp>
 #include <sbk_edge/platform/file_input.hpp>
+#ifdef SBK_EDGE_ENABLE_MANAGER_OBSERVABILITY
+#include <sbk_edge/manager/journal_reset_participant.hpp>
+#endif
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <algorithm>
@@ -45,7 +48,11 @@ private:
 class GatewayResetEnvironment final : public ResetEnvironment {
 public:
     GatewayResetEnvironment(std::shared_ptr<PollingConfigOwner> polling, std::shared_ptr<const config::ValidatedSiteBundle> defaults,
-        std::filesystem::path proof) : proof_(std::move(proof)), permit_(std::make_shared<MaintenancePermit>()) {
+        std::filesystem::path proof
+#ifdef SBK_EDGE_ENABLE_MANAGER_OBSERVABILITY
+        , std::shared_ptr<JournalResetParticipant> journal = {}
+#endif
+        ) : proof_(std::move(proof)), permit_(std::make_shared<MaintenancePermit>()) {
         auto catalog = std::make_shared<ResetCatalog>();
         catalog->defaults = std::move(defaults);
         catalog->bindings = {"local"};
@@ -54,6 +61,13 @@ public:
         catalog->namespaces = {{"factory.identity", "provisioner", ResetDataClass::factory_preserve},
             {"site.config", "config_store", ResetDataClass::site_reset}, {"site.polling", "polling_store", ResetDataClass::site_reset},
             {"site.runtime", "runtime_safety", ResetDataClass::site_reset}};
+#ifdef SBK_EDGE_ENABLE_MANAGER_OBSERVABILITY
+        if (journal) {
+            journal_ = std::move(journal);
+            catalog->participants.push_back({std::string(journal_reset_id), journal_});
+            catalog->namespaces.push_back({"site.observability", std::string(journal_reset_id), ResetDataClass::site_reset});
+        }
+#endif
         catalog_ = std::move(catalog);
         (void)refresh();
     }
@@ -96,12 +110,19 @@ public:
     std::optional<ResetAdmission> admit(const ResetAdmissionRequest& request) const override {
         const auto operation = permit_->operation.load();
         if (!operation || *operation != request.operation) { return {}; }
-        return ResetAdmission{std::make_shared<MaintenanceLease>(permit_, operation), catalog_, true};
+        auto lease = std::make_shared<MaintenanceLease>(permit_, operation);
+#ifdef SBK_EDGE_ENABLE_MANAGER_OBSERVABILITY
+        if (journal_ && !journal_->bind_admission(request, lease)) { return {}; }
+#endif
+        return ResetAdmission{std::move(lease), catalog_, true};
     }
 private:
     std::filesystem::path proof_;
     std::shared_ptr<MaintenancePermit> permit_;
     std::shared_ptr<const ResetCatalog> catalog_;
+#ifdef SBK_EDGE_ENABLE_MANAGER_OBSERVABILITY
+    std::shared_ptr<JournalResetParticipant> journal_;
+#endif
     std::string token_; // Main composition thread only.
     std::optional<OwnerId> proof_operation_; // Main composition thread only.
     bool aborted_{};

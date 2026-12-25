@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-09",
+  "scope": "Rename project target from ok3562-c / forlinx-ok3562-c to sbk-edge-horus; preserve physical BSP identifiers and historical build evidence.",
+  "authorization": "User: \"đổi tên đi. dùng sbk-edge-horus\"",
+  "result": "passed",
+  "unit_tests": {
+    "host": "Ubuntu 22.04 VM",
+    "command": "python3 -B -m unittest discover -s tools/boards/sbk-edge-horus -p 'test_*.py' -v",
+    "passed": 45,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 6.841
+  },
+  "checks": {
+    "passed": true,
+    "json_unique_keys": true,
+    "identity": "sbk-edge-horus",
+    "hardware_base": "forlinx-ok3562-c",
+    "bsp_unchanged": "Linux 5.10.198 R2",
+    "python_ast_files": 16,
+    "shell_syntax_files": 15,
+    "defconfig_wiring": [
+      "BR2_ROOTFS_OVERLAY",
+      "BR2_ROOTFS_POST_BUILD_SCRIPT",
+      "BR2_ROOTFS_POST_FAKEROOT_SCRIPT",
+      "BR2_ROOTFS_USERS_TABLES",
+      "BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES"
+    ],
+    "viewer_http_title_and_api_passed": true,
+    "ssh_trust_hashes_unchanged": true,
+    "historical_evidence_archive_sha256_unchanged": true,
+    "canonical_old_source_paths_absent": true,
+    "lab_inputs_moved": true,
+    "no_image_build_or_board_access": true
+  },
+  "source_changes": [
+    "tools/boards/sbk-edge-horus",
+    "packaging/buildroot/board/sbk-edge-horus",
+    "packaging/buildroot/vendor-patches/sbk-edge-horus-r2",
+    "packaging/buildroot/configs/sbk_edge_horus_dev_defconfig",
+    "packaging/buildroot/README.md"
+  ],
+  "documentation": [
+    "docs/boards/sbk-edge-horus",
+    "docs/boards/README.md",
+    "legacy documentation redirects under docs/boards/ok3562-c",
+    "SESSION.md"
+  ],
+  "historical_evidence": {
+    "path": "docs/boards/ok3562-c/evidence/2026-12-09-image-build-evidence.zip",
+    "sha256": "980765a9d090a24ced52dc6465b2527daf7c2d25544f9ef3abb9f0de86022c32",
+    "unchanged": true
+  },
+  "not_run": [
+    "full BSP/image build",
+    "Linux 6.1 SDK integration",
+    "application build or full native test matrix",
+    "board flash or board/HIL tests"
+  ],
+  "cleanup": "Python used -B; VM tests used TemporaryDirectory fixtures. No new BSP/source mirror, image, dependency cache, or persistent viewer process created.",
+  "documentation_checks": {
+    "local_links_checked": 131,
+    "broken_links": [],
+    "stale_source_paths": [],
+    "json_unique_keys": true,
+    "new_naming_document": true
+  },
+  "source_fingerprint": {
+    "files": 73,
+    "sha256": "b7da35513c3a858c393d5cfca80a6a9294773d404814f0b7d85fd24ad04df07b",
+    "method": "SHA256 over UTF-8 compact JSON of sorted [relative_path, file_sha256] pairs; includes canonical recipe/board/patch/defconfig, excludes __pycache__"
+  },
+  "workspace_head": "3a1c9883efe793295b02ecaf19fe3f959c66543f",
+  "workspace_dirty": true
+}

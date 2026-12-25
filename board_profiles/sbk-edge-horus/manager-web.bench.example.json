@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "listen_port": 8443,
+  "origin": "https://localhost:8443",
+  "tls_cert_file": "/data/horus-pl10-private/tls/server.pem",
+  "tls_key_file": "/data/horus-pl10-private/tls/server.key",
+  "auth_file": "/data/horus-pl10-private/users.json",
+  "web_file": "/data/horus-pl10-current/web.html",
+  "session_ttl_seconds": 900,
+  "session_idle_seconds": 300,
+  "runtime": {
+    "endpoint_directory": "/data/horus-pl10-private/rpc",
+    "secret_key_file": "/data/horus-pl10-private/keys/manager.secret",
+    "public_key_file": "/data/horus-pl10-private/keys/manager.public",
+    "server_key_file": "/data/horus-pl10-private/keys/runtime.public",
+    "resource_profile": "low_memory_256_mib",
+    "capabilities_source": "production_uart"
+  }
+}

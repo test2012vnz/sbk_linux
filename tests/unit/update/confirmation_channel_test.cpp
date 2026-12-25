@@ -4,11 +4,13 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <functional>
 #include <poll.h>
+#include <semaphore>
 #include <stop_token>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -70,9 +72,13 @@ TEST(ConfirmationCodecTest, RejectsUnsupportedReceiptAndBindingSemantics) {
 class NativeClock final : public UpdateClock {
 public:
     std::optional<ClockPair> now() const noexcept override {
+        if (fault == 1) { return {}; }
         const auto host = platform::linux::LinuxHostClock{}.sample(); if (!host) { return {}; }
-        return ClockPair{host->monotonic_before_ns / 1000000, host->boottime_ns / 1000000};
+        const auto offset = fault == 2 ? -10000 : 0;
+        return ClockPair{host->monotonic_before_ns / 1000000 + offset,
+            host->boottime_ns / 1000000 + offset + (fault == 3 ? 100 : 0)};
     }
+    int fault{};
 };
 class ChannelFixture {
 public:
@@ -123,6 +129,116 @@ TEST(ConfirmationChannelTest, BindsContextAndDoesNotCreateReceiptFromAcceptedAck
     EXPECT_EQ(backend.inspect(budget(clock)).phase, BackendPhase::trial);
     EXPECT_EQ(backend.request_rollback(initial.binding, {9}, budget(clock)), BackendAction::rejected);
     EXPECT_TRUE(backend.available());
+}
+TEST(ConfirmationChannelTest, LateConfirmAckRequiresFreshInspectAndNeverRepeatsDispatch) {
+    REQUIRE_ROOT(); NativeClock clock; std::optional<BackendObservation> admitted;
+    std::binary_semaphore reply{0}; std::atomic<unsigned> confirms{};
+    ChannelFixture server([&](int fd, const ConfirmationRequest& q) {
+        if (!admitted) { admitted = ChannelFixture::observed(q); }
+        if (q.method == ConfirmationMethod::confirm) {
+            ++confirms; reply.acquire();
+            ChannelFixture::send(fd, {q.session, q.sequence, q.method, {}, BackendAction::accepted});
+        } else {
+            auto current = *admitted; current.sampled_ms = q.issued.monotonic_ms;
+            ChannelFixture::send(fd, {q.session, q.sequence, q.method, current, {}});
+        }
+    });
+    platform::linux::ConfirmationChannelBackend backend(server.sockets[1], budget(clock));
+    const auto initial = backend.inspect(budget(clock)); ASSERT_TRUE(initial.admitted);
+    const auto original = budget(clock, 50);
+    EXPECT_EQ(backend.confirm(initial.binding, {9}, original), BackendAction::indeterminate);
+    EXPECT_TRUE(backend.available());
+    EXPECT_EQ(backend.confirm(initial.binding, {9}, budget(clock)), BackendAction::indeterminate);
+    reply.release();
+    const auto read = budget(clock);
+    const auto fresh = backend.inspect(read);
+    EXPECT_TRUE(fresh.admitted); EXPECT_EQ(fresh.phase, BackendPhase::trial);
+    EXPECT_GE(fresh.sampled_ms, read.issued.monotonic_ms);
+    EXPECT_TRUE(backend.available()); EXPECT_EQ(confirms.load(), 1U);
+}
+TEST(ConfirmationChannelTest, ReconciliationKeepsOnlyOneOutstandingFrameAndDiscardsOldObservations) {
+    REQUIRE_ROOT(); NativeClock clock; std::optional<BackendObservation> admitted;
+    std::binary_semaphore confirm_reply{0}, inspect_reply{0};
+    std::atomic<unsigned> confirms{}, inspects{};
+    ChannelFixture server([&](int fd, const ConfirmationRequest& q) {
+        if (!admitted) { admitted = ChannelFixture::observed(q); }
+        if (q.method == ConfirmationMethod::confirm) {
+            ++confirms; confirm_reply.acquire();
+            ChannelFixture::send(fd, {q.session, q.sequence, q.method, {}, BackendAction::accepted});
+        } else {
+            const auto count = ++inspects;
+            auto current = *admitted; current.sampled_ms = q.issued.monotonic_ms;
+            if (count > 1) { current.phase = BackendPhase::confirmed; current.operation = {9}; }
+            if (count == 2) { inspect_reply.acquire(); }
+            ChannelFixture::send(fd, {q.session, q.sequence, q.method, current, {}});
+        }
+    });
+    platform::linux::ConfirmationChannelBackend backend(server.sockets[1], budget(clock));
+    const auto initial = backend.inspect(budget(clock)); ASSERT_TRUE(initial.admitted);
+    EXPECT_EQ(backend.confirm(initial.binding, {9}, budget(clock, 50)), BackendAction::indeterminate);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_FALSE(backend.inspect(budget(clock, 30)).admitted); EXPECT_TRUE(backend.available());
+    }
+    EXPECT_EQ(inspects.load(), 1U); confirm_reply.release();
+    EXPECT_FALSE(backend.inspect(budget(clock, 100)).admitted); EXPECT_TRUE(backend.available());
+    EXPECT_EQ(inspects.load(), 2U);
+    EXPECT_FALSE(backend.inspect(budget(clock, 30)).admitted); EXPECT_TRUE(backend.available());
+    EXPECT_EQ(inspects.load(), 2U); inspect_reply.release();
+    const auto read = budget(clock); const auto fresh = backend.inspect(read);
+    EXPECT_EQ(fresh.phase, BackendPhase::confirmed); EXPECT_EQ(fresh.operation, Identity{9});
+    EXPECT_GE(fresh.sampled_ms, read.issued.monotonic_ms);
+    EXPECT_EQ(inspects.load(), 3U); EXPECT_EQ(confirms.load(), 1U); EXPECT_TRUE(backend.available());
+}
+TEST(ConfirmationChannelTest, LateFramesStillFenceWrongScopeAndDifferentRootSender) {
+    REQUIRE_ROOT(); NativeClock clock;
+    for (int fault = 0; fault < 4; ++fault) {
+        std::optional<BackendObservation> admitted; std::binary_semaphore reply{0};
+        ChannelFixture server([&](int fd, const ConfirmationRequest& q) {
+            if (!admitted) { admitted = ChannelFixture::observed(q); }
+            if (q.method == ConfirmationMethod::inspect) {
+                auto current = *admitted; current.sampled_ms = q.issued.monotonic_ms;
+                ChannelFixture::send(fd, {q.session, q.sequence, q.method, current, {}}); return;
+            }
+            reply.acquire();
+            auto r = ConfirmationResponse{q.session, q.sequence, q.method, {}, BackendAction::accepted};
+            if (fault == 0) { ++r.sequence; }
+            if (fault == 1) { r.session[0] ^= 1; }
+            if (fault == 2) { const auto body = std::string(5000, ' '); (void)::send(fd, body.data(), body.size(), MSG_NOSIGNAL); return; }
+            if (fault == 3) {
+                const auto body = encode_confirmation_response(r);
+                const auto child = ::fork();
+                if (!child) { (void)::send(fd, body.data(), body.size(), MSG_NOSIGNAL); ::_exit(0); }
+                if (child > 0) { int status{}; (void)::waitpid(child, &status, 0); }
+            } else { ChannelFixture::send(fd, r); }
+        });
+        platform::linux::ConfirmationChannelBackend backend(server.sockets[1], budget(clock));
+        const auto initial = backend.inspect(budget(clock)); ASSERT_TRUE(initial.admitted);
+        EXPECT_EQ(backend.confirm(initial.binding, {9}, budget(clock, 50)), BackendAction::indeterminate);
+        reply.release();
+        EXPECT_FALSE(backend.inspect(budget(clock)).admitted) << fault; EXPECT_FALSE(backend.available()) << fault;
+    }
+}
+TEST(ConfirmationChannelTest, ReconciliationDoesNotTreatCancellationOrBadClocksAsTimeout) {
+    REQUIRE_ROOT();
+    for (int fault = 0; fault < 4; ++fault) {
+        NativeClock clock; std::optional<BackendObservation> admitted; std::binary_semaphore reply{0};
+        ChannelFixture server([&](int fd, const ConfirmationRequest& q) {
+            if (!admitted) { admitted = ChannelFixture::observed(q); }
+            if (q.method == ConfirmationMethod::confirm) {
+                reply.acquire(); ChannelFixture::send(fd, {q.session, q.sequence, q.method, {}, BackendAction::accepted});
+            } else {
+                auto current = *admitted; current.sampled_ms = q.issued.monotonic_ms;
+                ChannelFixture::send(fd, {q.session, q.sequence, q.method, current, {}});
+            }
+        });
+        platform::linux::ConfirmationChannelBackend backend(server.sockets[1], budget(clock));
+        const auto initial = backend.inspect(budget(clock)); ASSERT_TRUE(initial.admitted);
+        EXPECT_EQ(backend.confirm(initial.binding, {9}, budget(clock, 50)), BackendAction::indeterminate);
+        std::stop_source source; const auto read = budget(clock, 500, source.get_token());
+        if (fault == 0) { source.request_stop(); } else { clock.fault = fault; }
+        reply.release();
+        EXPECT_FALSE(backend.inspect(read).admitted) << fault; EXPECT_FALSE(backend.available()) << fault;
+    }
 }
 TEST(ConfirmationChannelTest, FencesBadScopeFramesAndChangedAdmission) {
     REQUIRE_ROOT(); NativeClock clock;

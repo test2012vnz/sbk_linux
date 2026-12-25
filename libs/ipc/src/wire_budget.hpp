@@ -35,7 +35,10 @@ public:
 private:
     std::string_view bytes_;
 };
-struct WireBudget { std::size_t fields{}, unknown{}; bool manager_config_catalog{}, manager_archive_catalog{}, manager_config_branch{}; };
+struct WireBudget {
+    std::size_t fields{}, unknown{};
+    bool manager_config_catalog{}, manager_archive_catalog{}, manager_config_branch{}, manager_network_observation{};
+};
 inline std::optional<CodecError> scan_wire(std::string_view bytes, const google::protobuf::Descriptor& descriptor,
                                          int depth, WireBudget& budget, bool strict = false) {
     using Field = google::protobuf::FieldDescriptor;
@@ -48,7 +51,15 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
     const bool branch = descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.BranchRequest" ||
         descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.BranchReply";
     budget.manager_config_branch = budget.manager_config_branch || branch;
-    strict = strict || catalog || archive || branch || descriptor.full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2";
+    const auto& name = descriptor.full_name();
+    const bool observation_frame = name == "sbk.edge.ipc.manager_config.v1.PublishNetworkObservation" ||
+        name == "sbk.edge.ipc.manager_config.v1.PublishNetworkPolicyProof" ||
+        name == "sbk.edge.ipc.manager_config.v1.NetworkObservationView";
+    budget.manager_network_observation = budget.manager_network_observation || observation_frame;
+    strict = strict || catalog || archive || branch || name == "sbk.edge.ipc.manager_config.v1.NetworkV2" ||
+        observation_frame || name == "sbk.edge.ipc.manager_config.v1.GetNetworkObservation" ||
+        name == "sbk.edge.ipc.manager_config.v1.NetworkObservationAck" ||
+        name == "sbk.edge.ipc.manager_config.v1.WanOperationRequest" || name == "sbk.edge.ipc.manager_config.v1.WanOperationReply";
     if (depth > limits::recursion || descriptor.field_count() > 64 || descriptor.oneof_decl_count() > 64) {
         return CodecError::resource_limit;
     }
@@ -72,12 +83,14 @@ inline std::optional<CodecError> scan_wire(std::string_view bytes, const google:
             if (field->is_repeated()) {
                 const auto cap = field->full_name() == "sbk.edge.ipc.runtime_read.v1.Snapshot.resources" ? limits::resources :
                     field->full_name() == "sbk.edge.ipc.runtime_read.v1.TelemetrySnapshot.fields" ? northbound::evn_metric_count :
-                    field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ? 64U :
+                    (field->full_name() == "sbk.edge.ipc.manager_config.v1.Network.ports" ||
+                     field->full_name() == "sbk.edge.ipc.manager_config.v1.NetworkObservation.ports") ? 64U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ConfigCatalog.documents" ? 8U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ConfigStorageInventory.formats" ? 16U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.BranchPrepared.versions" ? 8U :
                     field->full_name() == "sbk.edge.ipc.manager_config.v1.NetworkV2.protected_destinations" ? 16U :
-                    field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ? 4U : limits::features;
+                    (field->full_name() == "sbk.edge.ipc.manager_config.v1.Dns.address" ||
+                     field->full_name() == "sbk.edge.ipc.manager_config.v1.ObservedNetworkDns.servers") ? 4U : limits::features;
                 if (count > cap) { return CodecError::resource_limit; }
             }
             const bool length_delimited = field->type() == Field::TYPE_MESSAGE || field->type() == Field::TYPE_STRING || field->type() == Field::TYPE_BYTES;

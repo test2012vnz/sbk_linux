@@ -240,15 +240,118 @@ TEST_F(TimePolicyRepository, CancellationAfterCommitRequiresReconcileAndDoesNotR
     control->observe = {}; ASSERT_EQ(repository->reconcile().outcome, StoreOutcome::loaded); EXPECT_EQ(repository->current()->metadata.version.revision, 2U);
     EXPECT_TRUE(Json::parse(get(root.path / binding_file)).at("confirmed").is_null());
 }
-TEST_F(TimePolicyRepository, RetentionCapKeepsFourGenerationsAndDoesNotDeleteToMakeSpace) {
+TEST_F(TimePolicyRepository, ReclaimsOnlyUnreferencedGenerationsAcrossOneHundredSaves) {
+    const auto initial = initialize();
+    const auto& applied = initial->metadata.version;
+    const auto applied_path = root.path / "generations" / applied.generation_id / "time.json";
+    const auto applied_bytes = get(applied_path);
+    auto current = initial;
+    ConfigVersion previous;
+    for (unsigned i = 0; i < 100; ++i) {
+        previous = current->metadata.version;
+        const auto saved = repository->save(policy(600 + static_cast<int>(i)), previous, identifier(4 + i), context(), {}, &applied);
+        ASSERT_EQ(saved.outcome, StoreOutcome::saved); ASSERT_TRUE(saved.current); current = saved.current;
+        EXPECT_EQ(current->metadata.version.revision, 2 + i);
+        EXPECT_EQ(get(applied_path), applied_bytes);
+        EXPECT_LE(std::distance(std::filesystem::directory_iterator(root.path / "generations"),
+            std::filesystem::directory_iterator{}), 4);
+    }
+    reopen();
+    ASSERT_EQ(repository->open().outcome, StoreOutcome::loaded);
+    EXPECT_EQ(repository->current()->metadata, current->metadata);
+    const auto stale = repository->save(policy(700), applied, identifier(110), context(), {}, &applied);
+    EXPECT_EQ(stale.outcome, StoreOutcome::conflict);
+    const auto retry = repository->save(policy(699), previous, identifier(103), context(), {}, &applied);
+    EXPECT_EQ(retry.outcome, StoreOutcome::saved);
+    EXPECT_EQ(retry.operation_version, current->metadata.version);
+    EXPECT_EQ(get(applied_path), applied_bytes);
+}
+TEST_F(TimePolicyRepository, CapacityRemainsWhenAllGenerationsAreReferenced) {
+    const auto applied = initialize()->metadata.version;
+    const auto second = repository->save(policy(600), applied, identifier(4), context());
+    ASSERT_TRUE(second.operation_version);
+    const auto third = repository->save(policy(700), *second.operation_version, identifier(5), context());
+    ASSERT_TRUE(third.operation_version);
+    const auto pinned = *second.operation_version;
+    const auto confirmed = *third.operation_version;
+    repository.reset();
+    {
+        FileConfigStore raw(files(root.path), time_policy_store_limits());
+        ASSERT_EQ(raw.open(std::string(time_policy_binding)).outcome, StoreOutcome::loaded);
+        ASSERT_EQ(raw.pin(pinned).outcome, StoreOutcome::saved);
+        ASSERT_EQ(raw.mark_confirmed(confirmed).outcome, StoreOutcome::saved);
+    }
+    make();
+    ASSERT_EQ(repository->open().outcome, StoreOutcome::loaded);
+    const auto fourth = repository->save(policy(800), confirmed, identifier(6), context(), {}, &applied);
+    ASSERT_TRUE(fourth.current);
+    const auto active = fourth.current->metadata.version;
+    const auto binding = get(root.path / binding_file);
+    const auto journal = get(root.path / "operations.json");
+    const auto count = control->mutations;
+    const auto result = repository->save(policy(900), active, identifier(7), context(), {}, &applied);
+    EXPECT_EQ(result.outcome, StoreOutcome::capacity); EXPECT_FALSE(result.current); EXPECT_EQ(repository->current(), fourth.current);
+    EXPECT_EQ(control->mutations, count);
+    EXPECT_EQ(get(root.path / binding_file), binding); EXPECT_EQ(get(root.path / "operations.json"), journal);
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(root.path / "generations"), std::filesystem::directory_iterator{}), 4);
+    repository.reset();
+    {
+        FileConfigStore raw(files(root.path), time_policy_store_limits());
+        ASSERT_EQ(raw.open(std::string(time_policy_binding)).outcome, StoreOutcome::loaded);
+        ASSERT_EQ(raw.unpin(pinned).outcome, StoreOutcome::saved);
+    }
+    make();
+    ASSERT_EQ(repository->open().outcome, StoreOutcome::loaded);
+    ASSERT_EQ(repository->save(policy(900), active, identifier(7), context(), {}, &applied).outcome, StoreOutcome::saved);
+    for (const auto& keep : {applied, confirmed, active}) {
+        EXPECT_TRUE(std::filesystem::exists(root.path / "generations" / keep.generation_id / "time.json"));
+    }
+    EXPECT_FALSE(std::filesystem::exists(root.path / "generations" / pinned.generation_id));
+}
+TEST_F(TimePolicyRepository, FailedGenerationSyncRequiresReopenBeforeRetry) {
     auto current = initialize();
     for (unsigned i = 0; i < 3; ++i) {
-        const auto saved = repository->save(policy(600 + static_cast<int>(i) * 100), current->metadata.version, identifier(4 + i), context());
-        ASSERT_EQ(saved.outcome, StoreOutcome::saved); ASSERT_TRUE(saved.current); current = saved.current;
+        const auto saved = repository->save(policy(600 + static_cast<int>(i)), current->metadata.version, identifier(4 + i), context());
+        ASSERT_TRUE(saved.current); current = saved.current;
     }
-    const auto result = repository->save(policy(1000), current->metadata.version, identifier(10), context());
-    EXPECT_EQ(result.outcome, StoreOutcome::capacity); EXPECT_FALSE(result.current); EXPECT_EQ(repository->current(), current);
-    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(root.path / "generations"), std::filesystem::directory_iterator{}), 4);
+    const auto active = current->metadata.version;
+    const auto binding = get(root.path / binding_file);
+    const auto journal = get(root.path / "operations.json");
+    control->fault = [](auto method, auto path, bool after) -> std::optional<platform::FileError> {
+        if (!after && method == "sync" && path == "generations") { return platform::FileError::io; }
+        return {};
+    };
+    const auto failed = repository->save(policy(900), active, identifier(9), context());
+    EXPECT_EQ(failed.outcome, StoreOutcome::io_failed);
+    EXPECT_EQ(failed.file_error, platform::FileError::io);
+    EXPECT_FALSE(repository->current());
+    EXPECT_EQ(get(root.path / binding_file), binding); EXPECT_EQ(get(root.path / "operations.json"), journal);
+    control->fault = {};
+    EXPECT_EQ(repository->save(policy(900), active, identifier(9), context()).outcome, StoreOutcome::recovery_required);
+    ASSERT_EQ(repository->reconcile().outcome, StoreOutcome::loaded);
+    ASSERT_EQ(repository->save(policy(900), active, identifier(9), context()).outcome, StoreOutcome::saved);
+}
+TEST_F(TimePolicyRepository, StopDuringCollectionDoesNotPublishNewConfiguration) {
+    auto current = initialize();
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto saved = repository->save(policy(600 + static_cast<int>(i)), current->metadata.version, identifier(4 + i), context());
+        ASSERT_TRUE(saved.current); current = saved.current;
+    }
+    const auto active = current->metadata.version;
+    const auto binding = get(root.path / binding_file);
+    const auto journal = get(root.path / "operations.json");
+    std::stop_source stop;
+    control->observe = [&](auto method, auto path, bool after) {
+        if (after && method == "unlink" && path.starts_with("generations/")) { stop.request_stop(); }
+    };
+    const auto failed = repository->save(policy(900), active, identifier(9), context(), {Clock::time_point::max(), stop.get_token()});
+    EXPECT_TRUE(stop.stop_requested());
+    EXPECT_EQ(failed.outcome, StoreOutcome::cancelled);
+    EXPECT_FALSE(repository->current());
+    EXPECT_EQ(get(root.path / binding_file), binding); EXPECT_EQ(get(root.path / "operations.json"), journal);
+    control->observe = {};
+    ASSERT_EQ(repository->reconcile().outcome, StoreOutcome::loaded);
+    ASSERT_EQ(repository->save(policy(900), active, identifier(9), context()).outcome, StoreOutcome::saved);
 }
 TEST_F(TimePolicyRepository, LoweredBudgetAndLimitsCannotExpandDefaultResourceEnvelope) {
     repository.reset(); auto limits = time_policy_store_limits(); limits.retained_generations = 5;

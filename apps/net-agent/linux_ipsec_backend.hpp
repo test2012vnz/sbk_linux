@@ -34,6 +34,7 @@ public:
     [[nodiscard]] Clock::time_point report_deadline(IpsecObservationStamp) const noexcept override;
 
     void commit(const ipc::manager_config::Version&) noexcept;
+    [[nodiscard]] std::optional<bool> observe_committed(const ipc::manager_config::Version&, const OperationWindow&);
     void maintain(const OperationWindow&);
     [[nodiscard]] bool withdraw_wan(const OperationWindow&);
     [[nodiscard]] dhcp_lab::BootTime report_cutoff() const noexcept;
@@ -43,7 +44,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    IpsecLifecycle lifecycle_{*this};
+    IpsecLifecycle lifecycle_;
 };
 
 }  // namespace sbk::edge::net_agent

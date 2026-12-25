@@ -1,0 +1,220 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Manager PL10 HTTPS API", "version": "1.3.0", "description": "Capabilities, optional network view and WAN configuration, and in-memory Web sessions. Loopback by default with an explicit LAN listener option. Horus OTA has its own contract."},
+  "servers": [{"url": "https://localhost:8443", "description": "Example only; exact origin and port are provisioned at startup."}],
+  "paths": {
+    "/api/v1/config-backup/export": {
+      "get": {
+        "operationId": "exportConfigBackup", "security": [{"WebSession": []}],
+        "description": "Admin-only HTTPS LAN download from the confirmed active generation. Empty body and query. A supplied Origin must match HTTPS LAN. No store.",
+        "responses": {"200": {"description": "Backup JSON attachment.", "content": {"application/json": {"schema": {"$ref": "../config-backup-v1.schema.json"}}}}, "default": {"description": "OP03 status response."}}
+      }
+    },
+    "/api/v1/config-backup/preview": {
+      "post": {
+        "operationId": "previewConfigBackup", "security": [{"WebSession": []}],
+        "description": "Admin and exact HTTPS LAN Origin. Bounded JSON body, at most 446464 bytes. Validates on ConfigOwner and performs no durable write.",
+        "parameters": [{"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "../config-backup-v1.schema.json"}}}},
+        "responses": {"200": {"description": "Ready with preview_id, operation_id, revision and site_changed, storage_changed, network_changed flags."}, "409": {"description": "Incompatible current configuration."}, "422": {"description": "Board, schema, store or document hash rejected."}, "default": {"description": "OP03 status response."}}
+      }
+    },
+    "/api/v1/config-backup/restore": {
+      "post": {
+        "operationId": "restoreConfigBackup", "security": [{"WebSession": []}],
+        "description": "Admin and exact HTTPS LAN Origin. Consume a preview owned by the current session. Ask ConfigOwner to save site and storage with full CAS and exact network comparison.",
+        "parameters": [{"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["preview_id"], "properties": {"preview_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}}}}},
+        "responses": {"202": {"description": "Accepted. The response contains operation_id. Poll for durable result."}, "default": {"description": "OP03 status response."}}
+      }
+    },
+    "/api/v1/config-backup/operations/{id}": {
+      "get": {
+        "operationId": "readConfigBackupOperation", "security": [{"WebSession": []}],
+        "description": "Admin only. The authenticated account must own the operation. Saved reports durable storage and does not assert application or confirmation.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}],
+        "responses": {"200": {"description": "Operation state, including pending, saved, no_change, not_committed or operation_unknown."}, "default": {"description": "OP03 status response."}}
+      }
+    },
+    "/api/v1/auth/session": {
+      "post": {
+        "operationId": "login", "security": [],
+        "description": "Exact Origin required. One session per account; login revokes its previous session. Content-Type exactly application/json, empty query, body <=2048 bytes, duplicate JSON keys rejected. Username ASCII 1..64 and password 12..128 UTF-8 bytes. Deadline 3s includes queue and KDF.",
+        "parameters": [{"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "additionalProperties": false, "required": ["username", "password"],
+          "properties": {"username": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"}, "password": {"type": "string", "format": "password", "writeOnly": true}}
+        }}}},
+        "responses": {
+          "200": {"description": "Authenticated. Secure/HttpOnly/SameSite=Strict/Path=/ cookie, no Domain or persistent Max-Age. No token in response body.", "headers": {"Set-Cookie": {"schema": {"type": "string"}, "description": "__Host-sbk_session opaque 256-bit token; never log."}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthState"}}}},
+          "400": {"$ref": "#/components/responses/Failure"}, "401": {"$ref": "#/components/responses/Failure"}, "403": {"$ref": "#/components/responses/Failure"},
+          "429": {"$ref": "#/components/responses/Failure"}, "500": {"$ref": "#/components/responses/Failure"}, "503": {"$ref": "#/components/responses/Failure"}, "504": {"$ref": "#/components/responses/Failure"}
+        }
+      },
+      "delete": {
+        "operationId": "logout", "security": [],
+        "description": "Exact Origin, empty body/query. Idempotently removes presented session, clears cookie and returns authenticated=false. Deadline 2s.",
+        "parameters": [{"$ref": "#/components/parameters/Origin"}],
+        "responses": {"200": {"description": "Session removed or already absent.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthState"}}}},
+          "403": {"$ref": "#/components/responses/Failure"}, "429": {"$ref": "#/components/responses/Failure"}, "500": {"$ref": "#/components/responses/Failure"}, "503": {"$ref": "#/components/responses/Failure"}, "504": {"$ref": "#/components/responses/Failure"}}
+      }
+    },
+    "/api/v1/hardware/capabilities": {
+      "get": {
+        "operationId": "readHardwareCapabilities", "security": [{"WebSession": []}],
+        "description": "Backend hardware.read: viewer/operator/admin; restricted receives 403. No query/body. Deadline 500ms. Preserves identity/generation/revision/age. Snapshot stale/unavailable: 503 with snapshot=null. Session quota 2/s burst2. No CORS permission.",
+        "responses": {
+          "200": {"description": "Current snapshot, including truthful terminal/resource quality states.", "content": {"application/json": {"schema": {"$ref": "./hardware-capabilities-v1.schema.json"}}}},
+          "400": {"$ref": "#/components/responses/Failure"}, "401": {"$ref": "#/components/responses/Failure"}, "403": {"$ref": "#/components/responses/Failure"}, "405": {"$ref": "#/components/responses/Failure"},
+          "429": {"$ref": "#/components/responses/Failure"}, "500": {"$ref": "#/components/responses/Failure"}, "503": {"$ref": "#/components/responses/Failure"}, "504": {"$ref": "#/components/responses/Failure"}
+        }
+      }
+    },
+    "/api/v4/hardware/capabilities": {
+      "get": {
+        "operationId": "readHorusPortCapabilities", "security": [{"WebSession": []}],
+        "description": "Horus bench source production_uart. Authenticated hardware.read. Node presence is fresh UART metadata, with no transceiver or control assertion. Empty query/body, 500 ms request budget and no-store.",
+        "responses": {
+          "200": {"description": "Current Ethernet and UART metadata snapshot.", "content": {"application/json": {"schema": {"$ref": "./hardware-capabilities-v4.schema.json"}}}},
+          "400": {"$ref": "#/components/responses/HorusUnavailable"}, "401": {"$ref": "#/components/responses/HorusUnavailable"},
+          "403": {"$ref": "#/components/responses/HorusUnavailable"}, "405": {"$ref": "#/components/responses/HorusUnavailable"},
+          "429": {"$ref": "#/components/responses/HorusUnavailable"}, "503": {"$ref": "#/components/responses/HorusUnavailable"},
+          "504": {"$ref": "#/components/responses/HorusUnavailable"}
+        }
+      }
+    },
+    "/api/v1/network": {"get": {
+      "operationId": "readNetwork", "security": [{"WebSession": []}],
+      "description": "Optional network_read peer. Viewer, operator and admin. Empty query/body, 500 ms budget including HTTP queue, no-store. Desired IPv4 is configuration. Link data needs fresh and verified Runtime v3/v4 metadata for the same hardware profile and port ID. Observed IPv4 is unavailable in v1.",
+      "responses": {
+        "200": {"description": "Current ConfigOwner snapshot, with per-port link quality.", "content": {"application/json": {"schema": {"$ref": "./network-v1.schema.json"}}}},
+        "400": {"$ref": "#/components/responses/NetworkUnavailable"}, "401": {"$ref": "#/components/responses/NetworkUnavailable"},
+        "403": {"$ref": "#/components/responses/NetworkUnavailable"}, "405": {"$ref": "#/components/responses/NetworkUnavailable"},
+        "429": {"$ref": "#/components/responses/NetworkUnavailable"}, "500": {"$ref": "#/components/responses/NetworkUnavailable"},
+        "503": {"$ref": "#/components/responses/NetworkUnavailable"}, "504": {"$ref": "#/components/responses/NetworkUnavailable"}
+      }
+    }},
+    "/api/v2/network": {"get": {
+      "operationId": "readObservedNetwork", "security": [{"WebSession": []}],
+      "description": "Read saved network configuration with optional net-agent IPv4, gateway and resolver readback. Network observations are scoped to the same config version and hardware profile. Null values on unavailable rows, and stale snapshots disclose age only. Viewer, operator and admin. Empty query/body, no-store, 500 ms budget.",
+      "responses": {
+        "200": {"description": "Current ConfigOwner projection with separately qualified live data.", "content": {"application/json": {"schema": {"$ref": "./network-v2.schema.json"}}}},
+        "400": {"$ref": "#/components/responses/NetworkV2Unavailable"}, "401": {"$ref": "#/components/responses/NetworkV2Unavailable"},
+        "403": {"$ref": "#/components/responses/NetworkV2Unavailable"}, "405": {"$ref": "#/components/responses/NetworkV2Unavailable"},
+        "429": {"$ref": "#/components/responses/NetworkV2Unavailable"}, "500": {"$ref": "#/components/responses/NetworkV2Unavailable"},
+        "503": {"$ref": "#/components/responses/NetworkV2Unavailable"}, "504": {"$ref": "#/components/responses/NetworkV2Unavailable"}
+      }
+    }},
+    "/api/v2/network/wan": {
+      "get": {
+        "operationId": "readWanConfiguration", "security": [{"WebSession": []}],
+        "description": "Optional WAN API. Viewer, operator and admin. Empty query and body, no-store. Revision and strong ETag identify saved configuration independently of the DHCP lease.",
+        "responses": {
+          "200": {"description": "Saved WAN configuration.", "headers": {"ETag": {"schema": {"$ref": "#/components/schemas/WanETag"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WanDesired"}}}},
+          "400": {"$ref": "#/components/responses/WanError"}, "401": {"$ref": "#/components/responses/WanError"}, "403": {"$ref": "#/components/responses/WanError"},
+          "404": {"$ref": "#/components/responses/WanError"}, "405": {"$ref": "#/components/responses/WanError"}, "429": {"$ref": "#/components/responses/WanError"},
+          "500": {"$ref": "#/components/responses/WanError"}, "503": {"$ref": "#/components/responses/WanError"}, "504": {"$ref": "#/components/responses/WanError"}
+        }
+      },
+      "post": {
+        "operationId": "configureWan", "security": [{"WebSession": []}],
+        "description": "Admin on the configured HTTPS origin. Empty query and JSON body at most 2048 bytes. The port must already have the WAN role. The Manager admits one WAN operation at a time. Persistent network schema 2 requires explicit enablement and fresh readback of the confirmed baseline. An update edits WAN IPv4 and preserves firewall and IPsec policy. A 202 acknowledges durable acceptance. Use Location to query progress. An identical retry returns the existing operation, and a different request with the same key conflicts.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Origin"},
+          {"name": "If-Match", "in": "header", "required": true, "schema": {"$ref": "#/components/schemas/WanETag"}},
+          {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"$ref": "#/components/schemas/WanId"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WanChange"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/WanAccepted"}, "202": {"$ref": "#/components/responses/WanAccepted"},
+          "400": {"$ref": "#/components/responses/WanError"}, "401": {"$ref": "#/components/responses/WanError"}, "403": {"$ref": "#/components/responses/WanError"},
+          "409": {"$ref": "#/components/responses/WanError"}, "412": {"$ref": "#/components/responses/WanError"}, "422": {"$ref": "#/components/responses/WanError"},
+          "428": {"$ref": "#/components/responses/WanError"}, "429": {"$ref": "#/components/responses/WanError"}, "500": {"$ref": "#/components/responses/WanError"},
+          "503": {"$ref": "#/components/responses/WanError"}, "504": {"$ref": "#/components/responses/WanError"}
+        }
+      }
+    },
+    "/api/v2/network/wan/operations/{id}": {"get": {
+      "operationId": "readWanOperation", "security": [{"WebSession": []}],
+      "description": "Admin account that submitted the request. Empty query and body, no-store. Records are bounded to the latest 16 and survive Manager restart. A revision shown in this response is historical. Use GET /api/v2/network for current state.",
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/WanId"}}],
+      "responses": {
+        "200": {"description": "Operation phase and revisions.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WanOperation"}}}},
+        "400": {"$ref": "#/components/responses/WanError"}, "401": {"$ref": "#/components/responses/WanError"}, "403": {"$ref": "#/components/responses/WanError"},
+        "404": {"$ref": "#/components/responses/WanError"}, "405": {"$ref": "#/components/responses/WanError"}, "429": {"$ref": "#/components/responses/WanError"},
+        "500": {"$ref": "#/components/responses/WanError"}, "503": {"$ref": "#/components/responses/WanError"}, "504": {"$ref": "#/components/responses/WanError"}
+      }
+    }},
+    "/api/v1/alarms/current": {"get": {
+      "operationId": "readCurrentAlarm", "security": [{"WebSession": []}],
+      "description": "Optional MX05 LAB. Viewer, operator and admin. No body or query. Source unavailable can still carry an active occurrence from a live Manager. No-store, budget at most 500 ms.",
+      "responses": {"200": {"description": "Current Manager RAM view", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CurrentAlarm"}}}},
+        "400": {"$ref": "#/components/responses/Failure"}, "401": {"$ref": "#/components/responses/Failure"}, "403": {"$ref": "#/components/responses/Failure"},
+        "404": {"$ref": "#/components/responses/Failure"}, "405": {"$ref": "#/components/responses/Failure"}, "429": {"$ref": "#/components/responses/Failure"},
+        "503": {"$ref": "#/components/responses/Failure"}, "504": {"$ref": "#/components/responses/Failure"}}
+    }},
+    "/api/v1/alarms/ack": {"post": {
+      "operationId": "acknowledgeCurrentAlarm", "security": [{"WebSession": []}],
+      "description": "Optional MX05 LAB. Operator or admin, exact Origin, no query, JSON body at most 512 bytes. Use GET to reconcile a lost reply. No-store, budget at most 500 ms.",
+      "parameters": [{"$ref": "#/components/parameters/Origin"}],
+      "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlarmToken"}}}},
+      "responses": {"200": {"description": "ACK applied or idempotent acknowledgement", "content": {"application/json": {"schema": {"type":"object","required":["result"],"additionalProperties":false,"properties":{"result":{"enum":["acknowledged","already_acknowledged"]}}}}}},
+        "400": {"$ref": "#/components/responses/Failure"}, "401": {"$ref": "#/components/responses/Failure"}, "403": {"$ref": "#/components/responses/Failure"},
+        "404": {"$ref": "#/components/responses/Failure"}, "405": {"$ref": "#/components/responses/Failure"}, "409": {"$ref": "#/components/responses/Failure"},
+        "429": {"$ref": "#/components/responses/Failure"}, "503": {"$ref": "#/components/responses/Failure"}, "504": {"$ref": "#/components/responses/Failure"}}
+    }},
+    "/web.html": {"get": {"operationId": "readWebPage", "security": [], "responses": {"200": {"description": "Preloaded public page, no runtime data or credentials embedded. CSP blocks remote scripts/styles/fonts and frames.", "content": {"text/html": {"schema": {"type": "string"}}}}}}},
+    "/": {"get": {"operationId": "readHomePage", "security": [], "responses": {"200": {"description": "Same preloaded page as /web.html.", "content": {"text/html": {"schema": {"type": "string"}}}}}}}
+  },
+  "components": {
+    "securitySchemes": {"WebSession": {"type": "apiKey", "in": "cookie", "name": "__Host-sbk_session"}},
+    "parameters": {"Origin": {"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}, "description": "Equals configured HTTPS origin including port."}},
+    "schemas": {
+      "WanId": {"type": "string", "pattern": "^(?!0{32}$)[0-9a-f]{32}$"},
+      "WanETag": {"type": "string", "pattern": "^\"[0-9a-f]{64}\"$"},
+      "WanPort": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+      "WanRevision": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+      "WanIpv4": {"oneOf": [
+        {"type": "object", "required": ["mode"], "additionalProperties": false, "properties": {"mode": {"const": "dhcp"}}},
+        {"type": "object", "required": ["mode", "address", "prefix"], "additionalProperties": false, "properties": {
+          "mode": {"const": "static"}, "address": {"type": "string", "format": "ipv4"},
+          "prefix": {"type": "integer", "minimum": 1, "maximum": 32}, "gateway": {"type": "string", "format": "ipv4"},
+          "dns": {"type": "array", "maxItems": 4, "items": {"type": "string", "format": "ipv4"}}
+        }}
+      ]},
+      "WanChange": {"type": "object", "required": ["port_id", "ipv4"], "additionalProperties": false, "properties": {
+        "port_id": {"$ref": "#/components/schemas/WanPort"}, "ipv4": {"$ref": "#/components/schemas/WanIpv4"}
+      }},
+      "WanDesired": {"type": "object", "required": ["port_id", "ipv4", "revision"], "additionalProperties": false, "properties": {
+        "port_id": {"$ref": "#/components/schemas/WanPort"}, "ipv4": {"$ref": "#/components/schemas/WanIpv4"}, "revision": {"$ref": "#/components/schemas/WanRevision"}
+      }},
+      "WanOperation": {"type": "object", "required": ["operation_id", "state", "candidate_revision", "restored_revision"], "additionalProperties": false, "properties": {
+        "operation_id": {"$ref": "#/components/schemas/WanId"},
+        "state": {"enum": ["pending", "saved", "applying", "verifying", "confirmed", "rolling_back", "rolled_back", "recovery_required", "no_change", "rejected", "conflict"]},
+        "candidate_revision": {"anyOf": [{"$ref": "#/components/schemas/WanRevision"}, {"type": "null"}]},
+        "restored_revision": {"anyOf": [{"$ref": "#/components/schemas/WanRevision"}, {"type": "null"}]}
+      }},
+      "AuthState": {"type": "object", "additionalProperties": false, "required": ["authenticated"], "properties": {"authenticated": {"type": "boolean"}}},
+      "ManagerEpoch": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+      "AlarmCounter": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$", "description": "Canonical positive uint64 decimal, checked for overflow by the backend."},
+      "AlarmRuleId": {"type":"integer", "minimum":1, "maximum":4294967295},
+      "AlarmToken": {"type":"object","additionalProperties":false,"required":["manager_epoch","rule_id","occurrence_id"],
+        "properties":{"manager_epoch":{"$ref":"#/components/schemas/ManagerEpoch"},"rule_id":{"$ref":"#/components/schemas/AlarmRuleId"},"occurrence_id":{"$ref":"#/components/schemas/AlarmCounter"}}},
+      "CurrentAlarm": {"type":"object","additionalProperties":false,"required":["manager_epoch","can_ack","source_state","active","production_kw","sample_age_ms","sample_max_age_ms"],
+        "properties":{"manager_epoch":{"$ref":"#/components/schemas/ManagerEpoch"},"can_ack":{"type":"boolean"},"source_state":{"enum":["good","unavailable"]},
+          "production_kw":{"type":["number","null"]},"sample_age_ms":{"type":["integer","null"],"minimum":0},"sample_max_age_ms":{"type":["integer","null"],"minimum":0,"maximum":600},
+          "active":{"type":["object","null"],"additionalProperties":false,"required":["rule_id","rule_revision","occurrence_id","acknowledged"],
+            "properties":{"rule_id":{"$ref":"#/components/schemas/AlarmRuleId"},"rule_revision":{"$ref":"#/components/schemas/AlarmCounter"},"occurrence_id":{"$ref":"#/components/schemas/AlarmCounter"},"acknowledged":{"type":"boolean"}}}}}
+    },
+    "responses": {
+      "WanAccepted": {"description": "Durable operation or matching replay. A running operation uses 202 and a terminal operation uses 200.",
+        "headers": {"Location": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WanOperation"}}}},
+      "WanError": {"description": "WAN error envelope. 409 signals a conflicting key, active operation or fenced recovery. 412 signals a changed ETag. 422 signals an invalid WAN candidate. 428 signals a missing If-Match. A timeout can occur after durable acceptance. Look up or replay the same operation ID.",
+        "content": {"application/json": {"schema": {"type": "object", "required": ["error"], "additionalProperties": false, "properties": {"error": {"type": "string"}}}}}},
+      "Failure": {"description": "No-store error envelope. Codes: bad_request, unauthenticated, invalid_credentials, forbidden, origin_forbidden, method_not_allowed, rate_limited, request_deadline, internal_error, shutting_down, runtime_unavailable, snapshot_stale, clock_unavailable, upstream_invalid, response_limit, not_found. 429 adds Retry-After: 1; capabilities wrong method after authorization adds Allow: GET. Framework parse/body-limit errors may use its own body.", "content": {"application/json": {"schema": {"$ref": "./hardware-capabilities-v1.schema.json"}}}},
+      "HorusUnavailable": {"description": "Version 4 error envelope with snapshot=null.", "content": {"application/json": {"schema": {"$ref": "./hardware-capabilities-v4.schema.json"}}}},
+      "NetworkUnavailable": {"description": "Network v1 error. 405 adds Allow: GET and 429 adds Retry-After: 1.", "content": {"application/json": {"schema": {"$ref": "./network-v1.schema.json"}}}},
+      "NetworkV2Unavailable": {"description": "Network v2 error. 405 adds Allow: GET and 429 adds Retry-After: 1.", "content": {"application/json": {"schema": {"$ref": "./network-v2.schema.json"}}}}
+    }
+  }
+}

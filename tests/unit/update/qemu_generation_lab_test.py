@@ -64,9 +64,32 @@ class GenerationObserver(unittest.TestCase):
         self.assertIn('setenv sbk_root /dev/vdc', legacy)
         for key in ('sbk_selected', 'sbk_root', 'sbk_kernel_device'):
             self.assertNotIn('setenv ' + key, current)
-        for text in ('sbk_root=/dev/vdb', 'sbk_root=/dev/vdc', 'sbk_kernel_device=1:0', 'sbk_kernel_device=2:0',
-                     'setexpr BOOT_A_LEFT', 'setexpr BOOT_B_LEFT', 'if saveenv;', 'root=${sbk_root}'):
+        for text in ('sbk_local_root=/dev/vdb', 'sbk_local_root=/dev/vdc',
+                     'sbk_local_kernel_device=1:0', 'sbk_local_kernel_device=2:0',
+                     'setexpr BOOT_A_LEFT', 'setexpr BOOT_B_LEFT', 'if saveenv;', 'root=${sbk_local_root}'):
             self.assertIn(text, current)
+
+    def test_paired_bootargs_cannot_leak_into_the_next_slot_save(self):
+        from ota_uboot_lab import boot_script
+        current = boot_script(paired_kernel=True, transient_scratch=True)
+        load = 'if load virtio ${sbk_local_kernel_device} ${kernel_addr_r} /boot/Image; then'
+        start, failure = current.split(load)[1].split('    else\n      echo SBK_BOOT_FAILED')
+        self.assertEqual(failure.splitlines()[0], '')
+        steps = [line.strip() for line in start.splitlines() if line.strip()]
+        self.assertEqual(steps, [
+            'sbk_local_saved_bootargs="${bootargs}"',
+            'sbk_local_had_bootargs=',
+            'if env exists bootargs; then sbk_local_had_bootargs=1; fi',
+            'setenv bootargs console=ttyAMA0 root=${sbk_local_root} rootfstype=ext4 ro '
+            'rootwait init=/init panic=1 quiet rauc.slot=${sbk_local_selected}',
+            'booti ${kernel_addr_r} - ${fdtcontroladdr}',
+            'if test "${sbk_local_had_bootargs}" = "1"; then',
+            'setenv bootargs "${sbk_local_saved_bootargs}"',
+            'else', 'setenv bootargs', 'fi', 'fi',
+        ])
+        self.assertNotIn('setenv bootargs', current.split(load)[0])
+        for options in ({}, {'paired_kernel': True}, {'transient_scratch': True}):
+            self.assertNotIn('sbk_local_saved_bootargs', boot_script(**options))
 
     def test_accepts_exact_physical_observations_once(self):
         prepared, observed = confirmed_boot(); previous = set()

@@ -8,6 +8,8 @@ import struct
 
 NOTE_TYPE = 0x53424B52
 INSTALL_NOTE_TYPE = 0x53424B47
+B8_NOTE_TYPE = 0x53424B42
+B8_NOTE = b'sbk.config.branch-abandonment:1'
 NOTE_OWNER = b'SBKEDGE\0'
 FORMATS = ('sbk.edge.native-health-admission', 'sbk.edge.nor-guard-lab-intent',
            'sbk.edge.nor-guard-lab-receipt', 'sbk.edge.native-health-gc',
@@ -82,7 +84,7 @@ def parse_install_support(raw):
                          4: LAST_GOOD_INSTALL_FORMATS, 5: HEALTH_PLAN_INSTALL_FORMATS, 6: INSTALL_FORMATS})
 
 
-def _notes(read_at, size, machine, include_install):
+def _notes(read_at, size, machine, include_install, require_b8=False):
     def read(offset, count):
         _require(0 <= offset <= size and 0 <= count <= size - offset)
         result = read_at(offset, count)
@@ -100,6 +102,10 @@ def _notes(read_at, size, machine, include_install):
     parsers = {NOTE_TYPE: parse_support}
     if include_install:
         parsers[INSTALL_NOTE_TYPE] = parse_install_support
+    if require_b8:
+        def b8_note(body):
+            _require(body == B8_NOTE)
+        parsers[B8_NOTE_TYPE] = b8_note
     found, total = {}, 0
     for index in range(count):
         at = index * 56
@@ -123,7 +129,7 @@ def _notes(read_at, size, machine, include_install):
                 found[note_type] = segment[description:description + body]
                 parsers[note_type](found[note_type])
             cursor = description + padded_body
-    _require(NOTE_TYPE in found)
+    _require(NOTE_TYPE in found and (not require_b8 or B8_NOTE_TYPE in found))
     return found
 
 
@@ -141,7 +147,7 @@ def _fingerprint(info):
             info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def measure(path, machine=183, *, include_install=False):
+def measure(path, machine=183, *, include_install=False, require_b8=False):
     """Hash the same regular file descriptor that supplies the note, without running it.
 
     This is content measurement only. The caller must authenticate the image and
@@ -154,7 +160,7 @@ def measure(path, machine=183, *, include_install=False):
         before = os.fstat(fd)
         _require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_mode & 0o111
                  and not before.st_mode & 0o022 and 64 <= before.st_size <= MAX_ELF)
-        notes = _notes(lambda at, size: os.pread(fd, size, at), before.st_size, machine, include_install)
+        notes = _notes(lambda at, size: os.pread(fd, size, at), before.st_size, machine, include_install, require_b8)
         raw = notes[NOTE_TYPE]
         digest, offset = hashlib.sha256(), 0
         while offset < before.st_size:

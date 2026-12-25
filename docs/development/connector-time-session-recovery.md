@@ -38,6 +38,12 @@ count/pending/exhausted/stopped, sequence/view/sample age. CLI LAB Connector
 mode `time_status`, Manager `time-status` thêm ipc_clock_failure. Không trả key,
 secret hoặc nội dung config.
 
+Từ B6, Connector thoát với mã lỗi nếu phiên UTC hết ngân sách khôi phục
+hoặc gặp lỗi clock đã latch. Khi IPC trả `clock_unavailable` mà chưa có
+lỗi continuity, TimeClient dùng cùng ngân sách phục hồi hiện hành để
+thay phiên đọc. Archive giữ cùng worker và cơ sở dữ liệu qua các lần
+thay phiên.
+
 Post-confirm InstalledHealth ra quyết định failure trước callback probe. Hai
 CLI probe Manager/Connector mỗi lệnh timeout2s, lỗi chỉ ghi exception type;
 probe không được cứu failure, nới cutoff hoặc thay exception gốc. Không đổi

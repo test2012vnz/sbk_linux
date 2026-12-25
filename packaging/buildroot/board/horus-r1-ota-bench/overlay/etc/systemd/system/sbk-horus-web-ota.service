@@ -1,0 +1,13 @@
+[Unit]
+Description=SBK Edge Horus Web OTA staging owner
+Requires=run-horus-ota-stage.mount run-horus-ota-archive.mount
+After=run-horus-ota-stage.mount run-horus-ota-archive.mount
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-horus-web-ota.py
+RuntimeDirectory=horus/web-ota
+RuntimeDirectoryMode=0755
+UMask=0077
+Restart=on-failure
+RestartSec=3s

@@ -70,7 +70,8 @@ ConfigBranchStartupResult open_config_branch_startup(ConfigBranchStartupOptions 
         need(*before==*after);
         need(live(op,*authority),StoreOutcome::cancelled);
         storage::ConfigBranchRegistryState bootstrap{state.registry_id,state.reset_epoch,row->branch_id,actual.version,1,{}, {},state.reset_generation};
-        auto environment=std::make_shared<ConfigBranchPrepare>(std::move(options.registry),std::move(options.factory),std::move(bootstrap),options.target_limits);
+        auto environment=std::make_shared<ConfigBranchPrepare>(std::move(options.registry),std::move(options.factory),
+            std::move(bootstrap),options.target_limits,std::move(options.record_target));
         need(live(op,*authority),StoreOutcome::cancelled);
         return {StoreOutcome::loaded,{},row->branch_id,actual.version,std::move(store),std::move(environment),std::move(authority)};
     } catch(const Failure& e) {return {e.outcome,e.error};}

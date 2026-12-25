@@ -103,8 +103,10 @@ void run(const std::filesystem::path& directory, const std::filesystem::path& ke
          na::NetworkBackend& backend, const std::atomic<unsigned>& writes, const std::function<bool()>& baseline,
          std::atomic<bool>& release, const std::atomic<unsigned>* snapshots = nullptr, bool pause_reapply = false,
          bool trace_direct_rpc = false) {
-    mc::Client client({directory, keys / "network.secret", keys / "network.public", keys / "server.public",
-                       {}, {std::string(mc::features[3])}, backend.ipsec_lifecycle() != nullptr});
+    mc::ClientOptions options{directory, keys / "network.secret", keys / "network.public", keys / "server.public",
+        {}, {std::string(mc::features[3])}, backend.ipsec_lifecycle() != nullptr};
+    options.offer_network_observation = backend.observes_ipv4();
+    mc::Client client(std::move(options));
     std::exception_ptr failure;
     std::jthread worker([&](std::stop_token stop) {
         try {

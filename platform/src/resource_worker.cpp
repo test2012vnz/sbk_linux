@@ -110,6 +110,7 @@ private:
             observed_.queued = 0;
             observed_.finished = true;
             observed_.status.health = ResourceHealth::stopped;
+            observed_.status.ethernet.reset();
             observed_.status.observed_at = clock_.now();
         }
         wake_.notify_all();
@@ -166,6 +167,7 @@ private:
                     observed_.status.health = reason ? ResourceHealth::failed : ResourceHealth::healthy;
                     observed_.status.reason = reason;
                     observed_.status.simulated_link = result.simulated_link;
+                    observed_.status.ethernet = reason ? std::nullopt : result.ethernet;
                     increment(observed_.completed);
                 }
                 wake_.notify_all();
@@ -176,6 +178,7 @@ private:
             std::lock_guard lock(mutex_);
             observed_.status.health = ResourceHealth::failed;
             observed_.status.reason = ResourceErrorCode::resource_unavailable;
+            observed_.status.ethernet.reset();
             observed_.status.observed_at = clock_.now();
         }
         finish();

@@ -6,7 +6,10 @@
 #include <cerrno>
 #include <stop_token>
 #include <grp.h>
+#include <linux/capability.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -141,5 +144,41 @@ TEST(NativeBranchBoot, UnprivilegedProcessCannotClaimRootPublicationAuthority) {
     do{result=::waitpid(child,&status,0);}while(result<0&&errno==EINTR);
     ASSERT_EQ(result,child);ASSERT_TRUE(WIFEXITED(status));EXPECT_EQ(WEXITSTATUS(status),0);
     EXPECT_FALSE(std::filesystem::exists(root.path/"owner.lock"));
+}
+
+TEST(NativeBranchBoot, ForegroundDropsAllRootIdentitiesAndCannotRegainThem) {
+    if(::getuid()||::geteuid()){
+        GTEST_SKIP()<<"requires isolated UID 0 with CAP_SETUID and CAP_SETGID";
+    }
+    __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3,0};
+    __user_cap_data_struct parent[_LINUX_CAPABILITY_U32S_3]{};
+    ASSERT_EQ(::syscall(SYS_capget,&header,parent),0);
+    constexpr auto required=(1U<<CAP_SETUID)|(1U<<CAP_SETGID);
+    if((parent[0].effective&required)!=required){
+        GTEST_SKIP()<<"requires isolated UID 0 with CAP_SETUID and CAP_SETGID";
+    }
+    const auto child=::fork();
+    ASSERT_GE(child,0);
+    if(child==0){
+        constexpr uid_t service_uid=65534;
+        constexpr gid_t service_gid=65534;
+        if(!boot::drop_config_branch_privileges(service_uid,service_gid)){::_exit(2);}
+        __user_cap_data_struct actual[_LINUX_CAPABILITY_U32S_3]{};
+        if(::getuid()!=service_uid||::geteuid()!=service_uid||::getgid()!=service_gid||::getegid()!=service_gid||
+            ::getgroups(0,nullptr)!=0||::prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)!=1||::syscall(SYS_capget,&header,actual)||
+            ::setuid(0)==0||::setgid(0)==0){
+            ::_exit(3);
+        }
+        for(const auto& word:actual){
+            if(word.effective||word.permitted||word.inheritable){::_exit(4);}
+        }
+        ::_exit(0);
+    }
+    int status{};
+    pid_t result;
+    do{result=::waitpid(child,&status,0);}while(result<0&&errno==EINTR);
+    ASSERT_EQ(result,child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status),0);
 }
 } // namespace

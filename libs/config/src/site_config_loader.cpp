@@ -26,9 +26,9 @@ using Outcome = SiteConfigOutcome;
 
 const char* message(Code code) {
     switch (code) {
-    case Code::invalid_bundle: return "Supply exactly site.json and network.json once each.";
+    case Code::invalid_bundle: return "Supply site.json, network.json and optionally storage.json once each.";
     case Code::invalid_profile: return "A validated hardware profile is required.";
-    case Code::unsupported_group: return "This build supports only site.json and network.json.";
+    case Code::unsupported_group: return "This build supports site.json, network.json and storage.json.";
     case Code::unsupported_version: return "This schema version is not enabled for the document.";
     case Code::input_too_large: return "Input or normalized output exceeds the document byte budget.";
     case Code::input_too_complex: return "JSON exceeds the depth, event or decoded string budget.";
@@ -493,19 +493,21 @@ bool valid_network_v2_projection(std::string_view bytes) {
 struct SiteConfigLoader::Impl {
     nlohmann::json_schema::json_validator site_validator;
     nlohmann::json_schema::json_validator network_validator;
+    nlohmann::json_schema::json_validator storage_validator;
     std::optional<nlohmann::json_schema::json_validator> network_v2_validator;
     explicit Impl(NetworkSchemaSupport support) {
         site_validator.set_root_schema(Json::parse(detail::site_schema));
         network_validator.set_root_schema(Json::parse(detail::network_schema));
+        storage_validator.set_root_schema(Json::parse(detail::storage_schema));
         if (support == NetworkSchemaSupport::v1_and_v2) {
             network_v2_validator.emplace();
             network_v2_validator->set_root_schema(Json::parse(detail::network_v2_schema));
         }
     }
 };
-ValidatedSiteBundle::ValidatedSiteBundle(SiteConfig site, NetworkConfig network,
-    std::array<SiteConfigDocument, 2> documents, std::string hardware_profile_digest)
-    : site_(std::move(site)), network_(std::move(network)), documents_(std::move(documents)),
+ValidatedSiteBundle::ValidatedSiteBundle(SiteConfig site, NetworkConfig network, StorageConfig storage,
+    std::vector<SiteConfigDocument> documents, std::string hardware_profile_digest)
+    : site_(std::move(site)), network_(std::move(network)), storage_(storage), documents_(std::move(documents)),
       hardware_profile_digest_(std::move(hardware_profile_digest)) {}
 SiteConfigLoader::SiteConfigLoader() : SiteConfigLoader(NetworkSchemaSupport::v1_only) {}
 SiteConfigLoader::SiteConfigLoader(NetworkSchemaSupport support) : impl_(std::make_unique<Impl>(support)) {}
@@ -519,14 +521,16 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
         if (documents.size() > 8) { return failure(Outcome::capacity, Code::input_too_complex, "<bundle>"); }
         std::optional<std::string_view> site_bytes;
         std::optional<std::string_view> network_bytes;
+        std::optional<std::string_view> storage_bytes;
         for (const auto& input : documents) {
-            if (input.name != "site.json" && input.name != "network.json") {
+            if (input.name != "site.json" && input.name != "network.json" && input.name != "storage.json") {
                 return failure(Outcome::unsupported, Code::unsupported_group, "<bundle>");
             }
-            auto& target = input.name == "site.json" ? site_bytes : network_bytes;
+            auto& target = input.name == "site.json" ? site_bytes : input.name == "network.json" ? network_bytes : storage_bytes;
             if (target) { return failure(Outcome::invalid, Code::invalid_bundle, "<bundle>"); }
             target = input.bytes;
-            const auto limit = input.name == "site.json" ? site_document_max_bytes : network_document_max_bytes;
+            const auto limit = input.name == "site.json" ? site_document_max_bytes :
+                input.name == "network.json" ? network_document_max_bytes : storage_document_max_bytes;
             if (input.bytes.size() > limit) {
                 return failure(Outcome::capacity, Code::input_too_large, std::string(input.name));
             }
@@ -535,11 +539,16 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
         std::size_t events = 0;
         Json site_document;
         Json network_document;
+        Json storage_document;
         std::string_view parsing_name = "site.json";
         try {
             site_document = parse(*site_bytes, events);
             parsing_name = "network.json";
             network_document = parse(*network_bytes, events);
+            if (storage_bytes) {
+                parsing_name = "storage.json";
+                storage_document = parse(*storage_bytes, events);
+            }
         } catch (const ParseRejection& rejection) {
             const auto outcome = rejection.code == Code::input_too_complex ? Outcome::capacity : Outcome::invalid;
             return failure(outcome, rejection.code, std::string(parsing_name));
@@ -547,7 +556,8 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
             return failure(Outcome::invalid, Code::malformed_json, std::string(parsing_name));
         }
         bool network_v2 = false;
-        for (const auto& item : {std::pair{"site.json", &site_document}, std::pair{"network.json", &network_document}}) {
+        for (const auto& item : {std::pair{"site.json", &site_document}, std::pair{"network.json", &network_document},
+                std::pair{"storage.json", &storage_document}}) {
             const auto& document = *item.second;
             if (document.is_object() && document.contains("schema_version")) {
                 if (!document.at("schema_version").is_number_integer()) {
@@ -567,6 +577,10 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
         impl_->site_validator.validate(site_document, site_errors);
         const auto& network_validator = network_v2 ? *impl_->network_v2_validator : impl_->network_validator;
         network_validator.validate(network_document, network_errors);
+        if (storage_bytes) {
+            SchemaErrors storage_errors(result, "storage.json");
+            impl_->storage_validator.validate(storage_document, storage_errors);
+        }
         if (!result.diagnostics.empty()) { return result; }
         auto site = site_config(site_document, result);
         if (!site) { return result; }
@@ -579,16 +593,26 @@ SiteConfigLoadResult SiteConfigLoader::load(std::span<const SiteConfigInput> doc
                 return failure(Outcome::invalid, rejection.code, rejection.location);
             }
         }
-        std::array<SiteConfigDocument, 2> normalized{{
+        std::vector<SiteConfigDocument> normalized{
             {"network.json", "sbk.config.network", network_v2 ? "2" : "1", network_document.dump(2) + '\n'},
             {"site.json", "sbk.config.site", "1", site_document.dump(2) + '\n'}
-        }};
+        };
+        StorageConfig storage;
+        if (storage_bytes) {
+            const auto& stores = storage_document.at("stores");
+            const auto volume = [&](const char* key, StorageVolume fallback) {
+                if (!stores.contains(key)) { return fallback; }
+                return stores.at(key).at("volume") == "sd_data" ? StorageVolume::sd_data : StorageVolume::emmc_userdata;
+            };
+            storage = {volume("history", storage.history), volume("outbox", storage.outbox), volume("journal", storage.journal)};
+            normalized.push_back({"storage.json", "sbk.config.storage", "1", storage_document.dump(2) + '\n'});
+        }
         if (normalized[0].bytes.size() > network_document_max_bytes || normalized[1].bytes.size() > site_document_max_bytes ||
-            normalized[0].bytes.size() + normalized[1].bytes.size() > site_bundle_max_bytes) {
+            (storage_bytes && normalized.back().bytes.size() > storage_document_max_bytes)) {
             return failure(Outcome::capacity, Code::input_too_large, "<bundle>");
         }
         result.bundle = std::shared_ptr<const ValidatedSiteBundle>(new ValidatedSiteBundle(
-            std::move(*site), std::move(*network), std::move(normalized), hardware_profile->sha256()));
+            std::move(*site), std::move(*network), storage, std::move(normalized), hardware_profile->sha256()));
         result.outcome = Outcome::valid;
         return result;
     } catch (const std::bad_alloc&) {

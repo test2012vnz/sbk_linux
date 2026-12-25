@@ -65,6 +65,7 @@ public:
     [[nodiscard]] std::optional<PowerIntent> claim(TimePoint now, std::optional<PowerPermission> permission) noexcept;
     [[nodiscard]] bool is_current(const PowerIntent& dispatch, TimePoint now,
         std::optional<PowerPermission> permission) noexcept;
+    [[nodiscard]] bool transport_quiescent() const noexcept { return !in_flight_; }
 
     // Call only after the adapter has finished or definitively cancelled this
     // dispatch. This acknowledges adapter quiescence, not readback or effect.

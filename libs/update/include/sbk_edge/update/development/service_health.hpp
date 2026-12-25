@@ -11,6 +11,7 @@ struct ServiceContext {
 // Metadata extraction is NOT admission, authentication or compatibility proof.
 // Only the trusted development composition may prepare a lab Backend from it.
 [[nodiscard]] std::optional<ServiceContext> service_context(std::string_view);
+[[nodiscard]] std::optional<Digest> decode_health_plan_digest(std::string_view);
 enum class ServiceProjectionState { fresh, duplicate, unhealthy, invalid, context_mismatch, replay };
 struct ServiceProjection {
     ServiceProjectionState state{ServiceProjectionState::invalid};
@@ -22,7 +23,7 @@ struct ServiceProjection {
 // No socket, file reader, job admission or direct Backend access.
 class ServiceHealthAdapter final {
 public:
-    ServiceHealthAdapter(TrialBinding, TrialPolicy);
+    ServiceHealthAdapter(TrialBinding, TrialPolicy, std::optional<Digest> fallback_source_plan = {});
     ~ServiceHealthAdapter();
     ServiceHealthAdapter(const ServiceHealthAdapter&) = delete;
     ServiceHealthAdapter& operator=(const ServiceHealthAdapter&) = delete;

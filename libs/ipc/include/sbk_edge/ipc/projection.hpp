@@ -12,6 +12,6 @@ struct CaptureSample {
 // Keep the immutable envelope pinned across this call. No registry pointers,
 // selector/physical handle, raw diagnostics or credentials leave the adapter.
 [[nodiscard]] Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view,
-    const CaptureSample& sample) noexcept;
+    const CaptureSample& sample, bool production_ports = false, bool production_uart = false) noexcept;
 [[nodiscard]] Result<ServiceStatus> project_service_status(const runtime::RuntimeDiagnostics& diagnostics) noexcept;
 }  // namespace sbk::edge::ipc

@@ -1,0 +1,17 @@
+[Unit]
+Description=Enroll this board's lab console maintenance password
+Requires=sbk-data.service
+After=sbk-data.service
+Before=getty.target
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sbk-edge/console-enroll.sh
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyFIQ0
+TTYReset=yes
+TTYVHangup=no
+RemainAfterExit=yes
+# A physical operator may wait before entering a password.
+TimeoutStartSec=infinity

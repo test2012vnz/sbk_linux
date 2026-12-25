@@ -26,11 +26,37 @@ Quota này là admission logical bytes cộng allowance metadata, không kernel 
 API:
 
 - `import_file(readonly_source_fd, expected, window)`: source phải regular/readonly, không O_PATH, size bằng expected. Không nhận đường dẫn hoặc FIFO/block source. Pread từ offset0 không đổi offset caller; copy/hash bằng buffer64KiB, không read cả image vào RAM, không preallocate/write-zero. Kiểm source stat trước/sau để chặn sửa cùng lúc và digest phải khớp.
+- `import_stream(expected, window, producer)`: producer tin cậy đưa từng đoạn byte qua sink đồng bộ dưới cùng deadline và owner lock. Chỉ publish nếu producer xác nhận truyền hoàn tất, byte count chính xác và SHA-256 khớp. Cùng transaction `incoming → ready` với `import_file`. Truyền lỗi để lại `incoming` cho updater dọn qua `recover`, kể cả khi đã nhận đủ byte nhưng chưa nhận xác nhận hoàn tất transport. [RL10](rl10-ota-transfer-interruption-plan.md#đường-nhận-gói-đã-triển-khai).
 - `acquire(expected, window)`: mở lại ready sau restart, so index với expected canonical bytes, kiểm file mode0400/euid/single-link/exact size, hash toàn artifact và kiểm stat trước/sau. Không tự tải identity từ JSON vào caller state. Khi đã có pin sống, kiểm lại root/index/inode/stat rồi reuse cùng shared object, không rehash thừa.
 - `discard(expected, window)`: đúng identity và không còn pin mới được đổi ready→discarded rồi cleanup. Không overwrite candidate hoặc xóa file đang được consumer sử dụng.
 - `recover(window)`: chỉ cleanup incoming/discarded; ready luôn giữ nguyên. Validate toàn danh sách tối đa hai leaf trước unlink; symlink/hardlink/unknown entry thì giữ và báo unsafe. Không generic recursive-delete. Recovery giữa chừng hết hạn có thể để directory rỗng/một leaf; gọi lại với window mới.
 
 `StagedArtifact` không copyable, constructor private, identity chỉ đọc và FD readonly mượn qua `borrow_native_fd()`. Shared pin giữ root FD/lock ngay cả khi object store đã hủy. Consumer phải giữ pin tới khi child/consumer FD quiesced; không close FD mượn hoặc dup rồi bỏ pin sớm. `check(window)` so named ready với pinned inode/stat và exact index, chặn root/file/lock replacement, nlink/permission/size/ctime/mtime đổi. Cùng UID/root vẫn trusted process boundary; đây không chống attacker full root hay arbitrary code trong updater.
+
+### Mở archive để kiểm kê retention
+
+`--inspect-config-retention` xác minh archive retained ở mode
+`StagingAccess::inspect`. Chế độ này mở `owner.lock` đã có bằng `O_RDONLY`,
+lấy cùng khóa độc quyền và kiểm exact job/SHA/bytes của `ready`. Thiếu lock
+trả `missing`, owner đang hoạt động trả `busy`. Acquire trả pin kiểm kê mà
+không gọi fsync. Các lời gọi import, discard và recover trả `invalid_input`
+trong chế độ này. Adapter owner vẫn dùng acquire thông thường để xử lý
+durability của publication. Index trên đĩa dùng `sbk.edge.staged-artifact.v1`.
+Native Debug trên Ubuntu VMware đạt 26 ca staging, một ca verifier và bảy
+ca Root reservation/retention. Fixture source mutation đặt mtime khác rõ
+ràng để kiểm đường từ chối mà không phụ thuộc thời điểm rewrite.
+[Checkpoint](../../build/evidence/native-installed-retention-readonly/report.json).
+
+### Thu hồi archive theo checkpoint v2
+
+Root LAB mở archive bằng quyền maintenance trên khóa đã có. Nó đối chiếu
+inode thư mục, khóa và bundle, sau đó kiểm SHA của payload còn hiện diện.
+Staging chuyển `ready` sang `discarded` và sync trước khi dọn. Retry chỉ
+đụng nội dung đã xác minh trong `discarded`, giữ nguyên `incoming`.
+Sau khi payload đã dọn, Root tách archive rỗng sang tên `.retiring` rồi
+bỏ khóa và thư mục trên đúng inode. Reference bị xóa sau khi archive
+parent đã sync, với SHA và inode khớp checkpoint. Root giữ pin của hai
+archive đang được chọn trong toàn bộ lần chạy.
 
 ## Publication và durability
 

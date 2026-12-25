@@ -47,7 +47,20 @@ struct Pending {
     std::optional<zmq::message_t> outbound;
     std::size_t request_bytes{}; bool prepared{false};
     std::uint64_t capture_retry_sequence{};
+    bool production_snapshot{};
+    std::shared_ptr<const platform::HardwareViewEnvelope> uart_view{};
 };
+bool same_uart_admission(const platform::HardwareViewEnvelope& captured,
+                         const platform::HardwareViewEnvelope& current) {
+    if (captured.registry().version() != current.registry().version()) { return false; }
+    for (const auto& original : captured.status().resources()) {
+        if (original.key.kind != domain::ResourceKind::rs485) { continue; }
+        const auto* row = current.status().find(original.key);
+        if (!row || row->health != original.health || row->availability != original.availability ||
+            row->reason != original.reason) { return false; }
+    }
+    return true;
+}
 struct Session {
     Uuid client{}; std::string route; HelloReply hello; std::int64_t last_used{};
 };
@@ -75,7 +88,7 @@ public:
     explicit Impl(QueryServerOptions o)
         : options(std::move(o)), clock(options.clock),
           low_memory_profile(options.resource_profile == ResourceProfile::low_memory_256_mib) {
-        if (low_memory_profile) { options.status_enabled = false; }
+        if (low_memory_profile || options.runtime.linux_ports || options.runtime.production_ports) { options.status_enabled = false; }
     }
     QueryServerOptions options; Clock clock;
     const bool low_memory_profile;
@@ -88,11 +101,19 @@ public:
     void start() {
         std::lock_guard stop_lock(stop_mutex);
         if (started) { throw std::runtime_error("ipc_one_shot"); } started = true;
+        const bool port_mode = options.runtime.linux_ports || options.runtime.production_ports;
         if ((low_memory_profile && options.peers.size() > low_memory::runtime_principals) ||
-            !options.runtime.view || !options.runtime.diagnostics || !detail::build_id(options.build_id) ||
+            (!port_mode && (!options.runtime.view || !options.runtime.diagnostics)) ||
+            (port_mode && (options.runtime.view || options.runtime.diagnostics)) ||
+            (port_mode && options.runtime.telemetry &&
+                (!options.runtime.production_ports || !low_memory_profile || options.status_enabled)) ||
+            (options.runtime.linux_ports && options.runtime.production_ports) ||
+            (options.runtime.production_uart && !options.runtime.production_ports) ||
+            !detail::build_id(options.build_id) ||
             options.resource_max_age_ns < limits::min_resource_max_age_ns ||
             options.resource_max_age_ns > limits::max_ttl_ns ||
-            options.runtime.diagnostics().lifecycle != domain::RuntimeLifecycle::created || options.runtime.view() || !clock.check()) {
+            (!port_mode && (options.runtime.diagnostics().lifecycle != domain::RuntimeLifecycle::created ||
+                            options.runtime.view())) || !clock.check()) {
             throw std::runtime_error("ipc_bootstrap_policy");
         }
         int major{}, minor{}, patch{}; ::zmq_version(&major, &minor, &patch);
@@ -123,10 +144,12 @@ public:
             if (low_memory_profile) { local_limits.reply_bytes = low_memory::regular_reply_bytes; }
             std::vector<Pending> pending; pending.reserve(pending_limit);
             std::optional<Payload> cache; Buffer encoded_cache;
+            std::shared_ptr<const platform::HardwareViewEnvelope> cached_uart_view;
             std::int64_t cached_at = -1; ErrorCode cache_error = ErrorCode::view_unavailable; std::uint64_t published_sequence = 0;
             bool capture_overrun = false;
             const auto clear = [&] {
-                pending.clear(); cache.reset(); encoded_cache.reset(); cached_at = -1; capture_overrun = false;
+                pending.clear(); cache.reset(); encoded_cache.reset(); cached_uart_view.reset();
+                cached_at = -1; capture_overrun = false;
                 for (auto& p : principals) { p.sessions.clear(); }
             };
             const auto reset = [&] {
@@ -139,18 +162,49 @@ public:
                 if (!before) { cache.reset(); encoded_cache.reset(); return; }
                 if (cached_at >= 0 && *before - cached_at < capture_interval_ns) { return; }
                 cache.reset(); encoded_cache.reset();
+                cached_uart_view.reset();
                 capture_overrun = false;
                 if (sequence >= std::numeric_limits<std::uint64_t>::max() - 1) { cache_error = ErrorCode::shutting_down; return; }
                 cached_at = *before; ++sequence; ++stats.captures;
-                const auto view = options.runtime.view(); const auto domain_now = Steady::now(); const auto after = clock.check();
+                const auto view = options.runtime.production_ports ? options.runtime.production_ports() :
+                    options.runtime.view ? options.runtime.view() : nullptr;
+                const auto ports = options.runtime.linux_ports ? options.runtime.linux_ports() : nullptr;
+                const auto domain_now = Steady::now(); const auto after = clock.check();
                 cache_error = ErrorCode::view_unavailable;
                 Header h; h.kind = MessageKind::status_event; h.host_boot = clock.boot(); h.clock = clock.identity();
                 h.sampled_ns = cached_at; h.server_instance = server; h.sequence = sequence;
                 if (!after) { cache_error = ErrorCode::clock_domain_mismatch; }
                 else if (*after - *before > limits::capture_budget_ns) { capture_overrun = true; }
-                else if (view) {
-                    auto projected = project_snapshot(*view, {*before, *after, domain_now, options.resource_max_age_ns});
+                else if (ports && ports->snapshot.linux_observer && ports->observed_at > domain::MonotonicTime{} &&
+                         ports->observed_at <= domain_now) {
+                    auto snapshot = ports->snapshot;
+                    const auto age = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        domain_now - ports->observed_at).count() + limits::age_guard_ns;
+                    snapshot.snapshot_age_ns = age;
+                    snapshot.resource_max_age_ns = options.resource_max_age_ns;
+                    for (auto& record : snapshot.resources) { record.observation_age_ns = age; }
+                    auto rpc = h; rpc.kind = MessageKind::reply; rpc.minor = 2;
+                    rpc.request_id = server; rpc.client_instance = server;
+                    rpc.deadline_ns = std::numeric_limits<std::int64_t>::max();
+                    Message sample{rpc, std::move(snapshot)};
+                    if (encoded_size(sample, Channel::rpc_reply, local_limits).successful()) { cache = std::move(sample.payload); }
+                    else { cache_error = ErrorCode::resource_limit; }
+                } else if (view) {
+                    const bool production = bool(options.runtime.production_ports);
+                    auto projected = project_snapshot(*view, {*before, *after, domain_now, options.resource_max_age_ns},
+                                                      production, options.runtime.production_uart);
                     if (!projected.successful()) { cache_error = ErrorCode::internal; }
+                    else if (production) {
+                        auto rpc = h; rpc.kind = MessageKind::reply; rpc.minor = options.runtime.production_uart ? 4 : 3;
+                        rpc.request_id = server; rpc.client_instance = server;
+                        rpc.deadline_ns = std::numeric_limits<std::int64_t>::max();
+                        Message sample{rpc, std::move(*projected.value)};
+                        if (encoded_size(sample, Channel::rpc_reply, local_limits).successful()) {
+                            cache = std::move(sample.payload);
+                            if (options.runtime.production_uart) { cached_uart_view = view; }
+                        }
+                        else { cache_error = ErrorCode::resource_limit; }
+                    }
                     else if (low_memory_profile) {
                         cache.emplace(std::move(*projected.value));
                     } else {
@@ -168,7 +222,7 @@ public:
                         }
                     }
                 }
-                if (!cache && !low_memory_profile) {
+                if (!cache && options.status_enabled) {
                     encoded_cache = Buffer(budget, {h, ViewUnavailable{cache_error}}, Channel::status_feed, {}, true);
                 }
             };
@@ -278,7 +332,10 @@ public:
                             const bool feed_fits = options.status_enabled && peers[item.principal].reader &&
                                 hello->frame_limits.status_bytes == limits::reply_bytes;
                             const bool telemetry = peers[item.principal].telemetry_reader && bool(options.runtime.telemetry);
-                            auto server_offer = offer(feed_fits, false, telemetry);
+                            const bool linux_ports = bool(options.runtime.linux_ports) && peers[item.principal].reader;
+                            const bool production_ports = bool(options.runtime.production_ports) && peers[item.principal].reader;
+                            auto server_offer = offer(feed_fits, false, telemetry, linux_ports, production_ports,
+                                                      production_ports && options.runtime.production_uart);
                             if (!peers[item.principal].reader) {
                                 std::erase_if(server_offer.supported_features, [](const auto& id) { return id != feature_id::telemetry_evn_read; });
                             }
@@ -307,7 +364,8 @@ public:
                                 payload = ErrorPayload{ErrorCode::unsupported_feature};
                             } else {
                                 const auto telemetry = options.runtime.telemetry();
-                                const auto view = options.runtime.view();
+                                const auto view = options.runtime.production_ports ? options.runtime.production_ports() :
+                                    options.runtime.view();
                                 const auto sampled = clock.check();
                                 if (sampled) { sample = *sampled; }
                                 payload = telemetry && view &&
@@ -324,7 +382,15 @@ public:
                                 payload = status.successful() ? Payload{*status.value} : Payload{ErrorPayload{ErrorCode::internal}};
                             }
                         } else {
-                            if (std::find(session->hello.selected_features.begin(), session->hello.selected_features.end(), feature_id::snapshot_full) == session->hello.selected_features.end()) { payload = ErrorPayload{ErrorCode::unsupported_feature}; }
+                            const auto& selected = session->hello.selected_features;
+                            const auto feature = options.runtime.production_uart ? feature_id::production_uart_read :
+                                options.runtime.production_ports ? feature_id::production_ports_read :
+                                options.runtime.linux_ports ? feature_id::linux_ports_read : feature_id::snapshot_full;
+                            if (std::find(selected.begin(), selected.end(), feature) == selected.end()) { payload = ErrorPayload{ErrorCode::unsupported_feature}; }
+                            else if (options.runtime.production_ports && !options.runtime.production_ports()) {
+                                cache.reset(); cached_at = -1;
+                                payload = ErrorPayload{ErrorCode::view_unavailable};
+                            }
                             else {
                                 refresh();
                                 if (capture_overrun) {
@@ -362,6 +428,8 @@ public:
                         const auto& response = snapshot_payload ? *snapshot_payload : reply.payload;
                         item.reply = Buffer(budget, reply.header, response, Channel::rpc_reply, effective,
                                             std::holds_alternative<ErrorPayload>(response));
+                        item.production_snapshot = item.reply.data && snapshot_payload && bool(options.runtime.production_ports);
+                        if (item.production_snapshot) { item.uart_view = cached_uart_view; }
                         if (!item.reply.data) {
                             ++stats.busy; reply = make_reply(request, server, *pre_send, ErrorPayload{ErrorCode::resource_limit});
                             item.reply = Buffer(budget, reply, Channel::rpc_reply, effective, true);
@@ -371,6 +439,18 @@ public:
                     const auto send_time = clock.check();
                     if (!send_time || *send_time >= *request.header.deadline_ns ||
                         (!item.outbound && !item.reply.data)) { it = pending.erase(it); continue; }
+                    const auto live = item.production_snapshot ? options.runtime.production_ports() : nullptr;
+                    if (item.production_snapshot && (!live ||
+                        (item.uart_view && !same_uart_admission(*item.uart_view, *live)))) {
+                        item.outbound.reset();
+                        item.reply.reset();
+                        cache.reset(); cached_at = -1;
+                        cached_uart_view.reset();
+                        const auto unavailable = make_reply(request, server, *send_time, ErrorPayload{ErrorCode::view_unavailable});
+                        item.reply = Buffer(budget, unavailable, Channel::rpc_reply, local_limits, true);
+                        item.production_snapshot = false;
+                        item.uart_view.reset();
+                    }
                     if (!item.outbound) { item.outbound = item.reply.take_message(); }
                     if (!item.outbound) { ++stats.busy; it = pending.erase(it); continue; }
                     bool route_sent = false;

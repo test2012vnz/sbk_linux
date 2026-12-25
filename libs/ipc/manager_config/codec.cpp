@@ -4,6 +4,8 @@
 #include "../src/wire_budget.hpp"
 #include "manager_config/v1/manager_config.pb.h"
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <set>
 
@@ -367,24 +369,25 @@ Unavailable read(const wire::Unavailable& in) {
     if (in.has_owner()) { out.owner = read(in.owner()); }
     return out;
 }
+void write(const Ethernet& port, wire::Ethernet& to) {
+    to.set_port_id(port.port_id); to.set_role(static_cast<wire::EthernetRole>(port.role));
+    if (std::holds_alternative<Dhcp>(port.ipv4)) { to.mutable_dhcp(); }
+    if (const auto* ip = std::get_if<StaticIpv4>(&port.ipv4)) { write(*ip, *to.mutable_static_address()); }
+}
+Ethernet read(const wire::Ethernet& port) {
+    need(port.has_port_id() && port.has_role());
+    Ethernet value{port.port_id(), enumeration<EthernetRole>(port.role(), 3), {}};
+    if (port.has_dhcp()) { value.ipv4 = Dhcp{}; }
+    if (port.has_static_address()) { value.ipv4 = read(port.static_address()); }
+    return value;
+}
 void write(const Network& in, wire::Network& out) {
-    for (const auto& port : in.ports) {
-        auto& to = *out.add_ports();
-        to.set_port_id(port.port_id); to.set_role(static_cast<wire::EthernetRole>(port.role));
-        if (std::holds_alternative<Dhcp>(port.ipv4)) { to.mutable_dhcp(); }
-        if (const auto* ip = std::get_if<StaticIpv4>(&port.ipv4)) { write(*ip, *to.mutable_static_address()); }
-    }
+    for (const auto& port : in.ports) { write(port, *out.add_ports()); }
 }
 Network read(const wire::Network& in) {
     Network out;
     out.ports.reserve(static_cast<std::size_t>(in.ports_size()));
-    for (const auto& port : in.ports()) {
-        need(port.has_port_id() && port.has_role());
-        Ethernet value{port.port_id(), enumeration<EthernetRole>(port.role(), 3), {}};
-        if (port.has_dhcp()) { value.ipv4 = Dhcp{}; }
-        if (port.has_static_address()) { value.ipv4 = read(port.static_address()); }
-        out.ports.push_back(std::move(value));
-    }
+    for (const auto& port : in.ports()) { out.ports.push_back(read(port)); }
     return out;
 }
 void write(config::Ipv4Cidr in, wire::Cidr& out) {
@@ -577,6 +580,50 @@ ApplyDelivery read(const wire::ApplyDelivery& in) {
     need(in.has_owner() && (in.has_delivery() || in.has_no_pending()));
     return {read(in.owner()), in.has_delivery() ? std::optional{read(in.delivery())} : std::nullopt};
 }
+void write(const NetworkObservation& in, wire::NetworkObservation& out) {
+    write(in.version, *out.mutable_version());
+    out.set_hardware_sha256(bytes_string(in.hardware));
+    out.set_sequence(in.sequence);
+    out.set_sampled_ns(in.sampled_ns);
+    for (const auto& port : in.ports) {
+        auto& row = *out.add_ports();
+        row.set_id(port.id);
+        if (port.address) { row.set_address(bytes_string(*port.address)); }
+        if (port.prefix) { row.set_prefix(*port.prefix); }
+        if (port.gateway) { row.set_gateway(bytes_string(*port.gateway)); }
+        if (port.lease_until_boot_ns) { row.set_lease_until_boot_ns(*port.lease_until_boot_ns); }
+    }
+    if (in.dns) {
+        auto& dns = *out.mutable_dns();
+        if (in.dns->source_port_id) { dns.set_source_port_id(*in.dns->source_port_id); }
+        dns.set_sampled_ns(in.dns->sampled_ns);
+        for (const auto& server : in.dns->servers) { dns.add_servers(bytes_string(server)); }
+    }
+}
+NetworkObservation read(const wire::NetworkObservation& in) {
+    need(in.has_version() && in.has_hardware_sha256() && in.has_sequence() && in.has_sampled_ns());
+    need(in.ports_size() <= static_cast<int>(config::site_config_max_ethernet_ports));
+    NetworkObservation result{read(in.version()), bytes_value<32>(in.hardware_sha256()),
+        in.sequence(), in.sampled_ns(), {}, {}};
+    result.ports.reserve(static_cast<std::size_t>(in.ports_size()));
+    for (const auto& row : in.ports()) {
+        need(row.has_id() && row.has_address() == row.has_prefix());
+        ObservedIpv4Port port{row.id(), {}, {}, {}, {}};
+        if (row.has_address()) { port.address = bytes_value<4>(row.address()); port.prefix = row.prefix(); }
+        if (row.has_gateway()) { port.gateway = bytes_value<4>(row.gateway()); }
+        if (row.has_lease_until_boot_ns()) { port.lease_until_boot_ns = row.lease_until_boot_ns(); }
+        result.ports.push_back(std::move(port));
+    }
+    if (in.has_dns()) {
+        const auto& dns = in.dns();
+        need(dns.has_sampled_ns() && dns.servers_size() <= 4);
+        result.dns.emplace();
+        if (dns.has_source_port_id()) { result.dns->source_port_id = dns.source_port_id(); }
+        result.dns->sampled_ns = dns.sampled_ns();
+        for (const auto& server : dns.servers()) { result.dns->servers.push_back(bytes_value<4>(server)); }
+    }
+    return result;
+}
 void write(const ReceiptAck& in, wire::ReceiptAck& out) { write(in.receipt, *out.mutable_receipt()); }
 ReceiptAck read(const wire::ReceiptAck& in) { need(in.has_receipt()); return {read(in.receipt())}; }
 void write(const CloseAck& in, wire::CloseAck& out) { write(in.session, *out.mutable_session()); }
@@ -615,6 +662,39 @@ wire::Envelope write(const Message& m) {
         else if constexpr (std::is_same_v<T, ReceiptAck>) { write(value, *out.mutable_receipt_ack()); }
         else if constexpr (std::is_same_v<T, CloseParticipant>) { write(value.session, *out.mutable_close_participant()); }
         else if constexpr (std::is_same_v<T, CloseAck>) { write(value, *out.mutable_close_ack()); }
+        else if constexpr (std::is_same_v<T, PublishNetworkObservation>) {
+            auto& body = *out.mutable_publish_network_observation();
+            write(value.session, *body.mutable_session());
+            write(value.snapshot, *body.mutable_snapshot());
+        } else if constexpr (std::is_same_v<T, NetworkObservationAck>) {
+            out.mutable_network_observation_ack()->set_sequence(value.sequence);
+        } else if constexpr (std::is_same_v<T, PublishNetworkPolicyProof>) {
+            auto& body = *out.mutable_publish_network_policy_proof();
+            write(value.session, *body.mutable_session());
+            write(value.snapshot, *body.mutable_snapshot());
+            body.set_apply_id(bytes_string(value.snapshot.policy->apply));
+            body.set_tunnel_open(value.snapshot.policy->tunnel_open);
+        } else if constexpr (std::is_same_v<T, NetworkPolicyProofAck>) {
+            out.mutable_network_policy_proof_ack()->set_sequence(value.sequence);
+        } else if constexpr (std::is_same_v<T, GetNetworkObservation>) {
+            write(value.expected, *out.mutable_get_network_observation()->mutable_expected());
+        } else if constexpr (std::is_same_v<T, NetworkObservationView>) {
+            auto& body = *out.mutable_network_observation_view();
+            if (value.snapshot) { write(*value.snapshot, *body.mutable_snapshot()); }
+            if (value.stale_sampled_ns) { body.set_stale_sampled_ns(*value.stale_sampled_ns); }
+        } else if constexpr (std::is_same_v<T, WanOperationRequest>) {
+            auto& body = *out.mutable_wan_operation_request();
+            body.set_operation(bytes_string(value.operation));
+            body.set_account(value.account);
+            if (value.expected_etag) { body.set_expected_etag(bytes_string(*value.expected_etag)); }
+            if (value.change) { write(*value.change, *body.mutable_change()); }
+        } else if constexpr (std::is_same_v<T, WanOperationReply>) {
+            auto& body = *out.mutable_wan_operation_reply();
+            body.set_operation(bytes_string(value.operation));
+            body.set_state(static_cast<std::uint32_t>(value.state));
+            if (value.candidate_revision) { body.set_candidate_revision(*value.candidate_revision); }
+            if (value.restored_revision) { body.set_restored_revision(*value.restored_revision); }
+        }
         else if constexpr (std::is_same_v<T, Unavailable>) { write(value, *out.mutable_unavailable()); }
         else if constexpr (std::is_same_v<T, Error>) { write_error(value, *out.mutable_error()); }
         else if constexpr (std::is_same_v<T, CredentialBundleReply>) {
@@ -661,6 +741,32 @@ wire::Envelope write(const Message& m) {
             write(value, *out.mutable_branch_request());
         } else if constexpr (std::is_same_v<T, BranchReply>) {
             write(value, *out.mutable_branch_reply());
+        } else if constexpr (std::is_same_v<T, GetAlarmView>) {
+            out.mutable_get_alarm_view();
+        } else if constexpr (std::is_same_v<T, AlarmView>) {
+            auto& body = *out.mutable_alarm_view();
+            body.set_manager_epoch(bytes_string(value.manager_epoch));
+            if (value.active) {
+                auto& active = *body.mutable_active();
+                active.set_rule_id(value.active->rule_id);
+                active.set_rule_revision(value.active->rule_revision);
+                active.set_occurrence_id(value.active->occurrence_id);
+                active.set_acknowledged(value.active->acknowledged);
+            }
+            if (value.reading) {
+                auto& reading = *body.mutable_reading();
+                reading.set_production_kw_bits(std::bit_cast<std::uint32_t>(value.reading->production_kw));
+                reading.set_oldest_ns(value.reading->oldest_ns);
+                reading.set_valid_until_ns(value.reading->valid_until_ns);
+            }
+        } else if constexpr (std::is_same_v<T, AlarmAckRequest>) {
+            auto& body = *out.mutable_alarm_ack_request();
+            body.set_manager_epoch(bytes_string(value.manager_epoch));
+            body.set_rule_id(value.rule_id);
+            body.set_occurrence_id(value.occurrence_id);
+            body.set_account(value.account);
+        } else if constexpr (std::is_same_v<T, AlarmAckReply>) {
+            out.mutable_alarm_ack_reply()->set_outcome(static_cast<std::uint32_t>(value.outcome));
         }
     }, m.payload);
     return out;
@@ -669,6 +775,52 @@ Payload read_payload(const wire::Envelope& in) {
     switch (static_cast<int>(in.payload_case())) {
     case 32: return read(in.hello_request());
     case 33: return read(in.hello_reply());
+    case 20: {
+        const auto& body = in.publish_network_policy_proof();
+        need(body.has_session() && body.has_snapshot() && body.has_apply_id() && body.has_tunnel_open());
+        auto sample = read(body.snapshot());
+        sample.policy = NetworkPolicyProof{bytes_value<16>(body.apply_id()), body.tunnel_open()};
+        return PublishNetworkPolicyProof{read(body.session()), std::move(sample)};
+    }
+    case 21: {
+        const auto& body = in.network_policy_proof_ack();
+        need(body.has_sequence());
+        return NetworkPolicyProofAck{body.sequence()};
+    }
+    case 26: {
+        const auto& body = in.publish_network_observation();
+        need(body.has_session() && body.has_snapshot());
+        return PublishNetworkObservation{read(body.session()), read(body.snapshot())};
+    }
+    case 27: {
+        const auto& body = in.network_observation_ack();
+        need(body.has_sequence());
+        return NetworkObservationAck{body.sequence()};
+    }
+    case 28: {
+        const auto& body = in.get_network_observation();
+        need(body.has_expected());
+        return GetNetworkObservation{read(body.expected())};
+    }
+    case 29: {
+        const auto& body = in.network_observation_view();
+        return NetworkObservationView{body.has_snapshot() ? std::optional{read(body.snapshot())} : std::nullopt,
+            body.has_stale_sampled_ns() ? std::optional{body.stale_sampled_ns()} : std::nullopt};
+    }
+    case 30: {
+        const auto& body = in.wan_operation_request();
+        need(body.has_operation() && body.has_account());
+        return WanOperationRequest{bytes_value<16>(body.operation()), body.account(),
+            body.has_expected_etag() ? std::optional{bytes_value<32>(body.expected_etag())} : std::nullopt,
+            body.has_change() ? std::optional{read(body.change())} : std::nullopt};
+    }
+    case 31: {
+        const auto& body = in.wan_operation_reply();
+        need(body.has_operation() && body.has_state());
+        return WanOperationReply{bytes_value<16>(body.operation()), enumeration<WanOperationState>(static_cast<int>(body.state()), 14),
+            body.has_candidate_revision() ? std::optional{body.candidate_revision()} : std::nullopt,
+            body.has_restored_revision() ? std::optional{body.restored_revision()} : std::nullopt};
+    }
     case 34: return GetOwnerStatus{};
     case 35: return read(in.owner_status());
     case 36: return read(in.get_desired());
@@ -724,6 +876,33 @@ Payload read_payload(const wire::Envelope& in) {
     case 61: return read(in.archive_catalog_reply());
     case 62: return read(in.branch_request());
     case 63: return read(in.branch_reply());
+    case 16: return GetAlarmView{};
+    case 17: {
+        const auto& body = in.alarm_view();
+        need(body.has_manager_epoch());
+        AlarmView view{bytes_value<16>(body.manager_epoch()), {}, {}};
+        if (body.has_active()) {
+            const auto& active = body.active();
+            need(active.has_rule_id() && active.has_rule_revision() && active.has_occurrence_id() && active.has_acknowledged());
+            view.active = AlarmOccurrence{active.rule_id(), active.rule_revision(), active.occurrence_id(), active.acknowledged()};
+        }
+        if (body.has_reading()) {
+            const auto& reading = body.reading();
+            need(reading.has_production_kw_bits() && reading.has_oldest_ns() && reading.has_valid_until_ns());
+            view.reading = AlarmReading{std::bit_cast<float>(reading.production_kw_bits()), reading.oldest_ns(), reading.valid_until_ns()};
+        }
+        return view;
+    }
+    case 18: {
+        const auto& body = in.alarm_ack_request();
+        need(body.has_manager_epoch() && body.has_rule_id() && body.has_occurrence_id() && body.has_account());
+        return AlarmAckRequest{bytes_value<16>(body.manager_epoch()), body.rule_id(), body.occurrence_id(), body.account()};
+    }
+    case 19: {
+        const auto& body = in.alarm_ack_reply();
+        need(body.has_outcome() && body.outcome() > 0 && body.outcome() <= 4);
+        return AlarmAckReply{static_cast<AlarmAckOutcome>(body.outcome())};
+    }
     default: throw Invalid{};
     }
 }
@@ -813,6 +992,25 @@ void validate(const BranchMaintenance& r) {
     if(r.release){need(nonzero(r.release->operation)&&nonzero(r.release->trace)&&r.release->operation!=r.operation&&!r.source_verified);}
     if(r.source_verified){need(!r.release&&r.source_branch==r.active_branch&&r.expected==r.active);}
 }
+void validate(const NetworkObservation& sample, std::int64_t sent_ns) {
+    validate(sample.version);
+    need(nonzero(sample.hardware) && sample.sequence && sample.sampled_ns >= 0 && sample.sampled_ns <= sent_ns &&
+        sample.ports.size() <= config::site_config_max_ethernet_ports);
+    std::set<std::string_view> ports;
+    const auto valid_ip = [](const ObservedIpv4Address& ip) { return nonzero(ip) && ip.front() < 224; };
+    for (const auto& port : sample.ports) {
+        need(ascii(port.id) && ports.insert(port.id).second && port.address.has_value() == port.prefix.has_value());
+        if (port.address) { need(valid_ip(*port.address) && *port.prefix >= 1 && *port.prefix <= 32); }
+        if (port.gateway) { need(port.address && valid_ip(*port.gateway)); }
+        if (port.lease_until_boot_ns) { need(port.address && *port.lease_until_boot_ns > 0); }
+    }
+    if (sample.dns) {
+        const auto& dns = *sample.dns;
+        need(dns.sampled_ns >= sample.sampled_ns && dns.sampled_ns <= sent_ns && dns.servers.size() <= 4 &&
+            (!dns.source_port_id || ports.contains(*dns.source_port_id)) &&
+            std::all_of(dns.servers.begin(), dns.servers.end(), valid_ip));
+    }
+}
 void validate(const Message& m, MessageKind channel) {
     const auto& h = m.header;
     need(h.kind == channel && (channel == MessageKind::request || channel == MessageKind::reply));
@@ -823,13 +1021,58 @@ void validate(const Message& m, MessageKind channel) {
     const auto index = m.payload.index();
     const bool request = channel == MessageKind::request;
     if (request) {
-        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22 || index == 24 || index == 26 || index == 28 || index == 30) && !h.server_instance);
+        need(((index < 14 && index % 2 == 0) || index == 17 || index == 18 || index == 20 || index == 22 || index == 24 || index == 26 || index == 28 || index == 30 ||
+            std::holds_alternative<GetAlarmView>(m.payload) || std::holds_alternative<AlarmAckRequest>(m.payload) ||
+            std::holds_alternative<PublishNetworkObservation>(m.payload) ||
+            std::holds_alternative<PublishNetworkPolicyProof>(m.payload) ||
+            std::holds_alternative<GetNetworkObservation>(m.payload) ||
+            std::holds_alternative<WanOperationRequest>(m.payload)) && !h.server_instance);
         need(index == 0 ? !h.expected_server : present(h.expected_server));
     } else { need((index % 2 == 1 || index == 14 || index == 16 || index == 19) &&
                   !h.expected_server && present(h.server_instance)); }
     std::visit([&h](const auto& x) {
         using T = std::decay_t<decltype(x)>;
-        if constexpr (std::is_same_v<T, BranchRequest>) {
+        if constexpr (std::is_same_v<T, WanOperationRequest>) {
+            need(nonzero(x.operation) && valid_alarm_account(x.account) && x.expected_etag.has_value() == x.change.has_value());
+            if (x.change) {
+                need(nonzero(*x.expected_etag) && x.change->role == EthernetRole::wan && ascii(x.change->port_id) &&
+                    !std::holds_alternative<std::monostate>(x.change->ipv4));
+                if (const auto* ip = std::get_if<StaticIpv4>(&x.change->ipv4)) {
+                    need(ip->prefix >= 1 && ip->prefix <= 32 && ip->address.size() <= 15 &&
+                        (!ip->gateway || ip->gateway->size() <= 15) &&
+                        (!ip->dns || (ip->dns->size() <= 4 && std::all_of(ip->dns->begin(), ip->dns->end(),
+                            [](const auto& address) { return address.size() <= 15; }))));
+                }
+            }
+        } else if constexpr (std::is_same_v<T, WanOperationReply>) {
+            need(nonzero(x.operation) && known(x.state, 14) && (!x.candidate_revision || *x.candidate_revision) &&
+                (!x.restored_revision || *x.restored_revision) && (x.state != WanOperationState::rolled_back || x.restored_revision));
+        } else if constexpr (std::is_same_v<T, PublishNetworkObservation> || std::is_same_v<T, PublishNetworkPolicyProof>) {
+            validate(x.session);
+            validate(x.snapshot, h.sampled_ns);
+            if constexpr (std::is_same_v<T, PublishNetworkPolicyProof>) {
+                need(x.snapshot.policy && nonzero(x.snapshot.policy->apply));
+            } else { need(!x.snapshot.policy); }
+        } else if constexpr (std::is_same_v<T, NetworkObservationAck> || std::is_same_v<T, NetworkPolicyProofAck>) {
+            need(x.sequence != 0);
+        } else if constexpr (std::is_same_v<T, GetNetworkObservation>) {
+            validate(x.expected);
+        } else if constexpr (std::is_same_v<T, NetworkObservationView>) {
+            if (x.snapshot) { need(!x.stale_sampled_ns && !x.snapshot->policy); validate(*x.snapshot, h.sampled_ns); }
+            if (x.stale_sampled_ns) { need(*x.stale_sampled_ns >= 0 && *x.stale_sampled_ns <= h.sampled_ns); }
+        } else if constexpr (std::is_same_v<T, AlarmView>) {
+            need(nonzero(x.manager_epoch));
+            if (x.active) { need(x.active->rule_id && x.active->rule_revision && x.active->occurrence_id); }
+            if (x.reading) {
+                const auto& r = *x.reading;
+                need(std::isfinite(r.production_kw) && r.oldest_ns >= 0 && r.oldest_ns <= h.sampled_ns &&
+                    r.valid_until_ns > r.oldest_ns && r.valid_until_ns - r.oldest_ns <= 600'000'000);
+            }
+        } else if constexpr (std::is_same_v<T, AlarmAckRequest>) {
+            need(nonzero(x.manager_epoch) && x.rule_id && x.occurrence_id && valid_alarm_account(x.account));
+        } else if constexpr (std::is_same_v<T, AlarmAckReply>) {
+            need(known(x.outcome, 4));
+        } else if constexpr (std::is_same_v<T, BranchRequest>) {
             need(known(x.action,6) && nonzero(x.operation) && (!x.plan_sha256 || nonzero(*x.plan_sha256)));
             if (x.action==BranchAction::query||x.action==BranchAction::query_maintenance) { need(!x.trace && !x.plan&&!x.registry_revision&&!x.active_expected); }
             else { need(present(x.trace) && present(x.plan_sha256) && x.plan && !x.plan->empty() &&
@@ -960,6 +1203,11 @@ std::size_t cap(MessageKind channel, Limits l) {
 }
 std::size_t payload_cap(const Payload& payload, MessageKind channel, Limits l) {
     const auto maximum=cap(channel,l);
+    if (std::holds_alternative<PublishNetworkObservation>(payload) ||
+        std::holds_alternative<PublishNetworkPolicyProof>(payload) ||
+        std::holds_alternative<NetworkObservationView>(payload)) {
+        return std::min<std::size_t>(maximum, network_observation_message_cap);
+    }
     if (channel==MessageKind::request && !std::holds_alternative<BranchRequest>(payload)) { return std::min<std::size_t>(maximum,request_cap); }
     return std::holds_alternative<BranchReply>(payload)?std::min<std::size_t>(maximum,branch_reply_cap):maximum;
 }
@@ -977,7 +1225,8 @@ Result<Message> decode(std::string_view bytes, MessageKind channel, Limits limit
         if (const auto error = detail::scan_wire(bytes, *wire::Envelope::descriptor(), 0, budget)) { throw Invalid{*error}; }
         if (budget.manager_config_catalog && bytes.size() > config_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
         if (budget.manager_archive_catalog && bytes.size() > archive_catalog_message_cap) { throw Invalid{CodecError::resource_limit}; }
-        if ((channel==MessageKind::request && !budget.manager_config_branch && bytes.size()>request_cap) ||
+        if ((budget.manager_network_observation && bytes.size() > network_observation_message_cap) ||
+            (channel==MessageKind::request && !budget.manager_config_branch && !budget.manager_network_observation && bytes.size()>request_cap) ||
             (channel==MessageKind::reply && budget.manager_config_branch && bytes.size()>branch_reply_cap)) { throw Invalid{CodecError::resource_limit}; }
         wire::Envelope in;
         need(in.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) && in.has_header() && in.has_family_marker() && in.family_marker() == marker);
@@ -1015,7 +1264,7 @@ Result<std::size_t> encoding::encode_frame(const Message& m, MessageKind channel
     });
 }
 std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view build, std::optional<Uuid> owner,
-                                   bool credential_consumer, bool polling, bool time_read, bool config_catalog_read, bool archive_catalog, bool time_policy_catalog, bool storage_inventory, bool config_branches, bool source_maintenance) {
+                                   bool credential_consumer, bool polling, bool time_read, bool config_catalog_read, bool archive_catalog, bool time_policy_catalog, bool storage_inventory, bool config_branches, bool source_maintenance, bool polling_lab_v2, bool mx05_alarms, bool network_observation, bool wan_operation, bool network_policy_proof) {
     if (in.min_minor != 0 || !valid(in.limits) || in.limits.request>request_cap || !valid_branch_offer(in) ||
         !ascii(build) || !feature_list(in.supported) || !feature_list(in.required)) { return {}; }
     HelloReply out{{}, in.limits, std::string(build), owner};
@@ -1034,6 +1283,9 @@ std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view bui
     }
     if (polling && std::find(in.supported.begin(), in.supported.end(), polling_v1) != in.supported.end()) {
         out.features.emplace_back(polling_v1);
+        if (polling_lab_v2 && std::find(in.supported.begin(), in.supported.end(), polling_v2) != in.supported.end()) {
+            out.features.emplace_back(polling_v2);
+        }
     }
     if (time_read && std::find(in.supported.begin(), in.supported.end(), time_read_v1) != in.supported.end()) {
         out.features.emplace_back(time_read_v1);
@@ -1057,6 +1309,21 @@ std::optional<HelloReply> negotiate(const HelloRequest& in, std::string_view bui
             out.features.emplace_back(source_maintenance_v1);
         }
     }
+    if (mx05_alarms && std::find(in.supported.begin(), in.supported.end(), mx05_alarms_v1) != in.supported.end()) {
+        out.features.emplace_back(mx05_alarms_v1);
+    }
+    if (network_observation && std::find(in.supported.begin(), in.supported.end(), network_observed_v1) != in.supported.end()) {
+        out.features.emplace_back(network_observed_v1);
+    }
+    if (wan_operation && std::find(in.supported.begin(), in.supported.end(), wan_operation_v1) != in.supported.end()) {
+        out.features.emplace_back(wan_operation_v1);
+    }
+    if (network_observation && network_policy_proof &&
+        std::ranges::find(out.features, network_observed_v1) != out.features.end() &&
+        std::ranges::find(out.features, apply_network_v2) != out.features.end() &&
+        std::ranges::find(in.supported, network_policy_proof_v1) != in.supported.end()) {
+        out.features.emplace_back(network_policy_proof_v1);
+    }
     for (const auto& f : in.required) { if (std::find(out.features.begin(), out.features.end(), f) == out.features.end()) { return {}; } }
     return out;
 }
@@ -1078,6 +1345,19 @@ bool correlates(const Message& request, const Message& reply) noexcept {
         return response && ack->delivery_id == response->delivery_id && ack->generation == response->generation;
     }
     if (reply.payload.index() != request.payload.index() + 1) { return false; }
+    if (const auto* operation = std::get_if<WanOperationRequest>(&request.payload)) {
+        return operation->operation == std::get<WanOperationReply>(reply.payload).operation;
+    }
+    if (const auto* publish = std::get_if<PublishNetworkObservation>(&request.payload)) {
+        return publish->snapshot.sequence == std::get<NetworkObservationAck>(reply.payload).sequence;
+    }
+    if (const auto* publish = std::get_if<PublishNetworkPolicyProof>(&request.payload)) {
+        return publish->snapshot.sequence == std::get<NetworkPolicyProofAck>(reply.payload).sequence;
+    }
+    if (const auto* read = std::get_if<GetNetworkObservation>(&request.payload)) {
+        const auto& view = std::get<NetworkObservationView>(reply.payload);
+        return !view.snapshot || view.snapshot->version == read->expected;
+    }
     if (const auto* query=std::get_if<BranchRequest>(&request.payload)) {
         const auto& response=std::get<BranchReply>(reply.payload);
         return query->action==response.action && query->operation==response.operation &&

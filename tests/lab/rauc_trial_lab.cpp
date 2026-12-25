@@ -3,6 +3,11 @@
 #include "rauc_image_support.hpp"
 #include "rauc_reader_inventory.hpp"
 #include "rauc_activation_guard.hpp"
+#ifdef SBK_EDGE_LAB_ACTIVATION_DISPATCH_V2
+#include "rauc_config_activation_launch.hpp"
+#include "rauc_config_generation_recovery.hpp"
+#include "rauc_config_retention.hpp"
+#endif
 
 namespace {
 using namespace sbk::edge::boot_effect_lab;
@@ -22,6 +27,37 @@ void effect(int journal, int lease, Clock& clock, const sbk::edge::platform::lin
 }
 int main(int argc, char** argv) {
     try {
+#ifdef SBK_EDGE_LAB_ACTIVATION_DISPATCH_V2
+        if (argc == 3 && (std::string_view(argv[1]) == "--config-branch-write" || std::string_view(argv[1]) == "--release-config-fallback")) {
+            sbk::edge::rauc_effect_peer::lab_image();
+            try { return sbk::edge::rauc_config_branch_writer::run(argv[2],std::string_view(argv[1])=="--release-config-fallback"); }
+            catch (const Json::exception&) { throw std::runtime_error("branch writer policy JSON"); }
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--activate-config-generation") {
+            sbk::edge::rauc_effect_peer::lab_image();
+            try { return sbk::edge::rauc_config_activation::run(argv[2]); }
+            catch (const Json::exception&) { throw std::runtime_error("config activation policy JSON"); }
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--recover-config-generation") {
+            try { return sbk::edge::rauc_config_generation_recovery::run(argv[2]); }
+            catch (const Json::exception&) { throw std::runtime_error("config generation recovery policy JSON"); }
+        }
+        if (argc == 3) {
+            using sbk::edge::rauc_config_retention::CheckpointAction;
+            const std::string_view command(argv[1]);
+            const auto action = command == "--inspect-config-retention" ? std::optional{CheckpointAction::inspect} :
+                command == "--inspect-b8-sources" ? std::optional{CheckpointAction::observe_abandonment} :
+                command == "--close-b8-job" ? std::optional{CheckpointAction::close_abandonment} :
+                command == "--prepare-config-checkpoint" ? std::optional{CheckpointAction::prepare} :
+                command == "--publish-config-checkpoint" ? std::optional{CheckpointAction::publish} :
+                command == "--reclaim-config-checkpoint" ? std::optional{CheckpointAction::reclaim} : std::nullopt;
+            if (action) {
+                sbk::edge::rauc_effect_peer::lab_image();
+                try { std::cout<<sbk::edge::rauc_config_retention::run(argv[2],*action).dump()<<'\n';return 0; }
+                catch (const Json::exception&) { throw std::runtime_error("config retention policy JSON"); }
+            }
+        }
+#endif
         if(argc==2&&std::string_view(argv[1])=="--activation-support"){
             namespace readers=sbk::edge::root_journal_readers;
             // Read-only build declaration; does not admit a job or access boot/device/state.

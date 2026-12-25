@@ -156,9 +156,14 @@ inline void cleanup_mount(const std::string& prefix,const std::set<std::string>&
     need(!::rmdir(prefix.c_str()),"candidate mount prefix cleanup");
 }
 template<class MountRunner>
-inline void inspect(const std::string& operation,const std::string& which,MountRunner&& mount_runner) {
+inline void inspect(const std::string& operation,const std::string& which,MountRunner&& mount_runner,
+        std::function<std::shared_ptr<rauc_record_publication::Publisher>(int,int)> read_history={},
+        bool require_health_window=false,bool require_abandonment=false) {
     rauc_effect_peer::lab_image(); Clock clock; const auto q=wire::read_request(6);
     const bool generation=wire::scoped(q);
+    const bool fixed_health=bool(read_history);
+    need(!fixed_health||generation,"fixed-health candidate requires generation scope");
+    need((!require_health_window&&!require_abandonment)||fixed_health,"candidate requires protected job scope");
     need(q.at("operation")==operation && q.at("selector")==which,"candidate launcher scope"); wire::live(q,clock);
     const auto raw_policy=read_file("/etc/sbk-install-policy.json",4096); const auto policy=rauc_install_lab::policy(raw_policy);
     need(policy && policy->at("version")== (generation ? 4 : 3) && q.at("policy_sha256")==record::sha(raw_policy) &&
@@ -177,7 +182,11 @@ inline void inspect(const std::string& operation,const std::string& which,MountR
     }
     Fd journal(::open("/state/nor-guard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
     const auto format_set=generation ? inventory::FormatSet::fallback_install : inventory::FormatSet::legacy;
-    const auto read_inventory=[&] { return inventory::capture(journal.get(),8,{},0,0,format_set); };
+    const auto read_inventory=[&] {
+        const auto history=read_history?read_history(journal.get(),8):nullptr;
+        wire::live(q,clock);
+        return inventory::capture(journal.get(),8,{},0,0,format_set,history.get());
+    };
     const auto before_inventory=read_inventory();
     if (generation) { need(matches_generation(q.at("transaction"),*policy,*slots,before_inventory),"candidate generation inventory scope"); }
     Fd payload(::open("/bundle",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)); const auto name=which+".raucb";
@@ -218,6 +227,18 @@ inline void inspect(const std::string& operation,const std::string& which,MountR
                 }
                 auto candidate=image.root(); verify_image_files(candidate.get(),*policy); proof["image_verified"]=true; proof["image_sha256"]=expected; proof["stage"]="reader";
                 auto current=source::readonly_slot(slots->current_index()); source::FileView a(current.get(),0,0), b(candidate.get(),0,0); proof["metadata_bound"]=true;
+                if(fixed_health){
+                    need(a.fixed_health_supported()&&b.fixed_health_supported(),"fixed-health candidate reader floor");
+                    need(!before_inventory.checkpoint_sha256||
+                        (a.lineage_checkpoint_supported(before_inventory.checkpoint_version)&&
+                         b.lineage_checkpoint_supported(before_inventory.checkpoint_version)),"checkpoint candidate reader floor");
+                    const bool registry_v3=require_abandonment||(before_inventory.checkpoint_version==2&&before_inventory.checkpoint_generation>0);
+                    need(!require_abandonment||(a.branch_abandonment_supported()&&b.branch_abandonment_supported()),
+                        "B8 candidate and fallback Root reader floor");
+                    const source::ConfigBranchManagerFile current_reader(current.get(),0,0,183,registry_v3,require_abandonment),
+                        candidate_reader(candidate.get(),0,0,183,registry_v3,require_abandonment);
+                    current_reader.check();candidate_reader.check();
+                }
                 proof["current_helper_sha256"]=a.metadata().at("helper").at("sha256"); proof["candidate_helper_sha256"]=b.metadata().at("helper").at("sha256");
                 proof["current_note_sha256"]=a.metadata().at("note_sha256"); proof["candidate_note_sha256"]=b.metadata().at("note_sha256"); proof["stage"]="inventory";
                 if (generation) {
@@ -230,9 +251,11 @@ inline void inspect(const std::string& operation,const std::string& which,MountR
                 const std::array<r::WriteRequirement,1> install{{{r::FormatId::install_receipt,{2,2}}}};
                 const auto assessed=r::assess(readers,measured.facts);
                 const bool generation_ready=!generation || r::permits_install_generation(a.install_support(),b.install_support(),measured.install);
-                const bool writers=generation_ready && (generation || r::permits_writes(a.support(),install)) && r::permits_writes(a.support(),r::activation_writes) &&
+                const bool window_ready=(!require_health_window&&!before_inventory.health_checkpoint_sha256) ||
+                    (a.health_window_supported() && b.health_window_supported());
+                const bool writers=generation_ready && window_ready && (generation || r::permits_writes(a.support(),install)) && r::permits_writes(a.support(),r::activation_writes) &&
                     r::permits_writes(a.support(),r::native_health_writes) && r::permits_writes(b.support(),r::native_health_writes);
-                proof["assessment"]=!generation_ready || assessed.decision==r::Decision::incompatible ? "incompatible" :
+                proof["assessment"]=!generation_ready || !window_ready || assessed.decision==r::Decision::incompatible ? "incompatible" :
                     assessed.decision==r::Decision::compatible ? "compatible" : "unknown";
                 proof["actual_writers_declared"]=writers;
                 need(assessed.decision==r::Decision::compatible && writers,"candidate actual reader/writer floor");

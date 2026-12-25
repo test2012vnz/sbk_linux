@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "profile_id": "horus-r1-ports",
+  "profile_revision": 1,
+  "environment": "production",
+  "board": {"model": "sbk-edge-horus", "revision": "FILL-IN", "update_platform_id": "forlinx-ok3562-c-r1"},
+  "rs485_ports": [
+    {
+      "id": "rs485_1",
+      "device": "/dev/FILL-IN-UART",
+      "adapter": "linux_termios",
+      "required": true,
+      "direction": {"backend": "kernel_rs485", "rts_active_high": true}
+    }
+  ],
+  "ethernet_ports": [
+    {"id": "eth_wan", "match": {"mac_address": "FILL-IN-WAN"}, "required": true},
+    {"id": "eth_lan", "match": {"mac_address": "FILL-IN-LAN"}, "required": true}
+  ],
+  "wifi": {"present": false},
+  "bluetooth": {"present": false},
+  "cellular": {"present": false},
+  "rtc": {"present": false},
+  "watchdog": {"present": false},
+  "digital_inputs": [], "digital_outputs": [], "analog_inputs": [], "can_ports": [],
+  "resource_limits": {"max_configured_devices": 32, "max_tcp_connections": 16, "max_pending_control_requests": 32}
+}

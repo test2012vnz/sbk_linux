@@ -1,0 +1,65 @@
+{
+  "board": "sbk-edge-horus",
+  "hardware_base": "forlinx-ok3562-c",
+  "release": "Linux 6.1.118 R1",
+  "source_directory": "OK3562-linux-source",
+  "chip": "rk3562",
+  "defconfig": "OK3562_C_buildroot_defconfig",
+  "defconfig_sha256": "f21bb75382adb13e5c3d4bf3f55670130a81603f7ce2e86dfaad84ac6a9620dd",
+  "parameter": "parameter-buildroot-fit.txt",
+  "parameter_sha256": "19a2e757331872c70a9d91840b74e58b6e5be092c7b583d6ccdfd2d5f5479411",
+  "kernel_dtb": "OK3562-C-linux.dtb",
+  "reference_sdk_commit": "37fbbe91dc37e4365169de08ee3317815bf2192f",
+  "reference_kernel_commit": "bfb31dde674d4b86cae8a503bd05fc550ecbb6d4",
+  "reference_uboot_commit": "ac0db17ddad5ca72b6f0b708af79a03d8cc3b807",
+  "source_parts": [
+    {
+      "path": "2-镜像及源码/1-源码/OK3562-linux-source.tar.bz2.00",
+      "bytes": 2097152000,
+      "sha256": "26516bd8b3bbedd22687ce983d394d493c299d73e699ad91eaff042ec4161987",
+      "vendor_md5": "18687ff59c5c48da8f566578acaa997a"
+    },
+    {
+      "path": "2-镜像及源码/1-源码/OK3562-linux-source.tar.bz2.01",
+      "bytes": 2097152000,
+      "sha256": "47d8dc4defa68f03cbd2a08e78cabe9008846df71d9f30dcf5a48627fd589d1b",
+      "vendor_md5": "4f3521929f4b401b087b3ee3f244cc3d"
+    },
+    {
+      "path": "2-镜像及源码/1-源码/OK3562-linux-source.tar.bz2.02",
+      "bytes": 2097152000,
+      "sha256": "6154aac770b131ea99f59a527860953ea95dc55986b604380df6b576df33cdd0",
+      "vendor_md5": "edcf013b61247f26301f8fe44236e313"
+    },
+    {
+      "path": "2-镜像及源码/1-源码/OK3562-linux-source.tar.bz2.03",
+      "bytes": 2097152000,
+      "sha256": "ee830d8134d3f49e15195dff6161a837c6041c1b10c2b2c70ca97ed5fa599283",
+      "vendor_md5": "7aca9a363fa1b4a7799f71639e055b47"
+    },
+    {
+      "path": "2-镜像及源码/1-源码/OK3562-linux-source.tar.bz2.04",
+      "bytes": 559886453,
+      "sha256": "d1c30da6288a9d7cab98c1c9a1239fe26a2da727f9c627af98d1631ec65d3d08",
+      "vendor_md5": "9b18797f2259a599ddad7e96258ddc39"
+    }
+  ],
+  "download_archive": {
+    "path": "2-镜像及源码/1-源码/dl.tar.bz2",
+    "bytes": 1728914431,
+    "sha256": "ecb1caabc780dc458e3a0b06acf2161bd1f8e920baac7dea8a234b65ab78e39b",
+    "vendor_md5": "c1e7b34befcf7f7c19df1a48925a00c7"
+  },
+  "reference_image_archive": {
+    "path": "2-镜像及源码/0-镜像/OK3562-C-buildroot-img.tar.bz2",
+    "bytes": 1528863025,
+    "sha256": "cb03b1f9657cba2c2bf965b78a96859913dafa6c5ccd8228ad7e90095f8683d4",
+    "vendor_md5": "392225e4b2f539bfeb347ca24f052aaa"
+  },
+  "application_sdk_archive": {
+    "path": "2-镜像及源码/1-源码/交叉编译工具链/aarch64-buildroot-linux-gnu_sdk-buildroot.tar.gz",
+    "bytes": 748451587,
+    "sha256": "bc61de44d608576317069181a15b86d3fd8305c11742e3959798e03180b68195",
+    "vendor_md5": "bc25e73a67797d75bcfcf1ddc5b17fa2"
+  }
+}

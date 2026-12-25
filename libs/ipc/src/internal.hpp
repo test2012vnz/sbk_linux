@@ -70,7 +70,7 @@ inline bool key_valid(const domain::ResourceKey& key) {
         identifier(key.id) : key.id.empty());
 }
 inline bool reason_valid(const std::optional<domain::ResourceErrorCode>& value) { return !value || to_wire(*value).has_value(); }
-[[nodiscard]] bool snapshot_valid(const Snapshot& snapshot);
+[[nodiscard]] bool snapshot_valid(const Snapshot& snapshot, bool production_uart = false);
 [[nodiscard]] bool service_valid(const ServiceStatus& status);
 [[nodiscard]] std::optional<CodecError> validate_payload(const Header&, const Payload&, Channel) noexcept;
 }  // namespace sbk::edge::ipc::detail

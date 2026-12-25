@@ -52,11 +52,14 @@ Run-lab dùng một JSON object compact trên mỗi dòng stdout, không in log 
 | started và terminal snapshot | lifecycle từ diagnostics; cleanup_complete, failure/cleanup_failure, worker_count/workers_finished, profile_errors và resource_errors |
 | profile khi có current view | id, revision, SHA-256 của bytes đã load/validate; không phải trusted board identity hoặc chữ ký |
 | registry khi có current view | epoch 16 byte thành 32 hex, generation, status_revision và lifecycle từ cùng immutable envelope |
-| port_counts khi có current view | Suy từ inventory arrays, không lấy từ worker count hoặc model board |
+| port_counts khi có current view | Suy từ danh sách cổng, không lấy từ worker count hoặc model board |
+| ports khi có current view | Danh sách RS485/Ethernet từ registry với `kind`, `id`, `required`, `availability` và `health` từ snapshot cùng phiên bản |
 | Terminal snapshot | stop_reason, received_signal và exit_code dự kiến trước khi kết thúc output |
-| Chưa có current view | profile/registry/port_counts=null; không giả định topology rỗng hoặc đếm 0 là dữ liệu đã xác minh |
+| Chưa có current view | `profile`, `registry`, `port_counts` và `ports` là `null` khi có snapshot envelope; event chỉ có base có thể thiếu các trường này |
 
 Diagnostics và current view là hai lần quan sát riêng; top-level lifecycle/counters không tạo một transaction mới cùng registry snapshot. Consumer dùng registry revision/lifecycle cho envelope đó, không suy worker_count là bus đã polling được thiết bị. Terminal sau stop thành công phản ánh cleanup, không là control readback/ACK.
+
+PL10 bổ sung `ports` vào JSON Lines v1. `port_counts` giữ tên và ý nghĩa cũ, được đếm từ cùng các cổng đã đưa vào `ports`. Dùng `id` để nhận diện cổng, thứ tự không thuộc contract. `availability` và `health` giữ trạng thái theo thời điểm snapshot, thiếu quan sát thì `null`; `[]` là view hợp lệ không khai báo cổng RS485/Ethernet. Danh sách không chứa selector, device path hoặc thông tin kết nối. Trình đọc v1 cũ có thể bỏ qua `ports`; không cần migration. Hướng dẫn mở bản chụp trong [Web demo](../../web_ui/README.md).
 
 resource_errors là projection reason từ immutable registry, tối đa 16 entry; resource_error_total cho biết tổng thực. Đây là lỗi resolution, không thay error/failure runtime. Profile diagnostic dùng code/path/message đã redacted từ loader, tối đa 32 item theo loader; path/message giới hạn 256 byte với biên UTF-8 hợp lệ. Không echo raw exception hoặc instance value.
 

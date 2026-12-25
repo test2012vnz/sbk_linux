@@ -244,7 +244,8 @@ public:
             }
             if (!same_source(configuration->settings(), loaded.document->settings())) { return reply(TimePolicyOutcome::unsupported); }
             job.mutation_entered = true;
-            auto result = options->repository->save(job.bytes, *job.expected, job.operation_id, job.change, operation); refresh(result.outcome);
+            auto result = options->repository->save(job.bytes, *job.expected, job.operation_id, job.change, operation, &*applied_version);
+            refresh(result.outcome);
             return {mapped(result.outcome), result.outcome, std::move(result.operation_version), {}};
         }
         if (current->metadata.version != *applied_version) { return reply(TimePolicyOutcome::unavailable); }

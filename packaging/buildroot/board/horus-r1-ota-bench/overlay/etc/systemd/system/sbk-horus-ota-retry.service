@@ -1,0 +1,7 @@
+[Unit]
+Description=Retry an unconfirmed Horus OTA bench boot
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/libexec/sbk-edge/sbk-edge-horus-root trial-pending
+ExecStart=/usr/bin/systemctl --no-block reboot

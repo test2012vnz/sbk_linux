@@ -1,0 +1,19 @@
+[Unit]
+Description=SBK Edge Horus OTA bench Supervisor
+Requires=sbk-horus-ota-provision.service sbk-horus-ota-meter.service run-horus-ota-stage.mount run-horus-ota-archive.mount
+Wants=run-horus-ota-slot\x2da.mount run-horus-ota-slot\x2db.mount
+After=sbk-horus-ota-provision.service sbk-horus-ota-meter.service run-horus-ota-stage.mount run-horus-ota-archive.mount run-horus-ota-slot\x2da.mount run-horus-ota-slot\x2db.mount
+
+[Service]
+Type=simple
+StandardInput=null
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-edge-supervisor.py --horus-ota-bench-services /etc/sbk-edge/horus-ota/supervisor.json
+RuntimeDirectory=horus/ota/supervisor
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

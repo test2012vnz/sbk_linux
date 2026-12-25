@@ -10,6 +10,9 @@
 #include <sbk_edge/ipc/development/health_report.hpp>
 #include <sbk_edge/northbound/telemetry_health.hpp>
 #include "time_client.hpp"
+#ifdef SBK_EDGE_ENABLE_MQTT_DELIVERY
+#include "mqtt_delivery.hpp"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -53,6 +56,8 @@ Json lineage_report(const std::optional<iec104::ArchiveLineage>& value) {
 constexpr std::size_t max_frame_bytes = 4096;
 constexpr auto utc_start = 946'684'800'000ULL;  // 2000-01-01 UTC
 constexpr auto utc_end = 4'102'444'800'000ULL;   // 2100-01-01 UTC
+constexpr auto ipc_retry_delay = milliseconds(250);
+constexpr unsigned ipc_retry_limit = 4;
 
 using ipc::development::identity;
 using ipc::development::integer;
@@ -95,54 +100,122 @@ iec104::UtcSource utc_source(Utc fixture, const std::atomic_bool& synchronized) 
     };
 }
 
+class FixtureClock final : public platform::linux::HostClockSource {
+public:
+    enum class Mode { normal, unavailable, different_namespace };
+    std::atomic<Mode> mode{Mode::normal};
+    std::optional<platform::linux::HostClockSample> sample() const noexcept override {
+        const auto state = mode.load();
+        if (state == Mode::unavailable) { return {}; }
+        auto value = native_.sample();
+        if (value && state == Mode::different_namespace) { value->namespace_inode ^= 1U; }
+        return value;
+    }
+private:
+    platform::linux::LinuxHostClock native_;
+};
+
 class RuntimeTelemetry final {
 public:
-    explicit RuntimeTelemetry(const Json& settings) : client_(options(settings)) {}
+    explicit RuntimeTelemetry(const Json& settings, std::shared_ptr<const platform::linux::HostClockSource> source)
+        : clock_(std::make_shared<connector::TimeClock>(std::move(source))), options_(options(settings, clock_)),
+          client_(std::make_unique<ipc::QueryClient>(options_)) {}
 
-    void poll(iec104::EvnListener& listener) {
+    bool poll(iec104::EvnListener& listener) {
+        if (client_) {
+            const auto status = client_->status_metrics();
+            if (status.failed || status.stopped) { return retire(listener); }
+        }
         const auto now = Clock::now();
-        if (now < next_) { return; }
-        const auto response = client_.query(ipc::Query::telemetry_snapshot, now + milliseconds(350));
-        next_ = Clock::now() + milliseconds(250);
-        if (!response.successful()) { query_ok = false; ++unavailable; return; }
+        if (now < next_) { return true; }
+        if (!client_) {
+            ++retries_; ++restarts;
+            try { client_ = std::make_unique<ipc::QueryClient>(options_); }
+            catch (const std::exception&) { return retire(listener); }
+        }
+        const auto response = client_->query(ipc::Query::telemetry_snapshot, Clock::now() + milliseconds(350));
+        next_ = Clock::now() + ipc_retry_delay;
+        if (response.failure == ipc::QueryFailure::protocol_error || response.failure == ipc::QueryFailure::clock_failed ||
+            response.failure == ipc::QueryFailure::stopped || client_->status_metrics().failed) { return retire(listener); }
+        if (!response.successful()) { query_ok = false; ++unavailable; return true; }
         const auto* sample = std::get_if<ipc::TelemetrySnapshot>(&response.message->payload);
         if (!sample) {
             query_ok = false;
             const auto* error = std::get_if<ipc::ErrorPayload>(&response.message->payload);
             if (error && error->code == ipc::ErrorCode::view_unavailable) { listener.clear_snapshot(); current.reset(); }
             ++unavailable;
-            return;
+            return true;
         }
         query_ok = true; last_response = Clock::now();
-        if (latest && !northbound::newer_evn_capture(sample->capture, *latest)) { return; }
+        if (latest && !northbound::newer_evn_capture(sample->capture, *latest)) { return true; }
         if (latest && sample->capture.scope.runtime_epoch != latest->scope.runtime_epoch) { ++epoch_changes; }
         listener.publish(*sample);
         current = *sample;
         latest = sample->capture;
+        retries_ = 0;
         ++updates;
+        return true;
     }
 
     std::optional<northbound::EvnCapture> latest;
     std::optional<northbound::EvnProjection> current;
     Clock::time_point last_response{};
     bool query_ok{};
-    std::uint64_t updates{}, unavailable{}, epoch_changes{};
+    std::uint64_t updates{}, unavailable{}, epoch_changes{}, restarts{};
+    [[nodiscard]] bool restart_pending() const noexcept { return !client_; }
 
 private:
-    static ipc::QueryClientOptions options(const Json& settings) {
+    bool retire(iec104::EvnListener& listener) {
+        listener.clear_snapshot();
+        current.reset();
+        query_ok = false;
+        ++unavailable;
+        client_.reset();
+        if (clock_->failure() != ipc::ClockFailure::none || retries_ >= ipc_retry_limit) { return false; }
+        next_ = Clock::now() + ipc_retry_delay * (1U << retries_);
+        return true;
+    }
+    static ipc::QueryClientOptions options(const Json& settings, std::shared_ptr<const connector::TimeClock> clock) {
         const auto path = [&](std::string_view name) {
             const auto value = std::filesystem::path(settings.at(name).get<std::string>());
             require(value.is_absolute() && value.native().find('\0') == std::string::npos);
             return value;
         };
         return {path("endpoint_directory"), path("secret_key_file"), path("public_key_file"), path("server_key_file"),
-            {}, false, ipc::ResourceProfile::low_memory_256_mib, true};
+            std::move(clock), false, ipc::ResourceProfile::low_memory_256_mib, true};
     }
-    ipc::QueryClient client_;
+    const std::shared_ptr<const connector::TimeClock> clock_;
+    const ipc::QueryClientOptions options_;
+    std::unique_ptr<ipc::QueryClient> client_;
     Clock::time_point next_{};
+    unsigned retries_{};
 };
 
 bool emit(BoundedStdout& output, const Json& value) { return output.write_line(value.dump()); }
+
+#ifdef SBK_EDGE_ENABLE_MQTT_DELIVERY
+std::unique_ptr<connector::MqttDelivery> mqtt_delivery(const Json& settings) {
+    require(settings.is_object() && settings.size() == 2);
+    const auto& volume = settings.at("sd_data");
+    const auto& destinations = settings.at("destinations");
+    require(volume.is_object() && volume.size() == 2 && destinations.is_array() &&
+        !destinations.empty() && destinations.size() <= 4);
+    const platform::linux::VolumeLocation sd{volume.at("mount").get<std::string>(), volume.at("device").get<std::string>()};
+    require(sd.mount != "/data");
+    std::vector<connector::MqttDestination> values;
+    values.reserve(destinations.size());
+    for (const auto& item : destinations) {
+        require(item.is_object() && item.size() == 9);
+        mqtt::ClientConfig client{item.at("host").get<std::string>(),
+            static_cast<std::uint16_t>(integer(item.at("port"), 1, UINT16_MAX)),
+            item.at("client_id").get<std::string>(), item.at("ca_file").get<std::string>(),
+            item.at("certificate_file").get<std::string>(), item.at("key_file").get<std::string>()};
+        values.push_back({item.at("id").get<std::string>(), item.at("topic").get<std::string>(), std::move(client),
+            static_cast<std::uint32_t>(integer(item.at("period_seconds"), 1, 3600))});
+    }
+    return std::make_unique<connector::MqttDelivery>(sd, std::move(values));
+}
+#endif
 
 class ConnectorHealth final {
 public:
@@ -187,9 +260,24 @@ private:
     Clock::time_point due_{};
 };
 
+bool poll_ipc(iec104::EvnListener& listener, BoundedStdout& output, RuntimeTelemetry* telemetry, connector::TimeClient* time) {
+    if (time) {
+        time->poll();
+        if (time->recovery_exhausted()) {
+            (void)emit(output, {{"event", "connector_ipc_failed"}, {"channel", "time"}});
+            return false;
+        }
+    }
+    if (telemetry && !telemetry->poll(listener)) {
+        (void)emit(output, {{"event", "connector_ipc_failed"}, {"channel", "runtime"}, {"restarts", telemetry->restarts}});
+        return false;
+    }
+    return true;
+}
+
 bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& archive, BoundedStdout& output,
     const ProcessSignalBridge& signals, RuntimeTelemetry* telemetry, ConnectorHealth& health, const iec104::UtcSource& clock,
-    connector::TimeClient* time) {
+    connector::TimeClient* time, FixtureClock* fixture_clock) {
     std::optional<northbound::EvnCapture> last;
     const auto dispatch = [&](std::string_view line) {
         try {
@@ -198,6 +286,13 @@ bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& a
             if (mode == "time_status") {
                 return emit(output, {{"event", "connector_time_status"}, {"status", time ? time->status() : Json(nullptr)},
                     {"catalog", time ? time->archive_status() : Json(nullptr)}});
+            }
+            if (mode == "runtime_fixture_clock" && fixture_clock) {
+                const auto state = request.at("state").get<std::string_view>();
+                require(state == "unavailable" || state == "different_namespace" || state == "normal");
+                fixture_clock->mode.store(state == "unavailable" ? FixtureClock::Mode::unavailable :
+                    state == "different_namespace" ? FixtureClock::Mode::different_namespace : FixtureClock::Mode::normal);
+                return emit(output, {{"event", "connector_fixture_clock"}});
             }
             if (mode == "publish") {
                 require(telemetry == nullptr);
@@ -217,13 +312,16 @@ bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& a
                     {"ipc_updates", telemetry ? telemetry->updates : 0},
                     {"ipc_sequence", telemetry && telemetry->latest ? telemetry->latest->sequence : 0},
                     {"ipc_epoch_changes", telemetry ? telemetry->epoch_changes : 0},
-                    {"ipc_unavailable", telemetry ? telemetry->unavailable : 0}});
+                    {"ipc_unavailable", telemetry ? telemetry->unavailable : 0},
+                    {"ipc_restarts", telemetry ? telemetry->restarts : 0},
+                    {"ipc_restart_pending", telemetry && telemetry->restart_pending()}});
             }
             if (mode == "iec104_archive_stats") {
                 const auto status = archive.report();
                 return emit(output, {{"event", "iec104_archive_stats"}, {"cursor", status.state.cursor},
                     {"last_sequence", status.state.last_sequence}, {"records", status.state.records},
-                    {"expired", status.state.expired}, {"faults", status.faults}, {"quota_observed", status.quota_observed}, {"lineage", lineage_report(status.lineage)},
+                    {"expired", status.state.expired}, {"faults", status.faults}, {"quota_observed", status.quota_observed},
+                    {"record_limit_reached", status.record_limit_reached}, {"lineage", lineage_report(status.lineage)},
                     {"catalog", time ? time->archive_status() : Json(nullptr)}});
             }
         } catch (const Json::exception&) {
@@ -237,8 +335,7 @@ bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& a
     std::array<char, 512> chunk{};
     std::size_t used{};
     while (!signals.cancellation().stop_requested()) {
-        if (time) { time->poll(); }
-        if (telemetry) { telemetry->poll(listener); }
+        if (!poll_ipc(listener, output, telemetry, time)) { return false; }
         if (!health.report(output, telemetry, archive, clock)) { return false; }
         pollfd input{STDIN_FILENO, POLLIN, 0};
         const auto ready = ::poll(&input, 1, time && time->archive_pending() ? 10 : 100);
@@ -262,12 +359,15 @@ bool serve_feed(iec104::EvnListener& listener, const iec104::EvnArchiveWorker& a
     return signals.error_number() == 0;
 }
 
-bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, bool fixture, BoundedStdout& output, ProcessSignalBridge& signals) {
+bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, bool fixture, bool horus_loopback,
+         BoundedStdout& output, ProcessSignalBridge& signals) {
     require(integer(config.at("schema_version"), 1, 1) == 1);
     const auto& listener_config = config.at("iec104");
     const auto& archive_config = listener_config.at("archive");
     auto host = listener_config.at("address").get<std::string>();
-    require(on_interface(listener_config.at("lan_interface").get<std::string_view>(), host, fixture));
+    const auto interface = listener_config.at("lan_interface").get<std::string_view>();
+    require(!horus_loopback || (interface == "lo" && host == "127.0.0.1" && config.contains("archive_catalog")));
+    require(on_interface(interface, host, fixture || horus_loopback));
     const auto profile = listener_config.at("profile").get<std::string_view>();
     require(profile == "evn.legacy-v1" || profile == "evn.2026-v1");
     const iec104::EvnArchiveStation station{identity(archive_config.at("identity")),
@@ -289,13 +389,21 @@ bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, 
         require(std::filesystem::path(hardware).is_absolute() && hardware.find('\0') == std::string::npos);
         const auto loaded = config::HardwareConfigLoader{config::HardwareCapacityProfile::low_memory_256_mib}.load_profile_file(hardware);
         require(loaded.valid());
+        require(!horus_loopback || (loaded.profile->inventory().environment == domain::Environment::lab &&
+            loaded.profile->inventory().board.update_platform_id == "horus-r1-ota-bench"));
         for (std::size_t i = 0; i < catalog_hardware.size(); ++i) { catalog_hardware[i] = static_cast<std::uint8_t>(std::stoul(loaded.profile->sha256().substr(i * 2, 2), nullptr, 16)); }
     }
     std::optional<connector::TimeClient> time;
     if (config.contains("time_ipc")) { require(!fixture_utc); time.emplace(config.at("time_ipc"), publish_archive); }
     const iec104::UtcSource clock = time ? iec104::UtcSource{[&time] { return time->utc(); }} : utc_source(fixture_utc, synchronized);
     std::optional<RuntimeTelemetry> telemetry;
-    if (config.contains("runtime_ipc")) { telemetry.emplace(config.at("runtime_ipc")); }
+    std::shared_ptr<FixtureClock> fixture_clock;
+    if (config.contains("runtime_ipc")) {
+        if (fixture) { fixture_clock = std::make_shared<FixtureClock>(); }
+        std::shared_ptr<const platform::linux::HostClockSource> source = fixture_clock;
+        if (!source) { source = std::make_shared<platform::linux::LinuxHostClock>(); }
+        telemetry.emplace(config.at("runtime_ipc"), std::move(source));
+    }
     const auto records = static_cast<std::uint32_t>(integer(archive_config.at("max_records"), 1, 1'000'000));
     const auto pages = static_cast<std::uint32_t>(integer(archive_config.at("max_db_pages"), 16, 65'536));
     const auto retention = static_cast<std::uint64_t>(integer(archive_config.at("retention_ms"), 60'000, 864'000'000));
@@ -303,6 +411,7 @@ bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, 
     const auto period = milliseconds{integer(listener_config.at("period_ms"), 100, 60'000)};
     const auto clients = static_cast<int>(integer(listener_config.at("max_clients"), 1, iec104::EvnListener::max_slots));
     auto peer = archive_config.at("replay_address").get<std::string>();
+    require(!horus_loopback || peer == "127.0.0.1");
     in_addr replay_address{};
     require(peer.find('\0') == std::string::npos && ::inet_pton(AF_INET, peer.c_str(), &replay_address) == 1 &&
         replay_address.s_addr != INADDR_ANY);
@@ -324,13 +433,34 @@ bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, 
     if (!emit(output, {{"event", "connector_ready"}, {"archive_faults", archive.report().faults},
         {"startup", {{"schema_id", startup.schema_id}, {"schema_version", startup.schema_version}, {"sha256", startup.sha256}}}})) { return false; }
     ConnectorHealth health{config.value("health_reporting", false), station, std::string(profile), time ? &*time : nullptr};
-    if (fixture) { return serve_feed(listener, archive, output, signals, telemetry ? &*telemetry : nullptr, health, clock, time ? &*time : nullptr); }
+    auto* const runtime_client = telemetry ? &*telemetry : nullptr;
+    auto* const time_client = time ? &*time : nullptr;
+    if (config.contains("mqtt_delivery")) { require(!fixture && runtime_client != nullptr); }
+#ifdef SBK_EDGE_ENABLE_MQTT_DELIVERY
+    const auto delivery = config.contains("mqtt_delivery") ? mqtt_delivery(config.at("mqtt_delivery")) : nullptr;
+    auto mqtt_report_due = Clock::now();
+#else
+    require(!config.contains("mqtt_delivery"));
+#endif
+    if (fixture) { return serve_feed(listener, archive, output, signals, runtime_client, health, clock, time_client, fixture_clock.get()); }
     auto clock_due = Clock::now();
     while (!signals.cancellation().stop_requested()) {
         const auto now = Clock::now();
-        if (time) { time->poll(); }
+        if (!poll_ipc(listener, output, runtime_client, time_client)) { return false; }
         if (now >= clock_due) { synchronized.store(kernel_utc_synchronized()); clock_due = now + seconds(1); }
-        if (telemetry) { telemetry->poll(listener); }
+#ifdef SBK_EDGE_ENABLE_MQTT_DELIVERY
+        if (delivery && runtime_client && runtime_client->current) {
+            if (const auto utc = clock()) { delivery->offer(*runtime_client->current, *utc); }
+        }
+        if (delivery && config.value("health_reporting", false) && now >= mqtt_report_due) {
+            const auto status = delivery->status();
+            if (!emit(output, {{"event", "mqtt_delivery"}, {"queued", status.queued}, {"broker_acked", status.broker_acked},
+                {"unavailable", status.unavailable}, {"full", status.full}, {"dropped", status.dropped}, {"faults", status.faults}})) {
+                return false;
+            }
+            mqtt_report_due = now + seconds(1);
+        }
+#endif
         if (!health.report(output, telemetry ? &*telemetry : nullptr, archive, clock)) { return false; }
         signals.wait_until(Clock::now() + milliseconds(time && time->archive_pending() ? 10 : 50));
     }
@@ -342,7 +472,8 @@ bool run(const Json& config, const sbk::edge::config::StartupMetadata& startup, 
 int main(int argc, char** argv) {
     try {
         const bool fixture = argc == 3 && std::string_view(argv[2]) == "--fixture-stdin";
-        require(argc == 2 || fixture);
+        const bool horus_loopback = argc == 3 && std::string_view(argv[2]) == "--horus-ota-loopback";
+        require(argc == 2 || fixture || horus_loopback);
         const auto bytes = platform::read_regular_file(argv[1], max_config_bytes);
         require(bytes.successful());
         const auto config = Json::parse(bytes.bytes);
@@ -351,7 +482,7 @@ int main(int argc, char** argv) {
         require(startup.has_value());
         ProcessSignalBridge signals;
         BoundedStdout output;
-        if (!output.ready() || !run(config, *startup, fixture, output, signals)) { return 1; }
+        if (!output.ready() || !run(config, *startup, fixture, horus_loopback, output, signals)) { return 1; }
         if (!emit(output, {{"event", "connector_stopped"}}) || !output.finish() || !signals.finish()) { return 1; }
         return 0;
     } catch (const std::exception&) {

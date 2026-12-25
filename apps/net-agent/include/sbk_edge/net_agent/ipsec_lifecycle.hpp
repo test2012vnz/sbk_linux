@@ -70,7 +70,7 @@ class IpsecTransaction;
 
 class IpsecLifecycle final {
 public:
-    explicit IpsecLifecycle(IpsecBackend& backend) : backend_(backend) {}
+    explicit IpsecLifecycle(IpsecBackend& backend, bool require_v2 = false) : backend_(backend), v2_started_(require_v2) {}
 
     [[nodiscard]] bool permits_legacy() const noexcept { return !v2_started_; }
     [[nodiscard]] std::unique_ptr<IpsecTransaction> begin(const NetworkV2Plan&);

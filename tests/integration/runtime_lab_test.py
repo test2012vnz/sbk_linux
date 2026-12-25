@@ -88,7 +88,12 @@ class RuntimeLabProcessTest(unittest.TestCase):
                 self.assertEqual(start["lifecycle"], phase)
                 self.assertEqual(start["port_counts"], {"rs485": serial, "ethernet": ethernet})
                 self.assertEqual(start["worker_count"], serial + ethernet)
-                self.assertEqual(start["profile"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+                profile_bytes = path.read_bytes()
+                self.assertEqual(start["profile"]["sha256"], hashlib.sha256(profile_bytes).hexdigest())
+                inventory = json.loads(profile_bytes)
+                expected_ports = sorted((kind, port["id"], port["required"])
+                                        for kind in ("rs485", "ethernet") for port in inventory[f"{kind}_ports"])
+                self.assert_ports(start, expected_ports, "healthy")
                 self.assertRegex(start["registry"]["epoch"], r"^[0-9a-f]{32}$")
                 self.assertNotEqual(start["registry"]["epoch"], "0" * 32)
                 self.assertEqual(start["registry"]["generation"], 1)
@@ -101,10 +106,21 @@ class RuntimeLabProcessTest(unittest.TestCase):
                 self.assertEqual(final["lifecycle"], "stopped")
                 self.assertTrue(final["cleanup_complete"])
                 self.assertEqual(final["workers_finished"], serial + ethernet)
+                self.assert_ports(final, expected_ports, "stopped")
                 self.assertEqual(final["registry"]["epoch"], start["registry"]["epoch"])
                 self.assertGreater(final["registry"]["status_revision"], start["registry"]["status_revision"])
                 self.assertGreaterEqual(time.monotonic() - before, 0.12)
                 self.assertEqual(child.stdout.read(), b"")
+
+    def assert_ports(self, event, expected, health):
+        ports = event["ports"]
+        self.assertEqual(sorted((port["kind"], port["id"], port["required"]) for port in ports), expected)
+        for port in ports:
+            self.assertEqual(set(port), {"kind", "id", "required", "availability", "health"})
+            self.assertIsInstance(port["required"], bool)
+            self.assertEqual(port["health"], health)
+            if health == "healthy":
+                self.assertEqual(port["availability"], "available")
 
     def test_sigint_and_sigterm_stop_within_budget(self):
         for requested, name in ((signal.SIGINT, "sigint"), (signal.SIGTERM, "sigterm")):
@@ -168,6 +184,7 @@ class RuntimeLabProcessTest(unittest.TestCase):
         self.assertEqual(final["failure"]["code"], failure)
         self.assertIsNone(final["registry"])
         self.assertIsNone(final["port_counts"])
+        self.assertIsNone(final["ports"])
         self.assertTrue(final["cleanup_complete"])
         self.assert_simulated(final)
         return final

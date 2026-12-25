@@ -18,7 +18,20 @@ Chế độ cũ directory 0700/socket 0600 giữ nguyên. Opt-in filesystem mode
 
 ## Supervisor credentials
 
-Optional `credentials` mỗi service gồm numeric `uid`, `gid`, `groups`; phải do root launcher áp dụng trước exec. Không có field giữ hành vi lab cũ. Không chấp nhận UID/GID 0, groups có trần tám. Sau drop, rearm parent-death signal, set no-new-privileges và umask 0177. Manager/Runtime/Connector có capability rỗng; net-agent mới được khai báo subset `net_admin`, `net_raw`, `net_bind_service`, cấp ambient sau setuid. Không cấp sys_admin/setuid hoặc capability từ config tùy ý. Đây chưa là cgroup/seccomp/LSM sandbox.
+`credentials` gồm numeric `uid`, `gid`, `groups` và do root launcher
+áp dụng trước exec. Các service hiện có ngoài net-agent có thể bỏ
+trường này để dùng chế độ lab cũ. UID/GID phải khác 0 và groups có trần
+tám. Supervisor hạ quyền trước khi thiết lập lại tín hiệu parent-death,
+`no_new_privs` và umask 0177. Danh sách capability mạng `net_admin`,
+`net_raw`, `net_bind_service` chỉ áp dụng cho net-agent.
+
+Service có ID `net-agent` phải khai báo `credentials` với UID/GID khác 0.
+Danh sách capability có thể rỗng. Supervisor kiểm launcher có thể giữ
+đủ quyền đã khai báo, loại toàn bộ quyền còn lại khỏi bounding set trước
+khi đổi UID, rồi hạ permitted, effective, inheritable và ambient về đúng
+danh sách được khai báo. Thiếu quyền yêu cầu làm startup thất bại trước
+exec và được báo qua `service_start_failed`/mã 126. Lần khởi động lại
+áp dụng cùng ràng buộc. Các deployment khác giữ quy tắc credentials cũ.
 
 Nếu Manager khác UID supervisor, deployment khai báo `maintenance_reader_gid` đúng primary GID Manager; marker root:group 0640 và thư mục root không cho group ghi. Manager đọc proof token/boot/parent PID như trước; chỉ supervisor persist/clear marker. Token là định danh transaction, không phải secret xác thực sản phẩm.
 
@@ -32,7 +45,7 @@ Net-agent kernel lab trước đây đọc `/proc/1/ns/net` cho mỗi preflight.
 
 Kết quả checkpoint cuối: full Debug **924 đạt/1 skip trên 925**, ASan/UBSan và TSan CP1 **31/31** mỗi loại, nhóm thay đổi cuối **6/6** mỗi sanitizer; native strict umask đạt. QEMU **2 boot/19 pha** trên 256 MiB/hai Ethernet WAN/LAN đã kiểm UID riêng cả bốn service, net-agent effective capability **0x3400**, bốn thao tác file ngoài quyền bị kernel từ chối mỗi boot, identity giữ qua reset/reboot và telemetry 2,5 kW. Evidence và giới hạn tại [plan/checkpoint](gateway-provisioning-permissions-plan.md). Hosted CI mới chưa chạy; board/HIL, cgroup/seccomp/LSM và production identity không được nghiệm thu từ bài này.
 
-`gateway-service-credentials` kiểm real/effective/saved UID/GID, supplementary group, capability rỗng, no-new-privileges và không thể lấy lại UID 0. Native không root trả skip 77 rõ ràng. QEMU opt-in:
+`gateway-service-credentials` kiểm real/effective/saved UID/GID, supplementary group, capability rỗng, no-new-privileges và không thể lấy lại UID 0. Ca gọi supervisor thật kiểm đủ năm bộ capability của net-agent sau exec và sau restart, cùng lỗi thiếu credentials hoặc thiếu capability trong bounding set của launcher. Native không root trả skip 77 rõ ràng. QEMU opt-in:
 
 ```sh
 bash tools/qemu/run-arm64-wan-lan-256mib.sh --direct-virtio --service-permissions ARM_BUILD KERNEL_RELEASE NEW_EVIDENCE

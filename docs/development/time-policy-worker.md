@@ -31,6 +31,11 @@ Reconcile xác minh lại persistent store, không tự áp dụng. Worker mới
 load đúng version mới rồi mới thành ready. Nếu chưa có applied binding, phase là
 unavailable; getter không tạo tiến triển hoặc authority.
 
+Khi save cần thu hồi generation, worker truyền version đang áp dụng cho
+repository giữ trên đĩa. Sau restart, version thực sự được worker mới áp
+dụng trở thành mốc bảo vệ. Generation cũ có thể được thu hồi khi không còn
+active, confirmed, pin hoặc tham chiếu đã áp dụng.
+
 Save thông thường chỉ thay policy fields. Backend, đường dẫn chronyc, monitor port
 và fixture UTC epoch phải giữ nguyên so với nguồn đã áp dụng. Thay source cần
 provisioning/update-platform riêng, tránh quyền sửa policy trở thành quyền chọn

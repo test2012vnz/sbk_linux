@@ -334,8 +334,43 @@ Giữ ít nhất lượt đã chốt và các bằng chứng phục vụ hồi q
 
 Luồng COW được cụ thể hóa ở [kế hoạch Manager config](ota-config-cow-plan.md):
 giữ JSON file, owner prepare và actual branch selection/old-reader recovery;
-không dùng inventory fingerprint như migration receipt. Chưa có implementation
-hoặc kết quả nghiệm thu COW từ tài liệu đó.
+không dùng inventory fingerprint như migration receipt. Manager COW đã có
+native implementation và signed QEMU evidence cho prepare/install/activation,
+target branch selection, health và release nguồn trong
+[checkpoint RL09](rl09-qemu-vmware.md). Cold health sau confirm đã đạt trên
+Root261/cold5 với last-good1→2 và actual Root/Main/NOR; COW rollback, ghi dữ liệu
+service trước OTA và toàn bộ chuỗi năm job còn mở. Các checkpoint shared
+trước đây không thay các gate COW này.
+
+### Đợt kiểm dữ liệu thật trước OTA trong phạm vi RL09 đã duyệt
+
+Thực hiện sau khi baseline/cold health hiện tại ổn định; không sửa helper đang
+được pipeline hiện tại pin. Dự kiến nối `gateway_cow_preservation.py` với
+`gateway_cow_rl09.py`, `gateway_cow_health.py` và runner COW. Nếu cần lấy expected
+inventory từ store sau khi Manager dừng sạch, bổ sung chế độ inspect read-only
+tường minh cho LAB factory/probe; giữ initialize riêng và không sửa registry,
+selection, binding hoặc inventory bằng Python để làm plan khớp.
+
+1. Trên source A trước hold/reserve, chạy cùng ba service/UID như health flow.
+   Ghi site/polling bằng lệnh Manager thực, đọc lại revision/content/hardware/
+   profile; để Connector ghi archive từ telemetry thật của simulator khai báo.
+   Lấy expected source version/inventory của trạng thái đã ghi, rồi để chính
+   Manager/Root kiểm lại khi hold và prepare. Không dùng version1 của factory
+   cho store đã thay đổi.
+2. Giữ cùng service store và credential paths qua install, trial, confirm,
+   cold boot và fallback. Reference của LAB chỉ phục vụ đối chiếu, không là
+   đầu vào admission hoặc migration receipt. Không khởi tạo store rỗng thay
+   dữ liệu cần kiểm, không factory-reset giữa các bước.
+3. Qua mỗi reopen, kiểm đúng branch/version/content và reader thực, hardware/
+   profile, archive lineage/quota và replay cursor/sequence theo tính đơn điệu
+   cùng retention policy; telemetry mới có thể append nên không đòi DB bytes
+   bất biến. Kiểm identity/secret cục bộ dưới quyền tương ứng, chỉ xuất boolean/
+   số file, không xuất giá trị hoặc hash secret.
+4. CP1 gom helper/codec và boundary lỗi trước một lượt build/test phù hợp;
+   CP2 dùng fresh signed cohort, lưu evidence từng boot và cleanup sau terminal.
+   Chỉ ghi gate preservation đạt khi cả confirm và fallback có actual service
+   writes/reopen evidence; cold credential comparison riêng chưa đủ.
+
 ## Last-good qua cold boot và quyền cài tiếp
 
 Last-good dùng record v1 `last-good-N-R.json`, trong đó N là install generation

@@ -30,13 +30,39 @@
     },
     {
       "name": "linux-production-check",
-      "displayName": "Production gate check (expected rejection until real backend exists)",
+      "displayName": "Native x86_64 production Runtime Ethernet bootstrap",
       "inherits": "linux-release",
       "binaryDir": "${sourceDir}/build/linux-production-check",
       "cacheVariables": {
         "SBK_EDGE_BUILD_VARIANT": "production",
         "BUILD_TESTING": "OFF",
         "SBK_EDGE_ENABLE_SANITIZERS": "OFF"
+      }
+    },
+    {
+      "name": "horus-r1-lab-release",
+      "displayName": "Horus R1 ARM64 LAB Release",
+      "inherits": "linux-release",
+      "binaryDir": "${sourceDir}/build/horus-r1-lab-release",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/horus-r1.cmake",
+      "cacheVariables": {
+        "SBK_EDGE_ENABLE_QEMU_ARM64": "ON",
+        "SBK_EDGE_ENABLE_MANAGER_WEB": "ON",
+        "SBK_EDGE_ENABLE_LINUX_PORTS_LAB": "ON",
+        "SBK_EDGE_WARNINGS_AS_ERRORS": "ON",
+        "SBK_EDGE_HOST_PROTOC": "$env{SBK_EDGE_HOST_PROTOC}",
+        "SBK_EDGE_HOST_PROTOC_SHA256": "$env{SBK_EDGE_HOST_PROTOC_SHA256}"
+      }
+    },
+    {
+      "name": "horus-r1-pl10-release",
+      "displayName": "Horus R1 ARM64 PL10 bench staging",
+      "inherits": "horus-r1-lab-release",
+      "binaryDir": "${sourceDir}/build/horus-r1-pl10-release",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF",
+        "SBK_EDGE_HORUS_PL10_STAGE": "ON",
+        "SBK_EDGE_ENABLE_LINUX_PORTS_LAB": "OFF"
       }
     },
     {
@@ -70,6 +96,23 @@
       "name": "linux-release",
       "configurePreset": "linux-release",
       "jobs": 2
+    },
+    {
+      "name": "horus-r1-lab-release",
+      "configurePreset": "horus-r1-lab-release",
+      "jobs": 2,
+      "targets": [
+        "sbk-edge-runtime",
+        "sbk-edge-ipc-lab",
+        "sbk-edge-linux-ports-lab",
+        "sbk-edge-manager-web"
+      ]
+    },
+    {
+      "name": "horus-r1-pl10-release",
+      "configurePreset": "horus-r1-pl10-release",
+      "jobs": 2,
+      "targets": ["sbk-edge-runtime-production", "sbk-edge-manager-web"]
     },
     {
       "name": "linux-asan",

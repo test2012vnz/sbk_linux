@@ -43,6 +43,14 @@ credentials() {
 }
 before=$(environment_hash)
 [ "${#before}" -eq 64 ]
+# The confirmed slot can be primary on a later cold boot. The readonly
+# native handler resolves BOOT_ORDER and remaining attempts from NOR.
+primary_boot=$(/bin/boot-handler-lab /etc/sbk-boot-source.json get-primary)
+case "$primary_boot" in
+    A) expected_primary=rootfs.0 ;;
+    B) expected_primary=rootfs.1 ;;
+    *) exit 2 ;;
+esac
 /bin/rauc-process-lab dbus > /run/rauc-lab/dbus.log 2>&1 &
 dbus_pid=$!
 count=0
@@ -55,7 +63,13 @@ done
 /bin/rauc-process-lab rauc > /run/rauc-lab/rauc.log 2>&1 &
 rauc_pid=$!
 count=0
-while ! $b timeout 5 /bin/rauc --conf=/etc/rauc/system.conf status --output-format=json > /run/rauc-lab/status.json 2> /run/rauc-lab/client.log; do
+status_ready() {
+    $b timeout 5 /bin/rauc --conf=/etc/rauc/system.conf status --output-format=json > /run/rauc-lab/status.json 2> /run/rauc-lab/client.log || return 1
+    $b grep -q '"compatible"[[:space:]]*:[[:space:]]*"sbk.edge.qemu.readonly-lab"' /run/rauc-lab/status.json &&
+    $b grep -q '"booted"[[:space:]]*:[[:space:]]*"[AB]"' /run/rauc-lab/status.json &&
+    $b grep -q '"boot_primary"[[:space:]]*:[[:space:]]*"'"$expected_primary"'"' /run/rauc-lab/status.json
+}
+while ! status_ready; do
     kill -0 "$rauc_pid"
     [ "$count" -lt 20 ]
     $b sleep 0.1

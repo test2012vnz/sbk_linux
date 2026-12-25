@@ -7,6 +7,7 @@
 #include <string>
 
 namespace sbk::edge::manager {
+struct ConfigBranchRegistryFence;
 enum class OwnerAction { read_view, take_apply, save, provision, upgrade_metadata, reconcile, query_operation,
                          register_session, revoke_session, start_apply, receive_receipt, confirm, factory_reset, query_reset,
                          recover_network, inspect_storage, prepare_branch, query_branch, reconcile_branches, recover_branch,
@@ -28,6 +29,9 @@ public:
     // branch-preparation authority cannot freeze or unfreeze configuration.
     [[nodiscard]] virtual bool source_maintenance_allowed(const storage::ConfigBranchForkPlan&) const noexcept { return false; }
     [[nodiscard]] virtual bool source_release_allowed(const storage::ConfigBranchForkPlan&) const noexcept { return false; }
+    // Borrowed immutable fence for the life of the lease. The serial worker
+    // checks the actual registry after opening it and before mutation.
+    [[nodiscard]] virtual const ConfigBranchRegistryFence* registry_fence() const noexcept { return nullptr; }
 };
 struct AuthorizationScope {
     OwnerAction action;
@@ -39,6 +43,9 @@ struct AuthorizationScope {
     const storage::ConfigVersion* recovery_source{};  // Borrowed only during authorize().
     const storage::ConfigBranchForkPlan* branch_plan{};
     OwnerId branch_operation{};
+    OwnerId branch_trace{};
+    std::uint64_t branch_registry_revision{};
+    bool restore_site_storage{};
 };
 struct Authorization {
     std::string actor_id;

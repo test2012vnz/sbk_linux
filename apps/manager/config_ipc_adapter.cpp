@@ -2,6 +2,7 @@
 #include <sbk_edge/ipc/manager_config/codec.hpp>
 #include "config_apply_state.hpp"
 #include <openssl/rand.h>
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -107,6 +108,7 @@ class Adapter final : public mc::Handler {
         std::optional<mc::Error> receipt_error;
         ApplyLease lease;
         std::optional<mc::Delivery> delivery;
+        std::optional<mc::NetworkObservation> observation;
     };
     struct Closed { std::string principal; Uuid transport; mc::ParticipantSession session; };
 public:
@@ -135,6 +137,7 @@ public:
             !options_.authorize(s.principal, OwnerAction::take_apply) ||
             !options_.authorize(s.principal, OwnerAction::receive_receipt)) { begin_close(s, at); }
         if (!s.closing) { return; }
+        if (options_.observation) { options_.observation({}); }
         if (at >= s.close_deadline) { slot_.reset(); return; }
         if (s.opened || s.receipt) { return; }
         if (!s.registered || !owner_running) { finish_close(s); return; }
@@ -153,6 +156,7 @@ public:
         }
     }
     void closed() noexcept override {
+        if (options_.observation) { options_.observation({}); }
         // Exact-token revoke is safe if a new transport has already registered.
         if (slot_) {
             slot_->lifetime->invalidate();
@@ -163,6 +167,10 @@ public:
     }
     std::optional<mc::Payload> handle(const mc::RequestContext& ctx, const mc::Payload& payload) override {
         tick(ctx.now_ns);
+        if (const auto* wan = std::get_if<mc::WanOperationRequest>(&payload)) {
+            if (!options_.wan) { return mc::Error{ErrorCode::unsupported_operation}; }
+            return options_.wan(*wan, time_at(ctx.deadline_ns));
+        }
         const auto owner = options_.owner();
         const auto reader = options_.authorize(ctx.principal, OwnerAction::read_view);
         if (!reader) { return mc::Error{ErrorCode::forbidden}; }
@@ -192,6 +200,15 @@ public:
                 projection(*pinned.site(), hardware_) : projection(*pinned.network(), hardware_);
             return mc::Desired{std::move(stamp), std::move(projected)};
         }
+        if (const auto* get = std::get_if<mc::GetNetworkObservation>(&payload)) {
+            return read_observation(ctx.now_ns, get->expected, stamp);
+        }
+        if (const auto* publish = std::get_if<mc::PublishNetworkObservation>(&payload)) {
+            return publish_observation(ctx, publish->session, publish->snapshot, stamp, *pinned.network(), pinned.status().apply_id);
+        }
+        if (const auto* proof = std::get_if<mc::PublishNetworkPolicyProof>(&payload)) {
+            return publish_observation(ctx, proof->session, proof->snapshot, stamp, *pinned.network(), pinned.status().apply_id);
+        }
         if (network_v2 && !ctx.network_apply_v2) { return mc::Error{ErrorCode::unsupported_feature}; }
         if (std::holds_alternative<mc::OpenParticipant>(payload)) { return open(ctx, owner, stamp); }
         if (const auto* get = std::get_if<mc::GetApply>(&payload)) { return deliver(ctx, get->session, std::move(stamp)); }
@@ -204,6 +221,66 @@ private:
     ipc::ProfileHash hardware_;
     std::optional<Slot> slot_;
     std::optional<Closed> closed_;
+    mc::Payload read_observation(std::int64_t now, const mc::Version& expected, const mc::OwnerStatus& stamp) const {
+        if (stamp.current != expected) { return mc::Error{ErrorCode::view_changed}; }
+        if (!slot_ || slot_->closing || !slot_->registered || !slot_->observation || stamp.apply != mc::ApplyPhase::applied) {
+            return mc::NetworkObservationView{};
+        }
+        const auto& cached = *slot_->observation;
+        if (cached.version != expected || cached.sampled_ns > now) { return mc::NetworkObservationView{}; }
+        if (now - cached.sampled_ns >= mc::network_observation_max_age_ns) { return mc::NetworkObservationView{{}, cached.sampled_ns}; }
+        auto snapshot = cached;
+        snapshot.policy.reset();
+        mc::expire_network_leases(snapshot);
+        if (snapshot.ports.empty() && !snapshot.dns) { return mc::NetworkObservationView{}; }
+        return mc::NetworkObservationView{std::move(snapshot), {}};
+    }
+    mc::Payload publish_observation(const mc::RequestContext& ctx, const mc::ParticipantSession& session,
+        const mc::NetworkObservation& sample, const mc::OwnerStatus& stamp, const config::NetworkConfig& network,
+        const OwnerId& active_apply) {
+        if (!slot_ || !matches(*slot_, ctx, session) || slot_->closing || !slot_->registered ||
+            !options_.authorize(ctx.principal, OwnerAction::take_apply)) { return mc::Error{ErrorCode::forbidden}; }
+        auto& slot = *slot_;
+        if (stamp.current != sample.version || stamp.apply != mc::ApplyPhase::applied || !slot.latest ||
+            slot.latest->key.version != sample.version || slot.latest->outcome != mc::Outcome::applied) {
+            return mc::Error{ErrorCode::view_changed};
+        }
+        if (sample.policy && (!network.policy_v2 || sample.policy->apply != slot.latest->key.apply ||
+            sample.policy->apply != unhex<16>(id_text(active_apply)) ||
+            sample.policy->tunnel_open != (network.policy_v2->ipsec && network.policy_v2->ipsec->enabled))) {
+            return mc::Error{ErrorCode::view_changed};
+        }
+        const auto port_config = [&](std::string_view id) {
+            return std::find_if(network.ethernet.begin(), network.ethernet.end(), [id](const auto& entry) {
+                return entry.port_id == id;
+            });
+        };
+        if (sample.hardware != hardware_ || sample.sampled_ns > ctx.now_ns ||
+            ctx.now_ns - sample.sampled_ns >= mc::network_observation_max_age_ns ||
+            std::any_of(sample.ports.begin(), sample.ports.end(), [&](const auto& port) {
+                const auto entry = port_config(port.id);
+                return entry == network.ethernet.end() ||
+                    (entry->role == config::EthernetRole::disabled && port.address) ||
+                    (port.gateway && entry->role != config::EthernetRole::wan);
+            })) { return mc::Error{ErrorCode::bad_request}; }
+        if (sample.dns) {
+            const auto& dns = *sample.dns;
+            const auto source = dns.source_port_id ? port_config(*dns.source_port_id) : network.ethernet.end();
+            if (dns.sampled_ns > ctx.now_ns || (!dns.servers.empty() && !dns.source_port_id) ||
+                (dns.source_port_id && (source == network.ethernet.end() || source->role != config::EthernetRole::wan))) {
+                return mc::Error{ErrorCode::bad_request};
+            }
+        }
+        if (slot.observation && (sample.sequence <= slot.observation->sequence ||
+            sample.sampled_ns <= slot.observation->sampled_ns)) {
+            if (sample != *slot.observation) { return mc::Error{ErrorCode::bad_request}; }
+        } else {
+            slot.observation = sample;
+            if (options_.observation) { options_.observation(std::make_shared<const mc::NetworkObservation>(sample)); }
+        }
+        if (sample.policy) { return mc::NetworkPolicyProofAck{sample.sequence}; }
+        return mc::NetworkObservationAck{sample.sequence};
+    }
     static bool matches(const Slot& s, const mc::RequestContext& ctx, const mc::ParticipantSession& session) {
         return s.principal == ctx.principal && s.transport == ctx.transport_session && s.session == session;
     }

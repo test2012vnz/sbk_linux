@@ -152,6 +152,10 @@ public:
     [[nodiscard]] StoreResult pin(const ConfigVersion& version);
     [[nodiscard]] StoreResult unpin(const ConfigVersion& version);
     [[nodiscard]] StoreResult collect_garbage();
+    // Generation-only collection under the serial owner. Optionally retains a
+    // live caller's applied version in addition to all durable references.
+    [[nodiscard]] StoreResult collect_unreferenced_generations(const ConfigVersion& expected,
+        const ConfigVersion* applied, FileOperation operation);
     [[nodiscard]] StoreResult operation_status(std::string_view operation_id) const;
     // Same serial owner/lock. Reset authority and participant safety belong to Manager.
     [[nodiscard]] ConfigResetResult prepare_reset(ConfigResetPlan plan, FileOperation operation = {});

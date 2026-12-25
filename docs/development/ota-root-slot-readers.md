@@ -31,8 +31,20 @@ trong actual current slot; readonly view vẫn đọc file có noexec mount.
 C++ ELF ReadAt frontend dùng chung parser với byte-span, chỉ alloc bounded header/
 note buffers, không load cả ELF. Whole-file hash stream64KiB. FileView giữ root/
 metadata/helper fds và inode/mode/UID/GID/link/size/mtime/ctime; check mở lại fixed
-paths và đối chiếu stamps. RO filesystem, owner lease và full image proof là các
+paths và đối chiếu stamps. FileView giữ SHA-256 của metadata lúc đọc ban đầu.
+Mỗi lần check đọc lại metadata từ descriptor của đường dẫn đã xác minh, tối đa
+8 KiB, rồi đối chiếu SHA-256 và stat sau khi đọc. Thay đổi nội dung cùng kích
+thước vẫn bị chặn khi mtime và ctime giữ nguyên trong cùng một nhịp của kernel.
+Metadata tiếp tục dùng version 1. RO filesystem, owner lease và full image proof là các
 phần của authority; FileView riêng trong unit fixture không cấp quyền Root/OTA.
+
+Với COW activation, Root áp dụng thêm kiểm tra Manager trên hai slot đã đối
+chiếu raw image digest của install record. Mở `bin/sbk-edge-manager-config-lab`
+từ mỗi root detached, kiểm owner/mode/inode, ARM64 và exact note reader của
+branch registry 1–2, selection 1 và install context 1. Giữ descriptor và kiểm
+lại trước NOR grant. COW inspection sau reboot kiểm cả hai slot trước ghi
+record recovery. COW cũng kiểm Manager reader trước khi bỏ activation draft
+dở. Các chế độ legacy tiếp tục dùng các note Root hiện hành.
 
 ## Inventory và boundary ghi
 

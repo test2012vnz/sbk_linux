@@ -26,6 +26,17 @@ Manager vẫn lưu desired dạng JSON. Net-agent dùng một executor cho kerne
 
 Chỉ WAN dùng DHCPv4 trong N3. Adapter validate IPv4, subnet mask, router và tối đa bốn địa chỉ DNS từ lease. Agent chặn subnet trùng LAN hoặc route hiện có, kiểm tra ARP với client và ghi address có lifetime hữu hạn. Default route DHCP có protocol `dhcp`. Gateway WAN tĩnh dùng protocol `static`. WAN static có thể lấy DNS từ file desired. DNS lab nằm trong `resolv.conf` ở thư mục fixture riêng và được atomic replace qua thao tác file Linux. Danh sách DNS rỗng không có file hiệu lực. Fixture kiểm truy vấn DNS độc lập. Trạng thái được agent quản lý là cấu hình resolver hiệu lực và trạng thái lease.
 
+Đường đọc PL10 dùng cùng worker của Linux backend để lấy mẫu Netlink và
+resolver khi đang không có apply. Chỉ publish cấu hình vừa được owner
+công nhận và còn khớp port ID, binding phần cứng và quyền sở hữu hiện
+tại. Nhịp lấy mẫu 1 giây, ngân sách đọc 100 ms và publish tối đa
+120 ms. Mất lease DHCP hoặc bằng chứng sai loại bỏ giá trị liên quan.
+RPC publish chạy riêng với receipt và hết hạn độc lập.
+Với backend DHCP thường, DNS đổi khi renew làm thu hồi lease theo
+policy NT02. API ẩn dữ liệu cũ rồi cho thấy DNS mới sau khi apply và
+đọc lại thành công.
+[Hành vi API và ca HTTPS](web-ui-v14-foundation-api.md#mạng-v2-và-dữ-liệu-đang-chạy).
+
 Trước receipt cuối, agent đọc lại link, địa chỉ/prefix/lifetime, route và DNS. Khi đang chờ ACK cuối, bản undo còn hiệu lực và có kiểm hạn lease trước mỗi lần gửi `applied`. Khi ACK khớp đầy đủ, executor chốt trạng thái theo revision. Renew cùng tuple làm mới lifetime và giữ revision. Renew đổi tuple, mất process/kênh hook, NAK hoặc hết hạn làm lease mất hiệu lực. Trong trường hợp ownership còn xác minh được, agent dọn DNS, default route và địa chỉ động, giữ LAN. Nếu danh tính hoặc quyền sở hữu đổi, agent báo `lease_cleanup_failed` và từ chối apply mới. Manager có thể vẫn hiển thị kết quả apply lịch sử trong khi agent đã báo `lease_lost`.
 
 Mất phiên Manager trong giao dịch khiến executor hủy và hoàn tác. Chỉ phục hồi baseline DHCP còn hợp lệ và còn client duy trì. Khi Manager mất phiên sau ACK, renew cùng tuple và cleanup tiếp tục theo lifecycle DHCP. Sau mất lease, cần apply mới để cấp lại địa chỉ. Không có migration wire v1 hoặc schema. NetworkManager production và phục hồi sau khi chính net-agent bị kill hoặc mất nguồn thuộc phạm vi khác.

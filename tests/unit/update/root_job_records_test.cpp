@@ -73,6 +73,12 @@ protected:
     }
     void SetUp() override { make(); }
     void create() { auto result = owner->create(plan); ASSERT_TRUE(result.ok()) << static_cast<int>(result.error); session = std::move(result.session); ASSERT_TRUE(session); }
+    void reopen_faults(const std::shared_ptr<file_test::FaultControl>& faults) {
+        session.reset(); owner.reset();
+        auto opened=platform::linux::open_durable_files(root.path,io); ASSERT_TRUE(opened.ok());
+        owner=std::make_unique<RootJobRecordStore>(std::make_unique<file_test::FaultFiles>(std::move(opened.files),faults),4,64U*1024U);
+        auto result=owner->open(plan); ASSERT_TRUE(result.ok()); session=std::move(result.session);
+    }
     std::filesystem::path directory() const { return root.path / ("job-" + plan.scope.reservation_id); }
     std::filesystem::path path(std::string_view key) const {
         const auto& rows = session->request().records;
@@ -114,6 +120,116 @@ TEST_F(RootRecords, CaptureRejectsUnboundedOrInsufficientBudgetsWithoutRevokingS
     }
     EXPECT_TRUE(session->capture(8320).ok());
 }
+TEST_F(RootRecords, StrictCaptureVerifiesUnusedCapacityAsOneReadOnlyBatch) {
+    create(); ASSERT_TRUE(session->put("intent","first").ok());
+    auto faults=std::make_shared<file_test::FaultControl>(); faults->forward_record_operations=true;
+    reopen_faults(faults);
+    unsigned batches{};
+    faults->observe=[&](auto method,auto,bool after){if(method=="verify_unused_records"&&!after){++batches;}};
+    const auto syncs=io->syncs,writes=io->writes,allocations=io->allocations;
+    const auto captured=session->capture(8320,{},RootJobRecordCapture::verify_unused_extents);
+    ASSERT_TRUE(captured.ok()); ASSERT_EQ(captured.records.size(),3U);
+    EXPECT_EQ(captured.records[0].payload,"first");
+    EXPECT_EQ(captured.records[1].state,RootJobRecordState::unused_bytes);
+    EXPECT_EQ(captured.records[2].state,RootJobRecordState::unused_bytes);
+    EXPECT_EQ(batches,1U); EXPECT_EQ(io->syncs,syncs); EXPECT_EQ(io->writes,writes); EXPECT_EQ(io->allocations,allocations);
+    batches=0; EXPECT_TRUE(session->check().ok()); EXPECT_EQ(batches,1U);
+    batches=0;
+    const auto retained = session->inspect_retention_binding();
+    ASSERT_TRUE(retained.ok());
+    EXPECT_TRUE(retained.binding);
+    EXPECT_EQ(batches, 1U);
+    EXPECT_EQ(io->syncs,syncs); EXPECT_EQ(io->writes,writes); EXPECT_EQ(io->allocations,allocations);
+}
+TEST_F(RootRecords, RetentionBindingRejectsMutationBeforeUnusedExtentVerification) {
+    create();
+    auto faults = std::make_shared<file_test::FaultControl>();
+    faults->forward_record_operations = true;
+    reopen_faults(faults);
+    const auto target = path("witness");
+    bool injected{};
+    faults->observe = [&](auto method, auto, bool after) {
+        if (method == "verify_unused_records" && !after && !injected) {
+            std::fstream file(target, std::ios::in | std::ios::out | std::ios::binary);
+            file.put('x');
+            file.close();
+            ASSERT_TRUE(file);
+            injected = true;
+        }
+    };
+    const auto retained = session->inspect_retention_binding();
+    EXPECT_TRUE(injected);
+    EXPECT_EQ(retained.error, Error::recovery_required);
+    EXPECT_FALSE(retained.binding);
+}
+
+TEST_F(RootRecords, PinnedCaptureRechecksBytesAndExtentsWithoutASecondClassificationRead) {
+    create();
+    ASSERT_TRUE(session->put("intent", "first").ok());
+    auto faults = std::make_shared<file_test::FaultControl>();
+    faults->forward_record_operations = true;
+    reopen_faults(faults);
+    const auto full = session->capture(8320, {}, RootJobRecordCapture::verify_unused_extents);
+    const auto pinned = session->pin_capture(8320);
+    ASSERT_TRUE(full.ok());
+    ASSERT_TRUE(pinned.ok() && pinned.pin);
+    const auto& snapshot = pinned.pin->snapshot();
+    ASSERT_EQ(snapshot.records.size(), full.records.size());
+    for (std::size_t i = 0; i < snapshot.records.size(); ++i) {
+        EXPECT_EQ(snapshot.records[i].state, full.records[i].state);
+        EXPECT_EQ(snapshot.records[i].payload, full.records[i].payload);
+    }
+    unsigned classification_reads{}, batches{}, comparisons{};
+    faults->observe = [&](auto method, auto, bool after) {
+        if (after) { return; }
+        if (method == "read") { ++classification_reads; }
+        if (method == "verify_unused_records") { ++batches; }
+        if (method == "verify_record") { ++comparisons; }
+    };
+    const auto syncs = io->syncs, writes = io->writes, allocations = io->allocations;
+    ASSERT_TRUE(session->verify_capture(*pinned.pin).ok());
+    EXPECT_EQ(classification_reads, 0U);
+    EXPECT_EQ(batches, 1U);
+    EXPECT_GE(comparisons, 3U); // Two manifest checks and one complete record.
+    EXPECT_EQ(io->syncs, syncs);
+    EXPECT_EQ(io->writes, writes);
+    EXPECT_EQ(io->allocations, allocations);
+
+    auto altered = file_test::get(path("intent"));
+    altered.back() = 'x';
+    file_test::put(path("intent"), altered);
+    EXPECT_FALSE(session->verify_capture(*pinned.pin).ok());
+    EXPECT_FALSE(session->valid());
+}
+
+TEST_F(RootRecords, PinnedCaptureRejectsForeignSessionsAndExpiredOperations) {
+    create();
+    const auto pinned = session->pin_capture(8320);
+    ASSERT_TRUE(pinned.ok() && pinned.pin);
+    const auto foreign = restart();
+    ASSERT_TRUE(foreign.ok());
+    EXPECT_EQ(foreign.session->verify_capture(*pinned.pin).error, Error::invalid_request);
+    EXPECT_TRUE(foreign.session->valid());
+    const auto fresh = foreign.session->pin_capture(8320);
+    ASSERT_TRUE(fresh.ok() && fresh.pin);
+    const sbk::edge::storage::FileOperation expired{std::chrono::steady_clock::now(), {}, nullptr, nullptr};
+    EXPECT_EQ(foreign.session->verify_capture(*fresh.pin, expired).error, Error::cancelled);
+    EXPECT_FALSE(foreign.session->valid());
+}
+TEST_F(RootRecords, StrictCaptureRejectsAChangeAfterZeroReadsBeforeReturningAnyView) {
+    create();
+    auto faults=std::make_shared<file_test::FaultControl>(); faults->forward_record_operations=true;
+    reopen_faults(faults);
+    const auto target=path("witness"); bool injected{};
+    faults->observe=[&](auto method,auto,bool after){
+        if(method=="verify_unused_records"&&!after&&!injected){
+            std::fstream file(target,std::ios::in|std::ios::out|std::ios::binary);
+            file.put('x'); file.close(); ASSERT_TRUE(file); injected=true;
+        }
+    };
+    const auto captured=session->capture(8320,{},RootJobRecordCapture::verify_unused_extents);
+    EXPECT_TRUE(injected); EXPECT_FALSE(captured.ok()); EXPECT_TRUE(captured.records.empty()); EXPECT_FALSE(session->valid());
+}
 TEST_F(RootRecords, CaptureRefusesAnAlteredSlotInsteadOfReturningPartialView) {
     create();ASSERT_TRUE(session->put("intent","first").ok());file_test::put(path("receipt"),"partial");
     const auto snapshot=session->capture(8320);EXPECT_FALSE(snapshot.ok());EXPECT_TRUE(snapshot.records.empty());EXPECT_FALSE(session->valid());
@@ -149,15 +265,213 @@ TEST_F(RootRecords, OneActiveSessionAndStopReleaseLocksButPreserveResources) {
 }
 TEST_F(RootRecords, RetainedJobsCountAndAreNotGarbageCollected) {
     for (unsigned n = 1; n <= 4; ++n) { auto opened = owner->create(request(n)); ASSERT_TRUE(opened.ok()); }
+    const auto syncs=io->syncs,allocations=io->allocations;
+    const auto snapshot=owner->inspect_inventory();
+    ASSERT_TRUE(snapshot.ok());EXPECT_EQ(snapshot.limit,4U);ASSERT_EQ(snapshot.jobs.size(),4U);
+    for(const auto& row:snapshot.jobs){EXPECT_TRUE(row.scope);EXPECT_TRUE(row.retention_binding);EXPECT_GT(row.reserved_bytes,0U);}
+    EXPECT_EQ(io->syncs,syncs);EXPECT_EQ(io->allocations,allocations);
     EXPECT_EQ(owner->create(request(5)).error, Error::capacity);
     EXPECT_EQ(owner->create(request()).error, Error::conflict);
+    EXPECT_EQ(owner->probe_reservation(request(5).scope.reservation_id).error,Error::capacity);
+    EXPECT_EQ(owner->probe_reservation(plan.scope.reservation_id).error,Error::conflict);
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(root.path), std::filesystem::directory_iterator{}), 5);
+}
+TEST_F(RootRecords, RetentionBindingKeepsIdentitiesAndTracksRecordContents) {
+    create();
+    const auto allocated=session->inventory();
+    session.reset();
+    const auto before=owner->inspect_inventory();
+    ASSERT_TRUE(before.ok());ASSERT_EQ(before.jobs.size(),1U);
+    const auto& empty=before.jobs.front().retention_binding;
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(empty->reservation,allocated.root);
+    EXPECT_EQ(empty->reservation_lock,allocated.owner_lock);
+    EXPECT_EQ(empty->manifest,allocated.records.front().file);
+    {
+        auto opened=owner->open(plan);
+        ASSERT_TRUE(opened.ok());
+        ASSERT_TRUE(opened.session->put("intent","new retained bytes").ok());
+    }
+    const auto after=owner->inspect_inventory();
+    ASSERT_TRUE(after.ok());ASSERT_EQ(after.jobs.size(),1U);
+    const auto& written=after.jobs.front().retention_binding;
+    ASSERT_TRUE(written);
+    auto unchanged=*empty;
+    unchanged.records_sha256=written->records_sha256;
+    EXPECT_EQ(*written,unchanged);
+    EXPECT_NE(written->records_sha256,empty->records_sha256);
+    owner.reset();make();
+    const auto reopened=owner->inspect_inventory();
+    ASSERT_TRUE(reopened.ok());ASSERT_EQ(reopened.jobs.size(),1U);
+    EXPECT_EQ(reopened.jobs.front().retention_binding,written);
+}
+TEST_F(RootRecords, CommittedRetirementResumesAfterProcessExitAtEachMutation) {
+    struct Cut { std::string_view method, leaf; };
+    const std::array cuts{Cut{"publish", ".retiring"}, Cut{"unlink", "r000.bin"}, Cut{"unlink", "manifest.json"},
+        Cut{"unlink", "/owner.lock"}, Cut{"rmdir", ".retiring"}};
+    for (const auto& cut:cuts) {
+        SCOPED_TRACE(std::string(cut.method) + " " + std::string(cut.leaf));
+        file_test::TempRoot fixture;
+        const auto wrap=[&](const std::shared_ptr<file_test::FaultControl>& faults) {
+            return std::make_unique<RootJobRecordStore>(std::make_unique<file_test::FaultFiles>(
+                file_test::files(fixture.path),faults),2);
+        };
+        auto faults=std::make_shared<file_test::FaultControl>();
+        faults->forward_record_operations=true;
+        auto job=request(2), kept=request(3);
+        kept.scope.generation=2;
+        auto store=wrap(faults);
+        auto old=store->create(job);
+        ASSERT_TRUE(old.ok());
+        ASSERT_TRUE(old.session->put("intent","retire this record").ok());
+        const auto saved=old.session->inspect_retention_binding();
+        ASSERT_TRUE(saved.ok() && saved.binding);
+        const RootJobRecordRetirement decision{job.scope.reservation_id,*saved.binding};
+        old.session.reset();
+        auto live=store->create(kept);
+        ASSERT_TRUE(live.ok());
+        ASSERT_TRUE(live.session->put("intent","still retained").ok());
+        live.session.reset();
+        EXPECT_EQ(store->probe_reservation(identifier(4)).error,Error::capacity);
+        store.reset();
+
+        const auto child=::fork();
+        ASSERT_GE(child,0);
+        if (child==0) {
+            faults->observe=[&](auto method,auto path,bool after) {
+                if (after && method==cut.method && path.ends_with(cut.leaf)) { ::_exit(83); }
+            };
+            auto worker=wrap(faults);
+            const auto outcome=worker->reclaim_retired(decision);
+            ::_exit(outcome.ok() ? 84 : 85);
+        }
+        int status{};
+        ASSERT_EQ(::waitpid(child,&status,0),child);
+        ASSERT_TRUE(WIFEXITED(status));
+        ASSERT_EQ(WEXITSTATUS(status),83);
+        store=wrap(faults);
+        const auto pending=store->inspect_inventory();
+        ASSERT_TRUE(pending.ok());
+        const auto row=std::ranges::find(pending.jobs,decision.reservation_id,&RootJobRecordInventoryRow::reservation_id);
+        if (cut.method=="rmdir") {
+            EXPECT_EQ(row,pending.jobs.end());
+        } else {
+            ASSERT_NE(row,pending.jobs.end());
+            EXPECT_TRUE(row->retiring);
+            EXPECT_EQ(pending.jobs.size(),2U);
+            EXPECT_EQ(store->probe_reservation(identifier(4)).error,Error::recovery_required);
+            EXPECT_EQ(store->create(request(4)).error,Error::recovery_required);
+            EXPECT_FALSE(store->open_retained({}).ok());
+        }
+        {
+            const auto replay=store->open_retained({}, {}, std::span(&decision,1));
+            ASSERT_TRUE(replay.ok());
+            ASSERT_EQ(replay.sessions.size(),1U);
+            EXPECT_EQ(replay.sessions.front()->read("intent").payload,"still retained");
+        }
+        ASSERT_TRUE(store->reclaim_retired(decision).ok());
+        EXPECT_TRUE(store->reclaim_retired(decision).ok());
+        EXPECT_EQ(store->inspect_inventory().jobs.size(),1U);
+        EXPECT_TRUE(store->probe_reservation(identifier(4)).ok());
+        EXPECT_TRUE(store->create(request(4)).ok());
+    }
+}
+TEST_F(RootRecords, RetirementRefusesWrongContentBindingAndReplacedDetachedRecord) {
+    create();
+    ASSERT_TRUE(session->put("intent","original contents").ok());
+    const auto observed=session->inspect_retention_binding();
+    ASSERT_TRUE(observed.ok() && observed.binding);
+    session.reset();
+    const RootJobRecordRetirement decision{plan.scope.reservation_id,*observed.binding};
+    auto wrong=decision;
+    wrong.binding.records_sha256.front()^=1;
+    EXPECT_EQ(owner->reclaim_retired(wrong).error,Error::recovery_required);
+    ASSERT_TRUE(std::filesystem::exists(directory()/"manifest.json"));
+
+    auto detached=directory();
+    detached+=".retiring";
+    std::filesystem::rename(directory(),detached);
+    file_test::TempRoot backup;
+    const auto record=detached/"r000.bin";
+    const auto original=file_test::get(record);
+    std::filesystem::rename(record,backup.path/"original");
+    file_test::put(record,original);
+    EXPECT_EQ(owner->reclaim_retired(decision).error,Error::recovery_required);
+    EXPECT_TRUE(std::filesystem::exists(detached/"manifest.json"));
+    EXPECT_TRUE(std::filesystem::exists(detached/"r001.bin"));
+    EXPECT_EQ(file_test::get(record),original);
+}
+TEST_F(RootRecords, RetirementChecksTheChildLockAgainAfterAcquiringIt) {
+    create();
+    const auto original=session->inspect_retention_binding();
+    ASSERT_TRUE(original.ok() && original.binding);
+    const RootJobRecordRetirement decision{plan.scope.reservation_id,*original.binding};
+    session.reset();
+    owner.reset();
+    auto detached=directory();
+    detached+=".retiring";
+    std::filesystem::rename(directory(),detached);
+    file_test::TempRoot saved;
+    auto faults=std::make_shared<file_test::FaultControl>();
+    faults->forward_record_operations=true;
+    faults->observe=[&](auto method,auto path,bool after) {
+        if (!after && method=="open_existing_root" && path==detached.filename().string()) {
+            std::filesystem::rename(detached/"owner.lock",saved.path/"owner.lock");
+            file_test::put(detached/"owner.lock","");
+        }
+    };
+    owner=std::make_unique<RootJobRecordStore>(std::make_unique<file_test::FaultFiles>(file_test::files(root.path),faults));
+    EXPECT_EQ(owner->reclaim_retired(decision).error,Error::recovery_required);
+    EXPECT_TRUE(std::filesystem::exists(saved.path/"owner.lock"));
+    EXPECT_TRUE(std::filesystem::exists(detached/"r000.bin"));
+    EXPECT_TRUE(std::filesystem::exists(detached/"manifest.json"));
+}
+TEST_F(RootRecords, RetainedSessionsCannotWriteOrBeOmittedByAnotherActiveReservation) {
+    create(); ASSERT_TRUE(session->put("intent","previous").ok());
+    const auto original=session->inventory();
+    session.reset();
+    auto next=owner->create(request(2)); ASSERT_TRUE(next.ok());
+    EXPECT_EQ(owner->open_retained(plan.scope.reservation_id).error,Error::busy);
+    auto history=owner->open_retained(next.session->request().scope.reservation_id);
+    ASSERT_TRUE(history.ok()); ASSERT_EQ(history.sessions.size(),1U);
+    const auto& old=history.sessions.front();
+    EXPECT_EQ(old->inventory(),original);
+    EXPECT_EQ(old->read("intent").payload,"previous");
+    EXPECT_EQ(old->put("intent","previous").error,Error::invalid_request);
+    EXPECT_TRUE(next.session->put("intent","new").ok());
+    next.session.reset();
+    EXPECT_EQ(owner->create(request(3)).error,Error::busy);
+    owner->stop();
+    EXPECT_FALSE(old->valid());
 }
 TEST_F(RootRecords, PartialJobCountsAgainstQuotaAndIsNeverRecreated) {
     owner.reset(); make(1, std::numeric_limits<std::uint64_t>::max());
     EXPECT_EQ(owner->create(plan).error, Error::capacity); EXPECT_TRUE(std::filesystem::is_directory(directory()));
     EXPECT_EQ(owner->create(plan).error, Error::conflict); EXPECT_EQ(owner->create(request(2)).error, Error::capacity);
+    const auto charged=owner->inspect_inventory();
+    ASSERT_TRUE(charged.ok());ASSERT_EQ(charged.jobs.size(),1U);
+    EXPECT_EQ(charged.jobs.front().reservation_id,plan.scope.reservation_id);
+    EXPECT_FALSE(charged.jobs.front().scope);
     owner.reset(); make(1); EXPECT_FALSE(owner->open(plan).ok());
+}
+TEST_F(RootRecords, InventoryKeepsAReplacedSlotChargedWithoutClaimingItsResources) {
+    create();EXPECT_EQ(owner->inspect_inventory().error,Error::busy);
+    EXPECT_EQ(owner->open_retained({}).error,Error::busy);
+    const auto receipt=path("receipt");
+    const auto original=file_test::get(receipt);
+    session.reset();
+    const file_test::TempRoot backup;
+    const auto held=backup.path/"original";
+    std::filesystem::rename(receipt,held);
+    file_test::put(receipt,original);
+    const auto snapshot=owner->inspect_inventory();
+    ASSERT_TRUE(snapshot.ok());ASSERT_EQ(snapshot.jobs.size(),1U);
+    EXPECT_FALSE(snapshot.jobs.front().scope);
+    EXPECT_FALSE(snapshot.jobs.front().retention_binding);
+    EXPECT_TRUE(std::filesystem::exists(receipt));
+    EXPECT_EQ(owner->open_retained({}).sessions.size(),1U); // Manifest is readable. The replaced slot still fails capture.
+    storage::FileOperation expired;expired.deadline=std::chrono::steady_clock::now();
+    EXPECT_EQ(owner->inspect_inventory(expired).error,Error::cancelled);
 }
 TEST_F(RootRecords, InvalidRequestIsRejectedBeforeCreatingJob) {
     for (unsigned kind = 0; kind < 8; ++kind) {

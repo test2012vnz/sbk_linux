@@ -111,6 +111,14 @@ StatusBuildResult build_status_snapshot(const HardwareRegistry& registry, const 
         if (status.key.id.size() > 64) { return {nullptr, RegistryError::invalid_status}; }
         const auto* declared = registry.find(status.key);
         if (!declared) { return {nullptr, RegistryError::invalid_status}; }
+        const bool linux_ethernet = declared->binding && declared->binding->linux_ethernet.has_value();
+        if ((linux_ethernet && status.simulated_link) ||
+            (status.ethernet && (!linux_ethernet || status.reason || status.health != ResourceHealth::healthy ||
+             (status.ethernet->carrier != LinkState::unknown && status.ethernet->carrier != LinkState::up &&
+              status.ethernet->carrier != LinkState::down))) ||
+            (linux_ethernet && status.health == ResourceHealth::healthy && !status.ethernet)) {
+            return {nullptr, RegistryError::invalid_status};
+        }
         // Index is local to this immutable registry; ResourceKey remains identity.
         const auto index = static_cast<std::size_t>(declared - registry.entries().data());
         if (seen[index] != 0) { return {nullptr, RegistryError::invalid_status}; }

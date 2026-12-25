@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "mode": "lab-dhcp",
+  "management_cidr": "192.168.3.0/24",
+  "ports": [
+    {"id": "ethernet-gbit", "interface": "eth0", "route_metric": 100},
+    {"id": "ethernet-fast", "interface": "eth1", "route_metric": 200}
+  ]
+}

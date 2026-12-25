@@ -182,6 +182,34 @@ TEST_F(ResetOwnerTest, InFlightSaveFinishesWhileQueuedWritesCancelAndResetRechec
     EXPECT_EQ(h.version().revision, old.revision + 1); EXPECT_FALSE(std::filesystem::exists(h.root / "reset-state.json"));
     EXPECT_TRUE(std::filesystem::exists(site_file));
 }
+TEST_F(ResetOwnerTest, Schema2SaveChecksTheResetFenceBeforePublishingBinding) {
+    h.stop();
+    h.allow_network_v2_lab = true;
+    h.authority->network_v2_compatible.store(true);
+    h.start();
+    const auto fixtures = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site";
+    h.network = Json::parse(file_test::get(fixtures / "network-v2-2eth.json"));
+    ASSERT_EQ(h.wait(h.save_async("schema 2 baseline", h.version(), 720)).outcome, OwnerOutcome::saved);
+    const auto baseline = h.version();
+    const auto binding_before = file_test::get(h.root / "bindings/local.json");
+    Gate gate;
+    std::atomic<bool> entered{};
+    BoundaryStop cleanup{h, gate};
+    h.faults->observe = [&](std::string_view method, std::string_view path, bool after) {
+        if (method == "write" && path.starts_with("bindings/local.json.") && after && !entered.exchange(true)) { gate.block(); }
+    };
+    auto saving = h.save_async("candidate before reset", baseline, 721);
+    ASSERT_EQ(saving.outcome, OwnerOutcome::accepted);
+    gate.wait();
+    auto resetting = h.owner->factory_reset(request(baseline));
+    ASSERT_EQ(resetting.outcome, OwnerOutcome::accepted);
+    gate.release();
+    EXPECT_EQ(h.wait(std::move(saving)).outcome, OwnerOutcome::cancelled);
+    EXPECT_EQ(h.wait(std::move(resetting)).outcome, OwnerOutcome::unsupported);
+    EXPECT_EQ(h.version(), baseline);
+    EXPECT_EQ(file_test::get(h.root / "bindings/local.json"), binding_before);
+    EXPECT_FALSE(std::filesystem::exists(h.root / "reset-state.json"));
+}
 TEST_F(ResetOwnerTest, StopBeforeIntentCompletesResetHandleAndDoesNotDetachWorker) {
     env->safety->stall_quiesce.store(true); const auto old = h.version();
     auto resetting = h.owner->factory_reset(request(old)); ASSERT_EQ(resetting.outcome, OwnerOutcome::accepted);

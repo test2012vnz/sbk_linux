@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cập nhật Horus</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; background: #edf1f4; color: #142637 }
+  main { max-width: 34rem; margin: 7vh auto; padding: 1.5rem; background: #fff; border: 1px solid #c8d5df; border-radius: .8rem }
+  h1 { margin: 0 0 1rem; font-size: 1.65rem }
+  label { display: block; margin-top: .8rem }
+  input, button { font: inherit; padding: .5rem .7rem; box-sizing: border-box }
+  input { width: 100%; border: 1px solid #8298aa; border-radius: .35rem }
+  input[type=file] { border: 0; padding-left: 0 }
+  button { margin: .8rem .5rem 0 0; border: 0; border-radius: .35rem; color: white; background: #145a73 }
+  button:disabled { background: #507380; opacity: .7 }
+  #status { margin: 1rem 0 0; min-height: 1.5rem; overflow-wrap: anywhere }
+  small { color: #415869 }
+  @media (max-width: 38rem) { main { margin: 1rem } }
+</style>
+<main>
+  <h1>Cập nhật Horus</h1>
+  <section id="login">
+    <label for="username">Tài khoản quản trị</label>
+    <input id="username" autocomplete="username" maxlength="64">
+    <label for="password">Mật khẩu</label>
+    <input id="password" type="password" autocomplete="current-password" maxlength="128">
+    <button id="sign-in">Đăng nhập</button>
+  </section>
+  <section id="update" hidden>
+    <label for="bundle">Gói cập nhật đã ký</label>
+    <input id="bundle" type="file" accept=".raucb">
+    <small>Định dạng .raucb, tối đa 50 MiB</small><br>
+    <button id="upload">Tải lên để xác minh</button>
+    <button id="install" disabled>Cài và khởi động lại</button>
+    <button id="retry" hidden>Xác minh lại gói</button>
+    <button id="logout">Đăng xuất</button>
+  </section>
+  <p id="status" aria-live="polite"></p>
+</main>
+<script>
+  'use strict';
+  const el = id => document.getElementById(id);
+  const auth = '/api/v1/auth/session';
+  const api = '/api/v1/ota/';
+  const messages = {
+    verifying: 'Đã nhận gói. Root đang xác minh chữ ký và slot đích.',
+    verified: 'Gói hợp lệ. Bạn có thể xác nhận cài đặt.',
+    installing: 'Đang chuẩn bị, ghi và đọc lại slot cập nhật.',
+    installed: 'Đã cài. Horus đang chuẩn bị khởi động lại.',
+    trial: 'Horus đang chạy thử slot mới và kiểm sức khỏe.',
+    confirmed: 'Cập nhật thành công. Horus đã xác nhận slot mới.',
+    rolled_back: 'Horus đã quay về slot trước.',
+    verification_failed: 'Root từ chối gói. Kiểm tra chữ ký, nền tảng và slot đích.',
+    install_failed: 'Cài đặt dừng. Cần kiểm tra nhật ký OTA.',
+    hash_mismatch: 'SHA-256 của gói nhận được không khớp.',
+    forbidden: 'Cần tài khoản quản trị OTA.',
+    busy: 'Horus đang giữ một công việc cập nhật khác.',
+    no_space: 'Vùng staging không đủ chỗ.',
+    transfer_interrupted: 'Truyền gói bị gián đoạn.',
+    updater_unavailable: 'Chưa kết nối được chủ OTA.',
+    missing: 'Horus chưa ghi nhận công việc này.',
+  };
+  const paused = new Set(['verifying', 'verified', 'installing', 'installed', 'trial', 'install_failed']);
+  let job = localStorage.getItem('horus-ota-job') || '';
+  let watching = false, sending = false, statusBusy = false;
+  let retryRefusedJob = '';
+  const show = text => { el('status').textContent = text; };
+  function session(on) {
+    watching = on;
+    el('login').hidden = on;
+    el('update').hidden = !on;
+    el('install').disabled = true;
+    el('retry').hidden = true;
+  }
+  function render(state) {
+    el('install').disabled = state !== 'verified';
+    el('retry').hidden = state !== 'install_failed' || retryRefusedJob === job;
+    el('upload').disabled = sending || paused.has(state);
+    show(messages[state] || 'Chưa đọc được kết quả cập nhật.');
+  }
+  async function request(path, options = {}) {
+    const reply = await fetch(path, {cache: 'no-store', credentials: 'same-origin', ...options});
+    const data = await reply.json();
+    return {code: reply.status, state: data.state || data.error};
+  }
+  async function refresh() {
+    if (!watching || !job || sending || statusBusy) return;
+    statusBusy = true;
+    try {
+      const result = await request(api + 'status', {headers: {'X-OTA-Job': job}});
+      if (result.code === 401) {
+        session(false);
+        show('Đăng nhập lại để xem kết quả cập nhật.');
+      } else {
+        render(result.state);
+      }
+    } catch {
+      el('install').disabled = true;
+      show('Đang chờ Horus kết nối lại…');
+    } finally { statusBusy = false; }
+  }
+  el('sign-in').onclick = async () => {
+    el('sign-in').disabled = true;
+    const password = el('password').value;
+    el('password').value = '';
+    try {
+      const result = await request(auth, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username: el('username').value, password})});
+      if (result.code === 200) { session(true); show(''); await refresh(); }
+      else show('Đăng nhập không thành công.');
+    } catch { show('Chưa kết nối được Horus.'); }
+    finally { el('sign-in').disabled = false; }
+  };
+  el('password').onkeydown = event => { if (event.key === 'Enter') el('sign-in').click(); };
+  el('logout').onclick = async () => {
+    try { await request(auth, {method: 'DELETE'}); } catch {}
+    session(false);
+    show('');
+  };
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  el('upload').onclick = async () => {
+    const file = el('bundle').files[0];
+    if (!file || !file.name.toLowerCase().endsWith('.raucb') || !file.size || file.size > 50 * 1024 * 1024) {
+      show('Chọn gói .raucb có dung lượng tối đa 50 MiB.');
+      return;
+    }
+    sending = true;
+    el('upload').disabled = true;
+    el('install').disabled = true;
+    show('Đang tính SHA-256 và tải gói lên…');
+    try {
+      const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())));
+      job = hex(crypto.getRandomValues(new Uint8Array(16)));
+      localStorage.setItem('horus-ota-job', job);
+      const reply = await request(api + 'upload', {method: 'POST', body: file,
+        headers: {'Content-Type': 'application/octet-stream', 'X-OTA-Job': job, 'X-OTA-SHA256': digest}});
+      if (reply.code === 201) render('verifying');
+      else if (reply.code === 401) { session(false); show('Phiên đã hết. Đăng nhập lại để tải gói.'); }
+      else show(messages[reply.state] || 'Chưa xác định được kết quả tải gói.');
+    } catch { show('Kết nối tải gói bị gián đoạn.'); }
+    finally { sending = false; el('upload').disabled = false; }
+    await refresh();
+  };
+  el('install').onclick = async () => {
+    if (!window.confirm('Cài gói đã xác minh và khởi động lại Horus?')) return;
+    el('install').disabled = true;
+    try {
+      const result = await request(api + 'install', {method: 'POST', headers: {'X-OTA-Job': job}});
+      if (result.code === 401) { session(false); show('Đăng nhập lại để cài gói.'); }
+      else render(result.state);
+    } catch { show('Đang chờ Horus kết nối lại…'); }
+  };
+  el('retry').onclick = async () => {
+    if (sending) return;
+    sending = true;
+    el('retry').hidden = true;
+    try {
+      const result = await request(api + 'install', {method: 'POST', headers: {'X-OTA-Job': job}});
+      if (result.code === 401) {
+        session(false);
+        show('Đăng nhập lại để xác minh gói.');
+      } else if (result.code === 409) {
+        retryRefusedJob = job;
+        render('install_failed');
+      } else {
+        render(result.state);
+      }
+    } catch { show('Đang chờ Horus kết nối lại…'); }
+    finally { sending = false; }
+  };
+  setInterval(refresh, 3000);
+</script>
+</html>

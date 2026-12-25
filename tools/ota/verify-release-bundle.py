@@ -18,6 +18,7 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST_LIMIT = 128 * 1024
 BUNDLE_LIMIT = 512 * 1024 * 1024
+HORUS_BENCH = 'sbk.edge.horus-r1.ota-bench'
 LIBC = ctypes.CDLL(None, use_errno=True)
 
 
@@ -146,7 +147,15 @@ def verify(reader_json, probe, unsquashfs, bundle_path, keyring_path, expected_c
             before, key_before = identity(bundle_fd), identity(key_fd)
             bundle_hash, key_hash = sha_fd(bundle_fd, deadline), sha_fd(key_fd, deadline)
             signed = unique_json(bounded_run([metadata['reader'], bundle_fd, key_fd], environment, deadline, 4096, (bundle_fd, key_fd)))
-            if set(signed) != {'protocol', 'manifest_sha256', 'rauc_manifest_sha256', 'compatible', 'version', 'valid_from_utc_ms', 'valid_until_utc_ms'} or signed['protocol'] != 'sbk.edge.rauc-reader.v2':
+            fields = {'protocol', 'manifest_sha256', 'rauc_manifest_sha256', 'compatible', 'version', 'valid_from_utc_ms', 'valid_until_utc_ms'}
+            horus = signed.get('compatible') == HORUS_BENCH
+            payload_fields = {'target_bootname', 'fit_sha256', 'fit_bytes', 'rootfs_sha256', 'rootfs_bytes'} if horus else set()
+            if set(signed) != fields | payload_fields or signed['protocol'] != ('sbk.edge.rauc-reader.v3' if horus else 'sbk.edge.rauc-reader.v2'):
+                raise Rejected('reader_protocol')
+            if horus and (signed['target_bootname'] not in ('A', 'B') or any(
+                    type(signed[name + '_bytes']) is not int or not 0 < signed[name + '_bytes'] <= limit * 1024 * 1024 or
+                    not isinstance(signed[name + '_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', signed[name + '_sha256'])
+                    for name, limit in (('fit', 24), ('rootfs', 32)))):
                 raise Rejected('reader_protocol')
             if any(type(signed[name]) is not int for name in ('valid_from_utc_ms', 'valid_until_utc_ms')) or not signed['valid_from_utc_ms'] <= time.time_ns() // 1000000 < signed['valid_until_utc_ms']:
                 raise Rejected('certificate_time')
@@ -182,7 +191,8 @@ def verify(reader_json, probe, unsquashfs, bundle_path, keyring_path, expected_c
                     'bundle_sha256': bundle_hash, 'bundle_bytes': before[2], 'keyring_sha256': key_hash,
                     'rauc_manifest_sha256': signed['rauc_manifest_sha256'], 'product': parsed,
                     'reader_sha256': metadata['reader_sha256'], 'probe_sha256': probe_hash,
-                    'unsquashfs_sha256': squash_hash, 'install_authority': False}
+                    'unsquashfs_sha256': squash_hash, 'install_authority': False,
+                    **({'horus_payloads': {name: signed[name] for name in sorted(payload_fields)}} if horus else {})}
         finally:
             os.close(key_fd)
     finally:

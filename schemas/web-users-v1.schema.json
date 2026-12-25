@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Manager Web startup accounts v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "users"],
+  "properties": {
+    "schema_version": {"const": 1, "type": "integer"},
+    "users": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "role", "disabled", "salt_hex", "password_hash_hex"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+          "role": {"enum": ["viewer", "operator", "admin", "restricted"]},
+          "disabled": {"type": "boolean"},
+          "salt_hex": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+          "password_hash_hex": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    }
+  },
+  "description": "Private startup input, never an API response. Backend also rejects duplicate IDs/salts/JSON keys, floating numeric representations, and input above 16 KiB. PBKDF2-HMAC-SHA256 with 600000 iterations."
+}

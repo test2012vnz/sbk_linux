@@ -14,13 +14,13 @@ SiteConfigLoadResult SiteConfigLoader::load(
 
 `SiteConfigInput` chỉ có borrowed `{name, bytes}` cho thời gian gọi. Loader không đọc file, gọi OS/network, authorize, save hoặc apply. HardwareProfile phải được tạo qua hardware loader hiện có; null profile bị từ chối. Validator không xác nhận tài nguyên vật lý đang tồn tại.
 
-Constructor mặc định biên dịch hai schema v1 nhúng một lần. Constructor có `NetworkSchemaSupport::v1_and_v2` biên dịch thêm schema network v2. Schema hỏng ở build gây exception khi khởi tạo. Các lần load dùng lại validator. Không có schema resolver mạng hoặc file bên ngoài. Constructor/copy của loader không tạo writer/worker; không công bố thread-safety guarantee mới cho việc dùng chung một instance.
+Constructor mặc định biên dịch ba schema v1 nhúng một lần. Constructor có `NetworkSchemaSupport::v1_and_v2` biên dịch thêm schema network v2. Schema hỏng ở build gây exception khi khởi tạo. Các lần load dùng lại validator. Không có schema resolver mạng hoặc file bên ngoài. Constructor của loader không tạo writer/worker.
 
-Khi valid, result giữ `shared_ptr<const ValidatedSiteBundle>` sở hữu typed site/network DTO, normalized document bytes và hardware digest. Private constructor chỉ loader gọi sau tất cả bước kiểm. Getter trả const reference, snapshot không giữ view vào input hoặc cần giữ profile sống. DTO chứa giá trị riêng; sửa bản copy DTO không sửa bundle. Public API không lộ nlohmann hoặc storage internals.
+Khi valid, result giữ `shared_ptr<const ValidatedSiteBundle>` sở hữu typed site/network/storage DTO, normalized document bytes và hardware digest. Private constructor chỉ loader gọi sau tất cả bước kiểm. Getter trả const reference. Bundle sở hữu DTO và normalized bytes, nên caller có thể giải phóng input và profile sau khi gọi. Public API không lộ nlohmann hoặc storage internals.
 
 ## Schema và giá trị
 
-Hai schema Draft 7 v1 là [site](../../schemas/site.schema.json) và [network](../../schemas/network.schema.json). Mỗi bundle bắt buộc đủ đúng hai tên một lần, không nhận path/label từ caller. Metadata của bản v1 là `site.json` → `sbk.config.site`/`"1"` và `network.json` → `sbk.config.network`/`"1"`. Hardware digest lấy từ profile đã cung cấp. Payload `schema_version` phải là integer token thuộc phiên bản được constructor hỗ trợ. Token float, string hoặc boolean trả invalid. Integer version chưa bật trả unsupported.
+Hai tài liệu bắt buộc là `site.json` và `network.json`. Tài liệu `storage.json` tùy chọn được nhập theo [OP01.1](op01-history-storage.md). Metadata v1 do loader cấp là `sbk.config.site`, `sbk.config.network` và `sbk.config.storage`, cùng version `"1"`. Mỗi tên xuất hiện tối đa một lần. Hardware digest lấy từ profile đã cung cấp. Payload `schema_version` phải là integer token thuộc phiên bản được constructor hỗ trợ. Token float, string hoặc boolean trả invalid. Integer version chưa bật trả unsupported. [Site](../../schemas/site.schema.json) · [Network](../../schemas/network.schema.json) · [Storage](../../schemas/storage.schema.json).
 
 Site required `site_id` nullable và `display_name`, optional `description`. ID phân biệt case, 1–64 ASCII alphanumeric/underscore/hyphen, ký tự đầu alphanumeric; null biểu diễn chưa gán site. Display name tối đa 128 UTF-8 byte, không rỗng/chỉ space ASCII. Description tối đa 512 byte; cả hai không có NUL/C0/DEL. `description: ""` được bỏ. Không thực hiện association transition hoặc cấp authority từ site ID.
 
@@ -30,7 +30,7 @@ IPv4 DHCP chỉ nhận `mode=dhcp`, nghĩa DHCP **client**. Static required addr
 
 DNS tối đa bốn unicast IPv4 duy nhất, giữ thứ tự ưu tiên, không bắt cùng subnet. DTO dùng optional vector để giữ khác biệt absent/explicit empty array; normalized bytes giữ khai báo này, không tự điền DNS/gateway. Static enabled interfaces không trùng/chồng subnet; DHCP lease/route thực chưa được biết ở validation.
 
-Hai schema v1 dùng exact keys ở mọi tầng, không giữ field lạ hoặc default injection. VLAN/bridge/VRF/IPv6, multi-WAN/failover, DHCP server, Wi-Fi/BT/4G/IPsec không nằm trong v1. Sáu nhóm catalog chưa đăng ký trả unsupported.
+Các schema v1 dùng exact keys ở mọi tầng. Storage áp mặc định ở typed view và giữ nhóm/field vắng mặt trong normalized documents. VLAN/bridge/VRF/IPv6, multi-WAN/failover, DHCP server, Wi-Fi/BT/4G/IPsec không nằm trong network v1. Năm nhóm catalog chưa đăng ký cho bundle này trả unsupported.
 
 ## Network v2 của VP02.1
 
@@ -52,13 +52,13 @@ CP1 WSL Debug ngày 27/11/2026 đạt **64/64** ca `site_config` và **2/2** smo
 
 | Giới hạn | Hành vi |
 | --- | --- |
-| Site/network input | 4 KiB / 64 KiB, bằng trần được nhận nếu còn hợp lệ |
-| Normalized output | Kiểm lại từng trần và tổng 68 KiB trước tạo bundle |
-| Input list | Trên 8 entry trả capacity ngay; trong trần vẫn chỉ hai tên được hỗ trợ |
-| Parser | Depth 16, tổng 16384 callback event cho cả hai file, decoded key/string tối đa 512 byte |
+| Site/network/storage input | 4 KiB / 64 KiB / 4 KiB, bằng trần được nhận nếu còn hợp lệ |
+| Normalized output | Kiểm lại từng trần và tổng tối đa 72 KiB trước tạo bundle |
+| Input list | Trên 8 entry trả capacity ngay. Bundle hợp lệ có hai hoặc ba tài liệu. |
+| Parser | Depth 16, tổng 16384 callback event cho cả bundle, decoded key/string tối đa 512 byte |
 | Diagnostics | Tối đa 32; message literal dưới 160 byte, location allowlisted dưới 128 byte |
 
-Trần parser độc lập hardware loader. Parse dùng `string_view` trực tiếp và từ chối byte NUL thô trong cả hai tài liệu trước parser. Invalid UTF-8, trailing JSON và numeric parse overflow cùng trả `malformed_json`. Key trùng được kiểm sau decode kể cả escape alias và nested object. Cấu trúc sâu, quá nhiều event hoặc string vượt trần trả `capacity`.
+Trần parser độc lập hardware loader. Parse dùng `string_view` trực tiếp và từ chối byte NUL thô trong mọi tài liệu đã gửi. Invalid UTF-8, trailing JSON và numeric parse overflow cùng trả `malformed_json`. Key trùng được kiểm sau decode kể cả escape alias và nested object. Cấu trúc sâu, quá nhiều event hoặc string vượt trần trả `capacity`.
 
 | Outcome | Ví dụ |
 | --- | --- |

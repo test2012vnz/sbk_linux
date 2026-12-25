@@ -9,12 +9,16 @@ import tarfile
 from ota_kernel_modules import REPO, sha, parse_modinfo, dependency_order
 
 
-def prepare_install_modules(output, packages, release, host):
+def prepare_install_modules(output, packages, release, host, *, ipsec_lab=False):
     policy = json.loads((REPO / 'dependencies.lock.json').read_text())['dependencies']['qemu_linux_install_lab']
     if not policy['lab_only'] or release != policy['kernel_release'] or len(packages) != 2:
         raise ValueError('locked install kernel policy')
     root = output / 'install-modules'; root.mkdir(mode=0o700)
     selected = {'dm-verity.ko.zst', 'dm-bufio.ko.zst', 'reed_solomon.ko.zst', 'rtc-pl031.ko.zst'}
+    required = policy['required_modules']
+    if ipsec_lab:
+        selected |= {'veth.ko.zst', 'xfrm_user.ko.zst', 'xfrm_algo.ko.zst', 'esp4.ko.zst'}
+        required = [*required, 'veth', 'xfrm_user', 'esp4']
     compressed, builtins, records = [], set(), []
     for number, (package, locked) in enumerate(zip(packages, policy['packages'], strict=True)):
         snapshot = root / locked['name']
@@ -67,6 +71,6 @@ def prepare_install_modules(output, packages, release, host):
         name, depends = parse_modinfo(text, release)
         if name in modules: raise ValueError('duplicate or builtin module')
         modules[name] = {'name': name, 'depends': depends, 'file': str(binary), 'sha256': sha(binary), 'builtin': False}
-    order = dependency_order(modules, policy['required_modules'])
+    order = dependency_order(modules, required)
     return {'policy': policy, 'modules': [modules[name] for name in order if not modules[name]['builtin']],
             'builtins': [name for name in order if modules[name]['builtin']], 'packages': records}

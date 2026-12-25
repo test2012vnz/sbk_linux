@@ -32,6 +32,7 @@ struct ConfigBranchStartupOptions {
     std::function<BranchFilesOpen()> open_legacy_existing;
     std::string hardware_profile_sha256;
     storage::StoreLimits anchor_limits,target_limits;
+    ConfigBranchPrepare::RecordTarget record_target{};
 };
 struct ConfigBranchStartupResult {
     storage::StoreOutcome outcome{storage::StoreOutcome::recovery_required};

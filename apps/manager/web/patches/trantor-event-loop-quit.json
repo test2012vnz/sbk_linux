@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "upstream": "https://github.com/an-tao/trantor/pull/420",
+  "upstream_commit": "ca320ced840bf4150904be531bf6561aa2e5739c",
+  "base_commit": "78e480f5e138acdc05f76c55a2716718cd846364",
+  "license": "BSD-3-Clause",
+  "patch": "trantor-event-loop-quit.patch",
+  "patch_sha256": "032160200cadad26284bbe7c938c65e3262c018128e5ad1f194916abcfddeb27",
+  "files": [
+    {
+      "path": "trantor/net/EventLoop.cc",
+      "before": "7bed758bd7c4a23fd54bc289afc62159e2ce958d57bbe4eb720a2554b216c0bb",
+      "after": "ad158cae7371787eeda1a297e79493d11a0d13d9d9f49f253720c7e4e1f2e5a5"
+    },
+    {
+      "path": "trantor/net/EventLoop.h",
+      "before": "98e5a703ffb812b78ba827fbcf26a9443084319894f959ec0ab17961007001af",
+      "after": "f437a0e5bf6b9b5afa5f7f7807dcf4992ceff54f7942c85d119f07fe006abbf9"
+    }
+  ]
+}

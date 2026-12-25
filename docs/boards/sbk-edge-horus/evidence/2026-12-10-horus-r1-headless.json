@@ -1,0 +1,46 @@
+{
+  "target": "sbk-edge-horus",
+  "bsp": "Linux 6.1.118 R1",
+  "profile": "horus-r1-headless",
+  "build_id": "horus-r1-headless-05",
+  "base_build_id": "linux61-r1-base-04",
+  "finished_at": "2026-12-10T23:01:10.249994+07:00",
+  "repo_head": "3a1c9883efe793295b02ecaf19fe3f959c66543f",
+  "recipe_origin": "Windows working tree snapshot",
+  "vm": "Ubuntu 22.04 x86_64",
+  "artifact_dir": "build/boards/sbk-edge-horus/artifacts/horus-r1-headless-05",
+  "build_manifest": "build-manifest.json",
+  "rootfs": {
+    "name": "rootfs.img",
+    "bytes": 109072384,
+    "sha256": "58d488376e7d18521abdc181e6474764512e38de5626daf54782d341951692ce",
+    "baseline_bytes": 1701838848,
+    "payload_bytes": 74661552,
+    "payload_limit_bytes": 104857600,
+    "arm64_elf_count": 440
+  },
+  "sdk": {
+    "name": "horus-r1-headless-sdk.tar.gz",
+    "bytes": 222922705,
+    "sha256": "298808b73e98060e914edbd1cd9f32b54d41d4141a2100119da578716ffc68f8"
+  },
+  "modules": {
+    "release": "6.1.118",
+    "count": 155,
+    "tree_bytes": 18654187,
+    "modules_dep_sha256": "e5f9b98d282798952caa6ffbe906eb6f3b49d07afe6240b1a2868640b2b1d8ab"
+  },
+  "checks": {
+    "build_exit_code": 0,
+    "preserved_components_match_baseline": true,
+    "rootfs_e2fsck_read_only_passed": true,
+    "rootfs_payload_goal_met": true,
+    "windows_reread_sha256_verified": ["rootfs.img", "horus-r1-headless-sdk.tar.gz", "parameter.txt"],
+    "windows_recipe_snapshot_match": true,
+    "relocated_sdk_cpp20_openssl_qemu_userspace_passed": true,
+    "existing_python_suite_passed": 45,
+    "temporary_staging_cleaned": true,
+    "board_boot_tested": false
+  },
+  "vm_free_bytes_after_cleanup": 45572603904
+}

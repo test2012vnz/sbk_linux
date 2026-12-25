@@ -14,11 +14,18 @@ inline constexpr std::uint32_t branch_plan_cap = 16U * 1024U;
 inline constexpr std::uint32_t branch_reply_cap = 4096;
 inline constexpr std::string_view config_branches_v1 = "manager.config.branches.v1";
 inline constexpr std::string_view source_maintenance_v1 = "manager.config.source-maintenance.v1";
+inline constexpr std::string_view mx05_alarms_v1 = "manager.alarms.mx05.v1";
+inline constexpr std::string_view network_observed_v1 = "manager.network.observed.v1";
+inline constexpr std::string_view wan_operation_v1 = "manager.network.wan-operation.v1";
+inline constexpr std::string_view network_policy_proof_v1 = "manager.network.policy-proof.v1";
+inline constexpr std::int64_t network_observation_max_age_ns = 3'000'000'000;
+inline constexpr std::uint32_t network_observation_message_cap = 8U * 1024U;
 inline constexpr std::uint32_t legacy_reply_cap = 128U * 1024U;
 inline constexpr std::uint32_t credential_reply_cap = 160U * 1024U;
 inline constexpr std::uint32_t reply_cap = credential_reply_cap;
 inline constexpr std::string_view credential_delivery_v1 = "manager.credentials.delivery.v1";
 inline constexpr std::string_view polling_v1 = "manager.polling.v1";
+inline constexpr std::string_view polling_v2 = "manager.polling.v2";
 inline constexpr std::string_view time_read_v1 = "manager.time.read.v1";
 inline constexpr std::string_view config_catalog_read_v1 = "manager.config.catalog.read.v1";
 inline constexpr std::string_view time_policy_catalog_v1 = "manager.config.time-catalog.v1";
@@ -101,6 +108,61 @@ struct OpenParticipant {};
 struct ParticipantSession {
     Uuid owner{}, epoch{};
     bool operator==(const ParticipantSession&) const = default;
+};
+using ObservedIpv4Address = std::array<std::uint8_t, 4>;
+struct ObservedIpv4Port {
+    std::string id;
+    std::optional<ObservedIpv4Address> address;
+    std::optional<std::uint32_t> prefix;
+    std::optional<ObservedIpv4Address> gateway;
+    std::optional<std::int64_t> lease_until_boot_ns;
+    bool operator==(const ObservedIpv4Port&) const = default;
+};
+struct ObservedNetworkDns {
+    std::optional<std::string> source_port_id;
+    std::vector<ObservedIpv4Address> servers;
+    std::int64_t sampled_ns{};
+    bool operator==(const ObservedNetworkDns&) const = default;
+};
+struct NetworkPolicyProof {
+    Uuid apply{};
+    bool tunnel_open{};
+    bool operator==(const NetworkPolicyProof&) const = default;
+};
+struct NetworkObservation {
+    Version version;
+    ProfileHash hardware{};
+    std::uint64_t sequence{};
+    std::int64_t sampled_ns{};
+    // Omitting a port means its ownership or readback could not be verified.
+    std::vector<ObservedIpv4Port> ports;
+    std::optional<ObservedNetworkDns> dns;
+    std::optional<NetworkPolicyProof> policy{};
+    bool operator==(const NetworkObservation&) const = default;
+};
+struct PublishNetworkObservation { ParticipantSession session; NetworkObservation snapshot; };
+struct NetworkObservationAck { std::uint64_t sequence{}; };
+struct PublishNetworkPolicyProof { ParticipantSession session; NetworkObservation snapshot; };
+struct NetworkPolicyProofAck { std::uint64_t sequence{}; };
+struct GetNetworkObservation { Version expected; };
+struct NetworkObservationView {
+    std::optional<NetworkObservation> snapshot;
+    std::optional<std::int64_t> stale_sampled_ns;
+};
+struct WanOperationRequest {
+    Uuid operation{};
+    std::string account;
+    std::optional<ProfileHash> expected_etag;
+    std::optional<Ethernet> change;
+};
+enum class WanOperationState {
+    pending = 1, saved, applying, verifying, confirmed, rolling_back, rolled_back, recovery_required,
+    no_change, rejected, precondition_failed, conflict, unavailable, missing
+};
+struct WanOperationReply {
+    Uuid operation{};
+    WanOperationState state{};
+    std::optional<std::uint64_t> candidate_revision, restored_revision;
 };
 struct GetApply { ParticipantSession session; };
 struct DeliveryKey {
@@ -304,13 +366,46 @@ struct BranchReply {
     std::optional<BranchMaintenance> maintenance{};
     bool operator==(const BranchReply&) const = default;
 };
+struct GetAlarmView {};
+struct AlarmOccurrence {
+    std::uint32_t rule_id{};
+    std::uint64_t rule_revision{}, occurrence_id{};
+    bool acknowledged{};
+};
+struct AlarmReading {
+    float production_kw{};
+    std::int64_t oldest_ns{}, valid_until_ns{};
+};
+struct AlarmView {
+    Uuid manager_epoch{};
+    std::optional<AlarmOccurrence> active;
+    std::optional<AlarmReading> reading;
+};
+struct AlarmAckRequest {
+    Uuid manager_epoch{};
+    std::uint32_t rule_id{};
+    std::uint64_t occurrence_id{};
+    std::string account;
+};
+[[nodiscard]] inline bool valid_alarm_account(std::string_view value) noexcept {
+    if (value.empty() || value.size() > 64) { return false; }
+    for (const char c : value) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) { return false; }
+    }
+    return true;
+}
+enum class AlarmAckOutcome { acknowledged = 1, already_acknowledged, stale_manager, occurrence_not_active };
+struct AlarmAckReply { AlarmAckOutcome outcome{}; };
 struct Error { ErrorCode code; Reason reason{Reason::none}; };
 using Payload = std::variant<HelloRequest, HelloReply, GetOwnerStatus, OwnerStatus, GetDesired, Desired,
     OpenParticipant, ParticipantSession, GetApply, ApplyDelivery, SubmitReceipt, ReceiptAck,
     CloseParticipant, CloseAck, Unavailable, Error, CredentialBundleReply,
     CredentialBundleRequest, CredentialBundleAckRequest, CredentialBundleAckReply,
     GetPollingConfig, PollingConfig, SubmitPollingReceipt, PollingReceiptAck, GetTimeStatus, TimeStatus,
-    GetConfigCatalog, ConfigCatalog, ArchiveCatalogQuery, ArchiveCatalogReply, BranchRequest, BranchReply>;
+    GetConfigCatalog, ConfigCatalog, ArchiveCatalogQuery, ArchiveCatalogReply, BranchRequest, BranchReply,
+    GetAlarmView, AlarmView, AlarmAckRequest, AlarmAckReply,
+    PublishNetworkObservation, NetworkObservationAck, GetNetworkObservation, NetworkObservationView,
+    WanOperationRequest, WanOperationReply, PublishNetworkPolicyProof, NetworkPolicyProofAck>;
 struct Message { Header header; Payload payload; };
 struct CredentialBundleCall {
     std::optional<CredentialBundleDelivery> delivery;

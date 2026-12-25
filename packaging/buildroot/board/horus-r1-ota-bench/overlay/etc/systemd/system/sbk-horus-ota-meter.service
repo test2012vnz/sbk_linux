@@ -1,0 +1,11 @@
+[Unit]
+Description=Horus OTA bench loopback polling peer
+
+[Service]
+Type=simple
+User=sbk-runtime
+Group=sbk-runtime
+NoNewPrivileges=yes
+StandardInput=null
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-horus-ota-provision.py --meter
+Restart=on-failure

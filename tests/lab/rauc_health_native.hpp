@@ -9,8 +9,13 @@
 #include "rauc_health_capacity.hpp"
 #include <sbk_edge/update/development/source_catalog.hpp>
 #include <sbk_edge/config/hardware_loader.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <tuple>
 #include <sys/statvfs.h>
 
+namespace sbk::edge::rauc_health_window_recovery { class Actor; }
 namespace sbk::edge::rauc_health_lab {
 using namespace boot_effect_lab;
 namespace native = platform::linux;
@@ -35,6 +40,31 @@ inline void match_process(std::uint32_t pid, const native::ExecutableFileIdentit
 inline void protected_write(int directory, const std::string& name, const std::string& bytes) {
     rauc_atomic_file::publish(directory,name,bytes);
 }
+// A fresh inspect can complete one missing record. Its selected view must be
+// validated by the caller and discarded before either publication.
+inline std::optional<rauc_install_journal::LastGoodEntry> publish_rolling_completion_record(
+        const rauc_health_plan_journal::Journal& plans, const rauc_install_journal::Journal& owner,
+        const rauc_health_plan_record::Plan& plan, const rauc_health_plan_record::Observation& actual,
+        const std::string& receipt_bytes, const std::optional<std::string>& committed_receipt,
+        const std::optional<std::string>& committed_good) {
+    need(actual.confirmed && rauc_health_plan_record::classify(plan, actual, true) == rauc_health_plan_record::Readback::confirmed &&
+        boot_effect_record::sha(receipt_bytes) == plan.expected.health_receipt_sha256,
+        "rolling health completion exact plan and observation");
+    if (!committed_receipt) {
+        need(!committed_good && plans.publish_receipt(Json::parse(receipt_bytes)) == rauc_install_journal::Begin::published,
+            "rolling health completion receipt publication changed");
+        return {};
+    }
+    need(*committed_receipt == receipt_bytes, "rolling health completion exact receipt changed");
+    const auto expected_good = rauc_last_good_record::encode(plan.expected);
+    if (committed_good) {
+        need(*committed_good == expected_good, "rolling health completion exact last-good changed");
+        return rauc_install_journal::LastGoodEntry{*committed_good,plan.expected};
+    }
+    auto good = owner.record_good(plan.expected.generation,actual.boot,actual.running,plan.expected.operation,*actual.confirmed);
+    need(good.value == plan.expected && good.bytes == expected_good, "rolling health completion last-good publication changed");
+    return good;
+}
 struct NativeSnapshot {
     std::shared_ptr<const native::ObservedLinuxSystem> system;
     std::shared_ptr<const channel::SupervisorStartupView> supervisor;
@@ -44,9 +74,14 @@ struct NativeSnapshot {
 class NativeSource {
 public:
     NativeSource(channel::StorageCatalogSettings settings, native::NorBootPolicy policy, Clock& clock,
-                 int journal, int lease, bool generation,bool preinstalled_health=false)
-        : settings_(std::move(settings)), policy_(std::move(policy)), clock_(clock) {
+                 int journal, int lease, bool generation, bool preinstalled_health=false,
+                 std::shared_ptr<rauc_record_publication::Publisher> publication = {},
+                 std::optional<update::Digest> fallback_source_plan = {})
+        : settings_(std::move(settings)), policy_(std::move(policy)), clock_(clock), publication_(std::move(publication)),
+          fallback_source_plan_(fallback_source_plan) {
         need(!preinstalled_health||generation,"preinstalled health requires generation mode");
+        need(!publication_ || (generation && !preinstalled_health && publication_->fixed_health_storage()),
+             "native mapped health requires Profile3");
         need(settings_.startup && settings_.startup->supervisor, "protected supervisor required");
         const auto w = window(clock_);
         const auto captured = native::capture_linux_nor_boot(policy_, w); need(captured.boot != nullptr, "native owner boot");
@@ -58,11 +93,12 @@ public:
                 rauc_install_support::identity(roles->source()), rauc_install_support::identity(roles->target())),
                 "generation health root device scope");
             generation_ = rauc_generation_source::capture(journal, lease,
-                read_file("/proc/sys/kernel/random/boot_id", 64).substr(0, 36), rauc_install_record::read_slot(slot_));
+                read_file("/proc/sys/kernel/random/boot_id", 64).substr(0, 36), rauc_install_record::read_slot(slot_), publication_);
             const auto images = generation_->images();
             installed_ = {{"version", 2}, {"image_bytes", generation_->installed.image_bytes},
                           {"active_sha256", images[0]}, {"candidate_sha256", images[1]}};
         } else { installed_ = rauc_install_support::installed_receipt(journal); }
+        need(!fallback_source_plan_ || running_proven_fallback(), "held source health requires a proven fallback boot");
         const auto bytes = installed_.at("image_bytes").get<std::uint64_t>();
         need(installed_.at("version") == 2 && rauc_install_support::device_hash("/dev/vdb", bytes) == installed_.at("active_sha256").get<std::string>() &&
             rauc_install_support::device_hash("/dev/vdc", bytes) == installed_.at("candidate_sha256").get<std::string>(), "native current/fallback full image proof");
@@ -71,6 +107,13 @@ public:
                                rauc_image_lab::verify_paired_image(installed_, slot_, boot_text);
         readers_ = std::make_unique<root_reader_source::SlotPair>(slot_, installed_,
             generation_ ? std::string(rauc_install_record::slot_name(generation_->installed.target)) : "B");
+        readers_->check();
+        need(!publication_ || readers_->fixed_health_supported(), "native Profile3 requires both fixed-health readers");
+        need(!publication_||(!publication_->health_window_storage()&&!publication_->committed_health_checkpoint())||readers_->health_window_supported(),
+             "native health window requires both retained window readers");
+        if (const auto checkpoint=publication_?publication_->committed_checkpoint():std::nullopt) {
+            need(readers_->lineage_checkpoint_supported(checkpoint->version),"native Profile3 requires both checkpoint readers");
+        }
         match_process(static_cast<std::uint32_t>(::getpid()),stamp(readers_->current_helper_fd()));
         for (const auto& app : paired_.at("application_files")) {
             const auto id = app.at("id").get<std::string>(), path = '/' + app.at("path").get<std::string>();
@@ -97,7 +140,7 @@ public:
         auto system = native::capture_linux_system(w); need(system.system != nullptr, "native system source"); out.system = std::move(system.system);
         need(out.system->facts().kernel_machine == "aarch64" && out.system->facts().memory.total_kib >= 196608 &&
             out.system->facts().memory.total_kib <= 262144, "explicit ARM64 256MiB LAB target");
-        auto view = channel::capture_supervised_startup(*settings_.startup, out.system, w);
+        auto view = channel::capture_supervised_startup(*settings_.startup, out.system, w, fallback_source_plan_);
         need(view.view != nullptr, "supervised native process source"); out.supervisor = std::move(view.view);
         need(out.supervisor->startup().context.hardware == hardware_, "applied hardware differs from protected profile");
         std::vector<native::StartupFileBinding> files;
@@ -135,6 +178,15 @@ public:
     void check_main(int pidfd, const Json& requester, const update::UpdateWindow& w) const {
         rauc_confirmation_lab::check_requester(pidfd, requester); match_process(requester.at("pid").get<std::uint32_t>(), images_.at("updater")); need(w.live(), "main check expired");
     }
+    void check_signed_applications(const native::VerifiedReleaseFiles& current, const update::UpdateWindow& w) const {
+        for (const auto& [component, identity] : images_) {
+            const auto release_component = rauc_image_lab::release_component_id_for_application(component);
+            const auto error = current.match_executable(release_component, identity, w);
+            need(error == native::ReleaseFilesError::none,
+                "native application differs from signed current release " + component + " error=" +
+                    std::to_string(static_cast<unsigned>(error)));
+        }
+    }
     const native::NorBootPolicy& policy() const { return policy_; }
     const std::string& slot() const { return slot_; }
     const update::Identity& boot() const { return boot_; }
@@ -142,6 +194,13 @@ public:
     const root_reader_source::SlotPair& readers() const { return *readers_; }
     std::string release() const { return installed_.at(slot_ == "B" ? "candidate_sha256" : "active_sha256").get<std::string>(); }
     bool generation_mode() const { return generation_.has_value(); }
+    bool running_install_target() const {
+        return generation_ && slot_==rauc_install_record::slot_name(generation_->installed.target);
+    }
+    bool running_proven_fallback() const {
+        return generation_ && generation_->proves_source_fallback(rauc_install_record::read_slot(slot_));
+    }
+    rauc_record_publication::Publisher* journal_publication() const { return publication_.get(); }
     std::string health_capacity_sha256() const {return capacity_?capacity_->preallocation_sha256():std::string{};}
     rauc_confirmation_lab::HealthBootOrder health_boot_order() const {
         // Post-confirm observation or pre-confirm activation readback is
@@ -150,40 +209,85 @@ public:
             rauc_confirmation_lab::HealthBootOrder::promote_exhausted_fallback : rauc_confirmation_lab::HealthBootOrder::preserve;
     }
     bool recovery_only() const { return generation_ && generation_->recovery_only; }
-    std::vector<Json> finalize_generation(int directory,int lease) {
+    std::vector<Json> finalize_generation(int directory,int lease,bool require_fallback=false) {
         if (!generation_) { return {}; }
-        const auto w=window(clock_); const auto native=capture(w); const auto sector=environment();
+        const auto began=std::chrono::steady_clock::now();
+        const auto initial=clock_.now(); need(initial.has_value(),"native generation preparation clock");
+        constexpr auto preparation_budget=std::chrono::seconds(30);
+        const update::UpdateWindow preparation{clock_,*initial,initial->monotonic_ms+
+            std::chrono::duration_cast<std::chrono::milliseconds>(preparation_budget).count(),5,{}};
+        const auto sector=environment();
         const auto boot=read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36);
-        auto refreshed=rauc_generation_source::capture_sector(directory,lease,boot,rauc_install_record::read_slot(slot_),sector);
+        auto refreshed=rauc_generation_source::capture_sector(directory,lease,boot,rauc_install_record::read_slot(slot_),sector,0,0,publication_);
         need(!refreshed.recovery_only && refreshed.installed==generation_->installed && refreshed.images()==generation_->images() &&
              refreshed.install_sha256==generation_->install_sha256 && refreshed.receipt_sha256==generation_->receipt_sha256 &&
              refreshed.activation_sha256==generation_->activation_sha256,"native generation changed during recovery");
+        need(!require_fallback || refreshed.proves_source_fallback(rauc_install_record::read_slot(slot_)),
+             "Profile3 fallback proof changed during recovery");
         readers_->check();
-        const auto facts=root_reader_inventory::capture(directory,lease,{},0,0,root_reader_inventory::FormatSet::fallback_install);
+        const auto facts=root_reader_inventory::capture(directory,lease,{},0,0,root_reader_inventory::FormatSet::fallback_install,publication_.get());
         need(facts.install && !facts.install->staging &&
              root_journal_readers::permits_writes(readers_->current_support(),root_journal_readers::native_health_writes) &&
              root_journal_readers::assess(readers_->supports(),facts.facts).decision==root_journal_readers::Decision::compatible &&
              root_journal_readers::generation_readers_compatible(readers_->current_install_support(),readers_->other_install_support(),facts.install),
              "native fallback observation reader floor");
-        need(environment()==sector && native.boot->check(w)==native::ReleaseFilesError::none && w.live(),"native fallback observation expired before publication");
+        // Publishing an observation cannot add a health receipt or last-good.
+        // Read the diagnostic flag under this same owner lease, before the
+        // native window, rather than inspecting the full history after write.
+        bool current_boot_health_confirmed=false;
+        if(refreshed.fallback_observation){
+            const rauc_install_journal::Journal history(directory,lease,rauc_install_journal::DisarmPolicy::required,0,0,{},rauc_install_journal::FallbackPolicy::supported,publication_);
+            const auto completed=history.latest_good();
+            current_boot_health_confirmed=completed && completed->value.boot==boot &&
+                completed->value.running==refreshed.fallback_observation->running;
+        }
+        // Journal/history inspection is read-only preparation under the one
+        // owner lease. Sample the live system/boot after it, so these reads
+        // cannot consume the native 500ms validation/publication window.
+        // This window is issued once; no request or earlier grant is renewed.
+        const auto prepared=std::chrono::steady_clock::now();
+        need(preparation.live(),"native generation preparation expired");
+        auto w=window(clock_); w.deadline_ms=std::min(w.deadline_ms,preparation.deadline_ms);
+        const auto native=capture(w);
+        need(environment()==sector && native.boot->check(w)==native::ReleaseFilesError::none && w.live() && preparation.live(),"native fallback observation expired before publication");
+        const auto captured=std::chrono::steady_clock::now();
         std::vector<Json> events;
         if (refreshed.fallback_observation) {
             const auto& observation=*refreshed.fallback_observation;
-            const auto published=rauc_fallback_journal::Journal(directory,lease).publish(observation);
-            const rauc_install_journal::Journal history(directory,lease,rauc_install_journal::DisarmPolicy::required,0,0,{},rauc_install_journal::FallbackPolicy::supported);
-            const auto completed=history.latest_good();
+            const auto published=rauc_fallback_journal::Journal(directory,lease,0,0,{},publication_.get()).publish(observation);
             events.push_back({{"event","uboot_generation_fallback_observed"},{"generation",refreshed.installed.generation},
                 {"boot",boot},{"slot",slot_},{"from_slot",rauc_install_record::slot_name(observation.from)},
                 {"job",refreshed.installed.job},{"target_slot",rauc_install_record::slot_name(refreshed.installed.target)},
                 {"target_release_sha256",refreshed.installed.release_sha256},{"target_image_sha256",refreshed.installed.candidate_sha256},
                 {"running_image_sha256",release()},{"observation_sha256",boot_effect_record::sha(rauc_fallback_record::encode(observation))},
                 {"observation_published",published==rauc_install_journal::Begin::published},
-                {"current_boot_health_confirmed",completed && completed->value.boot==boot && completed->value.running==observation.running},
+                {"current_boot_health_confirmed",current_boot_health_confirmed},
                 {"install_job_history_changed",false},{"effect_dispatches",0},{"production_admission",false}});
         }
+        const auto published=std::chrono::steady_clock::now();
         readers_->check();
-        need(environment()==sector && native.boot->check(w)==native::ReleaseFilesError::none && w.live(),"native fallback observation changed during publication");
+        const auto checked_readers=std::chrono::steady_clock::now();
+        const bool same_environment=environment()==sector;
+        const auto boot_error=native.boot->check(w);
+        const bool native_live=w.live(),preparation_live=preparation.live();
+        const auto validated=std::chrono::steady_clock::now();
+        (void)std::fprintf(stderr,"Root generation finalization_check env_unchanged=%u boot_error=%u window_live=%u preparation_live=%u fallback=%u capture_us=%lld publication_us=%lld readers_us=%lld native_total_us=%lld native_window_ms=%lld effect_dispatches=0 production_admission=false\n",
+            static_cast<unsigned>(same_environment),static_cast<unsigned>(boot_error),static_cast<unsigned>(native_live),
+            static_cast<unsigned>(preparation_live),static_cast<unsigned>(refreshed.fallback_observation.has_value()),
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(captured-prepared).count()),
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(published-captured).count()),
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(checked_readers-published).count()),
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(validated-prepared).count()),
+            static_cast<long long>(w.deadline_ms-w.issued.monotonic_ms));
+        need(same_environment && boot_error==native::ReleaseFilesError::none && native_live && preparation_live,"native fallback observation changed during publication");
         generation_=std::move(refreshed);
+        const auto finished=std::chrono::steady_clock::now();
+        // stderr survives the supervisor's stdout phase filter. This bounded
+        // best-effort diagnostic is never a terminal result or authority.
+        (void)std::fprintf(stderr,"Root generation finalize preparation_us=%lld native_publication_us=%lld native_window_ms=%lld effect_dispatches=0 production_admission=false\n",
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(prepared-began).count()),
+            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(finished-prepared).count()),
+            static_cast<long long>(w.deadline_ms-w.issued.monotonic_ms));
         return events;
     }
     Json generation_binding() const {
@@ -200,14 +304,20 @@ public:
         need(rauc_generation_source::health_binding(*generation_,value,read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36),
             rauc_install_record::read_slot(slot_),kind),"native persisted health scope");
         auto session=capacity_session(value,intent);
-        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,session.get());
+        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,
+            session ? session.get() : publication_.get());
         const auto result=intent?plans.publish_intent(value):plans.publish_receipt(value);
         if(intent&&result==rauc_install_journal::Begin::published){active_capacity_=std::move(session);}return result;
     }
     void check_health_capacity(const update::Identity& operation) const {
+        if (publication_) { publication_->check_health_completion_capacity(hs(operation)); }
         if(!capacity_){return;}
         capacity_->revalidate_resources();
         if(active_capacity_){need(active_capacity_->operation()==hs(operation),"health capacity active operation changed");active_capacity_->check_completion_capacity();}
+    }
+    void check_rolling_grant_source(const rauc_record_publication::Publisher& publisher) const {
+        need(generation_ && publication_.get() == &publisher && publisher.health_window_storage() && !capacity_ && !active_capacity_,
+            "rolling health prepared grant storage changed");
     }
     void prepare_health(int directory, int lease, const Json& intent, std::string_view before, std::string_view after) const {
         need(generation_ && intent.at("version")==5, "native planned health mode");
@@ -221,56 +331,92 @@ public:
         expected["SBK_HEALTH_OP"]=intent.at("operation").get<std::string>(); expected["SBK_HEALTH_BOOT"]=boot;
         need(variables(after)==expected,"native planned NOR scope");
         auto session=capacity_session(intent,false);
-        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,session.get());
+        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,
+            session ? session.get() : publication_.get());
         need(plans.prepare_native(intent,rauc_install_nor::health_preimage_stamp(before,{running}),
                                   rauc_install_nor::stamp(after,{running}),running)==rauc_install_journal::Begin::published,
              "native planned health requires a fresh durable plan");
         need(environment()==before && native.boot->check(w)==native::ReleaseFilesError::none && w.live(),"native plan expired before grant");
     }
-    std::vector<Json> recover_generation(int directory, int lease) const {
+    std::vector<Json> recover_generation(int directory, int lease, bool fallback_health=false) const {
         std::vector<Json> events;
         if (!generation_) { return events; }
-        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported);
+        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,publication_.get());
         if(capacity_){capacity_->revalidate_resources();}
-        const auto removed=plans.discard_ungranted_intent_stages(capacity_?rauc_health_plan_journal::IntentStagePolicy::preserve_reserved:
+        const auto removed=plans.discard_ungranted_intent_stages((capacity_||publication_)?rauc_health_plan_journal::IntentStagePolicy::preserve_reserved:
             rauc_health_plan_journal::IntentStagePolicy::discard_legacy);
         if (removed) { events.push_back({{"event","uboot_ungranted_intent_staging_removed"},{"count",removed},{"effect_dispatches",0}}); }
-        unsigned entries{}; std::vector<std::string> intents;
-        for (const auto& item:std::filesystem::directory_iterator("/state/nor-guard")) {
-            need(++entries<=rauc_install_journal::native_journal_entries,"native recovery quota");
-            const auto name=item.path().filename().string();
-            if (name.starts_with("healthy-") && name.ends_with("-intent.json")) { intents.push_back(name); }
-        }
         // Publishing receipts/proofs changes this directory. Freeze its
         // bounded input list before mutation so new files are not counted twice.
-        for (const auto& name:intents) {
-            const auto raw=read_record_bytes(directory,name); const auto intent=boot_effect_record::parse(raw,boot_effect_record::Kind::intent);
-            need(intent.has_value(),"native recovery intent decode");
-            if (intent->at("version")!=5) { continue; }
-            const auto operation=intent->at("operation").get<std::string>();
+        const auto names=journal_names(directory,rauc_install_journal::native_journal_entries,publication_.get());
+        for (const auto& name:names) {
+            if (!name.starts_with("healthy-") || !name.ends_with("-intent.json")) { continue; }
+            const auto intent=load_record(directory,name,boot_effect_record::Kind::intent,publication_.get());
+            if (intent.at("version")!=5) { continue; }
+            const auto operation=intent.at("operation").get<std::string>();
             if (plans.outcome(operation)) { continue; }
             if (plans.receipt(operation)) {
-                const auto plan=rauc_health_plan_record::decode(read_record_bytes(directory,rauc_health_plan_journal::name(operation)));
+                const auto plan=rauc_health_plan_record::decode(read_record_bytes(directory,rauc_health_plan_journal::name(operation),publication_.get()));
                 need(plan.has_value(),"native recovery receipt plan");
-                struct stat committed{};
                 const auto proof=rauc_install_journal::Leaf{plan->expected.generation,rauc_install_journal::Kind::last_good,plan->expected.revision}.name();
-                if (!::fstatat(directory,proof.c_str(),&committed,AT_SYMLINK_NOFOLLOW)) { continue; }
-                need(errno==ENOENT,"native recovery proof lookup");
+                if (record_exists(directory,proof,publication_.get())) { continue; }
             }
             const auto w=window(clock_); const auto native=capture(w); const auto sector=environment();
-            const auto actual=planned_observation(directory,*intent,native,sector);
+            const auto actual=planned_observation(directory,intent,native,sector,fallback_health);
             need(environment()==sector && native.boot->check(w)==native::ReleaseFilesError::none && w.live(),"native recovery observation expired");
-            auto session=capacity_session(*intent,false);
-            const rauc_health_plan_journal::Journal recovery(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,session.get());
+            auto session=capacity_session(intent,false);
+            const rauc_health_plan_journal::Journal recovery(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,
+                session ? session.get() : publication_.get());
             const auto result=recovery.recover(operation,actual,true);
-            const auto origin_slot=intent->at("action")=="rauc-healthy-A" ? "A" : "B";
+            const auto origin_slot=intent.at("action")=="rauc-healthy-A" ? "A" : "B";
             const bool confirmed=result.at("phase")=="confirmed" || result.at("phase")=="historical_confirmed";
-            events.push_back({{"event","uboot_planned_health_recovered"},{"operation",operation},{"origin_boot",intent->at("boot")},
+            events.push_back({{"event","uboot_planned_health_recovered"},{"operation",operation},{"origin_boot",intent.at("boot")},
                 {"origin_slot",origin_slot},{"actual_boot",actual.boot},{"actual_slot",slot_},{"phase",result.at("phase")},
-                {"origin_boot_health_confirmed",confirmed},{"current_boot_health_confirmed",confirmed && actual.boot==intent->at("boot").get<std::string>() && slot_==origin_slot},
+                {"origin_boot_health_confirmed",confirmed},{"current_boot_health_confirmed",confirmed && actual.boot==intent.at("boot").get<std::string>() && slot_==origin_slot},
                 {"effect_dispatches",0},{"production_admission",false}});
         }
         return events;
+    }
+    struct RollingSettlementResult { std::optional<Json> receipt, event; };
+    RollingSettlementResult settle_rolling_readback(int directory, int lease, const NativeSnapshot& native,
+            const update::UpdateWindow& operation, const boot_effect_lab::RollingNorReadback& observed,
+            std::string_view exact_intent) const {
+        need(generation_ && publication_ && publication_->health_window_storage() && !capacity_ && operation.live(),
+            "rolling health settlement native scope");
+        const auto parsed = boot_effect_record::parse(exact_intent, boot_effect_record::Kind::intent);
+        need(parsed && parsed->at("operation") == observed.operation && parsed->at("boot") == observed.boot &&
+            parsed->at("action") == observed.action && parsed->at("before") == observed.before_sha256 &&
+            parsed->at("after") == observed.after_sha256, "rolling health settlement exact intent");
+        const auto prefix = "healthy-" + observed.operation + '-';
+        const auto sector = environment();
+        need(boot_effect_record::sha(sector) == observed.after_sha256, "rolling health settlement NOR changed");
+        const auto [plan, actual, receipt_pin, good_pin] = [&] {
+            const auto records = publication_->logical_records();
+            const auto stored_intent = records.find(prefix+"intent.json");
+            const auto stored_plan = records.find(rauc_health_plan_journal::name(observed.operation));
+            need(stored_intent!=records.end() && stored_intent->second==exact_intent && stored_plan!=records.end(),
+                "rolling health settlement committed intent and plan");
+            const auto plan = rauc_health_plan_record::decode(stored_plan->second);
+            need(plan.has_value(), "rolling health settlement committed plan malformed");
+            const auto actual = planned_observation(directory, *parsed, native, sector, false, &records);
+            const auto bytes = [&](const std::string& name) -> std::optional<std::string> {
+                const auto found = records.find(name);
+                return found == records.end() ? std::nullopt : std::optional(found->second);
+            };
+            const auto good_name = rauc_install_journal::Leaf{plan->expected.generation,rauc_install_journal::Kind::last_good,plan->expected.revision}.name();
+            return std::tuple{*plan,actual,bytes(prefix+"receipt.json"),bytes(good_name)};
+        }();
+        const rauc_health_plan_journal::Journal plans(directory,lease,0,0,{},rauc_install_journal::FallbackPolicy::supported,publication_.get());
+        need(actual.boot == observed.boot && environment() == sector &&
+            native.boot->check(operation) == native::ReleaseFilesError::none && operation.live(), "rolling health settlement observation changed");
+        const auto receipt_bytes = rauc_health_plan_record::expected_receipt(exact_intent);
+        const rauc_install_journal::Journal owner(directory, lease, rauc_install_journal::DisarmPolicy::required,0,0,{},
+            rauc_install_journal::FallbackPolicy::supported,publication_.get());
+        const auto good = publish_rolling_completion_record(plans,owner,plan,actual,receipt_bytes,receipt_pin,good_pin);
+        if (!good) { return {}; }
+        need(environment() == sector && operation.live(), "rolling health settlement terminal readback unavailable");
+        const auto receipt = Json::parse(receipt_bytes);
+        return {receipt, recovered_health_event(*good,receipt)};
     }
     std::optional<Json> persist_last_good(int directory, int lease, const Json& receipt) const {
         if (!generation_) { return {}; }
@@ -285,26 +431,42 @@ public:
              receipt.at("after") == boot_effect_record::sha(sector) && native.boot->check(operation) == native::ReleaseFilesError::none,
              "last-good native health readback");
         auto session=capacity_session(receipt,false);
-        const rauc_install_journal::Journal owner(directory, lease, rauc_install_journal::DisarmPolicy::required,0,0,{},rauc_install_journal::FallbackPolicy::supported,session.get());
+        const rauc_install_journal::Journal owner(directory, lease, rauc_install_journal::DisarmPolicy::required,0,0,{},rauc_install_journal::FallbackPolicy::supported,
+            session ? session.get() : publication_.get());
         const auto proof=owner.record_good(generation_->installed.generation, boot, running, receipt.at("operation").get<std::string>(),
                                           rauc_install_nor::stamp(sector, {running}));
+        return recovered_health_event(proof, receipt);
+    }
+private:
+    std::optional<Json> recovered_health_event(const rauc_install_journal::LastGoodEntry& proof, const Json& receipt) const {
         if (!generation_->fallback_observation) { return {}; }
         const auto& observation=*generation_->fallback_observation;
         need(proof.value.boot==observation.boot && proof.value.running==observation.running,"recovery health event scope");
         return Json{{"event","uboot_generation_recovery_health_confirmed"},{"generation",generation_->installed.generation},
-            {"boot",boot},{"slot",slot_},{"job",generation_->installed.job},{"target_slot",rauc_install_record::slot_name(generation_->installed.target)},
+            {"boot",proof.value.boot},{"slot",slot_},{"job",generation_->installed.job},{"target_slot",rauc_install_record::slot_name(generation_->installed.target)},
             {"target_release_sha256",generation_->installed.release_sha256},{"target_image_sha256",generation_->installed.candidate_sha256},
             {"running_image_sha256",release()},{"operation",receipt.at("operation")},
             {"observation_sha256",boot_effect_record::sha(rauc_fallback_record::encode(observation))},
             {"last_good_sha256",boot_effect_record::sha(proof.bytes)},{"current_boot_health_confirmed",true},
             {"install_job_history_changed",false},{"production_admission",false}};
     }
-private:
+    friend class sbk::edge::rauc_health_window_recovery::Actor;
+    void adopt_initialized_window(int directory,int lease,std::shared_ptr<rauc_record_publication::Publisher> next) {
+        need(generation_&&publication_&&!publication_->health_window_storage()&&next&&next->health_window_storage()&&
+            readers_->health_window_supported(),"native health window initial handoff");
+        auto measured=rauc_generation_source::capture(directory,lease,
+            read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36),rauc_install_record::read_slot(slot_),next);
+        need(measured.installed==generation_->installed&&measured.binding()==generation_->binding(),
+            "native health window initial boot binding changed");
+        generation_=std::move(measured);
+        publication_=std::move(next);
+    }
     std::unique_ptr<rauc_health_capacity::Bank::Session> capacity_session(const Json& value,bool bind) const {
         if(!capacity_){return {};}
         capacity_->revalidate_resources();return bind?capacity_->bind(value):capacity_->find(value.at("operation").get<std::string>());
     }
-    rauc_health_plan_record::Observation planned_observation(int directory,const Json& intent,const NativeSnapshot& actual,std::string_view sector) const {
+    rauc_health_plan_record::Observation planned_observation(int directory,const Json& intent,const NativeSnapshot& actual,
+            std::string_view sector,bool fallback_health,const rauc_record_publication::Records* pinned = nullptr) const {
         need(generation_ && intent.at("version")==5,"planned recovery source");
         const auto origin=intent.at("boot").get<std::string>();
         const auto role=intent.at("action")=="rauc-healthy-A"?rauc_install_record::Slot::a:rauc_install_record::Slot::b;
@@ -312,7 +474,8 @@ private:
         auto compact=origin; std::erase(compact,'-');
         // A fresh boot has a fresh native digest. Bind the old digest to its
         // protected admission, then compare the persistent context explicitly.
-        const auto stored=Json::parse(read_record_bytes(directory,"health-admission-"+compact+".json"));
+        const auto admission="health-admission-"+compact+".json";
+        const auto stored=Json::parse(pinned?pinned->at(admission):read_record_bytes(directory,admission,publication_.get()));
         boot_effect_record::exact(stored,{"format","version","native_sha256","admission"});
         need(stored.at("format")=="sbk.edge.native-health-admission" && stored.at("version")==1 &&
              stored.at("native_sha256")==intent.at("context").at("native_admission_sha256") &&
@@ -320,7 +483,7 @@ private:
         const auto admitted=channel::decode_confirmation_response(stored.at("admission").get<std::string>());
         need(admitted && admitted->observation,"planned recovery admission schema");
         const auto& binding=admitted->observation->binding; const auto& context=actual.supervisor->startup().context;
-        need(binding.hardware==context.hardware && binding.config==context.config && binding.data==context.data,"planned recovery persistent context changed");
+        need(binding.hardware==context.hardware,"planned recovery hardware changed");
         const auto images=generation_->images(); const auto index=role==rauc_install_record::Slot::a?0U:1U;
         rauc_health_plan_record::Observation out{read_file("/proc/sys/kernel/random/boot_id",64).substr(0,36),
             rauc_install_record::read_slot(slot_),images[index],images[1U-index],rauc_install_nor::health_preimage_stamp(sector,{role}),{}};
@@ -328,15 +491,23 @@ private:
         const auto state=variables(sector);
         if (state.contains("SBK_HEALTH_OP")) { out.marker_operation=state.at("SBK_HEALTH_OP"); }
         if (state.contains("SBK_HEALTH_BOOT")) { out.marker_boot=state.at("SBK_HEALTH_BOOT"); }
-        const auto leaf=rauc_health_plan_journal::name(intent.at("operation").get<std::string>()); struct stat stored_plan{};
-        if (!::fstatat(directory,leaf.c_str(),&stored_plan,AT_SYMLINK_NOFOLLOW)) {
-            const auto plan=rauc_health_plan_record::decode(read_record_bytes(directory,leaf));
+        const auto leaf=rauc_health_plan_journal::name(intent.at("operation").get<std::string>());
+        bool historical_target=false;
+        if (!pinned && record_exists(directory,leaf,publication_.get())) {
+            const auto plan=rauc_health_plan_record::decode(read_record_bytes(directory,leaf,publication_.get()));
             need(plan.has_value(),"native historical measurement plan");
             out.historical_confirmed=rauc_install_nor::historical_health_stamp(*plan,sector,out.boot,out.running);
-        } else { need(errno==ENOENT,"native historical plan lookup"); }
+            // On COW fallback, the signed source runs its own config/data. Only
+            // resolving the protected plan of the old boot can use that context.
+            historical_target=fallback_health && publication_ && generation_->historical_target_terminal(*plan,out);
+        }
+        need(historical_target || (binding.config==context.config && binding.data==context.data),
+             "planned recovery persistent context changed");
         return out;
     }
     channel::StorageCatalogSettings settings_; native::NorBootPolicy policy_; Clock& clock_;
+    std::shared_ptr<rauc_record_publication::Publisher> publication_;
+    std::optional<update::Digest> fallback_source_plan_;
     std::string slot_; update::Identity boot_{}; update::Digest hardware_{}; Json installed_, paired_;
     std::map<std::string, native::ExecutableFileIdentity> images_;
     std::shared_ptr<const native::PinnedConfiguration> hardware_file_;

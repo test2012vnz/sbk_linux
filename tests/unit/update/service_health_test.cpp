@@ -49,6 +49,29 @@ TEST_F(ServiceHealthTest, TypedMetadataIsStableAcrossProcessAndTimeGenerations) 
     x["services"]["manager"]["health"]["scope"]["site_revision"] = 2;
     EXPECT_NE(service_context(x.dump())->config, context->config);
 }
+TEST_F(ServiceHealthTest, HeldSourceRequiresThePinnedFallbackPlanAndOtherChecks) {
+    const auto digest = std::string(64, 'a');
+    auto& health = x["services"]["manager"]["health"];
+    health["state"] = "degraded";
+    health["checks"]["owner_available"] = false;
+    health["scope"]["held_source_plan"] = digest;
+    const auto fallback = decode_health_plan_digest(digest);
+    ASSERT_TRUE(fallback);
+    EXPECT_EQ(capture().state, State::unhealthy);
+    ServiceHealthAdapter reader{b, policy, fallback};
+    EXPECT_EQ(reader.capture(x.dump(), {1000,1100}).state, State::fresh);
+    advance(2, 1100);
+    health["scope"]["held_source_plan"] = std::string(64, 'b');
+    EXPECT_EQ(reader.capture(x.dump(), {1100,1200}).state, State::unhealthy);
+    advance(3, 1200);
+    health["scope"]["held_source_plan"] = digest;
+    health["checks"]["reset_idle"] = false;
+    EXPECT_EQ(reader.capture(x.dump(), {1200,1300}).state, State::unhealthy);
+    advance(4, 1300);
+    health["checks"]["reset_idle"] = true;
+    x["services"]["runtime"]["health"]["checks"]["config_current"] = false;
+    EXPECT_EQ(reader.capture(x.dump(), {1300,1400}).state, State::unhealthy);
+}
 TEST_F(ServiceHealthTest, DuplicatePollAndPartialProducerAdvanceCannotRenewProof) {
     const auto first = capture(); ASSERT_EQ(first.state, State::fresh); ASSERT_TRUE(first.proof);
     EXPECT_EQ(capture(1100).state, State::duplicate); EXPECT_FALSE(capture(1200).proof);

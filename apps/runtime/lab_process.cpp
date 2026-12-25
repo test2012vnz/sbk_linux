@@ -10,6 +10,7 @@
 #include <csignal>
 #include <exception>
 #include <string>
+#include <utility>
 
 namespace sbk::edge::runtime {
 namespace {
@@ -41,6 +42,27 @@ const char* kind_name(ResourceKind value) {
         case ResourceKind::cellular: return "cellular";
         case ResourceKind::rtc: return "rtc";
         case ResourceKind::watchdog: return "watchdog";
+    }
+    return "unknown";
+}
+const char* availability_name(Availability value) {
+    switch (value) {
+        case Availability::unknown: return "unknown";
+        case Availability::available: return "available";
+        case Availability::unavailable: return "unavailable";
+        case Availability::not_applicable: return "not_applicable";
+    }
+    return "unknown";
+}
+const char* health_name(ResourceHealth value) {
+    switch (value) {
+        case ResourceHealth::not_started: return "not_started";
+        case ResourceHealth::starting: return "starting";
+        case ResourceHealth::healthy: return "healthy";
+        case ResourceHealth::degraded: return "degraded";
+        case ResourceHealth::failed: return "failed";
+        case ResourceHealth::stopped: return "stopped";
+        case ResourceHealth::not_applicable: return "not_applicable";
     }
     return "unknown";
 }
@@ -98,6 +120,7 @@ Json snapshot_event(const char* event, const LabRuntime& engine) {
     output["profile"] = nullptr;
     output["registry"] = nullptr;
     output["port_counts"] = nullptr;
+    output["ports"] = nullptr;
     output["resource_errors"] = Json::array();
     output["resource_error_total"] = 0;
     output["profile_errors"] = Json::array();
@@ -116,9 +139,19 @@ Json snapshot_event(const char* event, const LabRuntime& engine) {
         }
         output["registry"] = {{"epoch", epoch}, {"generation", view->registry().version().generation},
             {"status_revision", view->status().revision()}, {"lifecycle", lifecycle_name(view->status().lifecycle())}};
-        output["port_counts"] = {{"rs485", inventory.rs485_ports.size()}, {"ethernet", inventory.ethernet_ports.size()}};
+        auto ports = Json::array();
+        std::size_t rs485_count = 0;
+        std::size_t ethernet_count = 0;
         std::size_t errors = 0;
         for (const auto& entry : view->registry().entries()) {
+            const auto kind = entry.key.kind;
+            if (kind == ResourceKind::rs485 || kind == ResourceKind::ethernet) {
+                if (kind == ResourceKind::rs485) { ++rs485_count; } else { ++ethernet_count; }
+                const auto* status = view->status().find(entry.key);
+                ports.push_back({{"kind", kind_name(kind)}, {"id", entry.key.id}, {"required", entry.required},
+                    {"availability", status ? Json(availability_name(status->availability)) : Json(nullptr)},
+                    {"health", status ? Json(health_name(status->health)) : Json(nullptr)}});
+            }
             if (!entry.reason) { continue; }
             ++errors;
             if (output["resource_errors"].size() < max_resource_errors) {
@@ -126,6 +159,8 @@ Json snapshot_event(const char* event, const LabRuntime& engine) {
                     {"code", resource_error_code_name(*entry.reason)}});
             }
         }
+        output["port_counts"] = {{"rs485", rs485_count}, {"ethernet", ethernet_count}};
+        output["ports"] = std::move(ports);
         output["resource_error_total"] = errors;
     }
     return output;

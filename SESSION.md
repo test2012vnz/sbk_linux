@@ -1,6 +1,2231 @@
 # Session phát triển sbk-edge-linux
 
-Ngày cập nhật 04/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
+Ngày cập nhật 25/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
+
+Khi phiên được hệ thống cấp quota lại, đọc checkpoint mới nhất bên dưới.
+Nếu người dùng đã yêu cầu tạm dừng, chờ người dùng cho tiếp tục. Khi goal đang
+active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại kết quả đã xác
+minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
+dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
+
+## MX05 · Đóng firmware Horus và kiểm eMMC trên Ubuntu VMware
+
+Người dùng duyệt CP0–CP3, giữ API alarm v1 và làm trên bản sao eMMC.
+CP0 đã ghim ảnh factory compact r28 và đối chiếu gói A2 r29. CP0–CP3
+đạt trên Ubuntu VMware. Ba target ARM64 đóng SquashFS 33.292.288 byte
+trong slot 33.554.432 byte; update.img 238.225.994 byte, model eMMC
+256.000.000 byte. ACK giữ ID/actor/thời điểm qua reboot sạch và SIGKILL
+QEMU. Token cũ 409, ACK lặp 200. Web OTA B1 confirm và rollback đạt
+trên cùng bộ ký. Clone rollback hết hai lượt B rồi về A, Web trả
+`rolled_back` đúng job, hash slot A khớp factory và hash slot B khớp B1.
+B8 close/replay đạt, archive A/B 1/2. Audit giữ một mẫu IEC104 pending.
+RAM guest 256 MiB, MemAvailable thấp nhất 74.308 KiB, swap/OOM 0.
+Unit hạ UID 1105 dùng kho p8 ghim PARTUUID. Artifact là profile VMware
+với CA LAB. Horus thật chưa thao tác. Bài 256 mẫu và mất điện vật lý
+thuộc nghiệm thu riêng.
+[Kết quả CP0–CP3](build/evidence/mx05-horus-emmc-vmware/report.md) ·
+[Biên nhận CP0](build/evidence/mx05-horus-emmc-vmware/cp0.md) ·
+[Tài liệu kỹ thuật](docs/architecture/mx05-production-launcher.md#firmware-compact-horus).
+
+## OP03 · Đã chốt launcher production trên Ubuntu VMware
+
+Đã duyệt và triển khai `--run-production-ports` opt-in với Manager chạy
+`--op03-config`. Prefix native production chạy Web UID 23102 và ConfigOwner
+UID 23103, `NoNewPrivs` và không capability. Firefox xác minh CA/IP SAN rồi
+restore site/storage qua HTTPS LAN 443. Kiểm từ chối bản sai board/schema,
+mạng khác và UID không được phép. Hai lượt SIGKILL trên ext4 giữ revision 2
+trước commit và trả `saved` revision 3 sau sync binding. PID Web và mạng
+giữ nguyên. Hồi quy OP03 native 14/14 và P3 một/hai Ethernet đạt. Ca fault
+dùng binary development riêng. Đã báo PL10. Chốt phạm vi Ubuntu VMware,
+gồm ConfigOwner, Web HTTPS LAN và launcher tách UID. Chưa thao tác Horus.
+[Biên nhận VMware](build/evidence/op03-production-launcher-vmware/receipt.md) ·
+[Contract launcher](docs/development/op03-production-launcher.md).
+
+Đã duyệt và dọn đúng nhóm A/B trên VMware sau khi lưu bốn archive nhóm B
+sang ổ E, đối chiếu SHA-256 và đọc lại 211 mục theo manifest. Hậu kiểm
+xác nhận bảy mục nguồn đã vắng và các checkpoint giữ lại vẫn tại chỗ.
+Thu hồi 8,33 GiB. Ext4 còn 9.023.541.248 byte trống (8,40 GiB). Chưa thao
+tác Horus. [Danh sách và kết quả](docs/development/vmware-storage-cleanup-plan.md).
+
+## OP03 · Web PL10 qua HTTPS LAN trên Ubuntu VMware
+
+Đã duyệt nối màn Bảo trì qua HTTPS LAN 443. Binary Web kiểm admin, phiên và
+Origin, rồi chuyển qua Unix socket để ConfigOwner preview hoặc ghi site và
+storage. Firefox kiểm qua chứng thư CA/IP SAN của fixture. Ca truy cập WAN,
+UID peer sai, logout, bản sai board/schema và mạng khác đều bị chặn.
+SIGKILL lúc ghi document giữ revision 2. Sau đổi binding, tra `saved` ở
+revision 3 qua cùng mã thao tác. Dữ liệu mạng, IPv4, route và nftables giữ
+nguyên. Native OP03 đạt 14/14, hồi quy HTTPS/Auth PL10 qua bốn profile.
+Phạm vi Manager là composition VMware. Đã trao đổi contract với PL10.
+Việc provision launcher production và Horus thuộc checkpoint riêng.
+[Biên nhận Web/VMware](build/evidence/op03-web-vmware/receipt.md) ·
+[Contract Web OP03](docs/development/op03-web-https-lan.md).
+
+## OP03 · CP0–CP3 adapter ConfigOwner trên Ubuntu VMware
+
+Đã duyệt scope chỉ phục hồi site và storage. Export lấy generation active đã
+confirmed. Preview kiểm board, store, epoch, profile, schema và nội dung mạng.
+ConfigOwner dùng CAS audited và so byte mạng trong worker. Board ID của lượt này
+do composition fixture cung cấp. Trên ext4 VMware, OP03 đạt 14/14 ở Debug,
+Release và ASan/UBSan. Hồi quy Debug đạt 32/32 CTest. SIGKILL trước khi đổi
+binding giữ revision 2. Từ khi đổi binding, mở lại revision 3 và truy vấn được
+operation `saved` cùng actor. Giữ nguyên byte cấu hình mạng và confirmed.
+Gửi PL10 contract cùng kết quả để rà đầu nối Web. Chưa bật endpoint HTTPS OP03
+hoặc thao tác Horus. Chưa commit hay chạy CI.
+[Biên nhận VMware](build/evidence/op03-vmware/receipt.md) ·
+[Contract ConfigOwner](docs/development/config-owner.md#sao-lưu-và-phục-hồi-cấu-hình-op03-trên-vmware).
+
+## MX05 · EVN production và HTTPS LAN ARM64 trên Ubuntu VMware
+
+Đã duyệt CP0–CP3. Runtime production dùng polling Modbus TCP v1 và xuất
+snapshot EVN qua peer chỉ đọc. Giữ HTTP/IPC hiện có và kho MX05 schema 1.
+CP1 cross-build và kiểm ELF của Runtime, Manager, Web bằng SDK R1 đạt.
+CP2 QEMU user-mode trên Ubuntu VMware đạt Modbus TCP qua veth, nguồn
+65 → 80 kW, giữ ID/actor ACK qua SIGTERM và SIGKILL, HTTP 409/200/503,
+TLS theo IP SAN, quyền và Origin. Khi mất dữ liệu, API trả null. Nguồn
+hồi phục và cảnh báo vẫn giữ ACK. Hồi quy ARM64 profile cũ qua loopback
+đạt, preflight launcher 8/8. CP3 đạt Release ARM64, ASan/UBSan và Clang
+TSan x86_64 ở phạm vi Runtime và dependency build, ghép cùng Manager/Web
+ARM64 đã kiểm. Đã lưu hash/log và dọn scratch Windows/VMware.
+Chưa thao tác Horus. [Tài liệu và cấu hình](docs/architecture/mx05-production-launcher.md) ·
+[Biên nhận CP0–CP3](build/evidence/mx05-evn-arm64-vmware/report.md).
+
+## MX05 · Launcher production trên Ubuntu VMware
+
+Đã duyệt tích hợp CP0–CP3. Opt-in bằng `manager-config --mx05-config`
+trong profile `--run-production-ports`, với UID Manager riêng. Source EVN
+của lượt kiểm là fixture có IPC CURVE riêng. Giữ API, WAN/COW và phạm vi
+Horus. CP0 xác nhận dependency cache và công cụ dựng trong VMware.
+Hồi quy kiểm trước khi launcher chạy đạt 8/8. CP2 production Debug qua
+HTTPS đã đạt với fixture EVN. SIGTERM và SIGKILL đều đổi PID Manager và
+giữ occurrence 1, actor 12, thời điểm ACK. Token cũ HTTP 409, ACK lặp 200,
+volume 2 MiB đầy thật trả 503. Runtime và Web giữ PID, SQLite integrity
+đạt sau khi các tiến trình dừng. CP3 đạt hồi quy P3 với 1 và 2 Ethernet,
+3/3 CTest đích, HTTPS LAB, kiểm hẹp Release và ASan/UBSan. Lượt Clang
+TSan có instrument cả các dependency build của Manager đạt chung ca
+HTTPS và không báo race. Đã lưu checksum, log rồi dọn scratch VMware và
+tệp chuyển nguồn Windows.
+[Contract và cách kiểm](docs/architecture/mx05-production-launcher.md) ·
+[Biên nhận CP0–CP3](build/evidence/mx05-production-vmware/report.md).
+
+Đã đối chiếu các tiêu chí full-stack và đóng phần mềm MX05 trên roadmap.
+Dùng lại bằng chứng lifecycle/Firefox, hồi quy MX05/OP02 25/25 và ca
+khôi phục qua launcher production. Kho schema 1 bật riêng, profile cũ
+và API giữ nguyên. Nguồn EVN triển khai thực tế, tích hợp ARM64/HTTPS LAN
+và xác minh độ bền trên Horus còn mở. Lượt chốt chỉ cập nhật tài liệu.
+[Ma trận nghiệm thu](docs/development/dv01-mx02-mx05-closure-checkpoints.md#mx05--vòng-đời-cảnh-báo).
+
+## MX05 · CP0–CP3 lưu bền cảnh báo trên Ubuntu VMware
+
+Đã duyệt CP0–CP3. Kho LAB do Manager sở hữu, bật bằng `mx05.store`.
+Đã chạy kho 2 MiB dùng riêng, giữ hai route Web và fixture PTY. Build
+Debug hoàn tất, hồi quy MX05/OP02 25/25 và PL10/Web RAM 3/3. HTTPS kho
+đầy trả 503, giải phóng rồi ACK được. Qua restart Manager, giữ occurrence
+1, actor 23 và thời điểm ACK đầu. Token cũ trả 409, token mới ACK lặp
+trả 200. Clear rồi restart không mở lại cảnh báo cũ, lần phát sau ID 2.
+Firefox 130 xác minh TLS, đọc lại ACK sau khi mất phản hồi POST và giữ
+actor 12 qua Manager restart. Runner trả 0. Scratch RAM đã rời VM trước
+khi copy log đầy đủ. Biên nhận lưu các kết quả đã quan sát. Horus ngoài
+phạm vi, chưa commit hoặc chạy CI.
+[Kiểm CP0](build/evidence/mx05-durable-web-vmware/cp0-sqlite-full.log).
+[Kết quả tích hợp CP2–CP3](build/evidence/mx05-durable-web-vmware/final/receipt.md).
+
+CP1 native trên Ubuntu VMware dùng GCC 11.4 và SQLite 3.54.1. Đã tạo
+kho 2 MiB riêng, kiểm writer thứ hai bị chặn, ghi ACK khi hết chỗ giữ
+nguyên trạng thái, ghi lại được sau khi giải phóng chỗ. SIGKILL tại lớp
+kho trước commit giữ cảnh báo chưa ACK, sau commit giữ đúng ID và actor.
+ACK lặp giữ actor đầu và clear giữ mốc ID. Scratch đã dọn.
+[Kiểm kho SQLite CP1](build/evidence/mx05-durable-web-vmware/cp1-store-final.log).
+
+Kiểm bổ sung CP3 trên hai lớp C++ thay đổi gồm kho SQLite và
+`AlarmLifecycle`. GCC Release và ASan/UBSan đạt. GCC TSan lỗi ánh xạ
+bộ nhớ khi khởi động, sau đó cùng ca kiểm đạt với Clang 19 TSan. Mẫu đối
+chứng có data race được Clang TSan phát hiện. Scratch kiểm biến thể đã dọn.
+[Release và ASan/UBSan](build/evidence/mx05-durable-web-vmware/cp3-store-variants.log) ·
+[Clang TSan](build/evidence/mx05-durable-web-vmware/cp3-store-tsan-clang.log).
+
+## Horus · CP0 chặn tích hợp BSP recovery ký riêng
+
+Đã duyệt CP0–CP3 trên VMware, giữ 256 mẫu IEC104 pending, B8 và hai
+archive mỗi slot. Năm phần SDK R1 khớp lock. P1 trong bản sao Horus có
+hai FIT U-Boot 2 MiB giống nhau trong cùng phân vùng, khớp ảnh của SDK.
+Đã kiểm công cụ FIT hãng với khóa LAB, ca thiếu chữ ký, sai khóa và
+payload bị sửa. Build R1 gốc ghi `close_uboot_source` và dùng binary
+vendor. Mirror đã pin thiếu Makefile U-Boot. Hồ sơ cũng chưa xác định
+được signer và quy trình cập nhật riêng p1 có phục hồi cho layout này.
+CP1–CP3 của đường BSP mới chờ đầu vào từ Forlinx. Đã đối chiếu lại 12
+SHA-256 log, hash OTA owner và gói B với lượt VMware đạt. Hai nhánh
+giữ A0, A2 r29, B1 r27, B8 và đủ 256 mẫu IEC104 khớp SHA-256 từng hàng.
+Đã giữ checkpoint A2 và dọn tệp tạm. Chưa thao tác Horus hoặc tạo
+commit/CI mới.
+[Hồ sơ CP0 BSP](build/evidence/horus-r29-bsp-recovery-cp0/report.md)
+· [Đọc chéo kết quả](build/evidence/horus-r29-b0-owner-cp0/report.md#xác-minh-đường-cập-nhật-u-boot-có-xác-thực).
+
+## Horus · CP1–CP3 đạt trên VMware cho bootstrap B0 và OTA B
+
+Đã chạy bootstrap ký riêng qua U-Boot fixture, ca từ chối và thu hồi B0
+có replay qua reboot. Sau khi quan sát Connector khỏe qua 125 giây trên
+A2 r29, Web tiếp nhận gói B LAB đã ký và Root ghi B, cấp trial. Job
+`dc12092d3d074ebb81afa0410fd4b374` có checkpoint đã arm SHA-256
+`40f279690d275e83ed4b8f9b129960815a2b2e01aa82c6b7e8f03a7ccdef7ced`.
+Nhánh confirm đạt `B 0 4 0`. Nhánh hết hai vé quay về `A 0 3 0`.
+Web trả `confirmed` và `rolled_back` cho cùng job. Hai nhánh giữ
+`archive_ready=true` trên 190 giây, đủ 256 mẫu pending khớp từng hàng,
+B8 và hai archive live mỗi slot. A0, A2 r29 và B1 r27 gốc còn nguyên,
+B0 nằm ở khu cách ly. Ảnh đĩa VMware 256.000.000 byte, RAM khách 256 MiB,
+`MemAvailable` thấp nhất 73.700 KiB, swap 0 và OOM 0.
+
+Đã giữ checkpoint A2 có SHA xác minh và dọn clone, khóa LAB, công cụ
+tạm và ảnh B8 trùng. Chưa thao tác Horus. BSP thật còn thiếu điểm vào
+recovery ký được xác thực cho tác vụ B0.
+[Hồ sơ đầy đủ](build/evidence/horus-r29-b0-owner-cp0/report.md#cp3--web-ota-b-confirm-và-hết-vé).
+
+## Horus · CP2 bootstrap ký riêng thu hồi B0 trên VMware
+
+CP2 đã chạy trên clone A2 r29 ổn định `A 0 3 0`, sau B8 close/replay và
+đối chiếu đúng 256 mẫu gốc. U-Boot fixture chặn FIT thiếu chữ ký và sai
+khóa. Owner từ chối yêu cầu sai profile, staging lock đang bận và B0 còn
+tham chiếu. Đã ngắt tiến trình sau khi tách thư mục B0, boot lại từ FIT cùng
+yêu cầu, hoàn tất và gọi lại idempotent. Hậu kiểm B0 và reference nằm ở
+khu cách ly, A0/A2/B1 r27 gốc, B8, dữ liệu và FIT/rootfs hai slot khớp.
+Danh mục A có hai archive, B còn một sau thu hồi. Đã lưu SHA checkpoint.
+Web B lần đầu timeout. Lượt đạt và kết quả hai nhánh nằm ở CP3.
+Chưa thao tác Horus.
+[Hậu kiểm CP2](build/evidence/horus-r29-b0-owner-cp0/bootstrap-cp2-readback-4697.json)
+· [Log boot FIT](build/evidence/horus-r29-b0-owner-cp0/bootstrap-cp2-4697/SHA256SUMS.txt).
+
+## Horus · CP1 bootstrap ký riêng để thu hồi B0
+
+Đã xác nhận trực tiếp phạm vi CP1–CP3 trên Ubuntu VMware. CP1 qua kiểm
+cú pháp Python và shell trên Ubuntu, xác minh mkimage/DTB trong rootfs
+Noble, payload chỉ đi cùng initramfs bootstrap và helper từ chối chạy
+trên host. Bảo trì, thử ngắt và replay dùng archive owner của fixture.
+Gói A/B và CA RAUC giữ nguyên. Kết quả guest và hai nhánh Web OTA nằm
+ở CP2–CP3.
+[Kiểm native](build/evidence/horus-r29-b0-owner-cp0/bootstrap-cp1-native-4697.log)
+· [Đặc tả bootstrap](docs/boards/sbk-edge-horus/compact-ab.md#phương-án-thu-hồi-riêng-b0-trên-a2-r29).
+
+## Horus · Kiểm điểm vào BSP cho bootstrap B0
+
+Đã đọc lại bằng chứng BSP từ bản sao eMMC A2 r29. U-Boot và hai phân vùng
+FIT khớp từng byte với r27. ENV có CRC hợp lệ và vẫn gọi luồng chọn A/B.
+Control DTB của bản đã đọc không công bố khóa recovery bắt buộc, nên hồ
+sơ này chưa xác lập được điểm vào recovery trên Horus.
+
+Ubuntu VMware đã kiểm SHA các gói đầu vào và bắt đầu dựng lại parent
+trên ảnh dùng một lần. Lượt chuẩn bị kết thúc ở `confirm-install` mã 1.
+Bộ xét duyệt tự động chưa công nhận phê duyệt trong ảnh cho bước sửa
+runner FIT. Đã hoàn nguyên phần sửa helper của lượt này và dọn scratch
+VMware. Chưa ký hoặc chạy bootstrap mới, chưa thu hồi B0 qua bootstrap,
+chưa chạy hai nhánh OTA B sau bootstrap và chưa thao tác Horus.
+[Bằng chứng BSP và dọn](build/evidence/horus-r29-b0-owner-cp0/report.md).
+
+Kiểm chỉ đọc tại chỗ trên Windows xác nhận p10 trong bản lưu còn
+5.472.256 byte và 1.968 inode. Đây là số đo của bản lưu, slot B vẫn đã
+đủ hai archive live. Bước sửa runner vẫn chờ xác nhận bằng văn bản cho
+phạm vi VMware. [Số đo p10](build/evidence/horus-r29-b0-owner-cp0/bootstrap-p10-snapshot-headroom.json).
+
+## Horus · Phương án thu hồi riêng B0 trên r29
+
+Đã đối chiếu với PL10. Chốt trình tự xác minh điểm vào bảo trì được r29
+tin cậy, giao dịch owner có intent/receipt, kiểm từ chối và gián đoạn trên
+VMware rồi cài gói B từ cùng nguồn xác nhận. Giữ B1 r27 gốc, A0, A2 r29,
+B8 và đủ 256 mẫu IEC104. Chỉ rà hồ sơ và cập nhật phương án, chưa sửa
+source, chạy guest hay thao tác board.
+[Phương án thu hồi B0](docs/boards/sbk-edge-horus/compact-ab.md#phương-án-thu-hồi-riêng-b0-trên-a2-r29).
+
+## Horus · CP0 đường thu hồi B0 qua OTA owner
+
+Đã duyệt CP0–CP3 trên Ubuntu VMware, giữ 256 mẫu IEC104, B8 và hai archive
+mỗi slot. CP0 đọc lại chữ ký A2 r29, B1 r27 gốc và gói B LAB. Bản sao có
+đủ 256 pending cùng hash, cursor/expired 0, B8 khớp và hai archive mỗi
+slot. ELF Root A2 r29 trong QEMU user-mode từ chối `retire-b0-after-r29`
+với `invalid_invocation`. Hai SquashFS không có helper fixture. Chưa chứng
+minh điểm vào bảo trì được r29 tin cậy, CP1–CP3 của đường mới dừng theo
+điều kiện đã duyệt. Chưa sửa source, boot full-system guest hay thao tác
+Horus. Đọc chéo bản lưu r29 xác nhận U-Boot và 2 FIT khớp r27, ENV CRC
+hợp lệ và ba biến chọn boot A/B khớp. Đã dọn scratch.
+[Bằng chứng và phương án bootstrap](build/evidence/horus-r29-b0-owner-cp0/report.md).
+
+## Horus · Gói rollback từ A2 r29 sau confirm
+
+Đã duyệt CP0–CP3 trên Ubuntu VMware, giữ 256 mẫu IEC104 pending, chưa thao
+tác Horus. CP0 xác minh bản sao eMMC, hai bundle LAB và installed references
+của A2 r29/B1 r27. Cả hai ghim cùng Root. Chọn gói rollback như job Root
+OTA mới để cài B từ A đã confirm qua đường RAUC hiện có.
+CP1 gói B1 r27 LAB dùng Connector r29, release 0.2.4, security version 2,
+49.203.560 byte, RAUC đọc lại chữ ký đạt. Probe ARM64 với đúng 256 mẫu báo
+`quota_observed=true`, `record_limit_reached=true`, `faults=0`, dữ liệu
+khớp trước/sau. Đã dọn payload/probe tạm và giữ gói ký. Trên clone từ eMMC
+thật, Web đã xác minh B và Root đã ghi đúng rootfs B mới, nhưng `arm` bị
+chặn ở `record_inventory`. Journal của bản sao ghim CID eMMC Horus, khác
+danh tính archive được tính trên QEMU. Gọi arm cùng boot cũng từ chối.
+Hậu kiểm giữ 256 mẫu cùng hash, B8 và vùng A/misc. Đã dựng lại B1 r27 và
+A2 r29 trên journal cùng CID fixture, B8 đã close/replay. Lượt cuối Web
+xác nhận A2 job `42c50485e5bb487bacdbbe6deef80d4d`. CP3 của luồng gói OTA B
+đã ký đạt trên VMware. Cùng job `664db9c3656e452889fde3130f596943` confirm
+`B 0 4 0` và hết hai vé quay lại `A 0 3 0`. Hai nhánh giữ health lần lượt
+190,779 và 190,944 giây, 256 mẫu IEC104 cùng hash, cursor/expired 0, B8,
+COW nguồn và giới hạn hai archive. Audit độc lập và CLI offline cùng đạt.
+MemAvailable ít nhất 76.336 KiB với 256 MiB, swap/OOM 0. Preflight chỉ đọc
+COM9 xác nhận Horus A generation 3, p10 giữ B0 và B1 r27 gốc, hash index
+B8 khớp mốc sao lưu. Chưa cài OTA. Helper thu hồi B0 chỉ hỗ trợ QEMU,
+cần đường bảo trì qua OTA owner trên Horus trước khi cài.
+Luồng đạt dùng job OTA mới, lệnh rollback job A cũ vẫn mở. Giữ gói ký LAB,
+bản sao lưu gốc và một ảnh đã cấp vé, dọn các clone và tệp tạm còn lại.
+[Bằng chứng](build/evidence/horus-r29-signed-root-rollback/report.md) ·
+[Hậu kiểm độc lập và COM9](build/evidence/horus-r29-signed-root-rollback/cp3-independent-board-gate.json).
+
+## Horus · Kiểm rollback A2 r29 sau Web confirm
+
+Đã duyệt CP0–CP3, chỉ kiểm rollback trên Horus sau khi bản sao VMware đạt.
+CP0 xác nhận A r29 ổn định generation 3, 0 vé, và HTTPS LAN xác thực.
+CP1 đã sao lưu compact eMMC, GPT dự phòng, boot0/boot1 và thẻ SD chỉ đọc.
+Bản lưu riêng 136.779.278 byte, đã đối chiếu SHA trên VMware, CRC GPT,
+hash p4–p7 và Web job `2d676ae1a93b4f94b65d187edf145b96` đã `confirmed`.
+SQLite `integrity=ok`, 256 mẫu pending, cursor/expired 0 và hash 255 mẫu
+gốc khớp. Board đã thaw eMMC, unmount SD và dọn tệp của backup.
+[Bằng chứng CP0–CP1](build/evidence/horus-r29-board-rollback-preflight/cp0-cp1.md).
+CP2 clone A khỏe và `archive_ready=true` qua 190,124 giây, RAM 256 MiB,
+MemAvailable thấp nhất 136.536 KiB, swap/OOM 0. Hậu kiểm p3–p7 nguyên,
+256 mẫu pending khớp SHA, cursor/expired 0. Gate rollback chưa đạt: Root
+đã cài từ chối `rollback` với `invalid_invocation`; `after-boot` trên
+clone báo `metadata_scope`. Probe Connector trích từ B1 r27 gốc báo một
+lỗi quota khi flush với 256 mẫu, dữ liệu vẫn nguyên. CP3 chưa chạy và
+Horus giữ A r29. Đã dọn clone, log thô và tệp tạm, giữ bản lưu chính
+và evidence. Không đổi source, chưa commit/CI.
+[Bằng chứng CP2–CP3](build/evidence/horus-r29-board-rollback-preflight/cp2-cp3.md).
+
+## Horus · Chốt lưu trữ bench A2 r29 và rà roadmap
+
+Chốt history/outbox SD, journal eMMC, MQTT gửi bù qua LAN và phục hồi
+unmount/mount qua COM9 theo bằng chứng đã lưu. Ghi checklist rút/gắn
+thẻ vật lý để kiểm khi có người tại chỗ. Giữ OP01/NB01/NB02 mở ở phạm
+vi toàn roadmap. Rà các nhóm còn mở gồm cài gói B từ A2 r29 đã confirm,
+WAN/IPsec vật lý, thiết bị và điều khiển HIL, Cloud/SCADA và vận hành,
+phát hành/pilot. Clone cài gói B giữ đủ 256 mẫu IEC104 và receipt B8
+nhưng chưa cấp vé. Lượt dựng lại chuỗi OTA trong fixture còn dừng ở
+`confirm-install`. Lượt rà chỉ cập nhật tài liệu.
+[Biên bản lưu trữ](build/evidence/horus-r29-sd-board/report.md#chốt-lưu-trữ-bench-a2-r29)
+· [Roadmap](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md#101-rà-các-mốc-lớn-sau-lưu-trữ-horus-a2-r29).
+
+## Horus · SD ext4, history và gửi bù MQTT trên A2 r29
+
+Sau khi người dùng duyệt trực tiếp việc xóa 4 tệp cũ, đã tạo GPT/ext4
+trên SD với PARTUUID `51b00000-2026-4b53-8000-000000000022`. r29 slot A
+generation 3 mount SD đọc ghi. History SQLite có 5 aggregate phút,
+536 mẫu GOOD và `quick_check=ok`. Manager giữ journal trên eMMC p8.
+Mosquitto ARM64 chạy tạm trên loopback Horus chứng minh 6/6 tin pending
+được gửi bù đúng ID và byte qua mTLS, với 3 PUBACK QoS 1 mỗi đích.
+Pending về 0 sau lượt xả đầu. Đã dọn broker, khóa LAB và alias.
+Supervisor vẫn hoạt động.
+[Số liệu trên board](build/evidence/horus-r29-sd-board/board-r29-sd-mqtt.json).
+
+Ca MQTT qua LAN sau đó đã đạt với Mosquitto 2.0.23 trong VM Bridged riêng.
+Ngắt NIC broker khoảng 245 giây, outbox SD tích 2 bản mỗi đích và ACK
+không đổi. History tăng 21 → 25 aggregate phút, journal eMMC p8 vẫn mở.
+Nối lại có 4/4 ID và payload khớp theo SHA-256, 2 PUBACK QoS 1 mỗi đích,
+ACK SQLite 12 → 14, pending về 0. Đã dọn VM thử, tuyến, TLS và scratch.
+Chưa kiểm tháo/gắn thẻ vật lý.
+[Bằng chứng LAN](build/evidence/horus-r29-sd-board/board-r29-mqtt-lan.json).
+
+Ca unmount/mount lại qua COM9 đã đạt trên A2 r29. Unmount thường báo
+`EBUSY`, đã sync rồi tách mount và chờ worker nhả DB. Journal giữ FD
+và inode trên eMMC p8. Đọc lại 37 aggregate cũ khớp SHA-256, ghi tiếp
+được và history `quick_check=ok`. Outbox giữ 12 tin cũ, gửi bù 14/14
+tin qua Mosquitto mTLS loopback với 7 PUBACK mỗi đích và pending về 0.
+Đã dọn fixture. Chưa kiểm rút/gắn thẻ vật lý.
+[Bằng chứng remount](build/evidence/horus-r29-sd-board/board-r29-sd-remount.json).
+
+### Bằng chứng preflight trước khi định dạng
+
+Đã duyệt dùng thẻ SD riêng, giữ dữ liệu thẻ cũ và journal eMMC. COM9
+xác nhận A2 r29 slot A ổn định generation 3, journal trên `/dev/mmcblk0p8`.
+Sau lần cắm thẻ Horus vẫn báo VFAT `c2a0a165-01`, trùng ID thẻ cũ,
+không mount. Chưa ghi thẻ. Đã tạo ảnh GPT/ext4 thử riêng trên VMware,
+xác minh đúng PARTUUID, owner/mode của history/outbox và SHA-256 khi
+chép về. Hai đích MQTT của r29 trỏ `10.0.2.2:18883`, TCP chưa tới được
+từ Horus và chưa có đủ bộ chứng chỉ client. Chờ xác định thẻ riêng và
+kết nối broker trước khi chốt gửi bù trên board.
+Hậu kiểm từ xa qua COM9 xác nhận Manager đang mở journal trên eMMC,
+history/outbox báo thiếu SD, hai đường dẫn DB dự phòng trên eMMC
+không tồn tại. Đã đọc mẫu chỉ đọc cả 4 tệp trên thẻ đang cắm, tổng
+787.883.117 byte khớp mốc sao lưu. Đã tháo mount tạm. VFAT chiếm gần hết
+thẻ, PARTUUID ext4 của profile không xuất hiện. Người dùng thao tác qua
+UltraViewer, đang chờ người tại hiện trường để thay thẻ.
+[Hồ sơ preflight và ảnh thử](build/evidence/horus-r29-sd-board/report.md).
+
+Phương án dùng lại SD hiện tại đã kiểm layout GPT bằng `sfdisk --no-act`.
+Bộ duyệt chặn ghi GPT do xác nhận xóa tệp được gửi trong ảnh. Hậu kiểm
+COM9 vẫn thấy VFAT cũ và journal eMMC. Mosquitto VMware đạt smoke mTLS
+và PUBACK QoS 1, đã dọn fixture. TCP Horus tới listener LAN Windows
+hết thời gian chờ. Chờ duyệt trực tiếp trước khi định dạng.
+
+Lần xác nhận tiếp vẫn gửi trong ảnh. Lượt COM9 đầu bị cắt dòng dài,
+lệnh rút gọn bị bộ duyệt chặn. Hậu kiểm vẫn thấy đúng VFAT cũ, eMMC và
+Supervisor. Mosquitto 2.0.23 ARM64 build bằng SDK Horus đã đạt mTLS và
+PUBACK qua QEMU user-mode trên VMware. Giữ build riêng để dùng lại,
+đã dọn khóa và listener tạm. Chưa chép fixture lên board.
+
+## PL10 · Web A2 r29 từ B1 r27 đã sửa quota
+
+Đã duyệt CP0–CP3 trên Ubuntu VMware. CP0 xác minh lại hai bundle LAB,
+CA, source/fallback và SHA-256 Connector chung. Probe đúng ELF ARM64 trên
+DB riêng đọc `record_limit_reached=true`, `quota_observed=true`, `faults=0`
+và giữ đủ 255 mẫu, cursor/expired 0. Store native 4/4 đạt. Đã lưu log và
+dọn DB thử cùng payload trích. Root stock đã cài và confirm B1 LAB, đóng
+và replay B8. Đã lưu hash 255 mẫu và dọn hai bản sao chuẩn bị. B1 giữ
+`archive_ready=true` qua hơn 155 giây trước khi Web nhận lệnh cài A2 r29.
+Web cùng job `3dbb9076e1bf4939a86a09646620e4d7` confirm `A 0 3 0` và rollback
+`B 0 2 0` sau hai vé. A và B sau rollback đều giữ health qua hơn 155 giây.
+Audit cả hai nhánh giữ đúng 255 mẫu pending cùng hash, cursor/expired 0,
+giữ B8, đúng fallback và nhả COW cùng job. RAM 256 MiB, MemAvailable thấp
+nhất 76.932 KiB, swap/OOM 0. CP0–CP3 đạt trên VMware. Đã dọn clone, DB thử,
+payload trích và thông tin HTTPS LAB tạm. Chưa thao tác Horus trong lượt
+này, chưa commit hoặc chạy CI.
+[Hồ sơ A2 r29 với nguồn đã sửa](build/evidence/horus-r29-fixed-source-target-vmware/report.md).
+
+## Horus · Thu hồi job Web A2 r28 dừng trước install-plan
+
+Phạm vi lượt này là kiểm trên VMware việc thu hồi đúng job r28 lỗi,
+xác nhận B1 r27 khỏe, giữ đủ 255 bản ghi và fallback rồi mới thử Horus.
+Đã bổ sung thao tác fixture `retire-failed-web-r28` theo job ID và gói
+r28 đã xác minh. Lệnh chỉ cho phép khi Web đã dừng và không có plan,
+reservation hoặc tham chiếu cho job đó. Receipt trên p9 cho phép tiếp
+tục khi gián đoạn, giữ state/request cũ và giải phóng payload cùng job.
+
+Kiểm native 4/4 đạt với dữ liệu giả, gồm sai job/hash, plan/reservation,
+gọi lại và gián đoạn sau đổi tên. Trên VMware, job r28 thực sự báo lỗi
+quota. Thu hồi p9, kiểm health với version hiện hành từ Root và audit
+255 bản ghi cùng p10 đạt. Cùng đĩa đã phục hồi cài r29 qua Web và
+confirm `A 0 3 0` cho job `f141629c58c24426aaf7b3b8f265b205`. Hash của
+255 mẫu gốc khớp và archive có 256 pending. B1 r27 vẫn khớp. RAM guest
+256 MiB, MemAvailable thấp nhất 77.228 KiB, swap 0 và OOM 0.
+
+Trên Horus thật đã thu hồi đúng job `8a2b6cbaf194beb326bece4005dbf1d5`
+qua COM9. Kiểm SQLite tại chỗ khi owner đã đóng giữ đúng 255 mẫu pending,
+cursor/expired 0 và cùng SHA-256. B1 đã báo `b1_health_ready`. HTTPS đã
+xác minh r29 và nhận cài cho job `2d676ae1a93b4f94b65d187edf145b96`.
+Web trả `confirmed`. Board boot A ổn định generation 3, 0 vé. Hash
+p4/p5 khớp A2 r29, p6/p7 và archive reference giữ B1 r27. Biên nhận B8
+vẫn hoàn thành. SQLite còn đủ 255 mẫu gốc theo hash và có thêm một mẫu,
+cursor/expired 0, 256 pending. NTP bình thường và cả ba dịch vụ khỏe,
+Connector báo `archive_ready=true`. Rollback r29 đã kiểm trên VMware.
+[Hồ sơ](build/evidence/horus-r27-web-r28-p9-recovery/report.md).
+
+## PL10 · Sửa quota ở nguồn B1 r27, kiểm Web A2 r28
+
+Đã duyệt CP0–CP3 trên clone VMware. CP0 đã ký và đọc lại B1 LAB từ B1 r27
+gốc, dùng Connector của A2 r29 đã ký. Giữ FIT B, release ID/version,
+layout compact, CA LAB, schema và quota. Bundle B1 LAB 49.203.560 byte.
+Native worker ở 255 + 2 báo quota và `faults=0`, giữ 255 mẫu; nhóm store
+sẵn có 4/4 đạt. Đã dọn payload trích và DB thử sau khi lưu bằng chứng.
+Root stock đã cài B1 LAB từ A factory, confirm B generation 2 và đóng/replay
+B8. Readback p4–p7 và installed reference khớp bản ký, staging cleanup
+đạt trên clone và đủ 255 mẫu pending đã được seed. B giữ `archive_ready=true`
+qua hơn 125 s trước yêu cầu cài. Web A2 r28 gốc confirm `A 0 3 0` và rollback
+`B 0 2 0` cùng job `55c7846f29ec4b138f4b78de495840c3`. Cả hai đọc lại đủ
+255 mẫu pending và khớp hash COW/B8 cùng B1 LAB; cursor/expired 0. RAM
+thấp nhất 80.784 KiB với 256 MiB, swap/OOM 0. A2 r28 gốc tái phát
+`archive_ready=false` khoảng giây 158,495 sau boot A ổn định. CP0–CP3 của
+bài kiểm đạt; đích giữ lỗi legacy. Đã lưu bundle LAB và bằng chứng, dọn
+clone, tệp đóng gói/DB thử và credential HTTPS tạm. Chưa thao tác Horus,
+chưa commit/CI.
+[Hồ sơ VMware](build/evidence/horus-r27-source-quota-a2-r28-vmware/report.md).
+
+## Horus · A2 r29 ký với quota IEC104 và Web retry
+
+Phạm vi đã duyệt là đóng A2, nâng từ B1 r27 qua Web trên VMware, kiểm
+confirm/rollback cùng job, giữ 255 mẫu gốc, dữ liệu và fallback r27.
+Ứng viên dùng FIT và layout compact cũ, thay Connector ARM64, Web
+ingress và trang Web. RAUC đã xác minh chữ ký và đọc lại payload.
+Bundle 49.211.752 byte, SHA-256
+`1e2875dbfeb8fc89829bcac0c4526302b66bae6bdad81894d76077c0a93bab09`.
+Rootfs thực 31.170.560 byte trên slot 33.554.432 byte. Layout gồm GPT
+dự phòng 253.772.288 byte, model QEMU 256.000.000 byte và RAM 256 MiB.
+
+Web đã confirm job `fdabece29ac5419b8161f917ed613af6` tại `A 0 3 0`.
+Hậu kiểm giữ hash đủ 255 mẫu gốc, cursor/expired 0, thêm một mẫu mới,
+FIT/rootfs B vẫn khớp parent. Fork cùng job đã hết 2 vé, Web trả
+`rolled_back` ở `B 0 2 0`. Runner khớp FIT/rootfs A/B; audit đọc DB
+sau rollback chưa kịp chạy trước khi tmpfs bị dọn. Lượt tái kiểm job
+`0737980fa9254165954409703e78be05` đạt confirm A `A 0 3 0`, rollback B
+`B 0 2 0` và audit cả hai đĩa. SHA của 255 mẫu gốc giữ nguyên, tổng
+256 pending, cursor/expired 0. B1 r27, p8 sample, B8 và bằng chứng COW
+đọc lại đạt, source hold nhả đúng job. RAM thấp nhất 77.328 KiB, swap và
+OOM 0. Đã lưu bằng chứng và dọn model guest, chưa commit hoặc chạy CI.
+
+Preflight chỉ đọc trên Horus xác nhận B1 r27 slot B, không trial, NTP
+`Normal`, TLS và login đạt. Web vẫn trả `install_failed` cho A2 r28 cũ.
+Health publication bị giới hạn quyền, số đo `archive_ready=false` thuộc
+checkpoint cũ. Cần đường xử lý p9 của r27 giữ dữ liệu và xác nhận health
+nguồn trước khi cài A2 r29. Chưa upload hay OTA trên board.
+[Hồ sơ A2 r29](build/evidence/horus-r29-a2-quota-vmware/report.md).
+
+## Horus · SD đúng PARTUUID, quota IEC104 và thử lại A2 r28
+
+Phạm vi đã duyệt gồm kiểm SD và gửi bù, giữ 255 bản ghi IEC104, kiểm
+confirm/rollback của A2 qua Web trước khi dùng Horus. ARM64 guest trên
+Ubuntu VMware boot khi thiếu SD, từ chối PARTUUID kết thúc `0023`, nhận
+ext4 đúng PARTUUID kết thúc `0022`, gửi bù hai stream QoS 1 sau unmount,
+remount và restart. History nhận 180.000/180.000 điểm, không rơi mẫu trong
+tải. RAM 256 MiB, MemAvailable thấp nhất 155.320 KiB, swap 0, OOM 0.
+
+Sửa worker IEC104 phân biệt quota số bản ghi với lỗi thực của SQLite.
+Native và ARM64 đạt 16/16 mỗi lượt. 255 bản ghi đã commit giữ nguyên sau
+batch hai mẫu đụng trần 256. Web ingress kiểm lại cùng job còn ở trước
+install-plan bằng Root và yêu cầu thao tác cài riêng sau khi `verified`.
+Sáu ca Linux đạt với verifier fixture. Chưa commit hoặc chạy CI.
+
+Gói A2 r28 đã ký từng confirm A và rollback về B1 r27 trên profile khỏe.
+Manifest B1 r27/A2 r28 có cùng SHA của Connector cũ. Ca Web end-to-end
+với 255 bản ghi và code mới còn mở. Cần ứng viên ký chứa code mới và
+đường đưa ứng viên vào r27 được xác thực, giữ archive/DB và fallback.
+Chưa thao tác Horus trong lượt này.
+[Hồ sơ kiểm](build/evidence/horus-r28-sd-quota-vmware/report.md).
+
+## PL10 · IEC104 `archive_ready=false` trước Web OTA A2 r28
+
+Đã duyệt CP0–CP3 chẩn đoán trên Ubuntu VMware. Input factory r27, B1 r27,
+A2 r28 đã đối chiếu SHA-256. C++ store native đã xác minh `255 + 1` ghi đủ
+256, `255 + 2` trả quota và giữ nguyên 255 mẫu, cursor 0 và expired 0.
+Hai DB đều đọc được, có 9/128 trang và SHA-256 các mẫu gốc trùng nhau.
+Nhóm regression store 4/4 đạt. Đã dọn hai DB native sau khi lưu bằng chứng.
+Worker legacy ghi `quota_observed=true`, `faults=1`; source hiện tại
+đối chiếu native ghi `faults=0` ở cùng quota. CP2 ca 255 mẫu trên r27 stock
+tái hiện `archive_ready=false`, HTTPS `install_failed` sau 47,91 giây.
+Hậu kiểm giữ B ổn định gen2, p4–p7, plan/reservation cũ và đủ 255 mẫu
+pending, cursor/expired 0, hash mẫu trùng trước/sau. Ca đối chứng 32 mẫu
+Web A2 r28 `confirmed`, A ổn định gen3, giữ hash 32 mẫu gốc và ghi thêm
+mẫu 33, cursor/expired 0. CP0–CP3 đạt. Quota số bản ghi chặn batch tại
+worker legacy và làm `archive_ready=false` trên nguồn r27 trước khi tạo
+plan. Đã dọn các clone, DB thử, build scratch và credential LAB tạm. Không
+đóng ảnh mới, chưa chạy CI và chưa thao tác Horus.
+[Hồ sơ IEC104 trên VMware](build/evidence/horus-r28-a2-iec104-quota-vmware/report.md).
+
+## PL10 · Recovery A ký riêng trên VMware
+
+CP0–CP3 đạt trên Ubuntu VMware theo phạm vi đã duyệt. Parent B1 r27 sau
+B8 có SHA-256 `62f1dc81bfa37cca6e4a29e8477d5fbb194e9c06df33890a6c6bfdf2b70c956a`.
+U-Boot từ chối FIT thiếu chữ ký và sai khóa. Root từ chối ELF sai và
+manifest sai profile. Sau khi OTA owner dọn staging A2 và thu hồi riêng
+B0, Root arm A, confirm qua `after-boot` và boot lại vào `A 0 3 0`.
+Fork từ cùng arm hết hai vé và tự về B r27 `B 0 2 0`. Hậu kiểm hai fork
+khớp userdata mẫu, COW, B8, FIT/rootfs và archive A0/B1 r27.
+
+Từ clone A confirm, Web HTTPS cài B1 r28 và trả `confirmed` cho job
+`1a1671c3c1d148a6b4e2a33692917fb8`, selector `B 0 4 0`. Archive B live là
+B1 r27 và B1 r28, giữ giới hạn hai. RAM guest 256 MiB, `MemAvailable` thấp
+nhất 76.964 KiB, swap 0, OOM 0. Đã lưu log và manifest SHA-256, dọn clone,
+build scratch và khóa LAB tạm trên VMware. Lượt này
+chưa commit hoặc chạy CI, chưa thao tác Horus. R27 cài sẵn trên Horus còn
+cần điểm vào recovery được xác thực trên thiết bị trước khi dùng quy trình.
+[Hồ sơ CP0–CP3](build/evidence/horus-r27-signed-entry-vmware/report.md) ·
+[Cách chạy recovery](docs/development/horus-ota-maintenance-lab.md#root-arm64-trong-fixture-vmware).
+
+## Horus · Web OTA A2 r28 từ B1 r27 trên VMware
+
+Đã duyệt thử gói A2 r28 đã ký lên slot A, giữ B1 r27 làm fallback và chỉ
+xử lý Horus sau khi Web confirm, Web rollback và rollback WAN đều đạt.
+Runner `check_r28_a2_vmware.py` tách hai clone từ cùng job Web. Parent
+B1 r27 ổn định generation 2 sau B8 nhận từ PL10 theo SHA-256 đã ghim.
+Đã xác minh gói r28 và ảnh r27 đầu vào. Ca `staging-clean` từ chối
+digest sai, dọn đúng candidate A2 r27, gọi lại an toàn. Chỉ số B8,
+registry, install-context, selection và hai cặp FIT/rootfs giữ nguyên
+trong bước dọn. Web cùng job `251b35dbca2a44e3a43f3a7c1d4bd77c` đã
+confirm A r28 ổn định generation 3 và rollback sau hai vé về B1 r27 ổn
+định generation 2. Hậu kiểm p8/p9/p10 giữ A0, B0, B1 r27 và biên nhận
+B8, nhả source hold, FIT/rootfs A/B khớp ảnh ký. Web còn thấp nhất
+80.960 KiB MemAvailable với 256 MiB, swap 0, không thấy OOM. Ca WAN trên
+clone A qua HTTPS trả `rolled_back`, revision 1 → 2 → 3; khôi phục hash
+cấu hình A và giữ cấu hình/binding B. Guest còn ít nhất 78.284 KiB.
+
+Horus đã sao lưu eMMC, boot0/boot1 và bốn file SD, xác minh hash cùng hai
+GPT. Thu hồi đúng p9 A2 r27 terminal, giữ B8 và các archive. Upload A2
+r28 job `8a2b6cbaf194beb326bece4005dbf1d5` xác minh đạt nhưng cài dừng
+do Connector `archive_ready=false`. Archive IEC104 đủ 255 bản ghi
+pending trên quota 256 và integrity ok. Chưa ghi slot, B1 r27 ổn định
+generation 2 và hash p4–p7 khớp bản sao. Giữ candidate r28 đã xác minh
+cho lần xử lý hợp lệ. Journal eMMC có DB. SD hiện là VFAT, khác PARTUUID
+ext4 cấu hình; history/outbox chưa ghi lên SD thật. WAN vật lý còn chờ
+đường thử riêng. Đã dọn file tạm trên board.
+[Báo cáo và bằng chứng](build/evidence/horus-r28-a2-web-vmware/report.md).
+
+## Horus · Điểm dừng Web OTA A2 r28 trên board
+
+Theo bàn giao từ lượt kiểm Horus, job `8a2b6cbaf194beb326bece4005dbf1d5`
+đã `verified`, sau đó `install_failed` vì `TimeoutError` trước khi tạo
+plan/reservation. Connector báo `archive_ready=false`. Bàn giao ghi
+SQLite integrity đạt, 255/256 mẫu IEC104 đang pending và chưa có mẫu hết
+hạn. Đây là số liệu chẩn đoán, nguyên nhân gốc còn cần đối chiếu.
+
+Board giữ B1 r27 tại B generation 2, 0 vé, và p4–p7 giữ nguyên. P9 vẫn giữ
+gói A2 r28 đã xác minh. Hồ sơ cùng lượt đã ghi backup xác minh, chỉ dọn
+candidate A2 r27 đã đóng B8, cùng kết quả Web HTTP 201 và 202. WAN vật lý
+còn chờ mạng thử riêng cho RJ45 1. PL10 ghi nhận bàn giao, chưa kết nối
+hoặc thao tác board tại checkpoint này.
+[Hồ sơ backup và Web](build/evidence/horus-r28-a2-web-vmware/report.md#horus-thật).
+
+## Horus · Xác minh điểm vào recovery ký riêng trên r27
+
+Đã duyệt phối hợp PL10 để giữ A0 và B1 r27, xác nhận A qua recovery ký
+riêng trên VMware trước khi sao lưu hay thao tác trên Horus. Đã đối chiếu
+SHA-256 bộ r27 và đọc lại RKFW, env, FIT và hai SquashFS. `run sbk_select`
+chọn cặp A/B trên eMMC. DTB điều khiển U-Boot trong gói chưa công bố khóa
+FIT cho recovery riêng. A0 và B1 chứa cùng ELF Root cũ được unit
+`after-boot` gọi trực tiếp. `installed-trust` v3 xác thực gói OTA theo
+slot. RAUC reader ARM64 đóng sẵn đã xác minh archive A0 và bundle B1
+bằng CA công khai của r27 trên VMware. Cả hai manifest ghim cùng SHA-256
+của updater. Health vẫn kiểm ELF updater khớp release hiện tại.
+
+Chưa chứng minh được điểm vào tin cậy cho ELF recovery mới xuyên qua
+hai lượt boot. USB Loader/Maskrom mới có bằng chứng cho thao tác nạp cứu
+hộ. Chưa tạo gói ký riêng, chạy confirm A trên VMware hoặc thao tác
+Horus. Bằng chứng fallback về B từ checkpoint trước vẫn dùng được.
+[Readback RKFW và RAUC](build/evidence/horus-r27-signed-recovery-readback-vmware/readback.json)
+· [Điều kiện triển khai](docs/boards/sbk-edge-horus/compact-ab.md#điều-kiện-cho-đường-bảo-trì-trên-horus-đang-chạy-r27).
+
+Đã xác nhận ba FIT của bộ r27 có khai báo signature, các node đó không
+mang giá trị chữ ký. Đã dọn các bản sao kiểm, thư viện trích xuất và
+tệp tạm trên VMware. [Hồ sơ lượt đọc này](build/evidence/horus-r27-signed-recovery-readback-vmware/report.md).
+
+## Horus · CP0 Root recovery A trên VMware
+
+Đã duyệt kiểm Root ARM64 thật trên clone r27 sau B8, xác nhận A hoặc
+hết vé quay về B, rồi Web OTA B1 r28. Giữ A0, B1 r27 và cap hai archive
+live mỗi slot. Link ELF bằng SDK Horus đã đạt. Fixture chạy ELF từ `/run`
+qua drop-in của unit after-boot và giữ nguyên file trong các rootfs ký.
+ARM và confirm giao cho Root. Fixture kiểm được checksum source và qua
+kiểm cú pháp native. Ca dựng parent đầu qua Web dừng ở Manager prepare.
+Đã lưu bằng chứng, dọn clone lỗi và dựng lại bằng luồng Root B1/B8 có
+sẵn. Horus thật nằm ngoài checkpoint này.
+
+Root ELF `18624131766b1d44d70ef2fbd30572eacd954b683a5248a3429056bc02a29646`
+đã vào guest, kiểm và arm A thành công. Hai lượt A trên fork hết vé từ
+chối ở startup deadline rồi retry, tự quay về B r27 ổn định generation 2,
+0 vé. Hậu kiểm A0, B1 r27, FIT/rootfs, registry, COW và B8 đều khớp
+parent. B0 chỉ còn bản lưu ngoài danh mục live. Giữ cap hai archive.
+
+CP0 còn mở. A trial thuận dừng ở `recovery_health_deadline`. Health kiểm
+định danh ELF updater theo A0 đã ký, còn ELF recovery mới chạy từ `/run`.
+Auto-review từ chối patch thay kiểm ELF đã ký bằng ghim từ fixture. Giữ
+nguyên kiểm định danh. Web B1 r28 của chuỗi Root mới chờ clone A confirm
+và đường xác thực recovery riêng. Đã dọn scratch VMware và tệp tạm Windows.
+[Báo cáo và log](build/evidence/horus-r28-root-recovery-cp0-vmware/report.md).
+
+## Horus · Root arm và confirm recovery A
+
+Đã duyệt hoàn thiện recovery A qua Root, giữ hai slot r27. Root bổ sung
+`recovery-a-arm`, `recovery-a-confirm` và routing từ `after-boot` khi A trial
+khớp arm receipt. Arm/confirm ghi intent trước effect và receipt sau khi
+đọc lại `misc`. Native giữ khóa journal, xác minh cặp FIT/rootfs theo
+archive ký và đối chiếu journal trước effect. Confirm yêu cầu thử A với
+boot ID mới, COW site đúng nhánh và health từ ba tiến trình đã ký. Manager
+giữ quyền ghi registry trong lúc Root đọc, ghim và kiểm lại bản công bố.
+
+Cross-compile hai translation unit bằng SDK Horus với C++20 và
+`-Os -Wall -Wextra -Wpedantic -Werror` đạt. SHA-256 main
+`abb4b4262b12200c24cc4138ba10857f5f503172b6b7befa4251f5f7228dd8b5`, adapter
+`8fc16e1950a55aeded98a6b4bbfe4abb8c2933fdcb97e08fd46d226c9c2ac948`.
+PL10 link cùng snapshot thành ELF AArch64 SHA-256
+`891ed52ce94fecebe06c672372bf35b7eb5a08e773049b472a7a7b3832c4e224`.
+Tiếp tục kiểm guest bằng Root mới trong RAM, giữ nguyên hai SquashFS.
+Chưa thao tác Horus. [Tài liệu](docs/boards/sbk-edge-horus/compact-ab.md#recovery-a-factory-qua-root).
+
+## Horus · Kiểm nguồn recovery A qua Root
+
+Đã duyệt thu hồi B0 có đối chiếu tham chiếu và nối recovery A qua Root.
+Thêm `recovery-a-check` chỉ đọc từ B ổn định sau khi nhả source hold.
+Root xác minh A0/B1 bằng archive ký, đo FIT/rootfs, đối chiếu COW và
+last-good B. Target `horus_root_main.cpp` biên dịch thành object ARM64
+bằng SDK Horus, C++20, `-Os -Wall -Wextra`. SHA-256 source
+`44289714ea5580a04830439bd576dc4acc994eb65be6a42ac2cea4bd8e11e556`.
+Object kiểm `7ea935dec54f37210680660657b7afb09827d7620a2dc2b07a89eda2f830b448`.
+Chưa link hoặc chạy lệnh trong guest. Chưa nối arm/confirm recovery hay
+đóng gói đường bảo trì tương thích với bộ r27 đang cài. PL10 tiếp tục
+kiểm B0 và Web trên VMware. Chưa thao tác Horus, chưa commit hoặc CI.
+[Hợp đồng bước kiểm](docs/boards/sbk-edge-horus/compact-ab.md#kiểm-nguồn-trước-recovery-a-factory).
+
+## PL10 · Thu hồi riêng B0 và kiểm Web OTA r28 trên VMware
+
+Phạm vi duyệt chỉ cho phép thu hồi B0 sau kiểm tham chiếu, giữ A0, B1 r27
+và hạn mức hai archive. CP0 đã kiểm cú pháp Python/Bash trên Ubuntu VMware,
+đối chiếu SHA bộ ký và xác nhận boot B1 r27 từ Web. Ca tích hợp dùng eMMC
+model ARM64 trong VMware. Horus thật nằm ngoài lượt kiểm này.
+
+CP1 đã dựng B1 r27 ổn định rồi close/replay A2/B8. OTA owner từ chối
+tham chiếu B0 chèn trong fixture, sau đó thu hồi B0 và gọi lại an toàn.
+B0 ở vùng lưu giữ trên cùng p10. A0 và B1 r27 vẫn tham gia recovery.
+Hai fork đã xác nhận A ổn định generation 3 và quay về B r27 generation 2
+khi dùng hết vé A.
+
+CP2–CP3 đạt trên đúng gói B1 r28 đã ký. Cùng job Web
+`e90458534cfd4139b9374fb0fbd651ed` lên B ổn định generation 4 ở fork
+confirm. Fork rollback hết hai vé B, về A ổn định generation 3 và Web trả
+`rolled_back`. Hậu kiểm xác nhận nhả source hold, giữ B8 và nhánh A,
+FIT/rootfs đúng hai ảnh, A0 và B1 r27 vẫn giữ checksum. Slot B có hai
+archive live B1 r27/r28. RAM khả dụng thấp nhất 78.036 KiB, swap 0,
+OOM 0. Đã dọn clone, fixture và tệp chuyển riêng trên VMware/Windows.
+Kết quả chỉ dành cho fixture. Mốc Horus thật vẫn mở. Lượt PL10 không
+sửa firmware ký, commit hoặc chạy CI.
+[Bằng chứng kiểm thử](build/evidence/horus-r28-b0-retire-vmware/report.md).
+
+## PL10 · OTA owner dọn A2 và chuyển factory A r27 trong VMware
+
+Đã duyệt CP0–CP3 trên Ubuntu VMware. Đã dựng lại model B1 r27 từ ảnh ký,
+Web confirm ở B generation 2 và A2/B8 close/replay. OTA owner lab đã
+dọn đúng candidate A2 terminal, qua kiểm sai digest, gián đoạn khi
+rename và replay. Trên một fork, A boot trial, được xác nhận rồi boot
+ổn định generation 3. Fork bỏ confirm tiêu hết hai vé và quay lại B
+generation 2. Hash FIT/rootfs và các dữ liệu đối chiếu gồm registry,
+install-context, selection, tombstone B8 và mẫu p8 đều khớp.
+
+Web B1 r28 upload và verify đạt trên clone A mới sau một lần transfer
+gián đoạn. Root từ chối cài job `f85e1801a08f44dabd680c97bb650b95`
+tại `StagingError::limit` vì B đã giữ B0 factory và B1 r27. P4–p7,
+selection/install-context và các operation B8 terminal không đổi. Chưa
+confirm hoặc rollback B1 r28 từ luồng này. Muốn tiếp tục cần duyệt phạm
+vi thu hồi riêng archive B0 sau kiểm mọi tham chiếu, giữ A0/B1 và cap 2.
+Helper chỉ chạy với eMMC mô phỏng. Chưa kết nối hoặc thao tác Horus.
+[Hồ sơ owner VMware](build/evidence/horus-r28-owner-maintenance-vmware/report.md).
+
+## PL10 · Thử phục hồi factory A r27 trong VMware
+
+Đã duyệt tìm checkpoint r27, thử trên bản sao eMMC Ubuntu VMware và
+kiểm preflight B1 r28. Chưa tìm thấy bản sao A r27 của chính Horus trong
+các đường dẫn đã rà. Model 256 MB dựng lại từ RKFW r27 đã đối chiếu
+payload. B1 r27 confirm qua Web, chọn B ổn định generation 2, 0 vé.
+B8 close/replay đạt trên clone sau lần thử lại. Đã thử A ổn định
+generation 3 bằng một sector boot trên clone. Trước boot, toàn bộ byte
+ngoài sector giữ nguyên. Sau boot, FIT/rootfs A/B, registry revision 9,
+selection, install-context và dữ liệu mẫu vẫn khớp hash.
+
+Với p9 nguyên trạng sau B8, upload B1 r28 trả HTTP 409 do staging A2
+đã hủy vẫn còn marker và bundle. Fork đối chứng dùng p9 trước B8 của
+cùng model, giữ p8/p10 và index B8. Web nhận HTTP 201 và GET 200
+`verified`, plan nhắm B install generation 2. Lượt reserve riêng đạt
+sau một lỗi stage trước reserve. SHA-256 p3–p7 không đổi sau reserve.
+Chưa cài B1 r28. Còn cần quy trình recovery/chuyển A và dọn A2 terminal
+được hỗ trợ trên Horus. Không kết nối hay thao tác board trong lượt này.
+Đã dọn tệp chuyển nguồn Windows và scratch VMware.
+[Hồ sơ thử VMware](build/evidence/horus-r27-return-a-vmware/report.md).
+
+## PL10 · Peer DHCP/IPsec VMware cho phép kiểm WAN trên Horus
+
+Đã duyệt quy trình rút gọn. Dựng peer trước, sau preflight thì sao lưu,
+Web OTA B1 r28 vào B, giữ r27 ở A và kiểm rollback WAN qua HTTPS LAN.
+Ubuntu VMware đã qua DHCP/DNS, IKEv2 và CHILD SA trong hai namespace lab.
+Ping protected đạt 3/3, dây thử có 6 ESP, 0 plaintext, 0 gói capture rơi.
+Khi dừng DHCP, client không còn lease. Đã lưu log và pcap, xác minh không
+còn listener DHCP/IKE ở namespace gốc và đã dọn scratch VMware.
+
+HTTPS r27 trên RJ45 2 vẫn trả 200 với CA đã ghim. Cần tách RJ45 1 khỏi
+mạng chung trước khi bật DHCP thử ngoài VM. Đã đối chiếu khóa SSH qua COM9,
+đăng nhập `sbk-maint` bằng khóa đã ghim và đọc boot ID khớp.
+Horus đang chạy r27 B1, B ổn định generation 2. SHA-256 FIT và rootfs
+của A đều khớp factory r27. B1 r28 yêu cầu A làm nguồn và B là slot
+inactive. Chưa đạt preflight, cần xác minh phương án trở về A ổn định.
+Đã đối chiếu hash B1 r28, chưa backup, upload/OTA hoặc đổi cấu hình board.
+Không có thay đổi mã nguồn hay CI cho checkpoint này.
+[Bằng chứng peer VMware](build/evidence/horus-r28-wan-peer-vmware/report.md).
+
+## Horus r27 board CP2 · B1 confirm và A2/B8 trên board đã đạt
+
+B1 qua Web trả HTTPS 200 `confirmed` cho job
+`55394ff3166effc104b7c84a04683c94`, B ổn định generation 2, 0 vé.
+Dùng A2 r27 đúng SHA qua SSH vì file USB thuộc bộ khác. A2 prepare rồi
+hủy trước ghi. B8 đóng và replay trong cùng boot, rồi replay sau reboot
+cùng operation `45e95b0ccfca43a3bb010e55920b5cad`, `outcome=0`.
+Hash p3–p7 và registry giữ nguyên sau đóng, revision tăng 8 → 9 đúng
+một lần. Reserve/prepare lại A2 bị từ chối. COM9 ghi `SBK_STABLE slot=B`
+và boot mới `dcba5b61-d910-4779-b7ee-b2bdcedf8ac3`. p10 giữ PARTUUID
+và MAJ:MIN `179:10`. NTP `Normal`, Supervisor healthy, 0 unit lỗi.
+Đã dọn tmpfs. Board đang ở B1 r27. PL10 nhận trạng thái cho preflight
+r28 WAN qua RJ45. [Hồ sơ board](build/evidence/horus-r27-board-20261224/cp2-web-b1-confirm-a2-b8.md).
+
+## Horus r27 board CP2 · Factory lần hai sẵn sàng confirm B1
+
+COM9 xác nhận factory r27 boot A ổn định generation 1, 0 trial, boot
+ID `4389f741-3fc7-4596-8f0b-98ac27879b54`. NTP `Normal`, có drift,
+nguồn bench lưu bền vững qua reboot. Ba tiến trình Supervisor healthy.
+Đã cấp TLS mới và admin với mật khẩu Windows DPAPI của lượt trước.
+Client Windows kiểm redirect HTTP, CA/SAN và đăng nhập HTTPS 200.
+Chờ người dùng cài B1 qua Web, giữ NTP, rồi kiểm confirm và A2/B8.
+[Hồ sơ chuẩn bị](build/evidence/horus-r27-board-20261224/cp2-confirm-ready.md).
+
+Đã cụ thể hóa mục 10.1 trong [AGENTS.md](AGENTS.md#101-rút-ngắn-vòng-phát-triển)
+để chặn lỗi sớm, build theo nhóm target, dùng lại cache/artifact và
+phân công board/VM rõ ràng.
+
+## PL10 · Backend ghi WAN qua Ethernet vật lý và bộ ký r28
+
+Đã duyệt backend WAN vật lý và đóng lại ảnh. `wan_backend.physical_roles`
+ghim hai ID WAN/LAN theo hardware profile. Launcher truyền bằng chứng
+sysfs qua memfd, ràng buộc interface HTTPS LAN và không nhận peer veth
+ở chế độ vật lý. Net-agent đối chiếu Netlink trước apply và ghi, yêu cầu
+namespace riêng và tắt IPv6 trên hai cổng. DHCP, IPsec và rollback tiếp
+tục dùng lease Root và journal của nhánh COW. Manifest veth giữ contract cũ.
+
+Build managed production x86-64 và Horus ARM64 đều đạt. Ubuntu VMware qua
+8/8 ca launcher, 5/5 ca C++ native và 5/5 ASan/UBSan ở phần probe. r28
+đóng từ đúng ảnh r27, cập nhật
+net-agent và launcher. Verifier Horus xác minh chữ ký, manifest và
+payload của A0/B0/B1/A2. Working tree trên HEAD `15190ae8c4ad`, chưa
+commit/CI.
+
+QEMU ARM64 trong Ubuntu VMware qua Web OTA B1 confirm và rollback,
+A2/B8 close và replay trên cùng bộ ký r28. HTTPS LAN rollback WAN trên
+clone B1 dùng veth, POST 202, GET 200 `rolled_back`, revision 1 → 2 → 3.
+Cấu hình B trở về SHA-256 ban đầu, cấu hình và binding của A giữ nguyên.
+`update.img` 238.225.994 byte, layout tối thiểu 253.772.288 byte.
+`MemAvailable` thấp nhất 80.096 KiB với guest 256 MiB, swap 0, không thấy OOM.
+Đã lưu bộ ký và chứng cứ, dọn archive Windows và scratch build/test VMware.
+[Báo cáo r28](build/evidence/horus-r28-wan-physical-vmware/report.md)
+· [SHA-256 bộ ký](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-wan-physical-r28/SHA256SUMS.txt).
+
+Horus r27 đã xác minh RJ45 1 → `eth0`/`eth_wan` và RJ45 2 →
+`eth1`/`eth_lan` bằng log rút/cắm từng dây. RJ45 2 có lượt thương lượng
+xuống 10 Mb/s rồi giữ link và ping đạt. Điều kiện ánh xạ đã có.
+Web B1 rollback r27 trên Horus đạt, còn thấy link LAN xuống/lên sau reboot.
+Hai jack hiện dùng chung mạng. Horus chưa nạp r28. Ca DHCP/IPsec và
+rollback WAN vật lý chờ đường thử riêng ở RJ45 1, giữ RJ45 2 cho HTTPS LAN.
+[Hồ sơ RJ45](build/evidence/horus-r27-board-20261224/cp1-rj45-mapping.md)
+· [Hồ sơ Web rollback r27](build/evidence/horus-r27-board-20261224/cp3-web-b1-rollback.md).
+
+## PL10 · Đối chiếu bàn giao RJ45 từ Horus
+
+Chat Horus xác nhận chưa có log rút/cắm theo nhãn hoặc vị trí của cả
+hai jack trên r27. Hồ sơ board là CP0, backup trên r21 slot A ổn định
+generation 1. Profile bench khai `eth0 → eth_wan` và `eth1 → eth_lan`.
+Log full-gpt-r2 trước đây ghi carrier `eth0` hạ rồi trở lại, đồng thời
+`eth1` giữ link. Còn thiếu lượt rút/cắm `eth1` cùng nhãn jack và log
+boot r27.
+
+Probe PL10 giữ chế độ chỉ đọc. Bộ r27 đã ký chỉ có bằng chứng WAN bằng
+veth trên VMware và chưa có backend ghi WAN qua cặp Ethernet vật lý.
+Điều kiện để chạy bài DHCP/IPsec và rollback trên board là ánh xạ RJ45
+đã xác minh trên đúng firmware và bộ ký có backend ghi vật lý. Lượt này
+không thao tác board, không chạy build/test và không tạo tệp tạm.
+[Hồ sơ board CP0](build/evidence/horus-r27-board-20261224/cp0-preflash.md)
+· [Phạm vi backend Horus](docs/development/network-wan-cow-production-plan.md#phạm-vi-đề-xuất-cho-horus).
+
+## PL10 CP1 · Probe Ethernet vật lý chỉ đọc
+
+Đã duyệt xác minh cổng trong net-agent và launcher, kiểm native VMware
+trước, chờ log ánh xạ RJ45 của Horus rồi mới kiểm WAN thật. Đã thêm
+`wan_physical_probe` cho manifest schema 2 đi cùng boot guard. Launcher
+đọc sysfs, pin hai danh tính từ `hardware.json` qua memfd đã seal.
+Net-agent kiểm độc lập bằng Netlink. Probe giữ guard đóng và không
+đăng ký participant ghi, không cấp quyền Web WAN.
+
+Ubuntu VMware build production Release đạt. Launcher qua 7/7 test trong
+namespace riêng, ca veth dừng trước exec và ba chain giữ drop. Probe
+native 4/4, ASan/UBSan 4/4. Lượt thử đọc một NIC PCI VMware và dùng
+fixture cho cổng thứ hai. Nhánh compile khi bật macro backend quản lý
+đạt kiểm cú pháp. Working tree trên HEAD `15190ae8c4ad`, chưa commit/CI.
+Đã dọn archive tạm Windows và scratch VMware sau khi lưu log.
+[Đặc tả](docs/development/network-wan-cow-production-plan.md#xác-minh-ethernet-vật-lý-ở-chế-độ-đọc)
+· [Bằng chứng](build/evidence/pl10-physical-ethernet-vmware-cp1/report.md).
+
+## Horus r27 board CP3 · B1 rollback qua Web đã đạt
+
+COM9 sau fallback đọc factory r27, A ổn định generation 1, 0 vé.
+Job `ad4d65b24f9ea6f283e647377cb0d2a4` nhắm B, SHA khớp B1 r27.
+Receipt source release kiểm hai vé đã tiêu qua journal eMMC. COM9 nối
+được sau fallback nên không có log riêng từng lượt trial B. Đã khôi
+phục Chrony, NTP `Normal` và Manager/Runtime/Connector đều healthy.
+Windows xác minh HTTPS và GET 200 `rolled_back` cho cùng job. RJ45 2
+có lần mất carrier rồi nối lại trong lượt kiểm. Board kết thúc ở A.
+Ca B1 confirm và A2/B8 trên lượt factory r27 sạch còn mở.
+[Hồ sơ rollback trên board](build/evidence/horus-r27-board-20261224/cp3-web-b1-rollback.md).
+
+## Horus r27 board CP1 · Web và NTP sẵn sàng cho rollback B1
+
+RJ45 2 giữ 10 Mb/s full duplex, ping gateway 12/12, RX/TX/CRC error 0.
+Người dùng xác nhận tốc độ dây LAN 10 Mb/s. Đã khôi phục nguồn bench
+162.159.200.1, Chrony `Normal` và cả ba dịch vụ healthy. Hàm cài Web
+cấp TLS đúng IP LAN và `admin`, mật khẩu lưu DPAPI riêng trên Windows.
+Windows kiểm HTTP 302, HTTPS 200 và admin 200 qua cert đã cấp.
+File nguồn NTP cho lần boot sau để trống, boot hiện tại giữ Chrony cùng
+PID và còn đồng bộ. Đang chờ người dùng upload/cài B1 và ghi hai trial
+qua COM9. Khi fallback, khôi phục nguồn NTP từ bản pre-r27-rollback.
+[Hồ sơ chuẩn bị Web và NTP](build/evidence/horus-r27-board-20261224/cp1-web-ready.md).
+
+## Horus r27 board CP1 · Boot A và ánh xạ RJ45
+
+Người dùng đã nạp factory r27. COM9 đọc build
+`horus-r1-ota-compact-wan-nb-vmware-r27`, kernel 6.1.118, boot ID
+`9a94ed95-9394-458b-8b7c-ff967a14b417`, slot A ổn định generation 1,
+0 trial. Rootfs p5 chỉ đọc, `/data` từ p8, không có unit failed.
+SHA-256 FIT p4/p6 trên eMMC đều khớp. Boot B chờ ca B1 qua Web.
+
+Rút/cắm từng dây qua COM9 xác nhận RJ45 1 → eth0 → eth_wan và RJ45 2 →
+eth1 → eth_lan. Cả hai ping gateway 3/3 sau khi cắm lại. RJ45 2 hạ từ
+100 xuống 10 Mb/s sau một số lần link down/up, giữ carrier trong khoảng
+22 giây đo sau đó và ping 5/5. Chưa xác nhận chạy ổn định ở 100 Mb/s.
+Bàn giao hồ sơ ánh xạ cho PL10. Web OTA, B8 và WAN chưa chạy trên r27
+thật tại mốc này. [Log CP1](build/evidence/horus-r27-board-20261224/cp1-rj45-mapping.md).
+
+## Horus r27 board CP0 · Backup trước khi nạp
+
+Đã duyệt CP0–CP3 trên Horus. COM9 xác nhận Forlinx OK3562-C, r21 ở
+A ổn định generation 1, `mmcblk0` là eMMC và `mmcblk1` là SD. LAN
+`192.168.3.104`, khóa host SSH mới đã đối chiếu trực tiếp qua COM9.
+Ảnh factory r27, B1 và A2 khớp SHA-256 của bộ bàn giao.
+
+Đã sao lưu ngoài board phần eMMC từ LBA 0 đến hết p10, GPT dự phòng và
+hai vùng boot eMMC. Archive cục bộ được giới hạn quyền truy cập. Đã
+kiểm SHA-256 từng vùng, CRC của hai GPT và xác nhận trên UART cả ba
+filesystem đã mở lại quyền ghi. Tệp tạm trên Horus đã dọn. Chưa thử
+phục hồi và chưa nạp r27 tại checkpoint này.
+RKDevTool v3.37 đã mở. Windows đang chờ Horus xuất hiện ở USB Loader
+qua TYPE-C0/OTG. CP1–CP3 chờ nạp đúng ảnh r27.
+[Hồ sơ CP0](build/evidence/horus-r27-board-20261224/cp0-preflash.md)
+· [Metadata backup](build/evidence/horus-r27-board-20261224/cp0-backup-verification.json).
+
+## Horus compact · Sửa Root confirm B1 tạo từ Web
+
+Đã duyệt sửa `media_error=15`, ký lại và chạy Web OTA, B8, WAN trên
+VMware với 256 MB flash và 256 MiB RAM. R26 thêm lấy lại health trong
+khi đọc slot. Hai trial r26 log `invalid_proof` rồi quay A. View đã xác
+minh slot có hạn 500 ms. R27 mở lại đúng policy slot, hash lại binary
+đã ký và nối health trong cùng deadline. Chỉ retry khi chưa dispatch.
+Đóng lại FIT với kernel BSP đã đo. R27 đã Web confirm ở trial đầu với
+`phase=3`, `media_error=0` và báo đã xác minh lại slot trong lúc đọc.
+Hai receipt Web `confirmed` và `rolled_back` cùng job, nhánh rollback
+hết hai trial khi mất NTP. A2/B8 giữ hash p3–p7 và registry, tải NB và
+quota SD đạt. PL10 kiểm WAN qua HTTPS LAN trên clone sau Web confirm,
+GET `rolled_back`, revision 1 → 2 → 3, giữ hash nhánh A và phục hồi WAN
+nhánh B. Mười pha guest 256 MiB, min `MemAvailable` 82.016 KiB, swap 0,
+không OOM. Ảnh 238.225.994 byte, layout tối thiểu 253.772.288 byte.
+Đã xuất update.img/B1/A2 cùng đợt ký và SHA-256. Horus thật chưa kiểm.
+[Đối chứng r26](build/evidence/wan-nb-r26-vmware/report.md)
+· [Hồ sơ r27](build/evidence/wan-nb-r27-vmware/report.md)
+· [SHA-256 bộ đã xuất](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-wan-nb-vmware-r27/SHA256SUMS.txt).
+
+## Horus compact r25 · Kernel WAN, FIT hai slot và hồi quy VMware
+
+Đã duyệt bổ sung tính năng WAN vào kernel BSP Horus R1, dựng lại hai FIT
+và kiểm cùng PL10. Đầu vào là bộ ứng dụng r24. Kernel 6.1.118 build bằng
+GCC 10.3.1 của BSP, đọc lại IKCONFIG trùng cấu hình đã build. Giữ 155
+module compact từ chính lần build. Mỗi FIT có 22.117.376 byte trước pad,
+giữ bootargs, PARTUUID, DTB và resource của slot tương ứng. Factory,
+B1, A2 cùng đợt ký. Ảnh RKFW có 238.225.994 byte, layout tối thiểu có
+GPT dự phòng 253.772.288 byte, model đúng 256.000.000 byte. Mỗi rootfs
+có 30.916.608 byte trước pad và mỗi bundle có 48.949.608 byte.
+
+B1 qua Root đã confirm B generation 2 và rollback A generation 1 sau
+hai trial. A2 đóng/replay B8 giữ hash p3–p7 và registry. Ca tải NB và
+quota SD đạt. PL10 xác nhận rollback WAN qua HTTPS LAN, nhánh B phục hồi
+network baseline và hash nhánh A giữ nguyên. Min RAM 76.768 KiB trong
+các pha VMware 256 MiB, swap 0, không OOM.
+
+Web OTA đã cài/arm B1 và trả `rolled_back` cho đúng job sau hai trial
+mất NTP. Confirm B1 tạo từ Web trả `media_error=15` ở hai trial mặc định
+và một lượt dùng fixture NTP đến muộn. Hash boot/rootfs slot B của
+snapshot Web khớp đĩa B1 đã confirm qua Root. Bộ xét duyệt tự động
+chặn lệnh xuất vì ca Web confirm còn lỗi. Bộ ký và SHA-256 giữ ở staging.
+Checkpoint tiếp theo cần duyệt riêng để chẩn đoán/sửa đoạn Root xác
+nhận job do Web tạo, giữ policy và định dạng dữ liệu. Horus thật chưa
+kiểm r25. Working tree chưa commit và chưa chạy CI.
+[Recipe và cách build](docs/development/horus-wan-nb-packaging.md)
+· [Hồ sơ VMware](build/evidence/wan-nb-r25-vmware/report.md).
+
+## PL10 CP2 · Web OTA và WAN trên bộ ký r27
+
+Đã duyệt sửa confirm B1 qua Web, ký lại và kiểm trên Ubuntu VMware.
+R27 làm mới hồ sơ slot trong lúc đọc FIT và rootfs. Root ghi phase 3,
+media và journal đều 0. Web trả `confirmed` cho job B1 sau khi reboot
+vào B generation 2. Ca rollback tiêu đủ hai vé và trả `rolled_back`
+cho cùng job từ snapshot độc lập. Web, A2/B8 và tải NB đều đạt.
+[Bằng chứng r27](build/evidence/wan-nb-r27-vmware/report.md).
+
+Trên clone B1 đã Web-confirm, ca WAN đầu timeout login trước POST.
+Lượt thử lại trả HTTP 202, sau đó HTTP 200 `rolled_back` cho cùng
+operation. Revision WAN 1 → 2 → 3, nhánh B phục hồi IP, gateway và DNS,
+hash nhánh A khớp trước/sau. Guest 256 MiB còn ít nhất 94.700 KiB
+`MemAvailable`, swap 0, không OOM. Đã lưu bằng chứng và dọn tệp tạm
+riêng trên Windows và VMware. Working tree trên HEAD `15190ae8c4ad`.
+[Receipt WAN](build/evidence/wan-nb-reuse-20261223/wan-guest-r27/5h745M96/receipt-r27.json).
+
+Kế hoạch kiểm Horus từ máy quản trị đã lưu, board chưa được thao tác.
+[Kế hoạch Web OTA trên Horus](docs/boards/sbk-edge-horus/web-ota-r27-horus-validation-plan.md).
+
+## PL10 CP2 · Đối chiếu Web OTA trên bộ ký r25
+
+Người dùng yêu cầu phối hợp kiểm đúng bộ r25 trên Ubuntu VMware và chỉ lập
+kế hoạch Horus khi Web OTA đạt. SHA của `update.img`, B1 và A2 khớp hồ sơ
+đóng. Chứng cứ VMware xác nhận Web upload, cài, arm và `rolled_back` đúng
+job. Ca confirm Web vẫn `media_error=15` ở ba trial. FIT và rootfs B khớp
+đối chứng Root đã confirm. Phối hợp phiên đóng ảnh khoanh capture boot,
+kiểm health và đọc lại cặp FIT/rootfs. Phiên này chỉ đối chiếu bằng chứng,
+không boot lại khi đầu vào không đổi. Không tạo tệp tạm và chưa thao tác
+Horus. Working tree HEAD `15190ae8c4ad`, chưa commit/CI.
+[Bằng chứng đối chiếu](build/evidence/wan-nb-r25-vmware/pl10-web-ota-recheck.md).
+
+## PL10 CP2 · Kiểm lại rollback WAN qua HTTPS trên bộ ký r25
+
+Đã xác minh SHA của đĩa B1 bàn giao, FIT và rootfs slot B theo r25.
+Lượt WAN đầu có journal `rolled_back` và xác nhận revision 3 nhưng Web
+restart làm cookie cũ nhận 401. Đã sửa fixture đăng nhập lại và GET cùng
+operation. Không gửi lại POST đổi WAN. Ca 401 đạt phép kiểm riêng.
+
+Trên clone r25 sạch, HTTPS LAN xác minh CA/SAN, nhận `rolled_back` với
+revision 1 → 2 → 3 và xác minh IP/gateway/DNS. Hash WAN của B phục hồi
+đúng baseline. Hash binding và network của A khớp trước/sau. Lượt đạt
+không phát sinh 401. `MemAvailable` thấp nhất 95.924 KiB trên guest
+256 MiB, swap 0, không OOM. Đã lưu serial, hash, trả lượt QEMU và dọn
+vùng tạm Windows/VMware. Host HEAD `15190ae8c4ad`, chưa commit/CI.
+Horus thật để sau. [Báo cáo r25](build/evidence/wan-nb-reuse-20261223/report.md#kiểm-lại-wan-trên-bộ-ký-r25).
+
+## PL10 CP2 · WAN trên đĩa B1 r24 đã xác nhận
+
+B1 cài, confirm và rollback OTA, A2/B8 đóng và replay, tải NB đều đạt
+trên guest VMware 256 MiB. Ảnh nạp 238.225.994 byte, layout 253.772.288
+byte, còn dư 761.856 byte mỗi rootfs sau khi bỏ font/keymap console VT.
+RAM thấp nhất của các ca OTA/NB là 82.144 KiB `MemAvailable`, swap 0,
+không OOM. Đĩa B1 bàn giao có hash đã đối chiếu và được clone mỗi lượt.
+
+Trong bài WAN, firewall đã qua guard và ConfigOwner nhận lease Root
+đúng boot. Đã build kernel QEMU có nhiều bảng IPv4 và `ct mark` để
+net-agent qua bước định tuyến và cài firewall. Log hai đầu VPN xác định
+peer fixture dùng danh tính vp01 trong khi baseline ký khai vp02. Đã cấp
+lại chứng thư vp02 và khai hai selector đúng baseline. Hai lượt liên
+tiếp đạt rollback qua HTTPS LAN khi làm lỗi DHCP. Revision đi 1 → 2 → 3,
+IP/gateway/DNS và hash cấu hình nhánh B phục hồi, hash nhánh A giữ nguyên.
+Guest dùng thấp nhất 96.344 KiB `MemAvailable`, swap 0 và không OOM. Lượt
+kiểm trước đó từng mất Web khi net-agent đăng ký lại. Hồi quy reconnect
+còn mở. Bằng chứng ở
+[báo cáo WAN r24](build/evidence/wan-nb-reuse-20261223/report.md).
+
+Kernel trong hai boot FIT r24 thiếu veth, XFRM_INTERFACE, IPv4 ESP và
+nhiều bảng IPv4. Không nạp r24 trong ca WAN trên Horus. Tích hợp kernel
+đích cùng backend Ethernet vật lý cần kế hoạch riêng và đóng lại cặp
+ảnh. Working tree trên HEAD `15190ae8c4ad`, chưa commit hoặc chạy CI.
+
+## PL10 CP2 · Sửa đầu vào nftables để mở gate WAN của bộ ảnh chung
+
+Phạm vi đã duyệt gồm dùng lại Web/Runtime, đo flash và RAM, kiểm B1/A2 trên
+Ubuntu VMware và chỉ kiểm Horus bằng bộ ảnh đã vượt gate VMware. Bản r23
+đạt Web OTA B1, A2/B8 và tải NB. Bài WAN boot đến B ổn định và nạp chứng
+thư IPsec. Launcher dừng trước khi khởi động các dịch vụ WAN vì đường dẫn
+`nft` không đạt kiểm quyền, và tiện ích trong ảnh trả lỗi khi dùng JSON.
+
+Đã bàn giao nftables 1.0.9 ARM64 có JSON cho recipe đóng ảnh. Phiên bản
+1.0.9 khớp parser firewall của net-agent. Bài QEMU riêng giới hạn 256 MiB
+đã đối chiếu đủ quy tắc ở cả hai trạng thái boot và owner. Giữ log, tar
+và checksum, đã dọn vùng build và guest tạm do checkpoint tạo.
+[Log QEMU và hash](build/evidence/wan-nb-reuse-20261223/report.md) ·
+[Ca r23](build/evidence/wan-nb-r22-packaging/report.md).
+
+Working tree trên HEAD `15190ae8c4ad`, chưa commit hoặc chạy CI. Đang chờ
+bản ký mới để chạy lại số đo và B1/A2, sau đó thử WAN trên bản sao B1 đã
+confirm. Horus giữ nguyên trong checkpoint này.
+
+## PL10 CP2 · Dùng lại Web và Runtime Horus cho WAN NB01/NB02
+
+Người dùng duyệt dùng lại Web/Runtime, kiểm flash/RAM và B1/A2 trên
+Ubuntu VMware trước, sau đó dùng đúng bộ đã đạt cho rollback qua HTTPS
+LAN trên Horus. Lượt này thêm cấu hình WAN vào Web Horus và chế độ IPC
+quan sát port vào cùng Runtime. OTA vẫn dùng chế độ polling/history.
+Launcher WAN giữ đúng tên executable, UID, nhóm IPC và khóa Manager.
+
+SDK build đạt Web, Runtime, Manager và net-agent. Hai ca COW ARM64 đạt
+khi xác nhận baseline từ readback và ép rollback đúng nhánh. Bộ DHCP đã
+bật ARP để nhận đúng tham số. Native VMware đạt HTTPS LAN qua CA/SAN,
+quyền và Origin, IPC đổi carrier và Runtime stale. Sáu preflight Root
+đạt. Lượt đo lại giữ quyền tệp gốc đạt 33.406.976 byte mỗi rootfs.
+[Bằng chứng và hash các thành phần](build/evidence/wan-nb-reuse-20261223/report.md).
+[Quy trình và contract](docs/development/network-wan-cow-production-plan.md).
+
+Phần ảnh tiếp tục ở build ID r23 dùng Manager baseline và DHCP mới.
+Gate còn lại là B1/A2, RAM và HTTPS WAN trên chính ảnh chung trước khi
+chuyển Horus. Chưa nạp hoặc đổi cấu hình board trong checkpoint này.
+
+## PL10 CP1 · Ghép WAN schema 2 vào bộ ảnh NB01/NB02
+
+Phạm vi đã duyệt gồm ghép ảnh, đo flash/RAM và kiểm B1/A2 trên Ubuntu
+VMware. Chỉ dùng cùng bộ ảnh trên Horus sau khi qua các mốc VMware.
+Checkpoint này nối ConfigOwner WAN vào Manager được đo trong slot, dùng
+chung khóa owner với OTA và thêm cờ khai schema 2 vào recipe manifest.
+Active phải khai quyền ghi schema 2. Fallback phải khai quyền đọc schema
+1 và 2. Cờ build và cờ manifest được ghi trong [tài liệu WAN](docs/development/network-wan-cow-production-plan.md).
+
+Hai ca COW native trên ext4 và sáu ca launcher qua Root trên VMware đã
+đạt. CLI manifest đạt phép kiểm hai chế độ trên fixture. Working tree
+HEAD `15190ae8c4ad`, chưa commit/CI cho checkpoint này. [Bằng chứng](build/evidence/wan-nb-cohort-cp1-20261223/report.md).
+
+Ảnh NB02 r22 đang dùng làm đối chứng B1/A2. Bộ có WAN còn cần đóng Web
+WAN, managed net-agent, DHCP/VICI và baseline đã xác nhận cho nhánh COW.
+Đo riêng ba binary WAN nén SquashFS xz chiếm 3.760.128 byte, phần trống
+mỗi slot r22 là 2.674.688 byte. Bước tích hợp tiếp theo dùng lại Web và
+Runtime có sẵn để giảm kích thước. Ảnh r22 đối chứng đã đạt B1
+rollback/confirm và A2/B8 đóng + replay trên VMware, thấp nhất 85.284 KiB
+`MemAvailable`, swap 0, không OOM. [Bằng chứng NB02](build/evidence/nb02-horus-compact-vmware/report.md).
+Các kết quả đó áp dụng cho r22. Bộ chung có WAN và ca Horus còn mở.
+
+## Horus compact r24 · nftables JSON và hồi quy cùng ảnh
+
+Ca WAN r23 boot từ B đã confirm, nạp VICI và qua preflight. Guard dừng
+vì quyền trên đường đến `/usr/sbin/nft`. Bản nft của r22 cũng thiếu
+JSON. PL10 build nft ARM64 1.0.9 có Jansson và kiểm version, boot guard,
+owner guard trong kernel guest. Recipe đóng r24 kiểm hash, ABI và mode,
+bảo toàn kiểm guard. Bản 1.0.8 chỉ dùng để đo vì net-agent khóa 1.0.9.
+
+Factory/B1/A2 r24 đều 32.792.576 byte sau trim console VT, dư 761.856
+byte mỗi slot. Ảnh RKFW 238.225.994 byte và layout 253.772.288 byte.
+RAUC reader của Horus xác minh cả hai bản factory và hai gói B1/A2.
+B1 confirm và rollback qua HTTPS đạt, B8 đóng và replay A2 đạt cùng
+hash p3–p7 và registry. Bài tải nhận đủ 180.000 mẫu, hai đích TLS
+và quota SD đạt. `MemAvailable` thấp nhất 82.144 KiB trong các pha
+OTA/NB, swap 0, không OOM. Đã bàn giao bản sao chỉ đọc từ B1 đã
+confirm và kernel fixture cho PL10 kiểm rollback WAN. Chưa công bố r24.
+Ảnh đích còn thiếu XFRM interface, ESP IPv4 và nhiều bảng định tuyến.
+Lượt fixture bổ sung các tính năng đến bước IPsec thì gặp
+`initiate_rejected`. Phạm vi bổ sung kernel/FIT đích đang chờ duyệt.
+[Bằng chứng](build/evidence/wan-nb-r24-vmware/report.md)
+· [Recipe](docs/development/horus-wan-nb-packaging.md).
+
+## Horus compact · Đo ảnh WAN schema 2 và NB trước khi ký
+
+PL10 phụ trách Web, Runtime, launcher và baseline COW. Chat NB tiếp nhận
+đóng bộ ảnh và chuẩn bị chạy lại các ca OTA/NB trên VMware. Từ đúng ảnh
+NB02 r22, stage đã ghép bốn ELF ARM64 của đợt bàn giao đầu,
+DHCP/strongSwan/VICI và giảm keymap/font VT. Cả ba SquashFS trước pad
+đều 32.530.432/33.554.432 byte. Sau khi nhận Manager cuối, userdata WAN
+schema 2 và DHCP có ARP, sửa bước giải nén giữ đúng mode rồi ký lại.
+Cả ba rootfs cuối 33.406.976 byte, giữ font/keymap VT, dư 147.456 byte mỗi
+slot. Ảnh ứng viên 238.225.994 byte, layout 253.772.288 byte.
+Web confirm B1 và rollback hai trial đạt. A2 đóng và replay B8 đạt. Tải
+180.000 mẫu, hai topic TLS và quota SD đạt. `MemAvailable` thấp nhất
+78.856 KiB ở các pha OTA/NB, swap 0 và không OOM. Lượt upload nối sau
+ca âm tính từng báo `transfer_interrupted`, lượt riêng cài thành công
+trên cùng ảnh. Đã bàn giao đĩa B1 stable và kernel fixture qua chat PL10
+theo phép của người dùng. Đang kiểm rollback WAN đúng nhánh. Chưa
+phát hành bộ r23 để nạp Horus. Source working tree, chưa commit/CI.
+[Recipe, scope và gate](docs/development/horus-wan-nb-packaging.md) ·
+[Bằng chứng VMware](build/evidence/wan-nb-r22-packaging/report.md).
+
+## NB01/NB02 · Mosquitto và Horus compact r22 trên VMware
+
+Người dùng duyệt dùng Mosquitto trên VMware, history và outbox trên SD,
+journal trên eMMC, giới hạn 256 MB flash và 256 MiB RAM. Connector dùng
+MQTT/TLS QoS 1 với hàng đợi riêng cho mỗi đích. ACK của broker được lưu
+trước khi bỏ gói. Ảnh checkpoint dùng SDK Horus trên source working tree
+HEAD `15190ae8c4ad`. Chưa commit hoặc CI riêng cho checkpoint.
+
+Native đạt 4/4. Fixture ARM64 đạt boot thiếu SD, gắn lại, gửi bù sau
+restart, quota từng đích và reserve SD. Bài tải fixture nhận đủ 180.000
+mẫu, broker ACK 120 gói. Ảnh `horus-r1-ota-compact-nb02-vmware-r22` đạt
+rollback B1 qua hai trial B về A, `MemAvailable` thấp nhất của bốn pha
+rollback là 85.284 KiB, swap 0 và không OOM. Ảnh nạp 238.225.994 byte,
+mô hình GPT 256.000.000 byte. Trên cùng ảnh, Manager nhận đủ tải 180.000
+mẫu và mẫu Runtime đi kèm, hai đích nhận PUBACK và cùng báo `full` khi
+SD còn 458.752 byte. B1 confirm sau 54,88 giây ở lượt chạy riêng. B8 đóng
+A2 và replay sau reboot, đối chiếu đúng hash p3–p7 và registry. Lượt
+confirm chạy đồng thời guest tải từng trả `media_error=15`. Trên chín pha
+firmware đạt, `MemAvailable` thấp nhất 85.284 KiB, swap 0, không OOM.
+Bộ r22 xuất kèm B1/A2 cùng CA lab và SHA-256, dùng cấu hình Mosquitto
+VMware. Chưa chạy ca board thật.
+
+[Đặc tả MQTT/outbox](docs/development/nb02-mqtt-delivery.md) ·
+[Bằng chứng](build/evidence/nb02-horus-compact-vmware/report.md) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-nb02-vmware-r22/SHA256SUMS.txt)
+
+## OP01 CP2 · Runtime → Manager và SD ảo trên VMware
+
+Đã nối snapshot Runtime vào worker history của Manager qua Unix datagram
+không chặn. Policy mặc định mở history trên SD và event/audit journal trên
+eMMC. Thêm backend outbox SQLite trên SD với sequence và ACK riêng theo
+đích. Profile Horus có tùy chọn gắn SD theo PARTUUID. Đợt này kiểm backend
+outbox với hai đích fixture. Adapter NB02 thật vẫn còn mở. Archive IEC104
+dùng để cấp proof OTA giữ contract và vị trí r21.
+
+Native đạt 4/4 ca component, ba ca hồi quy tiến trình và ca thiếu SD với
+hai tiến trình Runtime/Manager thật. Guest ARM64 256 MiB đạt boot thiếu
+SD, hot-plug, từ chối chỉ đọc và lần tháo/gắn lại. History, journal và hai
+stream outbox đọc lại đúng. `MemAvailable` thấp nhất trong fixture
+170.332 KiB, không swap/OOM. SDK Horus build được hai ELF và loader r21
+giải quyết đủ thư viện. Rootfs đối chứng 31.907.840/33.554.432 byte.
+
+Source bám working tree HEAD `15190ae8c4ad`, chưa commit/CI. CP2 còn mở
+ở tải tích hợp, quota trên thiết bị, adapter outbox sản phẩm và ảnh ký số
+chung để kiểm RAM toàn firmware, B1 rollback và A2 replay B8. Không bàn
+giao ảnh nạp ở checkpoint này.
+[Hợp đồng kỹ thuật](docs/development/op01-history-cp2.md) ·
+[Bằng chứng trên VMware](build/evidence/op01-cp2-storage-vmware/report.md).
+
+## OP01.1 · History SQLite và cấu hình volume trên VMware
+
+Người dùng duyệt CP0–CP1 cho history và `storage.json` của Manager.
+Typed view mặc định history và mọi outbox dùng `sd_data`, journal
+dùng `emmc_userdata`. ConfigOwner đọc được generation cũ, lưu policy
+theo cùng revision và giữ policy khi đổi hoặc phục hồi cấu hình WAN.
+Đã triển khai SQLite WAL, tổng hợp phút, phân trang, đối soát gửi lại,
+retention theo lô và phục hồi giao dịch.
+
+Ubuntu VMware đạt 3/3 ca history, 63/63 ca SiteConfig/Owner theo phạm
+vi, toàn bộ 196/196 ca ConfigOwner/COW trên ext4 và
+`manager-config-process`. Fixture 7 ngày ext4 đạt 1.512.000 dòng,
+94.334.976 byte DB/WAL/SHM. Fixture 30 ngày tmpfs đạt 6.480.000 dòng,
+397.049.856 byte. Tải 3.000 point/s trong 60 giây nhận đủ 180.000 mẫu.
+Source bám working tree HEAD `15190ae8c4ad`. Chưa có commit hoặc CI cho
+checkpoint này. CP2 còn nối feed Runtime tới Manager, resolve volume
+đã mount, áp policy ở các kho và kiểm thiết bị thật.
+[Đặc tả](docs/development/op01-history-storage.md) ·
+[Bằng chứng VMware](build/evidence/op01-1-storage-vmware/report.md).
+
+## NT02/NT03/VP02/PL10 · Khởi động WAN schema 2 qua launcher production
+
+CP1 nối WAN workflow vào ConfigOwner production. Journal tách theo
+branch ID đã chọn khi boot. Worker kiểm lease Root, phục hồi journal cũ,
+áp lại revision đã confirm rồi chờ policy proof mới trước khi launcher
+mở HTTPS LAN. Ca hai nhánh trên Ubuntu VMware xác minh baseline giữ
+revision 2, DHCP thất bại ở revision 3 và rollback về IP tĩnh ở revision
+4 trên đúng store. Binding và network.json của nhánh dự phòng giữ nguyên
+từng byte. Thu hồi lease chặn WAN operation và ca thu hồi trước rename
+giữ binding cũ.
+
+Build/cài bốn service native đạt. ConfigOwner đạt 197/197 qua hai lượt
+UID thường và Root, launcher 6/6, startup 1/1, IPC 4/4. Build incremental
+cuối chạy lại hai ca WAN COW, đều đạt. Source bám working tree HEAD
+`15190ae8c4ad`, chưa chạy CI. VMware boot ổ SCSI nên bộ cài đã kiểm
+đường từ chối boot, Web giữ đóng và journal trống. Kiểm rollback qua
+HTTPS LAN bằng launcher production còn chờ boot COW eMMC đã xác nhận.
+Đã lưu bằng chứng và dọn 574 MiB staging cùng tệp chuyển tạm của mốc.
+[Bằng chứng CP1](build/evidence/network-wan-cow-workflow-vmware-cp1/report.md).
+
+CP1 nối backend WAN cho net-agent production sau guard khởi động. Bản
+cài native chạy dưới UID riêng, pin charon theo namespace/pidfd và chỉ
+nhận WAN schema 2 có policy proof. Ubuntu VMware đạt 41/41 ca net-agent
+và 6/6 ca launcher. Hai ca HTTPS LAN dùng ConfigOwner fixture đều đạt
+DHCP/IPsec và rollback `4 → 5`. Capture IPsec có 9 ESP mỗi chiều, 0
+protected plaintext, 0 kernel drop. Ca COW từ chối sai branch/epoch và
+thu hồi quyền trước binding rename đạt. Source bám working tree HEAD
+`15190ae8c4ad`.
+
+Rollback qua HTTPS trên launcher production vẫn mở. VM boot ổ SCSI nên
+launcher mới xác minh được đường từ chối boot. Net-agent nhận backend,
+ConfigOwner từ chối cấp quyền và Web giữ đóng. Bước còn lại là nối WAN
+workflow và xác minh baseline dưới lease Root, rồi kiểm hai nhánh store
+từ boot COW đã xác nhận. Giao diện và board thật để sau.
+Đã lưu log/PCAP và dọn staging 666 MiB cùng tệp chuyển tạm của checkpoint.
+[Bằng chứng CP1](build/evidence/network-wan-managed-backend-vmware-cp1/report.md).
+
+CP1 tiếp tục theo phạm vi đã duyệt. Launcher giao memfd đã seal cho
+net-agent để tiếp quản đúng guard đang đóng và đọc lại nftables sau giao
+dịch nguyên tử. Trên VMware, net-agent tiếp quản lại được sau SIGKILL,
+xác minh IPv4 LAN qua Netlink đối chiếu cấu hình CURVE revision 1 và phát
+hiện khi địa chỉ LAN bị gỡ. Đạt 41/41 ca net-agent, 4/4 IPC và 57/57 ca
+launcher, startup, credentials và supervisor COW. Hai profile HTTPS LAN
+lab đạt DHCP/IPsec và rollback `4 → 5`, ca Manager SIGKILL đạt `6 → 7`.
+PCAP IPsec có 11 ESP mỗi chiều, 0 protected plaintext, 0 kernel drop.
+Source bám working tree HEAD `15190ae8c4ad`.
+
+CP1–CP3 production còn mở. Cần nối backend apply và proof vào net-agent,
+sau đó nối WAN workflow với lease COW và kiểm qua launcher có boot đã
+xác nhận. VMware stock hiện chỉ chạy được đường từ chối cấp quyền.
+Đã lưu log, PCAP và dọn vùng thử cùng tệp chuyển tạm hai máy.
+[Bằng chứng takeover](build/evidence/network-wan-cow-guard-takeover-vmware-r4/report.md).
+
+CP1 tiếp tục theo phạm vi đã duyệt. ConfigOwner có issuer Root cho
+boot eMMC stable dựa trên receipt `last-good`, đối chiếu nhánh, store,
+binding và epoch. Supervisor giữ pipe thu hồi. Launcher có guard
+opt-in trong namespace được pin, đọc lại nftables trước khi exec và
+giữ drop qua stop. Ubuntu VMware đạt 195/195 ca Owner/COW, 4/4 IPC,
+57/57 ca launcher/startup/credentials/supervisor và đối chứng veth
+hai chiều. Source bám working tree HEAD `15190ae8c4ad`.
+VM boot ổ SCSI nên mới kiểm được đường từ chối grant và thu hồi lease.
+Web LAN đang giữ đóng. CP1 còn bàn giao guard cho net-agent production
+và nối WAN workflow với baseline và lease trên nhánh đã xác nhận.
+CP2–CP3 qua launcher còn mở. Đã lưu log và dọn vùng thử hai máy.
+[Bằng chứng CP1](build/evidence/network-wan-cow-boot-guard-vmware-r3/report.md).
+
+CP1 tiếp tục theo phạm vi đã duyệt. Đã cài `--run-production-wan` cùng
+Runtime, ConfigOwner, net-agent và Manager HTTPS trên Ubuntu VMware.
+Net-agent thực hiện probe trạng thái qua CURVE, chạy đúng UID/GID và
+capability khai báo. ConfigOwner chặn save/apply/recover/confirm WAN
+schema 2 trên COW nếu thiếu lease đúng branch, store, binding và config
+epoch. Ca thu hồi giữa intent và atomic rename để lại `not_committed`
+và giữ nguyên binding. Native đạt 194/194 ca ConfigOwner, 4/4 ca Manager
+IPC và 56/56 ca launcher, startup, credentials và supervisor COW. Source
+bám working tree HEAD `15190ae8c4ad`.
+
+Hai profile HTTPS LAN trong namespace lab đạt DHCP, IPsec và rollback
+`4 → 5`. Profile firewall đạt thêm rollback `6 → 7` sau khi dừng Manager
+giữa apply. PCAP IPsec có 11 gói ESP mỗi chiều, 0 protected plaintext
+và 0 kernel drop. Đã chuẩn hóa shebang của hook DHCP tạm và script
+ProductionService khi đóng gói nguồn qua Windows. Đã lưu evidence và dọn
+build, dependency, namespace và tệp chuyển tạm do checkpoint tạo.
+
+CP1 còn issuer Root dựa trên boot đã xác nhận và guard dataplane
+production. Launcher WAN giữ Web LAN đóng đến khi xác minh các điều kiện
+này. CP2–CP3 qua launcher production còn mở. Bước kỹ thuật tiếp theo là
+nối issuer vào lifecycle boot/maintenance và đưa guard vào entrypoint
+production, sau đó kiểm journal của hai nhánh qua launcher.
+[Bằng chứng CP1](build/evidence/network-wan-cow-launcher-vmware-cp1-r2/report.md).
+
+Đã thêm entrypoint production `sbk-edge-manager-config` chế độ đọc.
+Build/cài với `BUILD_TESTING=OFF` trên Ubuntu VMware đạt. Bản cài từ chối
+trước IPC khi thiếu installed trust, JSON/input sai quyền hoặc gọi dưới
+UID thường. Manifest preflight đối chiếu UID/GID bootstrap. Hồi quy 54/54
+ca supervisor, 23 ca storage source/installed trust đạt với 1 skip do
+runner thường, `manager-config-process` đạt. Đã dọn build, prefix và
+tệp chuyển tạm. CP1 còn khởi động net-agent cùng ConfigOwner, kiểm boot
+COW thực và nối quyền ghi có thể thu hồi từ Root. DHCP/IPsec/rollback
+qua launcher tiếp tục ở CP2–CP3.
+[Bằng chứng VMware](build/evidence/network-wan-cow-configowner-vmware-r1/report.md).
+
+Người dùng duyệt CP0–CP3 cho manifest production bốn service, cấp quyền
+ghi trên nhánh COW và kiểm DHCP/IPsec qua HTTPS LAN trên VMware. Đã thêm
+preflight manifest schema 2, mẫu và hồi quy quyền tệp thật. ConfigOwner
+và FileConfigStore kiểm lại admission sau khi ghi intent và trước atomic
+rename binding cho WAN schema 2. Đã kiểm reset vào đúng cửa sổ này và
+binding giữ nguyên. Native đạt 54 ca Python, 81 ca Owner/Apply/Reset,
+148 ca FileConfigStore và 3 CTest đích. Bộ native chạy root với fixture
+ext4 đạt 193/193 ca ConfigOwner/COW. Đã dọn vùng build/fixture và tệp
+chuyển tạm. CP1 còn entrypoint ConfigOwner/net-agent và nguồn grant từ
+Root đã xác nhận boot. CP2–CP3 production WAN còn mở.
+[Kế hoạch tích hợp WAN trên COW](docs/development/network-wan-cow-production-plan.md) ·
+[Bằng chứng VMware](build/evidence/network-wan-cow-production-vmware-cp1-r1/report.md).
+
+Người dùng đã duyệt riêng thay đổi capability của supervisor. Đã triển
+khai giới hạn quyền net-agent theo cấu hình, kiểm năm bộ capability sau
+exec/restart và từ chối khởi động khi thiếu credentials hoặc quyền cần.
+Ubuntu VMware đạt 60 ca hồi quy. Bộ cài P3 hiện có đạt HTTPS v3, CURVE
+minor 3 và restart Runtime/Manager trên profile 1/2 Ethernet với probe
+build mới. Đã lưu log và dọn tệp tạm hai máy. Scope WAN qua launcher còn
+phần production ConfigOwner/net-agent, quyền sử dụng nhánh COW và ca
+DHCP/IPsec end-to-end. [Bằng chứng capability và P3](build/evidence/network-wan-production-launcher-vmware-caps-r1/report.md).
+
+Người dùng duyệt CP0–CP3 cho Ubuntu VMware. CP0 xác nhận launcher P3
+chưa khởi động ConfigOwner/net-agent, backend Linux còn giới hạn lab và
+startup COW từ chối ghi WAN. Đã khởi động VM và kiểm đọc Netlink/XFRM/nft
+trong namespace riêng. Đã siết kiểm tra binding của journal
+WAN trước khi dọn staging và thêm hồi quy. Build native Debug và 2/2
+CTest đích đã đạt sau khi sửa mode fixture thành `0600`. Đã đối chiếu
+SHA-256 và dọn build/tệp chuyển tạm ở VM và Windows.
+CP1–CP3 của đường launcher, giao diện, firmware và Horus thật còn mở.
+[Kế hoạch launcher WAN](docs/development/network-wan-production-launcher-plan.md) ·
+[Bằng chứng VMware](build/evidence/network-wan-production-launcher-vmware-cp0-r1/report.md).
+
+## NT02/NT03/VP02/PL10 · Kế hoạch WAN schema 2
+
+Đã triển khai WAN schema 2 opt-in với full-version ETag/CAS, journal
+giữ dấu băm policy, proof sau ACK và rollback chỉ nhánh IPv4 WAN.
+CP0 đạt 16 ca codec và hai nhóm contract. CP1 Debug đạt 89 CTest
+và 41 ca unit net-agent. CP2 đạt HTTPS qua LAN cho firewall và IPsec
+thật, rollback 4 → 5 khi mất DHCP và 6 → 7 khi Manager bị SIGKILL.
+Mất VICI readback khóa ghi WAN đến khi proof phục hồi. CP3 Release
+đạt 87 Manager/Web, 41 net-agent unit, 5 nhóm HTTPS. ASan/UBSan
+và TSan chọn lọc đạt luồng WAN; giữ bằng chứng phạm vi instrument.
+Fixture NT03 cũ skip lượt hồi quy vì yêu cầu nftables 1.0.9. Các ca
+WAN schema 2 đã chạy với đúng nftables 1.0.9 trong lab. Capture IPsec
+Debug và Release đều ghi 11 ESP mỗi chiều, 0 protected plaintext.
+Đã đối chiếu 28 SHA-256 nguồn và dọn bốn vùng tạm trên VMware.
+Giao diện, firmware và Horus thật để sau. Chưa có commit/CI.
+[Kế hoạch](docs/development/network-wan-write-v2-plan.md) ·
+[Contract WAN](docs/development/network-wan-write.md) ·
+[Bằng chứng VMware](build/evidence/network-wan-schema2-vmware-20261216-r1/report.md).
+
+## NT02/PL10 · API lưu và áp cấu hình WAN
+
+Đã duyệt và triển khai WAN DHCP/tĩnh với ETag/CAS, operation bền vững
+và rollback cả cấu hình lưu lẫn trạng thái Linux trên Ubuntu VMware.
+CP0 đạt 17/17 kiểm thử hợp đồng IPC, descriptor và Web session.
+CP1 đạt 88/88 CTest Manager/Web/process và 41/41 unit net-agent.
+CP2 đạt 5/5 CTest, gồm API Mạng v1/v2, WAN HTTPS qua LAN,
+9 ca namespace static và 21 ca DHCP. Đã xác minh hai chiều DHCP/tĩnh,
+rollback khi DHCP mất nguồn và khi Manager bị ngắt giữa apply.
+CP3 Release đạt 88/88 CTest Manager/Web/process, 41/41 net-agent unit
+và 3/3 nhóm HTTPS Mạng v1/v2/WAN. ASan/UBSan đạt 15/15 codec và bài WAN
+tích hợp. TSan đạt bài WAN với worker/Manager IPC và 10/10 ca Web
+session/executor. Lần instrument chọn lọc toàn tiến trình Web còn
+báo tại Trantor lúc startup. Đã đối chiếu 30 SHA-256 nguồn và dọn
+ba vùng build/tệp tạm riêng sau khi lưu bằng chứng. Phần ghi áp dụng
+cho persistent network schema 1. Schema 2 firewall/IPsec, giao diện
+và Horus thật thuộc mốc sau. Chưa có commit/CI.
+[Kế hoạch](docs/development/network-wan-write-plan.md) ·
+[Contract WAN](docs/development/network-wan-write.md) ·
+[Bằng chứng VMware](build/evidence/network-wan-write-vmware-20261216-r1/report.md).
+
+## NT02/PL10 · IPv4 đang chạy qua API Mạng
+
+Người dùng duyệt CP0–CP3 native Ubuntu VMware. Đã nối lease IPv4,
+route và resolver từ net-agent qua CURVE/Protobuf lên API Mạng v2.
+CP0 đạt descriptor, 112 ca Manager IPC và hồi quy v1. CP1 đạt 41 ca
+net-agent unit, 9 ca static, 21 ca DHCP và ca hết lease thật 118,09
+giây. CP2 HTTPS đạt cả IP tĩnh, DHCP, DNS mới sau apply lại, route drift,
+profile lệch, quyền và restart. CP3 đạt 41/41 net-agent unit Release,
+HTTPS v1/v2 2/2, ASan/UBSan 14/14 codec với Protobuf đã instrument
+đúng cấu hình và TSan 10/10 ca điều phối trong phạm vi instrument.
+Đã đối chiếu 27 SHA-256 nguồn và dọn build/tệp tạm riêng sau khi lưu
+bằng chứng. Chưa tạo commit/CI hay ảnh firmware. Giao diện và Horus
+thật thuộc đợt sau. [Kế hoạch](docs/development/network-observed-ipv4-plan.md)
+· [Bằng chứng VMware](build/evidence/network-observed-ipv4-vmware-20261216-r1/report.md).
+
+## Web UI v14 · Ưu tiên API nền (16/12/2026)
+
+Người dùng duyệt phạm vi API Mạng, OTA và cấu hình board, kiểm trên
+Ubuntu VMware, hoãn frontend và Horus thật. CP0 chốt GET mạng v1 với
+role IPC `network_reader`, tái dùng capabilities v4 và ba route Horus OTA.
+CP1 native Debug đạt HTTPS/CURVE, phân quyền, revision lưu và phục hồi
+sau restart ConfigOwner, carrier link up/down theo đúng profile/ID và
+Board v4 với 1/2 Ethernet, UART, stale và Runtime restart. CP2 native
+đạt OTA ingress, mất kết nối, sai hash, limit dung lượng, receipt và
+smoke binary Horus qua socket owner thử. Chữ ký, confirm, rollback
+thật trong QEMU có bằng chứng r21 riêng từ trước đợt API này.
+Net-agent chưa cấp feed IPv4 đang chạy, API trả `unavailable` cho
+lease/gateway/DNS. Draft v14 làm tham chiếu nghiệp vụ.
+Bàn giao hồi quy API Debug và hợp đồng, chưa chạy ma trận release.
+Đã đối chiếu SHA-256 source và dọn build/fixture riêng 1.098 MiB
+trên VMware sau khi lưu log. Thay đổi hiện trên workspace, chưa tạo
+commit hoặc CI mới.
+[Kế hoạch](docs/development/web-ui-v14-foundation-plan.md)
+· [Contract kỹ thuật](docs/development/web-ui-v14-foundation-api.md)
+· [Bằng chứng VMware](build/evidence/web-ui-v14-api-vmware-20261216-r1/report.md).
+
+## Horus compact · Ưu tiên OTA qua Web LAN
+
+Người dùng muốn làm trước đường OTA từ trình duyệt để cập nhật Horus
+dễ hơn. Đã rà API upload/status của RL10, cấu hình HTTPS LAN PL10
+và chuỗi OTA ký số r18. Đề xuất dùng một trang admin chọn `.raucb`,
+kiểm gói rồi xác nhận cài/reboot. Phần cần nối là Web đến chủ OTA
+Horus, một bản staging trên p9, maintenance và receipt đọc lại qua
+reboot. Đo footprint trước khi đóng ảnh và kiểm VMware trước.
+Lượt này chỉ lập kế hoạch, phần mã nguồn chờ người dùng duyệt.
+[Phạm vi OTA qua Web LAN](docs/boards/sbk-edge-horus/ota-compact-256-plan.md#ota-qua-web-lan-cho-horus-compact).
+
+## Horus compact r18 · Danh tính p10 qua reboot (15/12/2026)
+
+**Đã chốt nghiệm thu bench OTA ký số và B8** cho bộ
+`horus-r1-ota-compact-256-20261215-r18`. Phạm vi đạt gồm cài và xác
+nhận B1, rollback B1 sau hai lượt trial, hủy A2 trước ghi và replay
+B8 trên VMware và Horus thật, kể cả khi `MAJ:MIN` của p10 đổi qua
+reboot. Các ca xác nhận và rollback dùng hai lượt factory riêng.
+[Mốc chốt và giới hạn nghiệm thu](docs/boards/sbk-edge-horus/compact-ab.md#chốt-nghiệm-thu-bench-horus-r18).
+
+Đã duyệt Root nhận diện p10 ổn định khi SD và eMMC đổi thứ tự dò.
+Root đối chiếu eMMC đang boot, CID, GPT PARTUUID, UUID ext4 và phạm
+vi p10. Các hồ sơ p10 dùng danh tính bền vững của volume cùng inode.
+Kiểm đường dẫn, quyền sở hữu, owner lock và mount ID vẫn áp dụng
+trong từng boot. Install intent và receipt v3 kiểm thêm vị trí
+FIT/rootfs để đọc lại và xác nhận qua reboot. Dùng factory sạch và
+tạo job mới trên r18.
+
+Đã build Root ARM64 bằng SDK Horus GCC 12.4, dùng lại loader và hai
+FIT có camera/cảm ứng tắt từ r17. Cả hai slot factory, B1 và A2 có
+cùng CA LAB. Reader ARM64 đối chiếu chữ ký của bundle và archive,
+từ chối CA r17 và CMS đã sửa. Kiểm quyền rootfs và layout đạt.
+DurableFiles native đạt 60/60.
+
+VMware/QEMU đạt 8 pha OTA trên cùng bộ ảnh ký. Fixture đổi p10
+từ `mmcblk0p10` (`254:26`) sang `mmcblk1p10` (`254:32794`) và
+giữ SD làm ổ dữ liệu chỉ đọc. Root từ chối bind mount thay owner
+p10. Nhánh rollback từ bản sao đã arm tiêu hết hai vé B1 rồi về A,
+generation 1, nhả source hold. Nhánh xác nhận B1 trả
+`startup_mismatch` ở lượt VMware đầu. Lượt chạy lại từ đúng bản sao
+đã arm confirm sau 47,98 giây khi fixture trì hoãn Chrony 35 giây,
+rồi boot vào B ổn định generation 2. A2 bị hủy trước khi ghi.
+B8 tăng registry 8 → 9 một lần. Replay trong cùng boot và hai
+replay lạnh giữ SHA-256 của hai slot, `misc` và registry, đồng thời
+từ chối reserve/prepare lại A2.
+
+`update.img` đo 238.225.994 byte. Layout kể cả GPT dự phòng chiếm
+253.772.288 byte. Guest 256 MiB còn ít nhất 102.584 KiB khả dụng,
+swap 0 và không có OOM. Đã sao chép bộ ký về Windows và đối chiếu
+SHA-256, dọn scratch và khóa LAB trên VMware. Chưa commit hay chạy
+CI cho r18.
+[Hồ sơ và bộ ký r18](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r18/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r18/SHA256SUMS).
+
+**Horus thật r18, nhánh rollback B1 ngày 15/12/2026.** COM9 xác nhận
+build ID và hash Root khớp r18. USB chỉ đọc có B1/A2 đúng SHA-256.
+Đã khôi phục nguồn NTP bench trên cấu hình trống. Chrony báo
+`Normal`, stratum 4. Manager, Runtime và Connector đều `healthy`.
+Root ghi và đọc lại B1 ở slot B rồi arm hai vé. Hai dây mạng giữ
+nguyên, nguồn NTP được tạm làm trống trong hai lượt trial.
+
+Trình tự thực tế là A đã arm 2 vé → B trial còn 1 vé → B trial
+còn 0 vé → A ổn định generation 1. PARTUUID p10 ở cả bốn mốc là
+`614e0000-0000-4b53-8000-1d28000054ae`. MAJ:MIN lần lượt là
+`179:10`, `179:42`, `179:10` và `179:10`. Hai journal trial đều
+ghi Root phase 0 với mã lỗi 0 rồi unit retry yêu cầu reboot.
+Sau fallback, NTP đã khôi phục và hội tụ, Root nhả source hold,
+FIT/rootfs A khớp hash factory, ba dịch vụ `healthy`, 0 unit failed.
+
+Archive B giữ hai bản factory và B1 của bài rollback, nên nhánh
+confirm B1 và replay B8 được chạy sau một lần nạp factory r18 riêng.
+Đã lưu serial, bảng p10 và hai journal xác minh SHA-256 về Windows,
+dọn script kiểm tạm và nhả COM9. Không sửa mã nguồn lần này.
+[Các boot và p10](build/evidence/horus-r18-board-20261215/p10-boots.csv) ·
+[Journal B trial 1](build/evidence/horus-r18-board-20261215/journal-f8c7f571-30c1-4dad-9e9f-6e8ea9ef6426.log) ·
+[Journal B trial 2](build/evidence/horus-r18-board-20261215/journal-24fbc9c7-e022-4b26-9ded-ef186d1cfc0b.log).
+
+**Horus thật r18, nhánh confirm B1 và B8 ngày 15/12/2026.** Sau
+lần nạp factory riêng, COM9 xác nhận hash Root và hai gói trên USB
+khớp r18. Hai cổng mạng đều có carrier. NTP đã đồng bộ, ba dịch
+vụ `healthy`. Root ghi và đọc lại B1 ở B, rồi xác nhận ngay lượt
+trial đầu lúc 31,526 giây uptime, tức 13,563 giây sau khi unit
+Root bắt đầu. Boot kế vào B ổn định generation 2 và 0 vé. Root
+đọc lại receipt với phase 4 và nhả source hold khi p10 là `179:42`.
+
+A2 được prepare nhắm A rồi hủy trước khi ghi. B8 operation
+`810cc5de529e4debb28927779d491d8f` chỉ tăng registry một lần
+từ 8 lên 9. Replay trong cùng boot và replay sau reboot đều trả
+`outcome:0` cho cùng operation. Lượt sau reboot đo p10 ở
+`179:10`. PARTUUID của p10 giữ
+`614e0000-0000-4b53-8000-1d28000054ae` qua mọi boot. SHA-256 của
+hai FIT, hai rootfs, `misc` và registry khớp mốc sau đóng B8.
+Root từ chối reserve và Supervisor từ chối prepare lại A2.
+
+Board cuối lượt ở B ổn định, generation 2, 0 vé. Chrony báo
+`Normal`, stratum 4, ba dịch vụ `healthy`, hai link có carrier
+và 0 unit failed. Đã lưu journal, hash và bảng p10, dọn script
+tạm rồi nhả COM9. Kiểm rollback B1 và replay B8 trên Horus r18
+đã hoàn tất. Lượt kiểm này không sửa mã nguồn.
+[Bảng đo p10 nhánh B8](build/evidence/horus-r18-board-b8-20261215/p10-boots.csv) ·
+[Checkpoint B8 trên Horus](build/evidence/horus-r18-board-b8-20261215/checkpoint-b8.json).
+
+Lượt chốt dùng lại bộ ảnh và bằng chứng đã lưu, chỉ cập nhật tài liệu.
+Nghiệm thu mở rộng còn các ca phục hồi khi ghi dở hoặc mất nguồn,
+fence B8 qua một lần OTA rồi rollback trên cùng trạng thái, các
+guard và quota còn thiếu bằng chứng cho r18, và đo trên board ở
+profile RAM 256 MiB nếu đó là cấu hình đích. Lượt confirm VMware
+đầu trả `startup_mismatch` vẫn là điểm cần theo dõi khi kiểm NTP đến muộn.
+
+## Horus compact r17 · Drift Chrony và thời gian confirm (15/12/2026)
+
+Đã duyệt đổi thư mục drift Chrony và ngân sách thời gian confirm B1,
+giữ trần 256 MB flash và 256 MiB RAM. `prepare-data.sh` tạo thư
+mục `/data/os/chrony-state` riêng theo UID/GID từ mẫu tài khoản của
+ảnh. Nguồn NTP vẫn lấy từ `/data/os/chrony/sources.conf`. Root
+`after-boot` có 60 giây và unit systemd có 65 giây. Các lệnh OTA
+khác giữ 30 giây.
+
+Root ARM64 build bằng SDK Horus. Đã ráp lại RKFW với loader, FIT
+và userdata factory r16. Reader ARM64 đã kiểm chữ ký và archive
+với CA LAB mới. Chạy thử đã xác nhận Chrony ghi drift đúng quyền.
+Các lượt VMware đầu dừng vì mode mất khi giải gói hoặc bằng chứng
+IPC hết hạn khi cài B1. Đã đối chiếu toàn bộ mode và ownership
+của rootfs với r16 và chạy lại với nén bundle gzip như r16.
+Ca riêng Chrony xác nhận SHA-256 tệp drift giữ nguyên sau cold boot.
+Trên bộ cuối, B1 cài và đọc lại đúng slot B, rồi confirm sau
+43,415504 giây tính từ lúc unit Root bắt đầu khi Chrony bị trì hoãn
+35 giây trong fixture. Boot kế vào B ổn định generation 2. A2 bị
+hủy trước ghi và B8 tăng registry 8 → 9. Hai replay lạnh giữ nguyên
+hash registry, hai slot và `misc`, đồng thời từ chối reserve/prepare
+lại A2. Nhánh rollback dùng bản sao cùng đĩa đã arm B1. Sau khi
+replay ext4 journal trên bản sao p8, fixture làm trống đúng tệp
+nguồn NTP và đối chiếu các phân vùng còn lại. Hai lượt B trả phase 0
+rồi quay về A generation 1, 0 vé, nhả source hold thành công.
+
+Đạt 8 pha OTA VMware và 2 pha Chrony riêng. Guest 256 MiB có
+`MemAvailable` thấp nhất 98.524 KiB, swap 0, không có OOM. Ảnh
+238.225.994 byte, layout gồm GPT dự phòng 253.772.288 byte, còn
+2.227.712 byte dưới trần flash 256 MB. Đã chép về Windows và đối
+chiếu SHA-256 ảnh factory, B1, A2 và hai manifest. Đã dọn scratch
+và khóa ký LAB khỏi VMware. Chờ người dùng nạp factory sạch để kiểm
+trên U-Boot và eMMC thật. Chưa commit hay CI.
+[Hồ sơ và bộ ký r17](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r17/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r17/SHA256SUMS).
+
+**Horus thật r17 sau nạp factory, 15/12/2026.** Build ID và SHA-256
+Root khớp r17. Ethernet `eth0` ban đầu chưa có carrier. Sau khi người
+dùng cắm lại, cả hai cổng có carrier `1`. Đã khôi phục nguồn NTP
+bench trên cấu hình trống. Chrony báo `Normal`, stratum 4, và cả ba
+dịch vụ `healthy`. Đã mount USB chỉ đọc và kiểm SHA-256 B1/A2.
+
+Job B1 `d1a5975139f24b0fb51df8d6ebd01491` ghi và đọc lại đúng FIT
+và rootfs slot B. Root arm đủ hai vé. Bộ thu bắt đầu ở mốc 19,39 s
+ngay lượt B đầu và lấy journal từ đầu boot. Root bắt đầu ở 18,004 s,
+Manager `listening` ở 21,898 s. Root trả phase 3 lúc 37,467 s,
+khoảng 19,46 s sau khi bắt đầu, mã lỗi đều 0. Lần boot kế vào B ổn
+định generation 2, 0 vé. Chrony UID/GID `100:101` ghi drift vào
+thư mục `0700` và đọc được mỗi lần boot. SHA-256 drift trước reboot
+A khớp mẫu đầu và phép đọc tại B trial.
+
+Hai lần boot trong quá trình kiểm ghi SD xuất hiện trước eMMC.
+p10 có cùng PARTUUID, inode context/selection vẫn là 43/44 nhưng
+`st_dev` đổi từ 45834 (`179:10`) sang 45866 (`179:42`). Root
+boot ổn định báo `metadata_scope`, release báo `writer_job_reservation`.
+Reboot tiếp theo dò eMMC trước, trả đúng `179:10`, Root phase 4
+và release B1 thành công. Thứ tự dò MMC còn là điểm cần xử lý để
+release và kiểm OTA ổn định qua mọi lượt reboot.
+
+A2 job `53259d3c0a234336a4bde5f1b3f62727` nhắm A đã cancel trước
+khi ghi. B8 operation `afc6a002e3544122a04edeae56581dd5` hoàn tất
+và tăng registry 8 → 9 đúng một lần. Replay trong cùng boot và sau
+reboot trả outcome 0 cùng operation. Hai slot, `misc` và registry
+giữ hash trước/sau replay. Root từ chối reserve và Supervisor từ
+chối prepare lại A2. Board cuối lượt ở B ổn định, generation 2,
+0 vé, cả hai link lên, ba dịch vụ `healthy` và 0 unit failed. Đã
+unmount USB và dọn bốn script tạm trên p8. Lượt rollback riêng r17
+trên Horus thật chưa chạy. Lượt này không sửa mã nguồn.
+[Journal trial đầu](build/evidence/horus-r17-board-20261215/journal-9a88cc4f-8e0f-4059-af4b-7d1f7470cf02.log.final) ·
+[Journal lỗi danh tính p10](build/evidence/horus-r17-board-20261215/journal-4d3b7026-9e5c-4082-b42c-e852a73e79d9.log.final) ·
+[Replay sau reboot](build/evidence/horus-r17-board-20261215/b8-cold-replay.json).
+
+## Horus compact r16 · Khóa install-context và xác nhận B1 (15/12/2026)
+
+Phạm vi đã duyệt gồm vòng đời khóa giữa Root và Manager, giữ 256 MB
+flash và 256 MiB RAM, kiểm VMware trước khi xuất bộ ký cùng đợt.
+Root nhả khóa metadata khi chờ health rồi mở lại và đối chiếu binding
+của đúng boot, job và slot trước khi ghi confirm. Root ARM64 đã build
+bằng SDK Horus GCC 12.4. Đợt này dùng lại loader, hai FIT và các
+executable Manager, Runtime, Connector của r15. Reader trên ARM64
+xác minh CA LAB mới và từ chối CA r15, CMS sửa và CMS retained gửi
+dưới dạng bundle.
+
+VMware/QEMU đã xác nhận trial B1 ở lượt đầu. Journal ghi Root khởi
+động trước Manager `listening`, Root trả phase 3 và lần boot kế vào
+B ổn định generation 2. A2 bị hủy trước khi ghi. Fence B8 tăng registry
+8 → 9. Hai replay lạnh giữ hash p3–p7 và registry, từ chối reserve và
+prepare lại A2.
+
+Rollback B1 từ factory trên cùng ảnh đã qua A → B trial còn 1 → B trial
+còn 0 → A ổn định generation 1. Cả hai lần B thiếu NTP, Root bắt đầu
+trước Manager `listening` và trả phase 0. Lần về A nhả source hold
+thành công. Fixture dùng boot selector để tiêu vé thật trên bản sao
+GPT, với trigger reboot của unit retry tắt trong initramfs kiểm thử.
+Các lượt cài B1 trước đó dừng vì bằng chứng IPC hoặc Supervisor hết
+hạn. Lượt đạt thử lại đúng job và dùng `publish-installed` để đọc lại
+receipt, slot và bằng chứng Manager sau lỗi ở bước công bố.
+
+Đạt 9 pha VMware/QEMU. `MemAvailable` thấp nhất 96.276 KiB trên guest
+256 MiB, swap 0 và không có OOM. `update.img` 238.225.994 byte. Layout
+tính GPT dự phòng 253.772.288 byte, còn 2.227.712 byte dưới trần flash
+256 MB. Đã chép bộ ký cùng đợt và kiểm lại SHA-256 của ảnh, hai bundle
+và hai manifest trên Windows. Đã dọn thư mục tạm và khóa ký LAB của
+đợt r16 khỏi VMware. Còn nghiệm thu r16 với U-Boot và eMMC trên Horus
+thật. Chưa commit hay chạy CI.
+[Checkpoint r16 và hồ sơ test](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r16/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r16/SHA256SUMS).
+
+**Nghiệm thu r16 trên Horus thật, 15/12/2026.** Host key SSH khớp log
+COM9 sau nạp và SHA-256 của Root khớp gói r16. Cả hai Ethernet giữ
+carrier `1`. Đã khôi phục NTP bench, thấy stratum 4 và Manager,
+Runtime, Connector đều `healthy` trên A. Mount USB chỉ đọc, kiểm
+SHA-256 cả B1 và A2. B1 job `b667ab54a9204d74909cf2191e3cf7b3`
+đã install và publish tới B, đọc lại p6/p7 khớp bundle, p4/p5
+khớp factory. Root arm đủ hai vé.
+
+COM9 ghi hai lượt `SBK_TRIAL slot=B`. Lượt B thứ hai ghi Root
+bắt đầu ở 17,876 s và Manager `listening` ở 21,901 s. Journal lượt
+này không ghi `manager_branch_install_context`. Bộ đo thấy health
+đủ ở 42,68 s. Root trả `phase:0`, `journal_error:0`,
+`media_error:5` (`window_closed`) ở 48,315 s. Lúc shutdown,
+chronyd báo `Permission denied` với `/data/os/chrony/drift.tmp`.
+Trên A đã đối chiếu chronyd UID 100 và thư mục drift quyền
+`0700 root:root`. Bộ chờ log lần đầu nhận dạng sai dòng getty có
+mã màu systemd. Có serial của cả hai lượt B và journal/health bền
+vững, đã kiểm SHA-256 của lượt B thứ hai.
+
+Sau hai lượt, board về A ổn định generation 1, 0 vé. Đã nhả source
+hold đúng job B1 tại registry revision 5, kiểm receipt release,
+health cả ba dịch vụ và hash p4–p7. `systemctl --failed` báo 0 unit.
+Slot B giữ hai archive factory và B1, đủ quota. Lệnh `arm` trên
+cùng job trả receipt cũ khi vé đã tiêu và không cấp vé mới. A2
+chưa stage, replay B8 trên board chờ B được xác nhận. Cần xử lý
+đường lưu drift và xác minh thời gian còn lại cho confirm, rồi
+tạo lượt factory được duyệt trước khi lặp B1.
+[Serial hai lượt B](build/evidence/horus-r16-board-20261215/trial-boot.log) ·
+[Journal lượt B hai](build/evidence/horus-r16-board-20261215/journal-5098c7f8-adbc-4297-81d5-aaaf830f82d6.log) ·
+[Health lượt B hai](build/evidence/horus-r16-board-20261215/health-5098c7f8-adbc-4297-81d5-aaaf830f82d6.jsonl).
+
+## Horus compact r15 · B1 đã arm trên board thật (15/12/2026)
+
+SSH `sbk-maint` vào `192.168.3.103` với host key khớp COM9 đã xác nhận
+factory r15 chạy slot A. Dùng COM9 root sau khi người dùng nhả cổng.
+Khôi phục NTP bench `162.159.200.1` khi `sources.conf` trống. Chrony
+báo `Normal`, stratum 4. Manager, Runtime và Connector đều `healthy`,
+không có unit failed. USB `/dev/sda1` được mount chỉ đọc. SHA-256 của
+`B1.raucb` khớp bộ r15. Đã unmount USB trước khi arm.
+
+Job `2a960310e87e4a06b519bf3ee253087f` nhắm slot B, Manager prepare
+revision 4. Root báo `horus_ota_installed`. SHA-256 đọc lại toàn phần
+p6/p7 khớp FIT/rootfs đã ký của B1. Hash p4/p5 khớp mốc trước cài.
+Root `arm` trả phase 2, `journal_error=0` và `media_error=0`.
+Trạng thái cuối là `slot-a`, generation 1, `trial=false` và
+`remaining_trials=2`. Boot ID khớp từ trước install đến sau arm.
+Dừng tại đây để người dùng rút cả hai dây mạng rồi reboot kiểm rollback.
+
+**Kết quả rollback B1 trên board thật.** Người dùng giữ cả hai dây mạng
+rút trong lượt kiểm. Log COM9 ghi hai lần `SBK_TRIAL slot=B` tại dòng 209
+và 1869. U-Boot xóa hai ticket ở sector 33152 và 33280. Linux vào B với
+`sbk.trial=1` ở cả hai lượt và log ghi một lần tự reboot giữa hai lượt.
+Đoạn serial kết thúc trong lượt B thứ hai. Trạng thái Root do người dùng
+đọc tiếp trên COM9 báo `slot-a`, `stable_generation=1`, `trial=false` và
+`remaining_trials=0`, xác nhận board đã quay về A sau khi tiêu hết hai
+lượt trial. Replay B8 trên board chưa chạy.
+[Log COM9 lưu tại checkpoint](build/evidence/horus-r15-board-rollback-20261215/com9-rollback.log).
+
+**Chuẩn bị kiểm xác nhận B1 và replay B8.** Sau khi cắm lại hai dây mạng,
+SSH báo cả hai link lên. Chrony đồng bộ `Normal`, stratum 4. B1 và A2
+trên USB chỉ đọc đều khớp SHA-256 bộ r15. Đã nhả source hold của job
+rollback `2a960310e87e4a06b519bf3ee253087f`. Manager, Runtime và
+Connector trở lại `healthy` ở registry revision 5 và Root dọn staging cũ.
+
+Job B1 mới `fb73e7164e0c4fd2bddf10209f070ce0` đã stage, reserve và
+prepare đến revision 8. Root trả `horus_ota_install_incomplete` với
+`storage_error:4` (`StagingError::limit`) khi lưu archive, trước bước ghi
+slot. Trên slot B, p10 đã giữ hai archive factory g0 và B1 g1, cùng
+`owner.lock`. Hàm `retain_signed_slot_archive` chặn archive thứ ba.
+P10 còn 5.092 KiB. Đọc lại p4/p5 khớp A trước cài và p6/p7 khớp B1 cũ.
+Board vẫn ở A ổn định generation 1, 0 trial. Manager giữ source hold
+của job vừa prepare, Runtime và Connector `healthy`, 0 unit failed.
+Người dùng sẽ tự nạp lại factory r15 để tạo lượt bench sạch. Xác nhận B1
+trên B và replay B8 bằng A2 chờ sau khi nạp. Chưa sửa mã nguồn.
+
+**B1 sau khi nạp lại factory r15.** Cả hai Ethernet lên. Đã khôi phục
+NTP bench, Chrony `Normal` stratum 4, Manager/Runtime/Connector đều
+`healthy` và hai bundle trên USB khớp SHA-256. Factory registry revision 1
+và slot B chỉ có archive g0. Job `28e5a9088f9f44cda327b01c9eec84eb`
+đã cài B1 và đọc lại đúng hash FIT/rootfs p6/p7, p4/p5 khớp trước khi cài.
+Root arm 2 lượt · `phase=2`, `journal_error=0`, `media_error=0`.
+
+COM9 ghi hai lượt `SBK_TRIAL slot=B` ở dòng 354 và 1997. Cả hai Ethernet
+lên trong từng lượt. SSH ở lượt hai đọc B1, Chrony `Normal` và Root vẫn
+đang chạy bước xác nhận tại uptime 24,93 s. Mỗi lượt reboot sau khoảng
+53,5 s, rồi COM9 ghi `SBK_STABLE slot=A` tại dòng 3642. SSH xác nhận
+factory A trở lại, Chrony stratum 4 và 0 unit failed. Chưa đủ bằng chứng
+xác định đầy đủ điều kiện health nào chặn confirm. Sau khi khôi phục quyền
+COM9, Root xác nhận lại A generation 1, 0 trial. Journal chỉ giữ boot A
+hiện tại trong `/run/log/journal`. Pstore còn console của lần khởi động
+lại, không có quyết định health của Root. FIT/rootfs B1 đọc lại vẫn khớp
+và Manager còn giữ source hold của job tại revision 4.
+
+Mẫu Chrony thu trực tiếp trong lượt B thứ hai ở uptime 24,93 s có `Leap
+status: Normal` và sai số tính theo Manager khoảng 1.999 ms, vượt ngưỡng
+1.000 ms của profile. Mẫu này xác nhận gate thời gian chưa đạt ở mốc đó.
+Thiếu chuỗi health theo thời gian để kết luận gate này còn chặn suốt cửa
+sổ confirm 30 giây. Người dùng sẽ nạp lại factory r15. Lượt sau cần thu
+journal Root/Chrony và health ngay trong lượt B qua COM9, cùng mốc boot ID.
+A2 chưa stage và replay B8 trên board chưa chạy.
+[Log hai lượt B và lần về A](build/evidence/horus-r15-board-b8-20261215/b1-trial-boot.log).
+
+**Lượt thu health trực tiếp sau lần nạp factory kế tiếp.** B1 job
+`c4e1fac30b7749129c8696140cc72e44` cài thành công vào B và hash p6/p7
+đọc lại khớp. NTP và health đạt trước arm. Sau reboot, slot B tiêu hai
+vé tại sector 33152 và 33280 rồi tự về A. SSH thu được NTP đang chưa
+đồng bộ lúc uptime 19,63 giây của lượt B đầu. Lệnh gửi bộ đo dạng một
+dòng dài qua COM9 bị cắt nên shell dừng ở dấu tiếp dòng. Lần đổi sang
+lệnh ngắn tiếp cận được đoạn shutdown của B thứ hai. Chưa có journal
+health đầy đủ của B. [Boot B và lệnh COM9 bị cắt](build/evidence/horus-r15-board-b8-20261215/b1-trial-health-live.log) ·
+[Shutdown lượt B hai và boot về A](build/evidence/horus-r15-board-b8-20261215/b1-second-trial-live.log).
+
+Đã nhả source hold của job này sau fallback. Registry revision 5, p9
+trống ứng viên. Slot A generation 1, 0 trial, NTP `Normal` và Supervisor
+`healthy`. B1 p6/p7 vẫn khớp. Đã kiểm phiên bản bộ đo nạp sẵn vào `/data`
+ở chế độ chỉ đọc trên A. Bộ đo đọc sai số NTP 80,7 ms và toàn bộ health
+hợp lệ. Sau lượt factory sạch, nạp sẵn bộ đo trước reboot và kích hoạt
+bằng lệnh COM9 ngắn. Log bộ đo sẽ nằm trên p8 và còn đọc được sau fallback.
+A2 chưa stage và replay B8 trên board chưa chạy.
+
+**Lượt có log health bền vững.** Sau lần nạp factory kế tiếp, dùng nguồn
+NTP đã biết với `minpoll 4 maxpoll 4`. Kiểm observer trên A, sai số 68,8 ms
+và ba dịch vụ `healthy`. Job B1 `da6857494e9f400190680b0c0619fc9f`
+cài và đọc lại đúng p6/p7, p4/p5 giữ nguyên. Root arm đủ hai lượt. Bộ đo
+đã chạy ở cả hai lượt B và ghi journal/health vào `/data`. Tại uptime
+25,18 s và 25,15 s, sai số NTP ước tính lần lượt là 2.787,5 và 3.121,0 ms,
+vượt ngưỡng 1.000 ms, cả ba dịch vụ còn `unavailable`.
+
+Bộ đo gọi `systemctl stop` unit Root đang `activating` để chờ health.
+Sau lệnh này, board chạy retry ở cả hai lượt, reboot tại khoảng 30 giây
+rồi về A. Lượt thử này chưa đo được toàn bộ cửa sổ tự xác nhận 30 giây
+của Root. Không lặp lại cách dừng unit đó khi retry còn bật. Một lượt
+bench mới cần để lần đầu tự chạy dưới bộ đo chỉ quan sát. Nếu cần kéo dài
+lượt cuối để chẩn đoán, dùng kiểm soát retry tạm theo boot, giữ các gate
+Root, khôi phục retry trước khi gọi Root xác nhận lại. Job cũ không còn
+ticket và archive slot B vẫn đầy theo số lượng. Cần factory sạch được
+người dùng ủy quyền trước khi chạy lại.
+
+Đã đối chiếu hash hai log bền vững sau khi chép sang Windows. Đã nhả
+source hold, registry revision 5, p9 trống ứng viên và dịch vụ trở lại
+`healthy`. Board vẫn ở A generation 1, 0 trial. A2 chưa stage.
+[COM9](build/evidence/horus-r15-board-b8-20261215/b1-preloaded-observer-trial.log) ·
+[Health lượt B đầu](build/evidence/horus-r15-board-b8-20261215/observer-b024fe47-d2a3-487a-a1b9-aadad6f6a1eb.log) ·
+[Health lượt B hai](build/evidence/horus-r15-board-b8-20261215/observer-7b111f8b-db5d-45b7-aba9-d63534894f39.log).
+
+**Lượt B đầu chỉ quan sát.** Factory sạch, B1 job
+`b3dde2f12dbb4f66bf901a52b67b7810` stage, reserve, prepare, install
+và đọc lại đúng p6/p7. Bộ đo ghi health và journal vào `/data` ở mode
+`observe_only`. Root chạy suốt từ uptime 17,657 s đến 48,356 s rồi trả
+`phase:0`, `journal_error:0`, `media_error:0`. Manager khởi động thất bại
+tám lần với `manager_branch_install_context`, exit 3. Manager, Runtime
+và Connector vẫn unavailable khi sai số Chrony đã xuống 61,7 ms ở giây
+39,34. Root gọi retry tự động. Ở lượt hai, systemd từ chối daemon-reload
+của thao tác giữ retry tạm vì `/run/systemd` chỉ còn 12,2 MiB, thấp hơn
+16 MiB yêu cầu. Symlink mask đã được gỡ. Root lại hết hạn và board boot
+về A. Đã nhả source hold ở revision 5, p9 trống ứng viên, Supervisor
+`healthy`, slot A generation 1, 0 trial. B8 chưa chạy trên board.
+
+Đối chiếu source cho thấy Root `after_boot` giữ khóa độc quyền của
+`install-context` qua vòng chờ health, trong khi Manager cần cùng khóa
+để đọc context khi khởi động. Unit Root sắp thứ tự sau Supervisor
+`Type=simple`, nên hai pha có thể chồng nhau như log board. Fixture
+VMware cũ chờ health rồi mới gọi Root, nên bỏ sót ca startup này.
+Phương án chờ duyệt là sửa vòng đời khóa trong `horus_root_main.cpp`,
+giữ xác minh chữ ký, health, boot journal và layout 256 MB/256 MiB.
+Thêm ca boot tự động Root/Manager cùng lúc vào fixture VMware và kiểm
+confirm B1, rollback thiếu NTP và replay A2 trước đóng bộ ký mới.
+[Journal B đầu](build/evidence/horus-r15-board-b8-20261215/journal-bfb1f26b-479e-4bbf-b0fe-4d8884a2a76a.log) ·
+[Mẫu health B đầu](build/evidence/horus-r15-board-b8-20261215/health-bfb1f26b-479e-4bbf-b0fe-4d8884a2a76a.jsonl) ·
+[COM9 cả hai lượt và fallback](build/evidence/horus-r15-board-b8-20261215/b1-observe-only-first-boot.log).
+
+## Horus compact r15 · Camera, cảm ứng và OTA bench (15/12/2026)
+
+Đợt đã duyệt áp overlay camera/cảm ứng lên DTB chính và DTB Rockchip
+resource của cả hai FIT. Đọc lại RKFW cho thấy 28 node mục tiêu đều ở
+trạng thái `disabled`. Recipe so toàn bộ cây sau khi phục hồi các
+trạng thái mục tiêu và đối chiếu SHA-256 kernel, logo resource, loader,
+GPT, env, misc và userdata với ảnh r14. Tái đóng rootfs và ký factory
+A/B, B1 và A2 cùng CA LAB. Reader ARM64 đọc lại archive và từ chối CA
+r14, CMS sai và bằng chứng retained gửi dưới dạng bundle.
+
+VMware dùng QEMU ARM64, 4 vCPU và 256 MiB RAM. Rollback B1 đi qua
+A → B trial (còn 1) → B trial (còn 0) → A. Lượt đầu boot được A nhưng
+lỗi `plan_source_catalog` ở bước chuẩn bị nhả source hold. Đã đối chiếu
+hash slot, misc và registry trên bản sao đúng đĩa sau trial rồi chạy
+lại fallback và nhả hold thành công. Lượt B8 đầu gặp lỗi thời hạn catalog
+khi cài B1. Lượt chạy lại từ factory đạt confirm B1, chuẩn bị và hủy
+A2 trước ghi. Fence bền vững tăng registry 8 → 9. Hai replay lạnh giữ
+hash registry, FIT/rootfs và misc, đồng thời từ chối reserve/prepare lại
+A2. `MemAvailable` thấp nhất 96.404 KiB, swap 0 và không có OOM. Log
+các lượt lỗi và fixture retry được lưu cùng artifact.
+
+`update.img` 238.225.994 byte. Layout kèm GPT dự phòng 253.772.288 byte,
+còn 2.227.712 byte dưới trần flash 256 MB. Đã chép ảnh, B1, A2 và hai
+manifest sang Windows rồi kiểm SHA-256. Bước kế tiếp trên Horus là nạp
+cả đợt r15, kiểm cold boot trên COM9, đồng bộ NTP, rồi nghiệm thu B1/B8
+với U-Boot và eMMC thật. Nạp factory khởi tạo lại p8–p10. Chưa commit/CI.
+Đã dọn khóa ký LAB và bản sao thử nghiệm tạm trong VMware sau khi lưu bằng chứng.
+[Checkpoint và bộ nạp r15](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r15/checkpoint.json) ·
+[Recipe và quy trình kiểm](docs/boards/sbk-edge-horus/compact-ab.md#tắt-camera-và-cảm-ứng-trên-bản-bench-r15).
+
+## Firmware đích · Trần flash và RAM (15/12/2026)
+
+Đã ghi vào [AGENTS.md](AGENTS.md#31-ngân-sách-flash-và-ram-của-firmware-đích)
+hai điều kiện bàn giao. Cả `update.img` và layout flash phải vừa
+256.000.000 byte. Firmware chạy trên profile RAM 256 MiB và có số đo bộ
+nhớ toàn hệ thống ở checkpoint tích hợp. Ngoại lệ đã duyệt cho R4 chỉ áp
+dụng cho lượt bench đó. R4 vượt trần flash và chưa có bằng chứng OTA/B8
+trên profile RAM 256 MiB. Lượt này cập nhật quy tắc và ghi chú.
+
+Người dùng đã duyệt [phương án Horus compact với OTA và B8](docs/boards/sbk-edge-horus/ota-compact-256-plan.md).
+Layout 253.772.288 byte. Luồng compact giữ một bundle trên
+p9 và CMS/manifest đã xác minh trên p10, xử lý FIT/rootfs lần lượt và
+kiểm hai nhánh rollback B1, replay A2 qua reboot ở VMware 256 MiB.
+
+Đã build Root/Manager/sandbox/reader ARM64 từ worktree trên nền commit
+`15190ae8c4adf9f63e5cb9400b2de1e365ba1e0d` và đóng, đọc lại RKFW compact
+238.225.994 byte trong VMware. Thử ext4 đầy theo ngân sách, p9
+còn 8.867.840 byte sau bundle 50 MiB và control 1 MiB. P10 còn
+2.486.272 byte sau khi đã seed và nạp thêm bốn record 256 KiB cùng
+metadata 2 MiB. Reader từ chối CA cũ, CMS bị đổi byte và bằng chứng
+retained khi dùng thay bundle đầy đủ. Native VMware đạt 31 ca staging,
+13 ca Root, 27 ca Manager, 8 ca Supervisor, 9 ca eMMC và 21 ca verifier.
+Rollback đạt bốn pha cùng cohort `horus-r1-ota-compact-256-20261215-r14`.
+Root ghi và đọc lại B1, công bố reference và arm hai lượt. Guest boot
+A → B trial (còn 1) → B trial (còn 0) → A ổn định. Cả hai lượt từ chối
+confirm khi thiếu NTP. Sau fallback, Supervisor nhả source hold và dọn staging.
+
+Đĩa factory riêng dùng cùng ảnh đã confirm B1 và reboot B ổn định,
+generation 2, đọc lại last-good rồi nhả source hold. Root stage, reserve
+và Manager prepare A2, sau đó hủy trước ghi. Fixture ban đầu chờ `saved`
+ở lần close đầu. Worker thực tế trả `loaded` sau khi đọc lại registry.
+Đã đối chiếu trực tiếp trên đĩa và sửa assertion theo fence đã commit,
+revision tăng đúng một lần từ 8 lên 9 và job A2 bị gỡ. Hai replay lạnh
+trên bản sao của chính đĩa đã close đều trả `loaded`, giữ SHA-256 FIT,
+rootfs, `misc` và registry, và từ chối reserve/prepare lại cùng A2.
+QEMU ARM64 chạy trong VMware với 4 vCPU, 256 MiB RAM, `MemAvailable`
+thấp nhất 94.036 KiB, swap 0 và không có OOM. Boot selector của fixture
+tiêu ticket trong `misc`. U-Boot RK3562, eMMC thật, watchdog và HIL còn
+chờ kiểm trên Horus.
+
+Đã chép bộ cùng đợt ký sang Windows và đọc lại SHA-256 của ảnh, B1, A2
+và hai manifest. Đã dọn khóa ký LAB tạm và các bản sao VMware sau khi lưu
+log. Nạp ảnh factory sẽ tạo lại p8–p10. Sao lưu dữ liệu board trước khi
+nạp. Chưa commit/CI.
+[Kết quả và ảnh bench](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r14/checkpoint.json) ·
+[SHA256SUMS](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r14/SHA256SUMS).
+
+## PL10 · Truy cập Web qua IP LAN của Horus (15/12/2026)
+
+Đã duyệt và đạt CP0–CP3 native trên Ubuntu VMware. Manager giữ loopback
+mặc định và nhận `lan.interface`/`lan.address` để bind IPv4 riêng
+qua `SO_BINDTODEVICE`. LAN kiểm đúng origin, IP SAN và tách các
+extension OTA/MX05 theo phạm vi. Board chỉ phục vụ HTTPS; Firefox chạy
+trên máy tính. Đã build Debug từ snapshot Horus PL10 và overlay mới.
+WebSession/WebBoundary 10/10, startup 11/11 và loopback 7/7 nhóm.
+
+Firefox 130 vào trang Cổng Horus theo IP LAN và xác minh CA. API v4
+đạt 401/403/200, kiểm sai Origin khi đăng nhập/đăng xuất, đổi carrier,
+503 và phục hồi epoch mới sau 2,806 giây. HTTPS chặn máy WAN nhắm cả
+IP WAN và IP LAN có route. Đã đối chiếu hash mạng VM ngoài namespace,
+thu hồi profile/fixture/file chuyển và dọn khoảng 745 MiB build
+tạm. Giữ log/hash và snapshot. Chưa commit/CI. Đóng gói ARM64 với
+listener mới, áp dụng firewall và nghiệm thu vật lý trên Horus để sau.
+[Cấu hình](docs/development/pl10-manager-https.md#truy-cập-bằng-ip-lan-của-board)
+· [Bằng chứng](build/evidence/pl10-https-lan-vmware-20261215-r1/report.md).
+
+**Bàn giao PL10 sang chat Rà soát tiến độ hiện tại (15/12/2026).**
+Chat PL10 xác nhận đã kết thúc lượt VMware và dọn các tiến trình thử.
+Đã đối chiếu 7 tệp nguồn/fixture, runner và SHA-256 của archive ARM64
+bench cũ. HTTPS LAN đã đạt native trên VMware. Bản ARM64 cũ đã qua API
+v4 trên Horus qua loopback, thấy hai Ethernet và metadata UART2, đạt
+`200 → 503 → 200` khi Runtime restart. UART2/UART9 đã qua bài Modbus
+riêng. Ca Web theo IP LAN, metadata UART9 trên API và rút/cắm từng RJ45
+còn chờ bản ARM64 có listener LAN.
+
+Đợt nhỏ tiếp theo để duyệt là chốt đầu vào build, cross-build Manager
+ARM64 bằng SDK Horus R1 và kiểm ABI, TLS/IP SAN, API v4 và phân quyền
+qua IPv4 LAN trong môi trường thử. SDK ARM64 và protoc đã pin hiện diện
+trên VMware. Kiểm chỉ đọc thấy đĩa hệ thống còn 1,3 GiB và `/dev/shm`
+còn 7,8 GiB. Dùng scratch riêng và kiểm dung lượng trước build. Duyệt
+trước đó bao phủ triển khai HTTPS LAN và kiểm native VMware. Launcher
+hai UID ARM64 full-system và cài lên Horus có phạm vi riêng.
+[SHA-256 đầu vào LAN](build/evidence/pl10-https-lan-vmware-20261215-r1/source.sha256)
+· [Biên bản gói ARM64 bench](build/boards/sbk-edge-horus/artifacts/horus-r1-pl10-arm64-20261211-r1/report.md).
+
+## Horus · R4 đọc startup Manager v1/v2 cho prepare và B8 (14/12/2026)
+
+Phạm vi đã duyệt là sửa bộ đọc chung của Root, build và kiểm prepare/B8
+trên VMware, sau đó xuất bộ bench ký cùng đợt. `startup_registry` nhận
+hai giá trị schema nguyên `1` và `2` và dùng cùng kiểm tra file, owner,
+scope và metadata. Root ARM64 build từ worktree trên nền commit
+`15190ae8c4adf9f63e5cb9400b2de1e365ba1e0d` với Horus Buildroot GCC 12.4.0.
+Bộ R4 dùng lại kernel, layout và các thành phần khác từ ảnh bench R3.
+[Contract prepare](docs/boards/sbk-edge-horus/compact-ab.md#root-owner-cho-install-arm-và-confirm).
+
+Trên VMware với ext4, nhóm Horus đạt 12 ca Root, 27 ca Manager và 7 ca
+Supervisor. Manager chặn replay prepare sau khi mở lại registry đã ghi
+fence B8. Bộ lọc rộng thử thêm nhóm NOR gặp 7 lỗi `linkat(AT_EMPTY_PATH)`
+trong user namespace của sandbox. Trên hai guest QEMU ARM64, startup thật
+v2 và fixture v1 đều được pin, đường dẫn selection sai bị từ chối, và
+reader của ảnh xác minh factory A/B, B1, A2 qua sandbox đủ 8 lượt. Cả hai
+guest từ chối CA cũ. Root từ chối virtio tại cổng kiểm eMMC.
+
+Đã đọc lại 10 phân vùng từ RKFW, đối chiếu mode/UID/GID của 4.462 mục
+trên từng rootfs với R3 và xác nhận `ca.pem` root:root `0600` ở cả hai
+slot. Windows đọc lại đúng SHA-256 của ảnh, hai bundle và hai manifest.
+Đã dọn scratch, fixture và khóa ký LAB tạm trên VMware.
+`update.img` có SHA-256
+`f7bf2fe85ed6f363a4e0260dfdf983098ebf6bc2948f831b5ec87d1966eee6a5`.
+[Bộ R4 và kết quả](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-schema-r4-20261214/checkpoint.json) ·
+[SHA256SUMS](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-schema-r4-20261214/SHA256SUMS).
+
+Sau khi nạp R4, khôi phục NTP và kiểm sức khỏe Supervisor trước khi tạo
+job B1 mới. Ảnh factory thay userdata, staging và archive từ lượt R3.
+Dùng B1/A2 R4 với CA mới. Prepare, ghi và đọc lại slot, rollback B1 và
+replay B8 với A2 trên eMMC thật còn chờ kiểm trên Horus.
+
+## Horus · B1 dừng ở prepare do schema Manager (14/12/2026)
+
+Người dùng ủy quyền chuẩn bị Manager, cài và đọc lại slot B cho job
+`8aaa7733d3fe42ee943a000329a73a56`, chỉ arm sau `horus_ota_installed` và
+dừng trước reboot. Trên COM9 đã đối chiếu đúng job, metadata và record,
+A ổn định và Supervisor khỏe trước khi dừng phiên thường. Pha hold lưu
+registry revision `2` với đúng job. Pha prepare kết thúc mã `1` với
+`retention Manager startup scope`. Root dùng `startup_registry` với điều
+kiện `schema_version == 1` trong khi `startup/manager.json` trên R3 dùng
+schema `2`. Các đường dẫn context/selection, abandonment và tập 10 khóa
+`config_branches` trên board khớp cấu hình Horus. Helper này cũng được gọi
+khi `b8-close`. [Kiểm schema của Root](tests/lab/rauc_config_registry_retention.hpp#L154).
+
+Đã đọc SHA-256 toàn bộ p6/p7 qua COM9, cả FIT và rootfs B khớp payload
+factory R3. Install context còn generation `0` ở A/B. Root báo `slot-a`,
+generation `1`, `trial=false`, `remaining_trials=0`. Đã khởi động lại
+Supervisor thường. Runtime/Connector khỏe, Manager `ready` và
+`degraded` với `held_source_plan`, `owner_available=false`, các check
+còn lại đúng. Systemd báo 0 unit failed. Giữ job và source hold hiện có.
+Chỉ cập nhật checkpoint tài liệu, chưa thay source hoặc reboot.
+
+Phương án sửa cần duyệt là cho parser dùng chung nhận startup Manager v1
+và v2 theo cùng contract pin, owner và metadata hiện tại. Kiểm hồi quy
+v1/v2 và từ chối scope sai, chạy prepare/B8 trên VMware, build và ký lại
+bộ bench từ nguồn đã sửa để nạp kiểm trên Horus.
+
+## Horus · Ảnh bench R3 giữ quyền của rootfs gốc (14/12/2026)
+
+Tiếp tục phạm vi sửa keyring và đóng ảnh đã duyệt. Lượt R3 dùng umask
+`000` chỉ trong bước `unsquashfs` dưới thư mục scratch riêng. Các bước
+tạo khóa và ký dùng umask `077`. Đối chiếu mode và UID/GID của 4.462 mục
+trên từng rootfs đọc lại từ RKFW với ảnh gốc. Khác biệt duy nhất là
+`ca.pem` chuyển `0644` sang `0600`, owner `0:0`. Rootfs 33.120.256 byte
+trước padding và RKFW đọc lại đủ 10 phân vùng.
+
+Trên hai guest QEMU ARM64 trong Ubuntu VMware, provisioning mạng,
+`NetworkManager --print-config` và `sshd -t` đạt. Polling peer chạy dưới
+UID 1102 trả đúng 1250 cho FC04 ở cả hai rootfs. Hai release factory
+trên p10 đạt verifier C++ 4/4. Hai rootfs xác minh factory A/B, B1 và A2
+qua sandbox 8/8. CA cũ bị từ chối ở cả hai ca. Ảnh R3 dùng CA LAB mới.
+Thử nghiệm guest dùng initramfs từ SquashFS unpack và p10 chỉ đọc từ GPT.
+
+SHA-256 của cả năm file khớp khi đọc lại trên Windows. Đã dọn scratch và
+khóa ký LAB tạm trên VMware. Log COM9 sau khi nạp R3 ghi A ổn định,
+mount p9/p10, hoàn tất provisioning, khởi động NetworkManager, Chrony,
+sshd, polling peer và Supervisor, đến Multi-User. Cần kiểm status của ba
+tiến trình con và NTP trước staging B1, sau đó chạy rollback và replay B8
+với bộ R3. [Log COM9](log.txt.txt#L1751).
+
+SSH `sbk-maint` vào `192.168.3.103` qua host key khớp COM9. Board báo
+`sbk.slot=A`, `sbk.trial=0`, `ca.pem` `0600` owner `0:0`, Root after-boot
+exit `0` và 0 unit systemd failed. Supervisor, polling peer và ba tiến
+trình Manager/Runtime/Connector đang chạy. Chrony chưa có nguồn active và
+báo `Not synchronised`. UID 1104 thiếu quyền đọc health JSON, cấu hình
+Chrony và gọi lệnh Root OTA. COM9 từ chối mở trực tiếp. B1 chờ khôi phục
+NTP và xác nhận health qua console root.
+
+Sau khi người dùng giải phóng COM9, từ phiên root đã cấu hình nguồn
+`162.159.200.1 iburst` trong `sources.conf` đang trống và khởi động lại
+Chrony. Tracking báo `Normal`, stratum 4, sai số ước tính 59,5 ms.
+Supervisor báo cả Manager, Runtime và Connector `ready`/`healthy`, 0 lần
+restart, `generation_consistent=true`. `time_valid` của Manager và
+`time_ready` của Connector đều `true`. Cửa sổ ổn định 54.089 ms với yêu
+cầu 500 ms. Root báo `slot-a`, `trial=false`, generation 1, 0 vé trial.
+Không có unit failed. Tại mốc này chưa thấy ổ USB trong `/proc/partitions`.
+
+Người dùng đã cắm USB B1 R3 và ủy quyền mount chỉ đọc, tạo job, staging
+và đặt chỗ. COM9 xác định `/dev/sda1` thuộc USB và mount `ro` tại
+`/run/horus-usb`. `sha256sum -c` trả `B1.raucb: OK` theo bộ R3. Supervisor
+tạo job `8aaa7733d3fe42ee943a000329a73a56` nhắm B. Sau đó Root báo
+`horus_ota_staged` và `horus_ota_reserved` cùng job, với metadata
+`796cc6b7c2b342c4a169bbcda8480ef9` và record
+`d7e4809598104b3baa7d159cc28e3e25`. Trạng thái cuối `slot-a`, generation 1,
+`trial=false`, 0 vé trial. Đã dừng ở mốc reserve theo phạm vi lượt này.
+[Biên bản R3](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-permissions-r3-20261214/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-permissions-r3-20261214/SHA256SUMS).
+
+## Horus · Board boot R2 và lỗi quyền tệp khi tái đóng gói (14/12/2026)
+
+COM9 lên A ổn định, mount p9/p10, hoàn tất Root after-boot và đến
+Multi-User. `sbk-lab-network.service` lỗi, NetworkManager mất dependency.
+`sbk-horus-ota-meter.service` lỗi khiến Supervisor chưa khởi động. `sshd`
+cũng lỗi. [Log boot board](log.txt.txt#L1678).
+
+Đọc metadata trực tiếp từ hai rootfs RKFW đã đối chiếu hash. Ở R2 có
+3.350 mode đổi so với R1, gồm `ca.pem` cần đổi sang `0600` và 3.349 mode
+đổi ngoài phạm vi. `lab-network.policy` từ `0644` sang `0600` trái kiểm
+`lab_load`; Python và script meter từ `0755` sang `0700` chặn runtime UID.
+R2 đã trích SquashFS bằng người dùng không đặc quyền dưới umask `077`.
+Ca VMware chạy verifier dưới root nên bỏ sót. Dừng B1; sửa cách trích
+ảnh trong cùng phạm vi build đã duyệt và đối chiếu inventory quyền.
+
+## Horus · Keyring 0600 và ảnh bench R2 (14/12/2026)
+
+Người dùng duyệt sửa recipe keyring và build kiểm archive trên VMware.
+Recipe tạo `ca.pem` với mode `0600` khi mở file. Seed kiểm metadata của
+SquashFS và bước đóng RKFW kiểm lại hai rootfs đã unpack. Cả hai payload
+R1 `0644` bị từ chối. R2 kiểm được `0600`, UID/GID `0:0` ở A và B.
+
+Ubuntu VMware dùng lại binary, FIT, boot journal và userdata factory
+của bench R1. RAUC 1.15.2 ký archive factory, B1 và A2 với CA LAB R2.
+Đã đóng và đọc lại 10 phân vùng RKFW. QEMU ARM64 chạy từng rootfs
+unpack dưới dạng initramfs và đọc archive p10 từ mô hình GPT. Mỗi rootfs
+xác minh được factory A/B, B1 và A2 qua sandbox đã pin trong firmware.
+Probe ARM64 build với SDK Horus dùng `LinuxReleaseVerifier` xác minh
+4/4 lượt archive p10. Cả hai ca dùng CA R1 bị từ chối. UTC guest lấy từ
+VMware để giữ kiểm tra thời hạn chứng chỉ.
+
+Working tree ở HEAD `15190ae`. SHA-256 của năm file bàn giao khớp khi
+đọc lại trên Windows. Đã dọn scratch R2 và khóa ký LAB tạm trên VMware.
+Kiểm còn mở trên Horus là Manager sau flash, cài B1 xuyên eMMC,
+rollback, xác nhận trial và replay B8. [Bàn giao R2](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-keyring-r2-20261214/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-keyring-r2-20261214/SHA256SUMS).
+
+## Horus · Boot factory và khôi phục NTP trên board (14/12/2026)
+
+Sau khi nạp `horus-r1-ota-bench-20261214/update.img`, console ghi
+`SBK_STABLE slot=A` và mount staging p9, archive p10 trên eMMC. Root
+báo `slot-a`, `stable_generation=1`, `trial=false`, `remaining_trials=0`.
+`systemctl --failed` báo 0 unit. [Log nạp và boot board](log.txt.txt#L147).
+
+`/data/os/chrony/sources.conf` ban đầu rỗng. Sau khi cấu hình nguồn LAB
+`162.159.200.1`, console báo `^*`, stratum 4 và `Leap status: Normal`.
+Mẫu đầu có sai số ước tính khoảng 9,06 giây. Lần đọc tiếp lúc 07:32:43 UTC
+cho sai số ước tính khoảng 60 ms, dưới ngưỡng 1 giây của time policy.
+USB Kingston `/dev/sda1` đã mount chỉ đọc tại `/run/horus-usb` và có đủ
+B1, A2. Tiền kiểm B1 dừng ở Manager: Supervisor báo `last_exit=3` và
+journal lặp `lab_failure` với `reason=manager_branch_signature`.
+Runtime và Connector chưa chạy. Đọc trực tiếp metadata SquashFS của hai
+payload trong `update.img`, đối chiếu SHA-256 từng payload với
+`evidence/package-check.json`, thấy `ca.pem` có mode `0644`, UID/GID 0
+ở cả hai slot. Recipe tạo file với umask `022`; verifier yêu cầu keyring
+thuộc UID chạy verifier và không cấp quyền cho group/other. Bộ ký LAB
+trong archive factory có signer hợp lệ ở thời điểm NTP của log board.
+Phạm vi sửa dự kiến là tạo keyring mode `0600` và kiểm mode/owner trên
+cả hai SquashFS trước khi xuất bộ ảnh bench cùng B1/A2 mới.
+Chưa staging B1, ghi slot B, kiểm rollback, xác nhận trial hoặc replay B8.
+Chỉ cập nhật checkpoint tài liệu.
+
+## Horus · Ảnh bench có provisioning và vòng đời job (14/12/2026)
+
+Tiếp tục đợt OTA ký số/B8 đã duyệt. Recipe factory lấy registry từ
+Manager chạy UID 1101 với profile Horus, đặt store trên p8 và buộc p10
+vào cùng lineage. Supervisor khởi tạo CURVE theo board, thêm lệnh tạo
+job từ catalog và nhả hold từ stable eMMC sau confirm hoặc hết trial.
+Receipt nhả hold cho phép resume dọn candidate và marker trước job mới.
+Polling bench dùng FC04 loopback. UART tùy chọn để trống khi job không
+đọc serial, ứng dụng vẫn đòi binding cho cổng required và mọi thiết bị RTU.
+
+VMware build native và SDK Horus GCC 12.4.0. Hồi quy boot 20/20,
+publication 57/57, health 16/16, B8 replay ext4 15/15, Supervisor 44/44
+và layout 6/6. Guest ARM64 trên VMware dùng rootfs unpack từ ảnh cuối
+và p8/p10 trên mô hình GPT. Cả hai archive đọc lại khớp, tám CURVE giữ
+nguyên sau provision lần hai, ba truy cập chéo UID bị chặn, Manager →
+Runtime polling và Connector CURVE đạt. Root từ chối eMMC khi guest
+chỉ có virtio. VMware đóng/mở RKFW và đọc lại đủ 10 phân vùng.
+
+Đã xuất `update.img`, B1, A2 và hash. Ảnh factory có userdata LAB mới.
+Board thật còn kiểm boot U-Boot/eMMC, confirm, nhả hold, rollback và
+replay B8 xuyên firmware. Working tree ở HEAD `15190ae`, chưa commit/CI.
+[Manifest VMware](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-20261214/checkpoint.json) ·
+[SHA-256](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-bench-20261214/SHA256SUMS) ·
+[Quy trình test board](docs/boards/sbk-edge-horus/compact-ab.md#provisioning-và-vòng-đời-job-trên-horus-r1).
+
+## Horus · Khởi tạo kho A/B và công bố installed reference (14/12/2026)
+
+Phạm vi OTA ký số và B8 bench đã duyệt. Recipe factory ghim trust vào
+SquashFS và seed p10 từ hai bundle A/B ký LAB cùng registry Manager mới.
+Root nhận staging, reserve job, cấp quyền hold/prepare cho đúng phiên
+Manager, đo startup khi cài, ghi và đọc lại slot inactive. Root dùng
+receipt để tiếp tục công bố installed reference và commit selection.
+Supervisor giữ khóa stage từ trước hold/prepare để replay job đã hủy
+không mở lại hai phiên writer.
+
+Ubuntu VMware chạy build native và SDK Horus GCC 12.4.0. Hồi quy boot
+model 20/20, Root publication 57/57, health 16/16, B8 replay ext4 15/15,
+Supervisor 42/42 và layout 6/6. Hai archive 51.124.201 byte qua reader
+ARM64 và parser/staging C++ từ p10 đã đọc lại. Registry do executable
+factory Manager khởi tạo trong namespace dùng profile QEMU. Bốn ca
+seed đạt gồm seed A/B, CA sai, sai bootname và từ chối seed lại. SquashFS
+33.107.968 byte vừa slot 32 MiB. RKFW thử được unpack, đối chiếu GPT 10
+phân vùng và hash từng payload trên ảnh đĩa file, không đưa ảnh thử ra
+vùng bàn giao. QEMU user-mode nạp Supervisor và xác nhận Root từ chối
+khi thiếu eMMC.
+
+CP2 còn mở ở provisioning registry và tài nguyên theo profile Horus
+thật, startup Manager/Runtime/Connector và khóa CURVE từng thiết bị.
+Cần hoàn tất nhả source hold sau boot ổn định và chuyển staging sang
+job kế tiếp. Rollback và replay B8 xuyên firmware eMMC chưa có bằng chứng.
+Chưa phát hành `update.img` để nạp. Thay đổi trong working tree, HEAD
+`15190ae`.
+[Checkpoint](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-factory-vmware-20261214/checkpoint.json) ·
+[Đặc tả factory và install](docs/boards/sbk-edge-horus/compact-ab.md#khởi-tạo-kho-ký-số-ab).
+
+## Horus · Đóng gói component ARM64 và nguồn B8 eMMC (14/12/2026)
+
+Tiếp tục phạm vi bench OTA+B8 đã duyệt. Component `HorusOtaBench` cài
+Root, Supervisor, sandbox và các unit. Root có lệnh đo media, arm job đã
+commit, xử lý sau boot và thu hồi B8. Health gate đối chiếu context từ
+intent install v2, Supervisor đang chạy và media thật. Unit retry kiểm boot trial trước
+khi cho phép reboot. Drop-in bench chặn service auto-confirm cũ.
+
+Nguồn B8 giữ lease `misc`, stage cancellation và hai archive. Trước khi
+thu hồi, Root đo hai cặp FIT/rootfs theo archive ký số, note reader
+registry-v3/B8 và last-good của slot stable. Root chuyển permit chịu ràng
+buộc sang worker Manager.
+
+VMware chạy build native và SDK Horus GCC 12.4.0. Kiểm model boot 20/20,
+health 16/16, Root publication 57/57, Supervisor 40/40, B8 replay ext4
+15/15, worker B8 3/3 và layout 6/6. Các dịch vụ ARM64 build với Release
+`-O2`. Python 3.11.8 build bằng SDK Horus. Overlay dùng Python rút gọn để
+giữ slot 32 MiB và đã kiểm nạp Supervisor qua QEMU user-mode. Lab ký thử
+hai bundle A/B từ payload rootfs và FIT, kiểm reader ARM64 với CA đúng
+và CA sai. Hai bundle cùng 51.021.787 byte, dưới trần 56 MiB. SquashFS
+33.005.568 byte vừa slot 32 MiB. Đã đọc lại GPT/RKFW 10 phân vùng trên ảnh
+đĩa file và đối chiếu SHA-256 của overlay ARM64 sau khi tải về workspace.
+
+CP2 còn thiếu khởi tạo factory installed trust và archive A/B, startup
+deployment cùng job stage → prepare Manager → install → publish
+reference có nguồn tương thích tin cậy. Cần hoàn tất luồng đó trước khi
+giao `update.img`. Rollback/replay xuyên firmware cần chạy trên Horus.
+[Checkpoint](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-component-vmware-20261214/checkpoint.json) ·
+[Overlay ARM64](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-component-vmware-20261214/horus-ota-bench-overlay-arm64.tar.gz) ·
+[Đặc tả](docs/boards/sbk-edge-horus/compact-ab.md#thành-phần-chạy-trên-horus-bench).
+
+## Horus · Staging ký số, archive và Supervisor (14/12/2026)
+
+Root mở staging giữ khóa, xác minh chữ ký và trích hai ảnh qua sandbox
+sang descriptor sealed. Archive giữ đúng bundle theo slot/generation
+trước install, thu phí theo số thế hệ. Arm nối archive đã giữ. Confirm
+dùng phiên Supervisor được ghim vào boot/PID, executable của slot đã ký
+và startup thực. Receipt confirm có record last-good dự trữ trước.
+Profile tạo ext4 p9/p10 với owner Root và hai mount unit theo PARTUUID.
+VMware đạt 6/6 ca layout, 7/7 ca reader, 16/16 ca health projection và
+15/15 ca B8 trên fixture ext4. Verifier C++ trích bằng descriptor sealed,
+mở lại archive A/B và chặn thế hệ archive thứ ba theo từng slot. SDK
+Horus GCC 12.4.0 biên dịch chín đối tượng ARM64 và reader sandbox. Đã
+lưu bằng chứng có SHA-256 và dọn scratch trên VMware và Windows.
+
+CP2 còn thiếu entry point và service đóng gói trên cùng firmware, nguồn
+bằng chứng B8 của eMMC và lượt kiểm xuyên boot/rollback/replay. QEMU 8.2.2
+trong VMware chỉ có ARM virt qua SD/SDHCI cho ca này. Firmware Rockchip
+chưa chạy nguyên ảnh. Chưa xuất `update.img` để nạp.
+[Hợp đồng staging và health](docs/boards/sbk-edge-horus/compact-ab.md#staging-archive-và-supervisor-health) ·
+[Manifest](build/boards/sbk-edge-horus/artifacts/horus-r1-root-staging-vmware-20261214/checkpoint.json).
+
+## Horus · Root eMMC install, arm và health confirm (14/12/2026)
+
+Tiếp tục theo phạm vi người dùng đã duyệt. Root dùng record dự trữ cho
+intent/receipt trước và sau hiệu ứng. Adapter kiểm chữ ký, hash, boot
+ID, CID và slot. Ghi cặp inactive rồi flush và đọc lại toàn phân vùng.
+Arm dùng hai ticket U-Boot. Confirm ràng buộc boot trial với health gate
+và có đường đọc lại sau reboot nếu mất receipt. Native VMware đạt 20/20
+ca boot/media trên mô hình file. SDK Horus GCC 12.4.0 biên dịch sáu đối
+tượng ARM64. B8 trên fixture ext4 đạt 15/15, gồm giữ reservation đã có
+intent và chặn replay job đã hủy sau reopen Root/Manager. Đã lưu log,
+hash và dọn scratch trên Windows và VMware.
+
+CP2 vẫn cần nối entry point Root, provisioning archive/last-good và
+Supervisor health vào firmware bench. Cần thử rollback và replay B8
+xuyên cùng ảnh firmware. Chưa bàn giao `update.img` tích hợp.
+[Hợp đồng Root eMMC](docs/boards/sbk-edge-horus/compact-ab.md#root-owner-cho-install-arm-và-confirm) ·
+[Manifest](build/boards/sbk-edge-horus/artifacts/horus-r1-root-install-vmware-20261214/checkpoint.json).
+
+## Horus · Mở rộng storage bench OTA và archive B8 (14/12/2026)
+
+Người dùng duyệt bỏ trần 256 MB cho bench, mở storage rồi tiếp tục tích
+hợp và chỉ xuất ảnh nạp khi đạt kiểm VMware. Profile riêng giữ p1–p8.
+p9 stage 144 MiB và p10 archive 256 MiB. Kiểm đã qua trên ảnh đĩa file
+1 GiB. Dung lượng trống thực đáp ứng hai lần stage và bốn archive với
+trần 56 MiB mỗi file cùng phần dự trữ ext4. Thử đóng và mở RKFW layout
+trong tmpfs thành công, chỉ lưu log.
+
+Đã nối bảng FIT/rootfs RAUC verity v3 với verifier C++ và kiểm bảy ca
+reader trên VMware. Hai bundle A/B đã qua import và verify C++.
+Cổng B8 kiểm bootname và reader của cả hai slot trên SquashFS chỉ đọc.
+Bộ hồi quy Root/branch publication đạt 57/57 trên ext4. Boot journal có
+quy tắc lập hai ticket và ghi alternate stable sector, đã chạy 17/17
+test boot source. Adapter và cổng B8 đã build với SDK Horus GCC 12.4.0.
+Đã lưu bằng chứng có hash và dọn các tệp tạm trên Windows và VMware.
+CP2 tích hợp
+còn mở ở Root writer, receipt health và nguồn thực thi B8 trên eMMC,
+kèm kiểm rollback và replay xuyên firmware. Chưa xuất ảnh mới để nạp.
+[Hợp đồng profile](docs/boards/sbk-edge-horus/compact-ab.md#profile-bench-horus-r1-ota-bench-mở-rộng) ·
+[Bằng chứng VMware](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-b8-expanded-20261214/checkpoint.json).
+
+## Horus · Checkpoint OTA ký số và B8 trên VMware (14/12/2026)
+
+Người dùng xác nhận RS485 cả hai cổng đạt và tiếp tục phạm vi OTA ký số,
+B8 đã duyệt. CP1 trên VMware đạt 16/16 test boot source và 4/4 test
+recipe. Đã cross-build adapter eMMC và policy Manager bằng SDK Horus
+GCC 12.4.0. ARM64 QEMU user-mode đối chiếu đúng `misc` từ `full-gpt-r2`.
+Nguồn lấy từ working tree trên HEAD `15190ae`. Manifest ghi hash nguồn,
+đầu vào và bằng chứng. Lượt này chưa commit hoặc chạy CI.
+
+Trên VMware, RAUC 1.15.2 xác minh ba bundle LAB, hash đúng cả FIT/rootfs
+khi giải nén và chặn sai CA, payload sửa. Dung lượng ba bundle là
+118.670.871 byte. Thiếu 9.618.967 byte theo dung lượng danh nghĩa của
+`userdata` + `ota_stage`, hoặc 24.897.047 byte theo phần trống ext4 sau
+reserved blocks. Phạm vi hiện tại giữ layout 256 MB. CP2 tích hợp còn mở
+ở ngân sách lưu bằng chứng release và wiring Root OTA/B8 trên eMMC.
+Chưa xuất ảnh tích hợp để nạp. Board chưa chạy OTA+B8 từ checkpoint này.
+Đã kiểm hash log lưu trên Windows và dọn thư mục tạm do lượt này tạo
+trên Windows và VMware.
+[Chi tiết kỹ thuật](docs/boards/sbk-edge-horus/compact-ab.md#checkpoint-tích-hợp-ota-ký-số-và-b8-trên-vmware) ·
+[Manifest](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-b8-vmware-20261214/checkpoint.json).
 
 ## Horus · Sửa UUID rootfs bị ghi đè từ resource FIT (11/12/2026)
 
@@ -104,6 +2329,68 @@ Ca UART2 trên board chờ peer RTU và log COM9.
 [Gói và hướng dẫn kiểm UART2](docs/boards/sbk-edge-horus/pl02-uart2-bench.md) ·
 [Biên nhận dọn tạm](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/cleanup.txt).
 
+Horus `full-gpt-r2`: cả hai IP khớp host key COM9. Khóa client khớp
+authorized key trên board. Journal SSH từ chối tại thư mục `/` và
+rootfs SquashFS đã đối chiếu hash có inode gốc `0:0 0775`. Thử một
+cổng HTTP tạm chỉ gửi archive cho Horus, đã tự đóng sau hạn 3 phút
+và chưa ghi nhận tải gói. Lượt thử lại qua COM9 báo `wget: download
+timed out`. Windows có rule Domain chặn TCP inbound cho Python. Cổng
+thử đã đóng. Có thể chuyển bằng USB hoặc trực tiếp qua COM9.
+[Chẩn đoán SSH và hướng sửa recipe](docs/boards/sbk-edge-horus/pl02-uart2-bench.md#trở-ngại-ssh-của-ảnh-full-gpt-r2).
+
+Đã chép và chạy thử `mbpoll` trên Horus qua COM9. Archive 65.472 byte
+khớp SHA-256, 6 mục trong gói đạt và executable trả `1.5-4`. Đã phục
+hồi console sau khi dữ liệu base64 kích hoạt Rockchip debugger và dùng
+đường `zcat` rồi `tar -xf` trên board. Đã dọn dữ liệu trung gian và nhả
+COM9. Gói đang ở tmpfs `/run/horus-rtu.nhvGuG`. Slot A ổn định, `/data`
+đúng p8. Chạy một yêu cầu đọc trên `/dev/ttyS2` khi người dùng xác nhận
+chưa cắm peer, nhận `Connection timed out` và `rc=1`. Chuỗi đọc giá trị
+đúng, ngắt và phục hồi còn chờ thiết bị đối chứng.
+[Bằng chứng staging COM9](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/com9-staging.txt).
+
+Ngày 14/12/2026, đã chạy lại trên Horus qua COM9 với PC làm slave ID 1,
+9600-8N1. Hai lượt FC03 đọc 10 holding register từ tham chiếu mbpoll 4000
+và địa chỉ PDU 4000 đều timeout. Với PDU 4000, UART2 tăng TX từ 16 lên 24,
+RX giữ 0. Chờ đối chiếu frame RX/TX và cổng COM ở Modbus Studio. SSH xác
+minh đúng host key Horus, tài khoản bench bị từ chối public key. Đã dọn
+hai file chuyển tạm và giữ bản `mbpoll` đã xác minh trong `/run` để thử tiếp.
+[Log COM9 UART2](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/com9-uart2-holding-4000-20261214.txt).
+
+Thử cổng RS485 còn lại trên UART9 (`/dev/ttyS9`) qua COM9. Đọc FC03 với
+ID 1, 9600-8N1 từ địa chỉ PDU 4000, `rc=0`, TX 8 byte và RX 25 byte.
+Các giá trị 4000–4009 lần lượt là `0, 85, 2, 41968, 0, 0, 0, 0, 0, 0`.
+Sau khi người dùng rút USB–RS485 ở đầu PC, đọc lại cùng request và xác
+nhận `Connection timed out`, `rc=1`. TX tăng 8 byte, RX giữ 25 byte.
+Sau khi cắm lại adapter và mở lại Modbus Studio, UART9 đọc lại đủ 10 giá
+trị khớp lượt đầu và trả `rc=0`. RX tăng thêm 25 byte. UART9 đạt chuỗi
+đọc → timeout khi ngắt → đọc lại khi nối. Kết quả UART2 vẫn là timeout.
+Đã dọn tmpfs `/run/horus-rtu-read.5W76IZ` sau khi lưu log.
+[Log COM9 UART9](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/com9-uart9-holding-4000-20261214.txt).
+
+Sau khi người dùng chuyển dây sang cổng RS485 còn lại, UART2 (`/dev/ttyS2`)
+đọc thành công cùng request FC03, ID 1, 9600-8N1, PDU 4000, 10 thanh ghi.
+Lệnh trả `rc=0`, RX tăng 25 byte. Cả 10 giá trị khớp lượt UART9. Kết quả
+này cập nhật trạng thái UART2 sau các lượt timeout trước đó.
+Đã dọn tmpfs của lượt kiểm lại sau khi lưu log.
+Sau khi người dùng rút USB–RS485 ở đầu PC, UART2 đọc lại cùng request và
+trả `Connection timed out`, `rc=1`. TX tăng 8 byte, RX giữ 25 byte.
+Sau khi người dùng nối lại và mở cổng COM trong Modbus Studio, UART2
+đọc đủ 10 giá trị khớp lượt đầu, `rc=0`, RX tăng thêm 25 byte. UART2 và
+UART9 đều đạt từng lượt đọc, timeout khi ngắt và đọc lại khi nối trên
+bench Horus với cùng slave mô phỏng.
+Đã dọn tmpfs của lượt ngắt và nối lại UART2 sau khi lưu log.
+[Log COM9 UART2](build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/com9-uart2-holding-4000-20261214.txt).
+
+PL10 Horus: chép và xác minh gói ARM64 đầy đủ qua COM9. Runtime và
+Manager bench chạy UID 1104. Lượt đầu Manager từ chối HTML ngoài thư
+mục riêng. Dùng bản sao HTML thuộc UID bench trong thư mục `0700`.
+HTTPS v4 đạt `401/403/200`, thấy cả hai Ethernet và UART2. Restart
+Runtime đạt `200 → 503 → 200` với epoch mới và giữ PID Manager.
+`/web.html` trả `200` và đúng hash gói. Đã dọn tệp cấp khóa trên Windows
+và VMware. Còn đối chiếu carrier rút/cắm trên board và kiểm trình
+duyệt trên máy tính truy cập qua IP LAN của Horus.
+[Log PL10 trên Horus](build/boards/sbk-edge-horus/artifacts/horus-r1-pl10-arm64-20261211-r1/com9-board-integration.json).
+
 RTC trên Horus đọc được từ RX8010 qua `rtc0`. Đã lưu đầu ra COM9 ban
 đầu và sau lượt bật lại. Người chạy xác nhận đọc RTC ngay khi đăng nhập
 sau khi cấp nguồn. RTC tăng 15 phút 21 giây giữa hai mốc. Slot A ổn định
@@ -112,7 +2399,4365 @@ và `/data` mount ext4 `rw` từ p8. Kernel lấy giờ `09:33:52 UTC` từ RX80
 đối. PL02 còn RS485, hồ sơ jack Ethernet và watchdog. [Mốc RTC đầu](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-rtc-initial.txt) ·
 [Mốc RTC sau bật lại](build/boards/sbk-edge-horus/artifacts/horus-r1-boot-resource-root-fix-full-gpt-r2/evidence/com9-pl02-rtc-after-power-cycle.txt).
 
+## P4 · Kế hoạch launcher production ARM64 và PL10 trên QEMU (11/12/2026)
+
+Đề xuất dùng Horus R1 SDK và userspace R1 trên guest
+`qemu-system-aarch64` virt trong Ubuntu VMware, 256 MiB và hai NIC.
+Rootfs R1 hiện thiếu Python 3, cần lớp guest thử cùng SDK và ABI.
+Đóng gói ba component production, kiểm supervisor thật hạ hai UID
+trong guest ARM64 và đưa CURVE minor 3 lên HTTPS v3/Firefox qua
+tunnel loopback. CP0–CP3 gồm kiểm build/ABI, Unix/CURVE, carrier,
+restart và gói bàn giao. Board thật để sau, dọn theo checkpoint.
+Lượt này chỉ ghi kế hoạch, chờ duyệt. [Kế hoạch](docs/development/production-build-plan.md#launcher-production-arm64-và-pl10-trên-qemu-trong-vmware).
+
+## P3 · Launcher production hai UID trên VMware (11/12/2026)
+
+Đã duyệt và hoàn tất CP0–CP3 trên Ubuntu VMware. Cài Release các
+component Runtime, ManagerWeb và ProductionService từ snapshot P3
+trên baseline `3a1c988`. Supervisor `--run-production-ports` khởi chạy
+Runtime UID 23101 và Manager UID 23102. Cả hai có năm bộ capability
+rỗng, Manager dùng nhóm phụ IPC 23110. Launcher từ chối cấu hình sai
+quyền và không exec khi thiếu quyền drop capability. Chín probe DAC
+trả EACCES. CURVE minor 3 chặn peer sai key hoặc pin.
+
+Firefox 130 xác minh CA. 1/2 Ethernet truyền carrier sau 1,007 giây
+trong mỗi ca. API nhận epoch mới sau 1,148/6,674 giây khi supervisor
+restart Runtime, giữ PID Manager. Kiểm 503 khi binding required bị
+giữ mất, và cookie hết hiệu lực sau restart Manager. Hồi quy v1/v2/v3,
+fixture hai UID, 14 test quyền/process-evidence, 8 test build-variant
+và startup/maintenance đạt. Trantor ghi ENOTCONN khi đóng TLS.
+
+Đối chiếu 13 checksum bộ cài, hash mạng ngoài namespace giữ nguyên.
+Đã thu PID thử và dọn Firefox/khóa/socket/archive cùng 1,92 GiB build
+tạm. Giữ bộ cài, snapshot và log. Chưa commit/CI. Board, ARM64,
+service trên image đích và LAN để sau.
+[Kỹ thuật](docs/development/runtime-core-variants.md#launcher-production-hai-uid)
+· [Bằng chứng](build/evidence/p3-launcher-vmware-20261211-r1/report.md).
+
+## Horus · Bàn giao firmware DTS và PL10 cho bench (11/12/2026)
+
+Đã gom ảnh `horus-r1-compact-ab-dts-01`, staging PL10 ARM64 và biên bản
+kiểm một lượt thành ZIP 95.794.308 byte. Đối chiếu SHA-256 của 16 tệp
+trong ZIP. Trên Ubuntu VMware, mở RKFW, so hai SquashFS A/B rồi dùng
+loader của compact để kiểm hai ELF và chín tệp loader/thư viện so với R1.
+DTB hai slot khai báo console 115200. Vì `/data` mount noexec, checklist
+chạy PL10 từ tmpfs riêng dưới `/run`. Đã lưu log và dọn bản trích tạm.
+Lượt này chuẩn bị tài liệu và artifact, không sửa mã hoặc nạp board.
+[Bắt đầu](build/boards/sbk-edge-horus/artifacts/horus-r1-dts-pl10-bench-20261211-r1/BAT_DAU.md)
+· [Biên bản mẫu](build/boards/sbk-edge-horus/artifacts/horus-r1-dts-pl10-bench-20261211-r1/BIEN_BAN_HORUS.md).
+
+## P3 · Runtime và Manager khác UID trên VMware (11/12/2026)
+
+Đã hoàn tất CP0–CP3 trong phạm vi native được duyệt. CP0 đối chiếu
+SHA-256 hai binary và kiểm launcher với UID 23101/23102 trong VM. CP1
+xác nhận hai bộ UID/GID thực qua `/proc`, cùng clock domain, không có
+capability và bật `NoNewPrivs`. Kernel trả `EACCES` cho 9 ca quyền chéo.
+Manager nhận snapshot minor 3 với đúng khóa. Peer cùng nhóm sai khóa,
+Manager sai pin và đầu vào endpoint/key không hợp lệ đều bị từ chối.
+
+CP2 đạt một Ethernet standard và hai Ethernet low-memory. Firefox xác
+minh CA, nhận carrier sau 0,833/0,921 giây. API chuyển 503 khi dừng hoặc
+kill Runtime và đọc epoch mới sau 2,806 giây trong cả hai ca. Restart
+Manager làm hết hiệu lực phiên cũ. CP3 đạt ba test process v1/v2/v3 và
+8 ca provisioning/credentials. CTest tìm thấy fixture mới và skip có
+chủ đích khi chạy mặc định. Fixture đặc quyền đã chạy thật trong
+namespace riêng. Hash interface/route/rule bên ngoài giữ nguyên.
+
+Chỉ thêm Python fixture và CTest opt-in. Dùng hai binary đã pin của P3
+trên baseline `3a1c988`; chưa commit/CI. Đã dọn Firefox profile, socket,
+tệp chuyển nguồn và 2,06 GiB build Debug tạm. Board/HIL, ARM64, launcher
+đích và HTTPS qua LAN để sau.
+[Kỹ thuật](docs/development/runtime-core-variants.md#kiểm-thử-hai-uid-trên-vmware)
+· [Bằng chứng](build/evidence/p3-split-uid-vmware-20261211-r1/report.md).
+
+## Horus · PL10 ARM64 CP2 LAB đạt (11/12/2026)
+
+Đã bàn giao `horus-r1-pl10-arm64-20261211-r1.tar.gz` 14.751.522 byte,
+SHA-256 `e66d684ecde7609d79339f7420c9f8238a96855655a479e5a050d02ce13c1e7a`.
+Native Firefox 130 đạt với CA lab, quyền và đổi carrier. Hai ELF SDK R1
+đã chạy QEMU Cortex-A53 với 1/2 Ethernet, IPC minor 4, API v4, UART, mất
+binding, stale và epoch restart. Fixture ARM64 3/3. Hồi quy v1/v2/v3,
+descriptor/variant, ASan/UBSan và TSan theo nhóm đã chọn đạt. Snapshot
+working tree trên HEAD `3a1c988`, 1.141 tệp khớp SHA-256, chưa commit/CI.
+Đã xác minh gói/evidence trên Windows, dọn 2.256.216.064 byte build và
+staging tạm, giữ ARM64 build để incremental. PL10 chờ kiểm RJ45, UART,
+HTTPS/quyền và restart trên Horus thật.
+[Biên bản](build/boards/sbk-edge-horus/artifacts/horus-r1-pl10-arm64-20261211-r1/report.md)
+· [Hướng dẫn bench](board_profiles/sbk-edge-horus/README.md).
+
+## Horus · PL10 ARM64 CP1 (11/12/2026)
+
+Native VMware dùng userspace Noble, GCC 13.3. Runtime → IPC minor 4 →
+HTTPS đạt 1/2 Ethernet, metadata UART hiện diện/thiếu/sai nguồn, từ
+chối required không hợp lệ, đổi binding, ACL/pin, timeout và epoch mới.
+Hồi quy minor 3, RuntimeCore 27/27, IPC 41/41 và ba nhóm unit PL10/UART/
+session đạt. Probe môi trường phát hiện QEMU 6.2 thiếu `openat2`. Đã
+thêm đường mở O_PATH theo từng thành phần, kiểm chống symlink và chạy
+lại native trước cross-build. Đã lưu log CP1. Fixtures veth, credentials,
+config và socket tạm tự dọn khi kết thúc từng ca.
+
+## Horus · PL10 ARM64 CP0 (11/12/2026)
+
+Người dùng đã duyệt CP0–CP2 trên Ubuntu VMware. Dùng SDK GCC 12.4,
+rootfs `horus-r1-headless-05`, hash host protoc và QEMU của hồ sơ CP3.
+Đối chiếu hợp đồng P3 đã nghiệm thu với source đang làm. Giữ IPC
+minor 3 và HTTPS v3 cho Ethernet. Bản đọc metadata UART dùng IPC
+minor 4 và HTTPS v4 với opt-in trong cấu hình startup. Trên VM đã
+đối chiếu `/dev/ttyS0` với sysfs dev_t 4:64 và parent 8250. Selector
+vật lý, mapping và tín hiệu RS485 trên Horus để sau. Tiếp theo build
+và kiểm native trên VM từ snapshot cùng gói ARM64.
+
+## P3 · Trạng thái production qua IPC lên PL10 CP0–CP3 (11/12/2026)
+
+Đã nghiệm thu luồng Runtime Release production x86_64, IPC CURVE minor 3,
+Manager HTTPS v3 và Firefox trên Ubuntu VMware. Một Ethernet standard và
+hai Ethernet low-memory đạt, carrier đến API 0,596 giây và đến Firefox
+1,010 giây, epoch mới đọc lại trong khoảng 2,81 giây. Đã kiểm reject peer
+v1/v2, sai pin/key, thu hồi reply đã chuẩn bị, hết hạn cache và quyền Web.
+Hồi quy Debug qua 21 unit capabilities, IPC 41/41, RuntimeCore 27/27, các
+nhóm PL10 v1/v2 và descriptor/protoc/variant. ASan/UBSan và TSan đều 2/2.
+34/34 tệp overlay khớp trên baseline HEAD `3a1c988`. Gói cài gồm một
+daemon Runtime và tám license, không có helper sinh khóa lab. Đã dọn
+4,94 GiB build tạm và Firefox profile. Giữ Runtime Release, Manager
+binary và log. Kiểm private/group mode dùng UID 1000. Phân tách UID
+service, board/HIL, ARM64 và Web LAN để sau. Chưa commit/CI.
+[Contract IPC](docs/architecture/ipc-contract.md)
+· [Bằng chứng VMware](build/evidence/p3-production-pl10-vmware-20261211-r1/report.md).
+
+## Horus · DTS tối giản CP2 LAB đạt (11/12/2026)
+
+Đã xuất `horus-r1-compact-ab-dts-01/update.img` 201.914.954 byte.
+GPT gồm bản dự phòng cần 247.480.832 byte. CP2 57/57 recipe đạt trên
+Ubuntu VMware. Đọc lại ảnh RKFW đã xuất, kiểm SHA-256 payload trong hai
+FIT, giải nén và so kernel với mốc, so byte hai SquashFS, giữ nguyên
+PARTUUID/bootargs, loader, U-Boot, env, misc và dữ liệu khởi tạo.
+Smoke ARM64 user-mode và ext4 đạt. Chỉ hai FIT đổi. Hash ảnh
+`ae98abdb5741b2a921bf71a42826c1d69d67a18fbfb94996b02a5fbb639e2328`.
+Build từ snapshot working tree có danh sách SHA-256 đối chiếu Windows.
+Chưa commit/CI. Đã lưu manifest, recipe source, log và evidence rồi dọn
+mirror, đĩa GPT mẫu và tệp trích tạm. Board thật để sau, gồm boot A/B,
+fallback, hai Ethernet, UART/RS485, RTC/watchdog và USB Loader/Maskrom.
+[Tài liệu kỹ thuật](docs/boards/sbk-edge-horus/compact-ab.md#kết-quả-dts-tối-giản-trên-ubuntu-vmware)
+· [Bằng chứng](build/boards/sbk-edge-horus/artifacts/horus-r1-compact-ab-dts-01/evidence/cp2-final-readback.log).
+
+## Horus · DTS tối giản CP1 (11/12/2026)
+
+Overlay riêng biên dịch bằng DTC BSP R1 1.6.1 (g0a3a9d34). Native 6/6.
+Trích cả hai FIT gốc trên VM, đối chiếu đúng 31 thay đổi `status` mỗi
+slot, 18 node thiết yếu còn hoạt động theo DTB và A/B chỉ khác
+`/chosen/bootargs` như ảnh gốc. So SHA-256 source mirror với Windows.
+AFP tái tạo khoảng trắng của `package-file` khi giải nén nên so thứ tự
+và ánh xạ của listing, còn payload phân vùng so byte bằng SHA-256. Đã lưu
+log CP1 và DTBO. Tiếp theo đóng lại RKFW và kiểm readback CP2.
+
+## Horus · DTS tối giản CP0 (11/12/2026)
+
+Đã duyệt CP0–CP2 trên Ubuntu VMware với kernel, rootfs và layout A/B
+256 MB của `horus-r1-compact-ab-02`. CP0 đối chiếu checksum ảnh, BSP
+R1 và DTB `Forlinx OK3562-C Board`. Chốt chỉ tắt display, cảm ứng,
+camera và audio đã rà. Giữ controller I²C chung với RX8010 và PCAL6524,
+eMMC, hai GMAC/PHY, UART2/8/9, console FIQ, USB, watchdog và nguồn/pin
+dùng chung. Chưa xác minh revision carrier và switch vật lý. Đã lưu
+inventory CP0 trên VM và dọn bản DTB/DTS trích tạm. Tiếp theo compile
+overlay và kiểm khác biệt trên cả hai DTB.
+
+## Horus · Chuyển đầu mối build image về chat hiện tại (11/12/2026)
+
+Người dùng yêu cầu đóng chat `build image` và tiếp tục ở đây. Đã lưu trữ
+chat sau khi xác nhận lượt cuối kết thúc. Artifact `horus-r1-compact-ab-02` đã qua
+51/51 ca recipe, RKFW/GPT/filesystem và ARM64 userspace trên VM. Windows
+đọc lại `update.img` và xác nhận SHA-256
+`8ae7e556363fa1af04d3521e38c16d2c079e8d98f7a169fde1a2ed44713628b3`.
+Ảnh 201.914.954 byte, GPT gồm bản dự phòng cần 247.480.832 byte.
+Chưa có log board cho boot A/B, `/data`, rollback hoặc watchdog. Đã lưu
+kế hoạch DTS riêng cho OK3562-C, chờ duyệt. PL10 ARM64 theo kế hoạch đã lưu.
+[Kế hoạch DTS và hồ sơ compact A/B](docs/boards/sbk-edge-horus/compact-ab.md#kế-hoạch-dts-riêng-cho-horus)
+· [Kế hoạch PL10 ARM64](docs/development/horus-r1-app-vmware.md#kế-hoạch-cp0cp2-cho-pl10-đọc-cổng-thật-trên-horus-r1).
+
+## P3 · Kế hoạch đưa trạng thái production qua IPC lên PL10 (11/12/2026)
+
+Đã rà snapshot Runtime production, QueryServer/CURVE/ZAP, HTTPS và UI
+PL10. Đề xuất minor 3 với capability production riêng, API v3 và nguồn
+Web tường minh. Kế hoạch CP0–CP3 kiểm từ daemon cài Release tới Firefox
+trên Ubuntu VMware, giữ v1/v2/JSONL, ghi evidence và dọn tạm từng mốc.
+Board thật để sau và chỉ báo cáo trong chat hiện tại. Lượt này chỉ cập
+nhật tài liệu, chưa sửa source/schema/build hoặc chạy build/test.
+[Kế hoạch](docs/development/production-build-plan.md#đợt-đưa-trạng-thái-cổng-production-qua-ipc-lên-pl10).
+
+## P3 · Production bootstrap CP0–CP3 trên Ubuntu VMware (11/12/2026)
+
+Đã duyệt CP0–CP3 cho composition production Linux x86_64 Ethernet chỉ
+đọc. Preflight Ubuntu VMware kernel 6.8.0-149, GCC 13.3 trong userspace
+Noble và UID 1000. Tạo veth trong namespace tạm đạt, namespace đã tự
+giải phóng. CP1 checked binding và epoch 4/4, RuntimeCore 27/27.
+CP2 cài Release production một daemon và ba license, graph không chứa
+mock/lab. Ca 1/2 veth, thay cùng tên/ifindex/MAC, config thay đổi,
+SIGINT/SIGTERM và epoch mới đạt. CP3 Debug 306 unit, 5 nhóm hồi quy,
+ASan/UBSan và TSan mỗi loại 2/2 nhóm P3. Thay link giữa resolve/acquire
+bị từ chối. Snapshot nguồn nền PL10/P3 trên HEAD `3a1c988` và overlay
+29/29 tệp khớp SHA-256. Đã dọn 2,69 GiB build/cache dùng một lần, giữ
+Release/staging và evidence. Chưa commit/CI. Board, HIL, P4 và đưa
+trạng thái production vào IPC/PL10 để sau.
+[Contract](docs/development/runtime-core-variants.md#5-production-bootstrap-ethernet)
+· [Bằng chứng VMware](build/evidence/p3-production-bootstrap-vmware-20261211-r1/report.md).
+
+## Horus · Build A/B rollback, bỏ recovery, giữ staging 56 MiB (10/12/2026)
+
+Người dùng duyệt Horus R1 A/B lab. Ubuntu VM xuất một `update.img` build
+`horus-r1-compact-ab-02` 201.914.954 byte. Layout 247.480.832 byte gồm
+GPT dự phòng, OTA staging ext4 56 MiB và userdata ext4 48 MiB. Gói seed
+hai cặp FIT/SquashFS, env U-Boot chọn slot và journal CRC trong misc.
+VM xác minh RKFW/AFP, file đĩa 256.000.000 byte, 51/51 test recipe và
+ARM64 userspace. Windows đối chiếu SHA-256 và snapshot. HEAD `3a1c988`,
+chưa commit/CI. Đã dọn scratch. Chưa có boot/rollback eMMC thật hoặc
+updater bundle ký. Sau khi sao lưu, kiểm COM9, thử slot B, tự về A và
+đường USB Loader/Maskrom.
+[Artifact và phép kiểm bench](docs/boards/sbk-edge-horus/compact-ab.md).
+
+## P3 · Kế hoạch production bootstrap trên Ubuntu VMware (10/12/2026)
+
+Đã rà root build gate, RuntimeCore/registry, managed Runtime lab và
+observer PL10. Đề xuất daemon production Linux x86_64 đầu tiên cho
+Ethernet chỉ đọc, dùng profile production v1, build/install vào staging
+và kiểm bằng veth cách ly với UID thường. Kế hoạch CP0–CP3 chốt gate
+backend, startup/shutdown, kiểm không kéo mock/lab, evidence và dọn tạm
+theo checkpoint. Board thật để sau, báo cáo trong chat hiện tại. Lượt
+này chỉ cập nhật tài liệu, chưa sửa source/config/test, chưa build hoặc
+chạy kiểm VMware. [Kế hoạch triển khai và nghiệm thu](docs/development/production-build-plan.md#đợt-production-bootstrap-trên-ubuntu-vmware).
+
+## P3 · Quan sát cổng cho PL10 trên Ubuntu VMware (10/12/2026)
+
+Người dùng duyệt phần mềm P3 trên VMware, board thật để sau và báo cáo
+trong chat hiện tại. CP0 kiểm netns/veth, devpts riêng và UID thường.
+CP1 build native Runtime quan sát và IPC, API giữ health/progress
+điều khiển tách khỏi metadata PTY/veth. CP2 chạy HTTPS đúng quyền,
+1/1, 2/2, 3/4 và 2/2 low-memory. Thay veth/PTY cùng tên buộc restart,
+cache quá hạn và recovery theo epoch mới đạt. Firefox 130 xác minh CA,
+hiển thị carrier trong 0,995 giây và xóa dữ liệu sau mất IPC. Hồi quy
+4/4 nhóm PL10, IPC 41/41 và descriptor/protoc 2/2. CP3 TSan 2/2,
+ASan/UBSan đồng bộ 2/2, Release tập trung 18/18 unit và bốn topology.
+Build tree riêng dùng baseline PL10 trên HEAD `3a1c988`, 50/50 tệp
+overlay đối chiếu SHA-256. Dọn 3,85 GiB đầu ra thử, giữ log và build
+Debug. Chưa có commit/CI mới. Board, production bootstrap và HIL
+để sau. [Hành vi, phạm vi và kết quả](docs/development/p3-linux-ports-vmware.md).
+
+## Horus · Đề xuất thu hồi recovery cho rollback A/B (10/12/2026)
+
+Đã rà cấu hình R1 và OTA lab trong repo. Đề xuất bỏ recovery 58 MiB,
+tạo hai slot có thể boot, dành 48 MiB cho dữ liệu và 56 MiB cho staging.
+Ngân sách layout 247.480.832 byte tính cả GPT dự phòng. Cần xác minh
+U-Boot chọn FIT đúng slot, boot state trên eMMC và cứu board qua USB.
+Lượt này chỉ khảo sát và cập nhật tài liệu, chưa đổi firmware.
+[Phạm vi và điều kiện kiểm](docs/boards/sbk-edge-horus/flash-256mb-budget.md#phương-án-thu-hồi-recovery-cho-rollback-ab).
+
+## Horus · Firmware compact eMMC vừa trần 256 MB (10/12/2026)
+
+Người dùng duyệt Horus R1 compact eMMC lab. Ubuntu VM xuất một
+`update.img` 138.805.834 byte, build `horus-r1-compact-01`.
+GPT cần 253.772.288 byte, gồm GPT dự phòng, đã ghi và đọc lại trên file
+disk 256.000.000 byte. Giữ kernel và module 6.1.118 theo nội dung, đổi
+boot FIT sang LZ4 zboot, rootfs sang SquashFS XZ và userdata ext4 sạch
+24 MiB. Slot B và staging được cấp chỗ. Kiểm 48/48 test recipe, FIT,
+RKFW/AFP, metadata filesystem, ARM64 userspace và SHA-256 đọc lại trên
+Windows. Đã dọn scratch và staging. HEAD `3a1c988` và snapshot working
+tree, chưa commit/CI. Tiếp theo sao lưu, nạp và kiểm COM9/IO trên board.
+[Firmware, manifest và tài liệu build](docs/boards/sbk-edge-horus/linux61-baseline.md#firmware-compact-emmc-256-mb).
+
+## Horus · Kiểm ngân sách flash 256 MB của gói R1 (10/12/2026)
+
+Gói tổng headless R1 381.620.810 byte, userdata mẫu 153.706.496 byte.
+GPT R1 đặt rootfs ở byte 2.403.336.192. VM đo trên artifact đã kiểm và
+cho rootfs SquashFS XZ 21.626.880 byte, kernel gzip 17.366.879 byte.
+Đã kiểm gzip/superblock và dọn đầu ra thử. Chỉ khảo sát và cập nhật
+tài liệu. Đề xuất cấu hình compact và GPT eMMC lab riêng để duyệt, với
+gate 256.000.000 byte cho gói nạp và layout. Chưa có artifact compact,
+chưa kiểm boot, chưa chốt flash sản phẩm. Không có commit/CI mới.
+[Báo cáo và phạm vi đề nghị duyệt](docs/boards/sbk-edge-horus/flash-256mb-budget.md#số-đo-và-đề-xuất-cho-horus-r1-ngày-10122026).
+
+## Horus · Firmware tổng headless R1 cho eMMC (10/12/2026)
+
+Người dùng yêu cầu một file nạp tổng. Ubuntu VM ghép baseline
+`linux61-r1-base-04` và rootfs `horus-r1-headless-05` thành RKFW
+`horus-r1-headless-05-full-01`, 381.620.810 byte. Kiểm mở lại RKFW/AFP,
+hash các thành phần, FIT và hai filesystem đều đạt. Windows đọc lại
+firmware và xác nhận SHA-256. Dùng HEAD nguồn `3a1c988` theo manifest của
+rootfs. Không có thay đổi source, commit hoặc CI ở lượt đóng gói này.
+Thư mục staging tạm đã dọn. Firmware nạp tổng ghi GPT R1 và userdata
+khởi tạo. Bước tiếp theo là người dùng sao lưu rồi nạp, kiểm COM9 và mount
+`/data`. Chưa thử trên board.
+[Firmware và log](docs/boards/sbk-edge-horus/linux61-baseline.md#firmware-nạp-tổng-emmc-từ-headless-r1).
+
+## Nền Linux · CP3 đạt, đã gạch PL03 và PL04 (11/12/2026)
+
+Người dùng duyệt preset Horus R1, golden P0 và test trên Ubuntu VMware.
+Khóa 1.100 đầu vào từ CP2 với ba overlay gồm preset, wrapper SDK và bản
+fixture P3 đã chốt. Build mới 4/4 ứng dụng bằng GCC 12.4.0, thử âm preset
+4/4, staging UID 1000 đạt. Native Debug/Release, ASan/UBSan và Clang 19
+TSan trong phạm vi LAB đạt. ARM64 QEMU HTTPS 7/7, P3 bốn topology với
+restart và legacy negotiation đạt. Golden P0 61/61 trên native và ARM64,
+ma trận baseline có revision/hash và danh sách HIL. Roadmap đã gạch PL03
+và PL04, tổng 8/10 ID nền. PL02 và PL10 tổng đợi board, bản compact do
+chat build image làm. Hai archive đã khớp SHA-256 trên Windows. Dọn
+2.490.822.656 byte allocated trên VM, giữ build incremental ARM64 và
+native Debug. Không commit/CI mới.
+[Biên bản CP3 và gói ARM64](docs/development/horus-r1-app-vmware.md#nghiệm-thu-cp3-ngày-11122026).
+
+## Nền Linux · Chốt PL01 và lập kế hoạch CP3 sau Horus R1 CP2 (10/12/2026)
+
+Đã đọc lại SHA-256 SDK/rootfs/parameter, firmware tổng và gói ứng dụng.
+PL01 đạt tiêu chí hồ sơ ABI/toolchain/image Horus R1 eMMC LAB, gạch ở
+roadmap. PL04 còn preset R1 tái lập; PL03 còn hồ sơ P0/golden/danh sách
+HIL. PL02 và PL10 có phép nghiệm thu chờ board. Đối chiếu 49/50 tệp
+overlay giữa P3 và CP2 Horus, khác fixture `tests/pl10/p3_ports_test.py`.
+Kế hoạch CP3 dùng lại evidence theo đầu vào, chạy phần còn thiếu trên
+VMware. Lượt này sửa tài liệu, chưa chạy CP3 hoặc sửa mã nguồn. Board
+thật để sau, bản compact do chat build image phụ trách.
+[Kế hoạch CP3](docs/development/horus-r1-app-vmware.md#kế-hoạch-cp3-trên-ubuntu-vmware).
+
+## Horus R1 · CP2 Manager Web và Runtime ARM64 đã đạt trên VMware (10/12/2026)
+
+QEMU user-mode 6.2 Cortex-A53 với loader/thư viện R1 đạt 7/7 nhóm HTTPS,
+Runtime CLI/lifecycle và P3 bốn profile. P3 đọc carrier/PTY và phục hồi
+snapshot sau Runtime restart với epoch mới, carrier 0,669s, recovery
+6,056s. Lượt lỗi prefix đường dẫn và login 504 lưu riêng; giữ nguyên
+source, deadline và cấu hình ứng dụng. Hash 1.099 inputs và bốn binary
+khớp. Gói 21.912.526 byte đã lưu và kiểm SHA-256 trên Windows. Đã dọn
+fixture, staging, probe và bản sao archive trên VM; giữ build/cache.
+Không commit/CI mới. Phần boot/I/O/deploy/HIL trên Horus để sau, không
+đổi trạng thái roadmap trong lượt LAB. Bản compact do chat build image làm.
+[Nghiệm thu CP2 và gói ARM64](docs/development/horus-r1-app-vmware.md#cp2--tích-hợp-arm64-qemu-user-mode-đã-đạt).
+
+## Horus R1 · CP1 native và cross-build ứng dụng đã đạt (10/12/2026)
+
+PL10 6/6 nhóm CTest, P3 veth/PTY 1/1, Runtime 16 process +27 core +55 lab,
+golden profile 12+4 và Firefox 130/TLS đều đạt trên snapshot CP0. Cross-build
+Release từ SDK R1 GCC 12.4.0 link bốn binary LAB, giữ warnings-as-errors.
+Lưu log/lệnh về Windows. Fixture veth/PTY, profile Firefox, khóa và thư mục
+test tạm được dọn khi process kết thúc. Giữ build/cache để kiểm CP2.
+[Kết quả CP1](docs/development/horus-r1-app-vmware.md#cp1--native-và-cross-build-đã-đạt).
+
+## Horus R1 · CP0 ứng dụng Manager Web và Runtime trên VMware (10/12/2026)
+
+Người dùng duyệt CP0–CP2 dùng SDK/headless R1, native rồi QEMU ARM64.
+Board thật để sau, firmware compact do chat build image xử lý. CP0 đã
+xác minh checksum SDK/rootfs R1, host protoc, loader và sáu thư viện trên
+VM. Snapshot riêng 1.099 tệp khớp Windows share tại thời điểm pin, HEAD
+`3a1c988`. Lưu bằng chứng về Windows. Đã dọn index tạm và bản trích rootfs
+đầu, giữ SDK, rootfs trích sạch và cache build phục vụ bước sau.
+[Tài liệu checkpoint](docs/development/horus-r1-app-vmware.md#cp0--đầu-vào-đã-xác-minh-trên-vmware).
+
+## MX06 · Đề xuất CP0–CP2 PV live trên Ubuntu VMware (10/12/2026)
+
+Sau MX05 LAB, đề xuất MX06/GAP07 vì dùng được snapshot Runtime từng
+inverter từ DV01 mà không cần history. So kW/kWp theo peer cùng nhóm,
+nguồn thiếu/cắt giảm bị loại đúng lý do. CP2 dùng SG33CX qua PTY, trạng
+thái curtailment do fixture LAB cấp rõ provenance. Database, lưu bền,
+board thật và OP01 để sau. Lượt này chỉ rà roadmap/source và lập kế
+hoạch, chưa triển khai. [Kế hoạch CP0–CP2 MX06](docs/development/mx06-pv-live-lab-plan.md).
+
+## Horus · Bước 1 rootfs tối giản Linux 6.1.118 R1 (10/12/2026)
+
+Người dùng duyệt profile `horus-r1-headless` với kernel và layout R1. Repo
+Windows giữ defconfig, hook, runner và artifact. Ubuntu VMware build và
+xuất `horus-r1-headless-05`. Rootfs ext4 104,02 MiB, payload 71,20 MiB dưới
+mục tiêu 100 MiB. Kiểm ext4, chỉ mục module 6.1.118, hash thành phần R1 và
+C++20/OpenSSL qua QEMU userspace đạt. Bộ test recipe đạt 45/45. Windows đã
+đọc lại rootfs, SDK và `parameter.txt` để so checksum. HEAD `3a1c988`, build
+từ snapshot recipe của working tree, chưa commit/CI. Đã dọn tệp tạm do
+checkpoint tạo, giữ bằng chứng và cache incremental. Mốc tiếp theo là đối
+chiếu kernel/layout đang chạy rồi thử rootfs trên board. Dùng SDK đi kèm
+image này cho kiểm tương thích ứng dụng Horus R1.
+[Kết quả và artifact](docs/boards/sbk-edge-horus/linux61-baseline.md#kết-quả-horus-r1-headless-05-ngày-10122026).
+
+## P3 · Kế hoạch PL10 quan sát cổng trên Ubuntu VMware (10/12/2026)
+
+Người dùng yêu cầu lập kế hoạch P3 trên VMware, để board thật sau. Đã rà
+registry, nguồn Runtime, IPC và Web PL10. Kế hoạch tách Ethernet carrier khỏi
+admin up, xác minh node PTY, giữ provenance quan sát lab, thêm đường đọc có
+thương lượng và giữ hồi quy mock v1. Chia checkpoint từ contract, adapter,
+Runtime → HTTPS/Firefox tới sanitizer và cleanup. Lượt này chỉ ghi kế hoạch,
+chưa sửa source, build/test hoặc duyệt triển khai. [Kế hoạch P3](docs/development/p3-linux-observer-vmware-plan.md).
+
+## PL10 · Chuẩn bị thử Web trên board và phần có thể làm trước (10/12/2026)
+
+Người dùng sẽ thử board sau. Khi tiếp tục trên Horus / OK3562-C, ghi model,
+`uname -m`, `uname -r` và `cat /etc/sbk-edge/image-release.json`. Dùng
+`cat /etc/os-release` nếu thiếu file release riêng. Chỉ chọn SDK bàn giao sau
+khi khớp image đang boot. Thứ tự bench là chạy Manager Web và Runtime mô phỏng
+từ thư mục riêng trên board, kiểm HTTPS loopback, đăng nhập, danh sách cổng và
+trạng thái khi Runtime dừng. Nếu cần mở từ Windows, chuẩn bị cấu hình SSH lab
+riêng theo phạm vi được duyệt để chỉ cho phép tunnel tới `127.0.0.1:8443`.
+Mở `https://localhost:8443` bằng CA lab đã tin cậy. Việc thử cổng RS485/Ethernet
+vật lý theo sau khi xác nhận mapping và driver. PL10 tổng giữ mở cho board/HIL.
+
+Đề xuất ưu tiên trong lúc chờ là thử cross-build PL10 ARM64 trên VMware với
+SDK `b2-sbk-net-02` và snapshot CP3 đã pin. Đã tính lại SHA-256 của
+`application-sdk.tar.gz` và xác nhận khớp `SHA256SUMS`. Dùng build tree riêng, các target
+`sbk-edge-manager-web` và `sbk-edge-ipc-lab`, config/CA/profile lab riêng và
+manifest app/dependency. Tập trung kiểm loader, GLIBC/GLIBCXX, OpenSSL 3, zlib,
+uuid và TLS/capabilities IPC trên userspace ARM64 cách ly. Nếu compile dừng,
+khoanh lỗi đúng target theo logs; audit full app R2 trước đây đã gặp UAPI
+netlink, SO_PEERPIDFD và GCC12 `-Wrestrict`. Không suy mọi lỗi đó chặn PL10
+trước khi xem build graph của hai target. Kết quả dự kiến là gói ứng dụng và
+log/manifest riêng, dùng được cho lần thử sau khi xác nhận đúng image.
+[Audit SDK R2](docs/boards/sbk-edge-horus/footprint-audit.md#kết-quả-cross-build-ứng-dụng-và-phần-còn-thiếu).
+
+Hướng phát triển phần mềm có giá trị tiếp theo là MX05 CP3 trong RAM. Kế hoạch
+đã có cho snapshot MX05 ghép PL10/Trantor đã vá, HTTPS/Firefox, ACK đồng thời,
+ACK còn chờ lúc stop và Clang 19 TSan. Cần chốt giao phạm vi trước khi làm các
+tệp test chung của MX05 và PL10. Lượt này chỉ đọc evidence và ghi kế hoạch,
+chưa build/test hoặc thay code/config/board.
+[Kế hoạch MX05 CP3](docs/development/mx05-cp3-ram-lab-plan.md).
+
+## MX05 · CP3 LAB trong RAM đã đạt (10/12/2026)
+
+Người dùng duyệt CP3. Snapshot Ubuntu VMware x86_64 ghép MX05 với PL10
+đã vá Trantor. Debug 7/7 khi bật, 1/1 khi tắt, IPC 110/110 và Firefox 130
+qua cả ba restart. ACK đang chờ hết hạn hoặc dừng trả kết quả tương ứng
+và giữ nguyên trạng thái; test quota và phục hồi đạt. Clang 19.1.1 TSan
+3/3 CTest, worker trực tiếp, probe sạch 3/3, positive control bắt được race,
+0 report ứng dụng. Smoke tối ưu và ASan/UBSan phạm vi đạt. HEAD
+`3a1c988`, worktree, chưa commit/CI. Đã kiểm checksum archive 44 tệp và
+60 đầu vào khớp Windows, dọn khoảng 4,94 GiB scratch/profile VMware và
+hai archive chuyển Windows, giữ cache gốc. Đã ghi CP3 LAB trên roadmap.
+MX05 full-stack còn mở. Database, lưu bền, board thật và OP01 để sau.
+[Kết quả và bằng chứng](docs/development/mx05-cp3-ram-lab-plan.md#kết-quả-nghiệm-thu-trên-ubuntu-vmware).
+
+## MX05 · CP2b API/Web qua PL10 đạt LAB native (10/12/2026)
+
+Người dùng duyệt CP2b. API và Firefox 130 trên Ubuntu VMware đạt hiển thị,
+phân quyền ACK, ACK đồng thời và ba ca restart. Runtime restart giữ ACK.
+Manager restart tạo epoch mới, ACK cũ trả 409. PL10 Web restart làm cookie
+cũ trả 401, đăng nhập lại thấy ACK trong Manager. CP2a regression, Manager
+IPC 110/110, PL10 5/5 khi bật và 1/1 khi tắt, optimized API smoke và ASan/UBSan
+worker đạt. GCC TSan runtime chưa có kết quả hợp lệ. Snapshot CP2b ghép
+với baseline VMware/PL10 riêng, SHA HEAD `3a1c988`, chưa commit/CI. Phần
+OTA opt-in và OP02 live chưa được kiểm trong composition này. Database,
+lưu bền, board thật và OP01 để sau. Đã kiểm archive 40 tệp, dọn 3,33 GiB
+scratch/profile Firefox trên VM và bốn đầu ra tạm Windows, giữ cache gốc.
+[Kết quả và bằng chứng](docs/development/mx05-cp2b-pl10-web-plan.md#kết-quả-trên-ubuntu-vmware).
+
+## MX05 · CP2a Runtime → Manager trong RAM đạt (10/12/2026)
+
+Người dùng duyệt CP2a native trên Ubuntu VMware. Worker Manager đọc
+telemetry IPC từ Runtime, áp ngưỡng 75/70 kW và delay 1/2 giây, ACK theo
+Manager epoch và occurrence. Process SG33CX qua PTY đạt raise/ACK/clear,
+sentinel và maintenance. Runtime restart giữ nguyên ACK. Manager restart
+khi Runtime sống bắt đầu rỗng và từ chối token cũ dù số occurrence trùng.
+Native x86_64 trên VMware 22.04.5, userland 24.04.5 GCC 13.3.0. Build bật
+MX05 đạt 3/3 CTest, tắt đạt 1/1, lõi 10/10 và worker ASan/UBSan đạt.
+HEAD `3a1c988`, worktree, chưa commit/CI. Build native dùng snapshot VM
+với phần CP2a đã đối chiếu và OP02 tắt. Đã lưu bằng chứng có hash và dọn
+scratch VM khoảng 5,6 GiB cùng tệp chuyển Windows. Cache gốc được giữ.
+MX05 còn CP2b API/Web và các gate lưu bền. Database, board thật và OP01
+để sau. [Checkpoint và bằng chứng](docs/development/mx05-cp2a-runtime-manager-plan.md#kết-quả-native).
+
+## MX05 · CP0–CP1 lõi trong bộ nhớ đạt (10/12/2026)
+
+Người dùng duyệt CP0–CP1 với lõi trong bộ nhớ. `AlarmLifecycle` có ngưỡng
+75/70 kW theo fixture, delay 1/2 giây, quality, ACK đúng occurrence,
+maintenance và rule revision. Native Ubuntu VMware GCC 11.4 đạt 10/10 ca
+MX05 và 5/5 ca AlarmFilter OP02 trong bộ nhớ. Burst 262.144 mẫu, 16 rule,
+65.536 occurrence. Đã kiểm link test MX05 độc lập SQLite. HEAD Windows
+`3a1c988`, worktree, chưa commit/CI. [Kết quả và bằng chứng CP1](docs/development/mx05-alarm-lifecycle-plan.md#kết-quả-cp0cp1-native-ngày-10122026).
+Database, lưu bền, board thật và OP01 để sau. MX05 còn mốc tích hợp.
+
+## PL10 CP3 — đã đóng gate TSan/phần mềm lab-native (10/12/2026)
+
+Clang 19.1.1 khắc phục lỗi runtime TSan GCC13/kernel6.8. Actual HTTPS phát
+hiện race shutdown của Trantor; đã backport hai file lifecycle, pin manifest/
+patch/hash trước-sau, áp trên source copy riêng và rebuild consumer cùng ABI.
+TSan cuối 24/24 ca, regression 500 vòng, actual HTTPS bốn profile đạt và không
+có report process con; native GCC shutdown/HTTPS 2/2 nhóm đạt. Positive control
+và năm ca pin patch đạt. Audit 499 TU, 8 TU PL10, 2.216 input compile;
+source 1.227 tệp giữ manifest. Không suppression hoặc đổi ASLR/kernel/sysctl.
+Giữ thay đổi MX05 tại chín input Web/auth/schema/test/UI dùng chung trên
+Windows; ghi riêng hash snapshot đã test, không nhận đã kiểm phần MX05/OTA
+mới. Giữ Debug/ASan/optimized/Firefox của logic
+PL10 không đổi; không nhận full matrix toàn framework/repo. Chưa commit/CI.
+[Kết quả, artifact và cleanup](docs/development/pl10-tsan-closeout.md).
+Đã đối chiếu ba archive, 1.227 source và bảy ELF; dọn khoảng 1,7 GiB build GCC
+tạm/probe/transfer trên VMware và batch chuyển Windows, giữ cache TSan 827 MiB.
+PL10 tổng vẫn mở board/HIL và deployment target; chỉ báo cáo trong chat PL10.
+
+## PL10 CP2 — mốc lịch sử trước khi chốt TSan (10/12/2026)
+
+**Tiếp tục gate TSan cùng ngày:** Người dùng yêu cầu tự kiểm VMware và chỉ báo
+cáo trong chat này. CP0 Clang19.1.1 clean3/3, intentional race bắt đúng exit66;
+tool root414 file và native baseline1223 file giữ hash. Không cài tool hoặc đổi
+kernel/ASLR. TSan C/C++ closure PL10 đang build riêng, không link baseline Debug
+không instrument. Giữ kết quả phần mềm trước dưới đây; chưa nhận app TSan pass
+tại CP0. [Kế hoạch và evidence](docs/development/pl10-tsan-closeout.md).
+
+Người dùng duyệt hoàn tất phần mềm,
+native Ubuntu VMware, dọn sau mỗi checkpoint và chỉ báo cáo trong chat PL10.
+Đã khóa static fallback/index, CSP chặn remote script, strict JSON/range và
+cleanup executor khi khởi tạo thread dở, chặn symlink/FIFO/NUL/input vượt cap.
+Native Debug cuối 5/5 CTest đạt (77,47s), 15 ca capabilities và 8 session/
+boundary/schema; provisioning và hai process matrix đạt. Optimized nguồn PL10
+(-O2 -DNDEBUG) đạt23 unit và hai process matrix; ASan/UBSan23/23 ca tập trung.
+Firefox130 verified TLS4/4 nhóm ở CP1 được giữ vì UI/route/session không đổi.
+TSan build đạt nhưng runtime GCC13/kernel6.8 lỗi mapping trước main, minimal
+thread/join cũng exit66; chưa có race result hợp lệ, không đổi ASLR/kernel.
+Archive1223 tệp, năm receipt hash và33 input Windows/native đã đối chiếu.
+Đã lưu bằng chứng, dọn khoảng398MiB qua hai checkpoint, gồm fixture key/account
+lab, transfer và output test/sanitizer; giữ build incremental/artifact nghiệm thu.
+Không commit/push/CI. PL10 tổng còn gate target/HIL và TSan runtime phù hợp.
+[Contract](docs/development/pl10-manager-https.md),
+[kết quả](docs/development/pl10-software-native.md).
+
+## MX02 · CP3 đạt và đã đóng spike (10/12/2026)
+
+
+Người dùng duyệt contract và PoC đưa raw profile v1–v3 vào gói chỉ đọc.
+CP0 binary baseline 12/12. CP1 native Debug 12/12 raw + 4/4 package,
+ASan/UBSan 4/4 package. CP2 native đạt lỗi probe B về A, apply B, rollback
+A, mở lại và tám điểm cắt dừng process. QEMU ARM64 3/3 boot trên cùng ext4,
+ARM package regression 4/4, A 28.000 W và B 42.000 W đúng mapping, vết
+generation/hash giữ qua reboot. RAM khả dụng thấp nhất 161.064 KiB,
+swap 0 và không ghi nhận OOM. Smoke catalog cũ qua Manager → Runtime đạt.
+Snapshot VMware giữ baseline test graph ghép đoạn đăng ký MX02.
+Archive đã xác minh 65 tệp và dọn cây thử, giữ cache gốc. HEAD Windows
+`3a1c988`, worktree, chưa commit/CI.
+[Kết quả, archive và estimate](docs/development/mx02-read-profile-package-plan.md#kết-quả-trên-ubuntu-vmware).
+Người dùng duyệt CP3. Đã rà hợp đồng, xác minh lại 65 tệp archive và
+27 hash đầu vào, đối chiếu XML, serial và hai ca rollback. Dùng lại kết
+quả vì đầu vào kiểm chứng khớp. Đã gạch MX02 trong roadmap và chốt
+9–14 ngày công cho GAP02 P1. CP3 chỉ cập nhật tài liệu. Board thật và
+OP01 tiếp tục để sau. [Biên bản CP3](docs/development/mx02-read-profile-package-plan.md#biên-bản-chốt-cp3).
+
+## DV01 CP2 LAB — Manager → Runtime 60 inverter (10/12/2026)
+
+Người dùng duyệt polling v2 opt-in trong LAB, native trước ARM64 QEMU trên
+Ubuntu VMware. V2 dùng binding và root riêng, giữ contract v1. Native
+đạt 12/12 test polling, 19/19 test IPC, smoke Manager–Runtime–Connector
+và ca process 60 Unit ID. QEMU đạt 3/3 boot trên cùng ext4, gồm 60 inverter
+SG33CX trên một PTY, rollback cấu hình lỗi về confirmed, cold reopen và
+quay về đúng cặp binary v1 đã pin đọc 32 ID. Ca timeout/late reply và mở
+PTY mới đạt. RAM khả dụng thấp nhất 155.048 KiB trên 208.332 KiB, swap 0,
+không OOM. HEAD Windows `3a1c988`, thay đổi trong worktree, chưa commit/CI.
+Native/ARM dùng cùng snapshot VMware với hai entry point ghép hunk DV01
+vào baseline để tách thay đổi OP02/OTA. Đã đối chiếu archive 54 thành viên,
+dọn staging, đĩa và cache sao chép của lượt, giữ cache gốc. [Tài liệu và
+bằng chứng CP2](docs/development/dv01-rs485-60-cp2-plan.md#kết-quả-trên-ubuntu-vmware).
+DV01 chờ CP3 trên board. OP01 chờ người dùng rà thiết kế.
+
+## SBK Edge Horus — baseline Linux 6.1.118 R1 (09/12/2026)
+
+Scope đã duyệt là chuyển SDK và build image nền Horus. Source/config/recipe
+ở Windows. SDK Forlinx gốc gắn qua share chỉ đọc `sbk_horus_linux61`. VM
+Ubuntu 22.04 chạy build ở `/var/tmp/h61` và xuất artifact qua share Horus.
+Tám archive khớp MD5 hãng và được pin SHA-256 trong `bsp-linux61-r1.json`.
+Defconfig `OK3562_C_buildroot_defconfig`, DTS `OK3562-C-linux` và layout
+R1 được xác minh từ SDK. Runner `build_linux61.py` dùng lại lock/run helpers.
+
+Kernel 6.1.118/DTS biên dịch bằng GCC 10.3 của BSP. Baseline dùng U-Boot/SPL,
+rootfs Buildroot 2024.02 và ramdisk recovery hãng cung cấp. Hook trong mirror
+dùng fuse2fs/e2fsck 1.47 đã pin để cài module, overlay và hostname Horus lên
+bản sao ext4, xử lý yêu cầu sudo của hook hãng và feature `orphan_file`.
+VM không còn mount tạm sau build. Giữ cây build cho incremental, còn khoảng
+95,2 GiB trống.
+
+Build `linux61-r1-base-04` pass, image 1.974.387.274 byte. Đối chiếu SHA-256
+Windows, package RKFW, boot/recovery FIT, layout R1 và ext4 đạt. Hostname
+và chỉ mục module đọc được từ rootfs. 45/45 test recipe đạt. Kết quả, log,
+manifest và hướng dẫn ở [baseline R1](docs/boards/sbk-edge-horus/linux61-baseline.md)
+và [biên bản](docs/boards/sbk-edge-horus/evidence/2026-12-09-linux61-baseline.json).
+HEAD Windows `3a1c988`, snapshot recipe trong artifact, chưa commit/CI.
+Phạm vi kiểm chứng là build và artifact. Boot, Ethernet và I/O trên board
+là mốc sau khi chốt cách nạp theo layout R1. Port profile SBK và flash
+256 MB là các bước tích hợp riêng.
+
+## SBK Edge Horus — đổi tên target (09/12/2026)
+
+Sau phương án đổi tên, người dùng chỉ định trực tiếp: “đổi tên đi. dùng
+sbk-edge-horus”. Đã áp dụng tên **SBK Edge Horus**, ID `sbk-edge-horus`
+cho recipe, lock/profile, output mặc định, hostname/banner của image SBK
+mới và viewer. Canonical source ở `tools/boards/sbk-edge-horus`, overlay
+ở `packaging/buildroot/board/sbk-edge-horus`, defconfig
+`sbk_edge_horus_dev_defconfig`, patch BSP tại
+`packaging/buildroot/vendor-patches/sbk-edge-horus-r2`.
+
+Metadata mới lấy `hardware_base: forlinx-ok3562-c` từ lock BSP để truy vết.
+Tên file/config/DTS hãng giữ nguyên. Recipe vẫn khóa Linux5.10.198R2,
+chưa chuyển SDK6.1.118R1. Không đổi runtime API/path, port ID, NetworkManager
+UUID, console account hoặc credential. Cache/input lab chuyển namespace;
+pin SSH Windows sao chép và kiểm hash. Các image/manifest/log/evidence cũ
+giữ nguyên dưới namespace ok3562-c. Tài liệu chuyển sang Horus, đường dẫn
+Markdown cũ giữ trang trỏ để các liên kết trước vẫn tra cứu được.
+
+CP1 trên Ubuntu22.04 VM: 45/45 test recipe/profile/CA/network/footprint đạt;
+syntax16Python+15shell, JSON key duy nhất và5đường defconfig đạt. Viewer
+HTTP/tiêu đề/API đạt với artifact root mới; 131 liên kết tài liệu nội bộ
+hợp lệ, không còn stale source path. Pin SSH và SHA256 ZIP evidence
+cũ không đổi. [Technical](docs/boards/sbk-edge-horus/naming.md),
+[evidence](docs/boards/sbk-edge-horus/evidence/2026-12-09-name-checks.json).
+Tests dùng TemporaryDirectory và Python -B; không tạo image/mirror/cache
+BSP mới hoặc tiến trình viewer tồn tại sau kiểm. Không full build, flash,
+đổi userdata, sửa cấu hình VM, commit hoặc CI trong checkpoint này.
+
+Bước tiếp: chốt phạm vi chuyển SDK6.1 và build baseline. Bộ SDK mới đã
+được khảo sát tại E:\Forlinx\OK3562-C; cross SDK GCC12.4/glibc2.41,
+header6.1.118/OpenSSL3.2.1/SQLite3.44.2 và MD5 hãng khớp. Chưa khóa hoặc
+kiểm đầy đủ source BSP mới; header socket đã đọc chưa có SO_PEERPIDFD.
+VM còn khoảng139GB trống sau cleanup; cần preflight dung lượng trước full
+build. Không coi đổi tên là build/boot pass hoặc hoàn tất chuyển SDK.
+
+## OK3562-C — dọn VM chuẩn bị SDK Linux 6.1 (09/12/2026)
+
+Theo yêu cầu trực tiếp dọn file build image trên VM, đã xóa `/var/tmp/sbk`,
+`/home/fancy/sbk-ok3562-build`, `/home/fancy/sbk-ok3562-jammy` và
+`/home/fancy/.buildroot-ccache`: mirror BSP R2, output, SDK sinh từ build,
+cache và sandbox riêng của các lượt OK3562-C. Xác minh checksum nguồn,
+đường dẫn, mount và không có tiến trình dùng cây build trước khi dọn.
+Sau dọn bốn đường dẫn đều không còn. Giải phóng khoảng135,9GB; dung lượng
+trống khoảng139,1GB/129,5GiB. Số đo chi tiết và kiểm tra sau dọn tại
+[biên bản](docs/boards/ok3562-c/evidence/2026-12-09-vm-cleanup.json),
+[technical checkpoint](docs/boards/ok3562-c/vm-cleanup.md).
+
+Giữ Ubuntu22.04.5, build tools, SSH/open-vm-tools, khóa và shares VMware;
+kiểm hoạt động đạt. Giữ công việc ứng dụng/QEMU khác trên VM. Canonical
+source/config/script và artifact Windows cùng BSP gốc E:\Forlinx còn nguyên.
+Đã lưu thêm ZIP log/report/config/snapshot Windows với checksum được kiểm.
+Không sửa code/config/script, không build/test, commit/CI hoặc flash board.
+Cache incremental R2 không còn; recipe vẫn khóa R2. SDK6.1 chưa tích hợp.
+Bước tiếp: nhận vị trí SDK6.1 trên Windows, khảo sát đúng board/toolchain/
+layout rồi trình phạm vi chuyển SDK trước khi sửa recipe/config.
+
+## OK3562-C bước2 — audit footprint256MB đã duyệt (08/12/2026)
+
+User duyệt đo dung lượng và lập phương án image256MB, source/config/script
+Windows, VM chỉ build/đo. Triển khai công cụ trong tools/boards/ok3562-c:
+footprint_model, measure_footprint, measure_apps, ok3562-audit.cmake và
+test_footprint_model. [Technical/plan](docs/boards/ok3562-c/footprint-audit.md).
+Không đổi C++/dependency lock/BSP runtime/kernel/DTS/layout, không flash.
+
+CP1 accounting/budget/symlink/package claims và Unicode CA8/8 đạt.
+OS baseline os-02 đo thật từ rootfs net02 sau fakeroot: regular payload
+72207478 byte, ext4 used blocks86673408 byte; kernel37382656 byte.
+Kernel gzip13128284/xz9485588/LZ4 15903610 byte; SquashFS gzip26398720,
+xz20561920,zstd24399872 byte. Đã roundtrip file/link/hash; không boot target.
+OS không có module/firmware file; top hwdb9640806 byte, locale3058640 byte;
+docs payload0. Không lấy file ext4129MiB làm dung lượng payload ứng dụng.
+
+Evidence build/boards/ok3562-c/artifacts/b2-flash-audit-01. App Release
+đang incremental build695 steps bằng SDK GCC12.3/glibc2.37, source frozen
+từ Windows, locked dependencies/protoc pin. apps-02 gặp config SQLite,
+apps-03 gặp UUID static discovery, runner đã thêm đường dẫn có sẵn SDK;
+apps-04 tiếp tục cùng source/build cache, không sửa app hoặc hạ Werror.
+apps đầu gặp source share RO khi tạo cache; đã chuyển cache sang output
+Windows ghi được. OS thử đầu vướng tên CA Unicode, sửa parser pseudo path,
+thêm regression và giữ log. CP2 app/combined budget vẫn đang chạy.
+Bước3–5 chưa duyệt; candidate compression chỉ đo, chưa flashable; Python3/
+RAUC/full production app closure còn thiếu và sẽ được ghi rõ trong báo cáo.
+
+CP2 audit bước2 đã kết thúc: bản chốt final-03/footprint.json, root XZ
+20561920 byte, kernel gzip13128284 byte; raw/kernel/root số đo không đổi.
+9 SquashFS+3 kernel roundtrips đạt, metadata UID1104/1000/33 kiểm từ actual
+SquashFS listing, OS DSO closure0missing. Bản thử owner-normalized và budget
+recovery/FIT nhỏ hơn được đánh dấu sơ bộ, không là ngân sách cuối. Recovery
+R2 54824960 byte, ramdisk10979519, boot FIT overhead6,16MiB. Budget cuối
+dùng recovery32MiB và FIT8MiB/slot: OS XZ+gzip kernel, mỗi slot49MiB,
+tổng231MiB có A/B/fullstaging/data/reserve, vẫn thiếu full app. Kernel không
+nén cho tổng300MiB. Xóa hwdb/locale12,11MiB raw chỉ giảm1,59MiB rootXZ.
+
+Cross-build source1020 file đúng SDK GCC12.3/glibc2.37 Release strict đã
+kết thúc partial: sandbox13832→10272 byte/loader0,7 executable chính chưa
+link. Compile chặn tại IFLA_PARENT_DEV_NAME/BUS_NAME, SO_PEERPIDFD và
+Werror=restrict ở hardware_loader/root_job_records. Header/af_unix.c BSP
+đã kiểm hash và không có API mới. Bốn source lỗi còn khớp snapshot Windows;
+không hạ Werror/giả macro/bỏ security gate/sửa app. Actual CMake cache,
+compile_commands và lỗi được lưu apps-04/build.log, app-build-summary.json ở
+root audit. Python3/RAUC/full app closure chưa có, không tính bằng0.
+
+Đề nghị target compact **214MiB**: boot8/recovery24/A46/B46/staging50/
+data32/reserve8. Đây là design gates chưa đo: kernelgzip<=8, fullrootXZ<=29,
+FIT<=1, growth8/slot; usable90% chỉ sensitivity, chưa là NAND proof. Phải
+xử lý tương thích SDK và chốt chip/ABI trước triển khai kernel/layout.
+Technical doc/roadmap/storage constraint cập nhật cùng thay đổi. Audit
+hoàn tất với gap app được công bố, không nhận image256MB đã sẵn sàng nạp.
+Windows kiểm lại:108 budget equations, package sum/root hash/links đạt;
+app snapshot1020 file còn1006 khớp hiện tại,14 đổi gồm4 tool audit và10
+file component/docs/test session khác. Không sửa/ghi đè các thay đổi đó;
+4 source chặn compile vẫn đúng hash snapshot. Không rebuild full app nữa
+vì blocker giữ nguyên và audit không nhận full app fit. Giữ source/commands/
+error evidence rõ ràng. Final03 giữ UID/GID thật trong candidate, kiểm
+nonroot owners từng image. Đã dọn33 binary candidate sơ bộ tổng641477544
+byte, giữ logs/JSON/source và final03 để đối chiếu. Không còn process hoặc
+scratch đo/metadata probe trên VM; giữ443MiB app cache và SDK còn dùng.
+Windows đã đọc lại44 file evidence theo SHA256SUMS đạt; manifest SHA
+241eaa7a215502011ab970c5384bdc2f862ce893c24fea57a0f31ed44bd6dee0.
+AST4 tool,8 model tests,108 budget equations và technical links đạt. Rootfs
+net02 hash giữ nguyên. Chưa commit/CI, không chỉnh code component/khóa
+dependency hoặc flash board. Báo cáo cuối:
+[footprint-audit](docs/boards/ok3562-c/footprint-audit.md),
+[summary](build/boards/ok3562-c/artifacts/b2-flash-audit-01/audit-summary.json).
+
+## OK3562-C bước1 — lịch sử checkpoint
+
+Người dùng **duyệt bước 1** theo [roadmap](docs/boards/ok3562-c/implementation-roadmap.md)
+và [scope lab](docs/boards/ok3562-c/lab-network-ssh-fix-plan.md).
+Source/config/script canonical Windows, VM chỉ build/kiểm. Triển khai
+NM internal DHCP cho eth0/eth1 từ input versioned, metric100/200, CIDR
+192.168.3.0/24; SSH key-only theo IP active, root-owned public authorization
+riêng, fingerprint qua console; sửa var-template/empty0755 và groups.
+Giữ custom profiles/user key/password/host identity, không sửa GPT/DTS/ABI.
+Private client key giữ Windows .ssh ngoài repo; chỉ public input vào build.
+
+CP1 renderer7/7 và runner26/26 đạt; evidence
+`build/boards/ok3562-c/artifacts/b2-network-checkpoint/`. Candidate net01 đã
+qua verifier ARM/SDK/boot-like var và packet fixture mở rộng dhcp-mx4akacn:
+lease hai cổng, metric, renew, carrier reconnect, source SSH allow/deny,
+DHCP absent không fallback, bootstrap sau NM. Packet backend hostNM1.36.6/
+native nft + ARM helpers/sshd, không nhận targetNM1.32.2/ARMnft pass vì
+QEMU user-mode thiếu netlink. Chưa có SSH authentication/session trên board.
+
+Bản cuối b2-sbk-net-02 đang full build để xuất rootfs riêng + update.img +
+SDK cùng lượt. Windows đối chiếu51 canonical profile files và15 frozen tools
+đạt;6 file generated chờ kiểm archive. Base Git
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. Build/test cache
+còn dùng được giữ; scratch packet fixture bị ngắt đã xác minh process gone,
+lưu log rồi dọn. CP2 còn mở; user tự nạp rootfs giữ userdata rồi agent
+strict SSH kiểm theo quyền sbk-maint. [Technical doc](docs/boards/ok3562-c/lab-network-ssh.md).
+Bước2 audit/thu nhỏ flash256MB chưa duyệt; không tự triển khai hoặc nạp board.
+
+CP2 artifact bước 1 đã đạt: b2-sbk-net-02 full build exit0, rootfs riêng
+135266304 byte SHA `11b84dc7ec960731c4c5d294c62a98abac29bf2a3c2ddc4d34e4e3fdf7cb6945`;
+update.img511752778 byte SHA
+`b98b29ff699f36fb164e060eacafe50ff1def419f67f75226065e94bfd190754`.
+SDK242557204 byte SHA
+`db7b1e752ed21ea38d1b4a59c35547f8f4ee58e52ccddff2aa649bba514aa0ee`.
+Verifier ARM/SDK/FIT/ext4/TLS/auth+boot-likevar đạt tại checks/sbk-ayp0nd3c;
+packet fixture net02 đạt tại checks/dhcp-jn0d9xim, gồm renew/carrier/absent
+server/source filtering. Các lease .2/.3 là fixture, chưa là IP board.
+Windows đọc lại6 artifact hashes đạt;57 profile files từ archive và renderer
+khớp input public. Kernel config giữ hash b2-sbk-full-01. Sau build chỉ sửa
+packet checker đọc rootfs component hash cho full/rootfs-only;14/15 frozen
+tools còn khớp canonical, delta và hash checker thực chạy được ghi riêng,
+không sửa snapshot build gốc. Không rebuild hoặc mở rộng app test matrix.
+
+Đã gửi người dùng đường dẫn nạp **rootfs riêng** bằng RKDevTool, giữ userdata,
+không Upgrade/Erase; chờ IP và public host-key fingerprint từ COM9 để strict
+SSH bằng khóa client lab. Chưa nhận board boot/DHCP/session/dispatcher/reboot
+pass và chưa đóng toàn bộ bước1. Evidence đầy đủ ở thư mục artifact net02;
+build/cache còn dùng được giữ, không đụng công việc session khác.
+Xác minh hai verifier đã dừng, không còn scratch sbk-verify/sbk-dhcp/
+lab-render-audit của checkpoint. User hỏi cách nạp RKDevTool; đã đối chiếu
+manual Forlinx PDF10/79/80 và parameter R2, bổ sung hướng dẫn rootfs-only
+trong technical doc. Bảng trong hình manual khác layout R2, không dùng
+preset đó; đọc Dev Partition thật trước Run. Chưa thực hiện nạp board.
+Sau đó user báo đã tự nạp và reboot có IP. Chưa nhận IP cụ thể/public host
+key, chưa SSH hoặc xác nhận build ID/service target. log.txt.txt trong repo
+vẫn là boot cũ. Đã yêu cầu ba lệnh chỉ đọc trên COM9 để lấy IP/fingerprint/
+public host key; giữ StrictHostKeyChecking=yes sau đối chiếu console.
+Đã xác minh thêm K1=VOL+/RECOVERY, K5=MASKROM, K6=RESET từ carrier V1.1
+schematic trang10 và DXF TopOverlay, sửa hướng dẫn nhãn nút tương ứng.
+
+Board checkpoint08/12/2026: user đã nạp, COM9 cho thấy eth0 .103, chuyển cáp
+eth0 down rồi eth1 .100. Agent đối chiếu host fingerprint +TfaFJHi... qua
+public COM9, pin known_hosts, strict SSH từ192.168.3.102 tới192.168.3.100
+thành công UID1104/build net02. PTY đạt, key sai bị từ chối publickey;
+khóa âm tạm ngoài repo đã dọn. Services data/labnetwork/NM/nft/sshd active,
+failed0; groups và var/empty root0755 đạt; /ro, /data rw, /var32MiB tmpfs.
+Eth1 autoneg on,10MbpsFull; COM9 trước đó100Up/Down liên tục.30s theo dõi
+carrier_changes14 giữ nguyên, RX/TX errors0, ping router5/5. Chưa coi là
+ổn định100Mbps. Evidence board-check-01/board-link-01/board-wrong-key/
+board-pty và report tại artifact net02, technical doc đã đồng bộ.
+Đã hỏi user chỉ đổi dây tốt, giữ eth1 và router port để đo lại từng biến.
+Chưa ép tốc độ/sửa driver/DTS, chưa chốt nguyên nhân. Bước1 còn mở cho
+link eth1 và lifecycle/hai cáp; bước2 vẫn chưa duyệt. Không build/test app
+hoặc thay source/config trong lượt kiểm target này, chỉ cập nhật docs/evidence.
+User đã đổi dây, giữ eth1/router port. Agent strict SSH đo lại net02:
+eth1 .100/24,100MbpsFull, autoneg on, metric200.30s sáu mẫu carrier_changes16
+không tăng, RX/TX errors0; ping router5/5, failed0. Counter14→16 giữa hai
+lượt phù hợp rút/cắm, không phải flap trong cửa sổ mới. Evidence
+board-cable-02.log; report cập nhật, giữ lịch sử10Mbps. Nghiêng dây cũ/
+tiếp xúc, chưa chốt hỏng dây hoặc PHY. Không sửa speed/config/source,
+không build lại. Eth1 support10/100, eth0 support10/100/1000 theo target.
+
+Checkpoint log11:56 ngày08/12: log.txt.txt mới72840 byte SHA
+a0934928def3ecf25320f5cd0f6d043b903dc917e4a5ad260dac9025c498f77f.
+User đã RESET với hai cáp tốt. Strict SSH riêng vào eth0.103 và eth1.100
+đạt, net02/host fingerprint giữ nguyên. Cả hai NM connection/DHCP lease
+active; eth0 1Gbps metric100, eth1 100Mbps metric200; route chọneth0.
+30s sáu mẫu hai carrier_changes2 không tăng, RX/TX errors0; ping bind từng
+port3/3. Failed0, data/labnetwork/NM/nft/sshd active, /ro và /data rw giữ.
+Evidence board-dual-reboot-03, board-eth1-reboot-03, console-dual-reboot-03
+và board-verification.json tại artifact net02. Technical doc/roadmap đồng bộ.
+Không có panic/emergency/pre-init failed trong log mới; còn PCIe, camera/
+touch/display, PCF8563 trong khi RX8010 đang rtc0, regulatory.db, BPF/
+seccomp/autofs4 và U-Boot PLL warning. Chưa là lỗi chặn mạng/boot; chưa
+sửa kernel/DTS/bootloader ngoài scope. Reboot target là systemctl symlink,
+không thiếu executable; không thử nâng quyền hoặc mở admin/root.
+Chỉ rà log/SSH và cập nhật docs/evidence, không sửa source/config/build.
+Bước1 smoke bring-up đạt, còn target DHCP renew/độ bền/source filtering;
+bước2 footprint256MB vẫn chưa duyệt. Không tạo guest/build mới hoặc rác tạm.
+
+## Session phụ PL10 — CP1 native (07/12/2026)
+
+Đợt đầu đã duyệt: export cổng RS485/Ethernet trong Runtime lab JSONL v1,
+hiển thị danh sách theo ID trong Web demo và kiểm ba profile bằng cùng binary.
+`ports` là trường bổ sung từ cùng view với `port_counts`; không cần migration.
+Xem [contract CLI](docs/development/runtime-lab-cli.md) và [cách mở snapshot](web_ui/README.md).
+
+Ubuntu 22.04 VMware x86_64, Noble bwrap, GCC 13.3.0: build Debug bốn target đạt.
+`runtime-lab-process` đạt 16/16; exit policy 8/8, stdout 2/2. Firefox headless
+đạt 10/10 ca, gồm ba snapshot thật từ cùng binary và các ca nhập lỗi. Base
+`3a1c9883`, hash ba tệp đã đối chiếu Windows và VMware, chưa commit/CI mới.
+Đã dọn hai thư mục chạy riêng trên VMware sau khi lưu log, ba snapshot và hash.
+Xem [bằng chứng PL10](build/evidence/pl10-native-vmware-20261207/report.md).
+PL10 còn mở cho Web API và kiểm trên phần cứng. Bước đề xuất tiếp theo là lập
+kế hoạch cấp snapshot qua Web API có quyền đọc từ Runtime, sau đó tích hợp UI.
+
 ## Trạng thái hiện tại
+
+**RL09 CP1 xem trước factory reclaim — 08/12/2026.** Nối quota probe B3 với
+Root inspect checkpoint generation 0. Chỉ nhận proposal đúng A0/B0,
+inventory/reference xác minh và không có reservation cần thu hồi. Fixture
+native VMware đạt 47/47, 2/2 ca Root native đã build. Đối chiếu r21 chỉ đọc
+xác nhận checkpoint root chỉ có `owner.lock` và SHA nguồn giữ nguyên. Đã lưu
+archive và dọn overlay. Chưa có preview guest A2/B1. Thay đổi Root để thực
+thi factory reclaim và bản sửa cold reopen r22 vẫn chờ duyệt riêng.
+[CP1 factory preview](build/evidence/rl09-vmware-release-proof-20261207/factory-reclaim-preview-cp1-evidence.tar).
+
+**RL09 CP1 ca âm reader v2 từ ảnh ký — 08/12/2026.** Ký LAB bundle B5 âm
+riêng dưới CA r20, dùng ELF v2 lịch sử đã kiểm SHA. RAUC xác minh chữ ký và
+checksum raw ext4. `FileView` native đối chiếu A4 v3 và candidate v2 nhận
+floor v2, từ chối floor v3. ELF v2 thiếu rolling health note. SHA hai ảnh và
+bundle gốc A4/B5 không đổi. Đã dọn staging, ảnh raw, binary kiểm và tệp
+tạm; giữ một bundle âm khoảng 58 MiB cùng manifest và CA công khai trên VM.
+Chưa boot guest hay chạy job 5. Lượt này chỉ thêm evidence và tài liệu.
+Factory reclaim trước B3 và cold reopen r22 vẫn chờ duyệt riêng.
+[CP1 ca âm signed reader v2](build/evidence/rl09-vmware-release-proof-20261207/signed-reader-v2-negative-cp1-evidence.tar).
+
+**RL09 CP1 probe quota chỉ đọc — 08/12/2026.** Thêm `--successor-quota-probe`
+cho fork mới trước reclaim. Dùng hai lần Root retention inspect và so journal,
+health head, context, selection, registry, NOR của cùng boot. Host kiểm ảnh
+slot và chỉ cho phép counter giảm tự nhiên. Probe chặn trước Root reserve.
+Native VMware 45/45. Kiểm chỉ đọc ownership của các tệp và cấu hình NOR trên
+r21, SHA ảnh r21 giữ nguyên. Đã đối chiếu bảy SHA overlay, lưu archive và dọn
+tệp tạm. Chưa boot guest. R21/staged A2 giữ nguyên, không có QEMU RL09 chạy.
+Factory reclaim trước B3 và bản sửa cold reopen r22 vẫn chờ duyệt riêng.
+[CP1 quota probe](build/evidence/rl09-vmware-release-proof-20261207/successor-quota-observation-cp1-evidence.tar).
+
+**RL09 CP1 kiểm reader v3 trong ảnh ký — 08/12/2026.** VMware xác minh chữ ký
+và checksum ext4 của 7 ảnh r20 và 4 ảnh r21 trước khi đo ELF. Cả 11 ảnh có
+Root lineage checkpoint v3 và Manager registry v3. Cả hai bộ vẫn có guard
+rolling retirement trong ELF trial. Native reader fixture đạt 4/4 sau khi
+cấp `/tmp` riêng cho test. Đối chiếu tệp đo reader Windows/mirror, chạy lại
+tệp Windows cho kết quả khớp từng byte. Đã lưu bằng chứng và dọn tệp trích,
+overlay cùng archive trung gian. Giữ cohort r20/r21. Lượt chỉ kiểm native
+đọc ảnh và cập nhật tài liệu. Chưa chạy guest hoặc signed reader negative.
+Còn các bản sửa chờ duyệt cho factory reclaim B3 và cold reopen r22.
+[CP1 signed reader floor](build/evidence/rl09-vmware-release-proof-20261207/signed-reader-floor-exact-cp1-evidence.tar).
+
+**RL09 CP1 chuyển witness dữ liệu qua các job — 08/12/2026.** Harness giữ
+witness đầu chuỗi và ghim report predecessor. Bắt buộc readback đúng job/boot/
+slot, các row IEC104 gốc và cursor/sequence không lùi trước source release.
+Đường target kiểm Manager store format 2 và giữ các document/schema. Native
+VMware 41/41. Kiểm chỉ đọc r21 xác nhận branch B1 format 2 và chế độ OTA
+không có witness. SHA r21 và bảy tệp overlay khớp, đã lưu bằng chứng rồi dọn
+tệp tạm. Base `3a1c988`, chưa commit/CI và chưa chạy guest ở checkpoint này.
+Factory reclaim trước B3 và bản sửa cold reopen r22 vẫn chờ duyệt riêng.
+[Contract chuyển witness](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 dữ liệu](build/evidence/rl09-vmware-release-proof-20261207/successor-data-cp1-evidence.tar).
+
+**RL09 CP1 quota slot đích và harness job 2–4 — 08/12/2026.** Tổng quát hóa
+reserve/install/activate và boot/confirm/release cho A2/B3/A4. Kiểm tiếp nối
+job/boot/slot/release và hai selected archive qua Root. Còn chỗ ở slot đích
+thì quota slot nguồn không chặn, đầy slot đích dừng trước stage/reserve.
+Native VMware 39/39. Preflight r21+A2 thật khớp với policy và payload,
+SHA state/NOR/A/B/signed index giữ nguyên. Đã lưu archive, đối chiếu bảy SHA
+nguồn và dọn overlay. Base `3a1c988`, chưa commit/CI, chưa chạy guest. B3
+cần factory reclaim được duyệt riêng, cold reopen r22 vẫn chờ duyệt riêng.
+Job 5 chưa mở thực thi khi chưa có gate reader/rollover.
+[Contract harness](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 quota và job 2–4](build/evidence/rl09-vmware-release-proof-20261207/successor-quota-cp1-evidence.tar).
+
+**RL09 CP0 quota trước B3 — 08/12/2026.** Đọc r21 state chỉ đọc trên VMware,
+SHA giữ nguyên. Slot B đã dùng 2/2 archive, giữ B1 cùng B0. Slot A giữ A0.
+Trước B3 cần factory reclaim sau khi A2/B1 đã confirm/release. Hai native
+test cũ đã kiểm proposal generation 0 và primitive reclaim. Root retention
+frozen r21 và source hiện tại vẫn chặn prepare/publish/reclaim khi có
+rolling health windows. Đã lưu evidence, dọn tệp audit tạm. Không sửa mã
+Root và không chạy QEMU. Đề xuất Root cho factory reclaim chờ duyệt riêng,
+độc lập với bản sửa cold reopen r22. Job 5 vẫn cần reader v3/rollover/quota.
+[Đề xuất factory reclaim](docs/development/rl09-remaining-integrated-gates-plan.md#đề-xuất-root-cho-factory-reclaim-trước-b3--chờ-duyệt),
+[CP0 quota B3](build/evidence/rl09-vmware-release-proof-20261207/b3-archive-quota-cp0-evidence.tar).
+
+**RL09 CP1 lineage job 3–5 — 08/12/2026.** Nối chọn bundle từ report boot
+đã xác nhận của fork và bộ ký gốc. Kiểm plan, receipt, release, hai ảnh slot
+và SHA sector/toàn NOR trước khi stage. CP1 native VMware 38/38 với các
+transition tới A2/B3/A4/B5 và kiểm lại B1→A2 trên r21 thật. RAUC r20 đạt
+7/7. RAUC từ chối B3 r20 dưới CA r21. Ảnh và Root helper r20/r21 khác SHA.
+Giữ r20/r21 và A2 staged, SHA trước/sau khớp. Đã lưu archive và dọn overlay
+truyền tạm. Base `3a1c988`, chưa commit/CI, chưa chạy guest. Harness còn cần
+tổng quát hóa reserve/install/confirm. Đường cài B3 cần factory reclaim đã
+nêu ở checkpoint mới hơn. Bản sửa cold reopen r22 vẫn chờ duyệt riêng.
+[Contract chọn bundle](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 lineage](build/evidence/rl09-vmware-release-proof-20261207/successor-signed-lineage-cp1-evidence.tar).
+
+**RL09 CP1 boot/confirm/release A2 — 08/12/2026.** Trong scope harness đã
+duyệt, nối report activation A2 với một boot thử riêng, branch selection thật,
+Main receipt, Root health inspect và release hold đúng job 2. CP1 VMware
+native đạt 38/38. Đọc lại artifact r21 xác nhận B1 receipt/release/health/NOR
+và A2 staged cùng signed index. CLI từ chối replay B1 và dùng report B1 cho
+A2, SHA state/NOR/A/B nguồn giữ nguyên. Đã lưu archive và dọn overlay sau
+đối chiếu SHA. Base `3a1c988`, chưa commit/CI mới. Đợt này chưa boot ARM64 hay
+confirm A2 thật. Phần native tiếp theo là nối đầu vào job 3 từ trạng thái A2
+đã xác nhận và xác minh bộ ký đầy đủ. Cold reopen r22 vẫn chờ duyệt riêng.
+[Contract xác nhận A2](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 xác nhận A2](build/evidence/rl09-vmware-release-proof-20261207/successor-health-cp1-evidence.tar).
+
+**RL09 CP1 install/activate A2 — 08/12/2026.** Trong phạm vi harness RL09
+đã duyệt, nối fork B1→A2 với Supervisor `reserve → hold → prepare → install
+→ activate`. Runner kiểm thứ tự, scope Root, receipt, SHA hai slot và sector
+NOR trước khi chấp nhận kết quả awaiting reboot. Native VMware đạt 35/35.
+Preflight r21 xác minh bundle A2 đã stage và từ chối chạy thiếu staged input
+trước khi tạo output. SHA state/NOR/A/B nguồn không đổi. Archive đã đối chiếu
+SHA giữa Windows và VMware, đã dọn overlay chuyển nguồn. Base `3a1c988`,
+chưa commit/CI mới. Đợt này chưa boot guest, cài A2 hay xác nhận A2.
+Tiếp theo nối target boot/confirm/release cho generation 2 bằng report install.
+Bản sửa cold reopen r22 vẫn chờ duyệt phạm vi riêng.
+[Contract job 2](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 install/activate A2](build/evidence/rl09-vmware-release-proof-20261207/successor-install-cp1-evidence.tar).
+
+**RL09 CP1 reserve-only A2 — 08/12/2026.** Thêm đường reserve B1→A2 trên
+fork mới với catalog và retained inventory cùng boot. Guest chỉ chuyển
+bundle đã pin tới Root reserve, không hold/install/activate. Native 32/32,
+CLI parent r21 thật từ chối nếu thiếu staged A2 trước khi tạo thư mục.
+Đã lưu bằng chứng và dọn overlay. Chưa boot guest hay cấp reservation thật.
+[CP1 reserve A2](build/evidence/rl09-vmware-release-proof-20261207/successor-reserve-cp1-evidence.tar).
+
+**RL09 CP1 nối policy job 2 — 08/12/2026.** Probe nguồn có thể nhận A2 đã
+stage, kiểm lại signed bytes và ghép policy preview với đúng job ID của
+branch plan. Harness dùng chung bộ dựng năm Root policy. Native 31/31,
+reserve/hold/prepare/install/activate của job 1 khớp từng byte với state r21.
+A2 thử bằng catalog fixture, chưa boot guest hoặc cài A2. SHA parent giữ
+nguyên. Đã lưu archive và dọn bản sao ext4, policy trích và overlay tạm.
+[CP1 nối policy](build/evidence/rl09-vmware-release-proof-20261207/policy-handoff-cp1-evidence.tar).
+
+**RL09 CP1 staging A2 — 08/12/2026.** Runner xác minh integrity theo
+signed manifest, kernel và kích thước slot, rồi stage A2 từ r21. Bundle
+64.522.060 byte staged có SHA đúng bản ký. Template v4 chưa có job ID.
+Native 30/30. R21 giữ nguyên SHA state/NOR/A/B. Dọn overlay truyền tạm
+sau khi lưu archive; giữ `r21-a2-staged-inputs` trên VMware để dùng cho
+job 2. Chưa boot guest hoặc chạy reserve/install/activate.
+[CP1 staging A2](build/evidence/rl09-vmware-release-proof-20261207/stage-source-cp1-evidence.tar).
+
+**RL09 CP1 retained inventory job 2 — 08/12/2026.** Harness gọi Root
+`--inspect-config-retention` dạng chỉ đọc trước startup Manager. Kiểm cặp
+reservation metadata/records của predecessor, hai signed slot, journal và
+source release. Quota blocker được giữ trong report; preview chỉ dựng khi
+Root không báo blocker. Native 29/29. Đối chiếu offline r21 xác nhận A0/B1,
+job 1, registry rev5 có release, rolling head rev6. SHA gốc của state,
+NOR, A/B giữ nguyên. Đã lưu bằng chứng và dọn 279.597.056 byte bản sao
+state cùng overlay tạm. Chưa chạy Root probe trong guest ARM64.
+[CP1 retained source](build/evidence/rl09-vmware-release-proof-20261207/retained-source-cp1-evidence.tar).
+
+**RL09 CP1 branch plan job 2 — 08/12/2026.** Probe nguồn tạo preview v1
+cho binding local của catalog, nối manifest candidate đã xác minh. Guard
+chặn store format 3, reset, nhiều binding và candidate sai slot/generation.
+Native VMware 28/28. Decoder C++ đọc và xuất lại exact bytes của preview
+thử dùng parent r21, manifest A2 và catalog fixture. Đầu ra preview không
+cấp quyền, Root vẫn cần catalog mới và retained inventory để reserve.
+Đã lưu archive và dọn overlay, binary kiểm thử tạm. Chưa boot guest hoặc cài A2.
+[CP1 branch plan](build/evidence/rl09-vmware-release-proof-20261207/successor-plan-cp1-evidence.tar).
+
+**RL09 CP1 nguồn job 2 — 08/12/2026.** Host runner có probe riêng để fork
+snapshot đã xác nhận, boot slot nguồn một lần và quan sát Manager catalog
+qua IPC cùng inventory thật. Kiểm phiên bản đầy đủ, boot, deadline, SHA ảnh
+signed và NOR ngoài giảm counter tự nhiên. Report probe không cấp install
+authority. Ubuntu VMware native runner 27/27, Manager catalog process 4/4,
+và `--successor-inputs` đọc lại parent r21 chọn đúng A2. SHA archive đã đối
+chiếu, đã dọn overlay truyền tạm. Chưa boot probe nguồn ARM64. Gộp kiểm
+capacity vào append plan vẫn chờ xác nhận phạm vi theo AGENTS.md.
+[Contract nguồn job 2](docs/development/rl09-remaining-integrated-gates-plan.md#điều-kiện-nối-job-và-rollover),
+[CP1 nguồn job 2](build/evidence/rl09-vmware-release-proof-20261207/catalog-source-cp1-evidence.tar).
+
+**RL09 r22 — cold reopen CP2 và đầu vào A2 (08/12/2026).** Cold r22 boot từ
+parent r21 đã đối chiếu sáu ảnh. Manager, Runtime và Connector đều healthy,
+bao gồm archive. Main gửi confirm tới Root. Intent và plan durable ở 511 và
+929 ms. Kiểm native health cuối ở 972 ms. `boot_capture` cuối báo
+`window_closed` khi đã quá 35 ms, stop=false; chưa grant send. Head offline rev10 có
+checkpoint cũ và admission/intent/plan của boot mới; registry rev5 giữ release.
+NOR chỉ đổi `BOOT_B_LEFT` 3→2 do boot, tail giữ nguyên. Rollback chưa chạy.
+Đã xác minh hai archive SHA và dọn 739.418.112 byte ảnh sao trùng/bản offline,
+giữ state/NOR lỗi và parent. Trình tự fallback chỉ được chạy sau cold PASS,
+với `--fallback-output` của runner. Không khởi động lại ảnh đã tiêu thụ.
+
+Runner thêm `--successor-inputs` dạng chỉ đọc. CP1 native 26/26 và chạy thật
+trên parent r21 chọn B→A2, generation 2. Raw slot, NOR, scope confirm/release,
+signed index/bundle/image/manifest khớp. Phiên bản patch của A2 là 3 theo thứ
+tự ký có hai ảnh factory. RAUC `codesign` đạt 4/4 bản r21. Job 2 còn cần
+Manager catalog thật trên B và chuỗi
+reserve/install/activate của Root. Data A/B, rollback và job 2–5 vẫn mở.
+[Terminal r22](build/evidence/rl09-vmware-release-proof-20261207/r22-terminal-evidence.tar),
+[CP1 đầu vào A2](build/evidence/rl09-vmware-release-proof-20261207/successor-cp1-evidence.tar),
+[chữ ký r21](build/evidence/rl09-vmware-release-proof-20261207/r21-a2-codesign-evidence.tar).
+CP0 bench padding chỉ tiết kiệm khoảng 0,76 ms/lần trên ARM64 user-mode.
+Đề xuất gộp kiểm capacity vào append plan để bỏ lần kiểm foreground lặp
+trước stage, chờ duyệt phạm vi giao diện LAB.
+[Kế hoạch](docs/development/rl09-prepared-grant-read-plan.md#đề-xuất-cp1-sau-cold-reopen-r22--kiểm-capacity-cùng-bước-append-plan).
+
+**RL09 r22 — quota fixture IEC104, CP1 native (07/12/2026).** Đọc offline
+SQLite r21 xác nhận archive từ 171 lên đúng giới hạn 256 row, integrity OK,
+page count 9/128. Snapshot cold cuối báo duy nhất `archive_ready=false`,
+Manager/Runtime và binding generation vẫn khỏe. Fixture RL09 dùng 16.384 row,
+1.024 page từ trước bootstrap cho mọi boot, giữ cadence, retention, quota
+enforcement và dữ liệu. Native VMware runner 25/25; IEC104 store 4/4, gồm quota
+giữ qua ACK/reopen và chỉ append lại sau prune thật. Bản runner thử đầu cần
+thay mirror cũ bằng overlay hash khớp và namespace có UID fixture. Đã chốt
+overlay r22 trên parent r21 đã confirm/release. Không commit/CI mới.
+[Quota r21](build/evidence/rl09-vmware-release-proof-20261207/r21-archive-quota-evidence.tar),
+[CP1 r22](build/evidence/rl09-vmware-release-proof-20261207/r22-archive-fixture-cp1-evidence.tar).
+
+**RL09 release sau r19 — 07/12/2026.** Admin duyệt exact source pin cho
+rolling release và diagnostic failure trước dispatch. Đã thêm pin read-only
+do Publisher tạo, kiểm full raw bank/head/activation, Root metadata/policy,
+reader/signed pair, boot, NOR và deadline original. CP1 native 60/60 và ARM64
+ba helper đạt. Snapshot exact 246 tệp, gồm ba file frozen theo Admin, đã
+đối chiếu và ký mới r21. Startup, signed install/activation, Main receipt,
+independent inspect và source release đạt. Đọc offline từ bản sao state ext4
+sau khi target dừng xác nhận registry revision 5 và release đã lưu bền vững.
+Hash state, NOR và hai slot nguồn khớp trước/sau. Đã dọn 279.597.056 byte
+bản sao và tệp trích registry sau khi lưu bằng chứng. Cold reopen r21 boot
+đúng B rồi dừng trong khi chờ terminal Root. Main báo `backend_unavailable`,
+0 confirm/rollback. Kiểm offline xác nhận active head rev8 có checkpoint và
+chỉ có admission mới, registry rev5 còn release. CRC NOR hợp lệ, trong env
+chỉ đổi counter B từ 3 xuống 2. Rollback chưa chạy. Đã dọn 725.549.056 byte
+ảnh sao trùng và bản sao kiểm offline, giữ state/NOR lỗi và parent đã xác nhận.
+Đã dọn
+1.840.349.184 byte ảnh r19 sau khi lưu terminal. Giữ closed install
+snapshot làm evidence. Job 2–5 và rollback thực còn mở.
+[Kế hoạch và contract](docs/development/rl09-rolling-source-release-plan.md),
+[source release r21](build/evidence/rl09-vmware-release-proof-20261207/r21-target-health-evidence.tar),
+[kiểm tra release offline r21](build/evidence/rl09-vmware-release-proof-20261207/r21-target-offline-evidence.tar),
+[terminal cold](build/evidence/rl09-vmware-release-proof-20261207/r21-cold-terminal-evidence.tar),
+[cold offline](build/evidence/rl09-vmware-release-proof-20261207/r21-cold-offline-evidence.tar).
+
+**RL09 r18 terminal / r19 CP1 — 07/12/2026.** R18 signed install, activation
+và durable receipt/last-good đạt. Read-only inspect v1 đi vào kiểm process và
+dừng vì các service đã bị reap. Registry offline rev4, chưa source release.
+R19 chuyển inspect vào khoảng sau health actor reap và trước shutdown service,
+giữ deadline actor gốc và tối đa 60 giây. Runner 23/23 và Supervisor 34/34 sau
+khi chọn `/run` riêng của Root thay cho bind path do host user sở hữu. Signed
+snapshot r16 đã đối chiếu, payload r19 mới. R19 đạt signed install/activation,
+Main `receipt_verified` và independent inspect. Source release trả
+`not_sent/expired`, broker 0. Registry offline còn rev4. Cold reopen,
+fallback và job 5 chưa đạt.
+Đã đối chiếu archive và dọn 1.838.653.440 byte cấp phát của r18. Giữ artifact
+startup đã xác minh và signed content còn tham chiếu.
+[Terminal r18](build/evidence/rl09-vmware-r18-20261207/r18-evidence.tar),
+[CP1 r19](build/evidence/rl09-vmware-r19-20261207/cp1-verified-rerun.tar),
+[terminal r19](build/evidence/rl09-vmware-r19-20261207/summary.md).
+
+**RL09 đầu vào job 5 — 07/12/2026.** Runner opt-in chuẩn bị đủ A0/B0 và
+B1/A2/B3/A4/B5 dưới cùng CA LAB. R20 build đạt, RAUC `info` xác minh 7/7
+theo policy codesign và binding manifest; raw SHA-256 khớp index. R20 startup
+B→A→A đạt, chưa seed dữ liệu. Native runner đạt 24/24 và retention v3 15/15
+trong overlay riêng. Tiếp tục dùng actual Manager catalog và
+checkpoint/reclaim actor cho chuỗi job qua quota, còn phải chạy tích hợp.
+[Bộ ký r20](build/evidence/rl09-vmware-job5-release-set-20261207/signed-release-evidence.tar).
+
+**RL09 r17/r18 — 07/12/2026.** R17 data opt-in dừng trước reserve vì lần
+IEC104 GI đầu chưa đạt `(2.5, 0)`. Chưa witness hay cài slot. Đã lưu terminal
+và dọn 1.363.021.824 byte ảnh/payload lỗi. R18 OTA-only đang chạy từ cùng
+startup snapshot, payload fix inspect v1 đã CP1. CP1 độc lập 23/23 cho GI
+bounded và host fallback chuyển witness từ predecessor, chạy hai mode đủ
+bốn boot trong fixture. Host fallback r18 pin riêng đúng runner đã kiểm,
+các helper guest giữ source của r18. Chưa kết luận cold/fallback thực tế.
+[Terminal r17](build/evidence/rl09-vmware-r17-20261207/r17-evidence.tar),
+[CP1 fallback và data](build/evidence/rl09-vmware-fallback-witness-20261207/cp1-evidence.tar).
+
+**RL09 r16 CP2 và sửa harness r17 — 07/12/2026.** Target B có một grant,
+NOR readback sau writer và Main `receipt_verified`. Offline head rev6 có exact
+intent/plan/receipt/last-good và NOR khớp whole-sector. R16 exit 1 ở lệnh
+inspect độc lập do gửi policy v2 vào CLI read-only v1; registry còn rev4,
+chưa source release. Admin duyệt sửa payload inspect v1 và regression, giữ
+foreground v2. Native r17 đạt 20/20 trên VMware. R17 đã bắt đầu nhánh pre-OTA
+từ startup đã đóng của r16 và dùng lại signed input đã đối chiếu, bỏ lượt
+ký và boot startup lặp lại. Đã dọn 1.520.197.632 byte ảnh r16 đã dùng, bản
+sao readback và khóa LAB sau khi lưu bằng chứng. Chưa ghi pass target r17,
+cold reopen/fallback hoặc job 5.
+[Bằng chứng r16](build/evidence/rl09-vmware-r16-20261207/summary.md),
+[CP1 r17](build/evidence/rl09-vmware-r17-20261207/cp1-evidence.tar).
+
+**RL09 r16 CP1 — 07/12/2026.** Native Ubuntu VMware đạt 280/280 (227
+journal/reader, 2 user namespace, 13 confirmation scope, 38 owner/clock).
+ARM64 build đạt, đối chiếu 210/210 tệp Windows/native/ARM và helper cuối
+`0822d1ff74d6171e1db6bd53de66d222a204c19c2ba388739ddd1c6b2011b852a`.
+QEMU r16 đạt signed startup và install/activation. Signed payload của r16 giữ
+kịch bản cũ để cô lập đường Main nhận receipt.
+[Bằng chứng CP1](build/evidence/rl09-vmware-r16-20261207/cp1-evidence.tar).
+
+**RL09 r15 CP2 — 07/12/2026.** Startup/build/activation, grant một lần và
+whole NOR readback đạt. Offline head rev6 có exact intent/plan/receipt/last-good
+khớp whole sector NOR. Main chưa có `receipt_verified`, source chưa release.
+Cold reopen/fallback chưa chạy. R15 exit 1, đã dọn 4.147.879.936 byte cấp phát
+sau khi lưu bằng chứng. Đã duyệt r16 mỗi inspect tối đa một commit và diagnostic
+deadline/boot ở các guard.
+[Kết quả r15](build/evidence/rl09-vmware-r15-20261207/summary.md).
+
+**RL09 dữ liệu pre-OTA CP1 — 07/12/2026.** Admin duyệt phạm vi fixture
+data/job5. Đã thêm opt-in pre-OTA witness và đối chiếu các store sau boot,
+chưa chạy signed scenario mới. Native Python overlay đạt 19/19 sau thay đổi
+ghi witness một lần và fsync. Đã đối chiếu 6/6 tệp Windows/VMware. Đường actual
+job2–5 còn chờ triển khai. Đã cập nhật
+[quy trình kiểm thử](docs/development/testing-checkpoints.md#rút-ngắn-đường-kiểm-tích-hợp-trên-vmware).
+[Bằng chứng CP1](build/evidence/rl09-vmware-data-gate-fsync-20261207/cp1-evidence.tar),
+[technical](docs/development/native-service-persistence.md#fixture-dữ-liệu-pre-ota-cho-signed-qemu).
+
+**RL09 r15 CP1 — 07/12/2026.** Rolling Root latch one-shot trước send; khi
+writer đã reap và NOR after khớp, inspect được xác thực có thể reconcile
+receipt/last-good theo exact committed plan, trong storage window riêng.
+Publisher giữ pin old/new để reopen trong cùng process sau lỗi exchange/sync.
+Native đạt 226 + 2 ca journal/reader, 13 ca confirmation scope và 38 ca
+owner/clock. Native và ARM64 build song song, closure khớp 210/210 với Windows.
+Đã dọn scratch native và tệp chuyển source. Base `3a1c988`, chưa commit/CI.
+[Bằng chứng CP1](build/evidence/rl09-vmware-r15-20261207/cp1-evidence.tar).
+
+**RL09 r14 CP2 — 07/12/2026.** ARM64 parity 210/210, startup, signed
+install/activation và bootstrap B đạt. Grant gửi 946,374 ms và NOR readback
+963,193 ms kể từ lúc Root vào xử lý. Main deadline gốc hết trước durable
+receipt. Offline head rev4 có intent/plan, NOR 256 KiB khớp chính xác after
+của plan, marker khớp operation/boot và `B_LEFT=3`. Không có receipt/last-good,
+Main pending. Exit 1, archive đã xác minh, dọn 4.141.989.888 byte cấp phát.
+Admin duyệt r15 storage-only sau khi xác nhận điều kiện readback này.
+[Bằng chứng r14](build/evidence/rl09-vmware-r14-20261207/summary.md).
+[Kế hoạch r15](docs/development/rl09-post-effect-receipt-plan.md).
+
+**RL09 r14 CP1 — 07/12/2026.** Admin duyệt read phase sau durable plan và
+timing grant. Publisher dùng một immutable snapshot cho reader/capacity,
+chặn write trong phase và kiểm lại active head/bank trước grant. Writer
+giữ original window và đối chiếu NOR preimage. Native đạt 208/208 ca
+trên cùng binary, gồm 206 trong sandbox Root và 2 ca riêng trong user namespace.
+Đo hai lượt đọc bank thay cho ba. Lượt đầu sửa phép đếm kích thước bank fixture.
+Build helper không dùng rolling và 13/13 ca `RaucConfirmationScope` đạt thêm.
+Đã dọn scratch native và tệp chuyển source. Base `3a1c988`, chưa commit/CI.
+[Bằng chứng CP1](build/evidence/rl09-vmware-r14-20261207/cp1-evidence.tar).
+
+**RL09 r13 CP2 — 07/12/2026.** ARM64 Release và provenance 210/210 đạt.
+QEMU startup, signed install/activation và cold boot bootstrap B đạt.
+Main confirm ghi intent tại 451,683 ms, plan tại 848,190 ms rồi unwind sau
+reader check của prepared grant. Offline head revision 4 có intent và plan,
+chưa receipt, outcome hay last-good. NOR vẫn `B_LEFT=0`, chưa có marker.
+Pipeline exit 1, đã xác nhận không có QEMU còn chạy, lưu archive/readback rồi
+dọn 4.144.283.648 byte cấp phát trên VMware. Còn target health/release, cold
+reopen, fallback dữ liệu và job 5/quota. [Evidence r13](build/evidence/rl09-vmware-r13-20261207/summary.md).
+[Kế hoạch prepared grant đã duyệt cho r14](docs/development/rl09-prepared-grant-read-plan.md).
+
+**RL09 r13 CP1 — 07/12/2026.** Đã tách kiểm staging của rolling foreground
+khỏi full authorization trước ghi và trước exchange. Intent/plan vẫn độc lập
+và durable trước RAUC grant, với deadline Main gốc. Native Ubuntu VMware
+Noble/ext4 đạt 78/78. Lượt đầu có hai lỗi trong fixture về tên record và khóa
+khi mở lại, đã sửa và lưu cả hai log. Cổng parity dừng trước ký vì VMware còn
+header `hardware_registry_store.hpp` cũ. Bản Windows được pin vào overlay chỉ
+đọc, native chạy lại đạt 78/78 và đối chiếu 210 source/header với Windows đạt.
+Đã dọn tệp chuyển source và scratch native/ext4. Base `3a1c988`, chưa commit/CI.
+[CP1 sau khi pin](build/evidence/rl09-vmware-r13-20261207/cp1-pinned-evidence.tar).
+
+**RL09 r12 CP2 — 07/12/2026.** QEMU startup và signed install/activation đạt.
+Cold boot B commit rolling bootstrap head với 239 ms fresh proof còn lại.
+Main confirm dừng trong prepare plan sau durable intent. Offline replay chỉ
+trên bản sao ext4 thấy head3 có admission/intent nhưng chưa có plan, receipt
+hoặc last-good. NOR chưa có health marker. [Evidence r12](build/evidence/rl09-vmware-r12-20261207/summary.md).
+Admin duyệt giảm kiểm lặp ở ghi bank/head-stage của rolling foreground, giữ
+full authorization trước stage và ngay exchange. [Kế hoạch](docs/development/rl09-rolling-confirmation-deadline-plan.md).
+RL09 còn target health/release, cold reopen, rollback dữ liệu và job 5/quota.
+
+**RL09 r12 CP1 — 07/12/2026.** Admin Coordinator duyệt tách prepare và exchange
+head. Đã triển khai ghi vùng dự phòng dưới startup scope có hạn 5 giây và
+công bố head dưới fresh proof trong operation gốc 30 giây. Native Noble/ext4
+đạt 58/58 ca, gồm stop, đổi reset/activation, hết hạn, mutate staging, lỗi
+sync sau exchange, reopen các cut và append/compaction. ARM64 build đạt,
+210/210 source/header khớp Windows/native/ARM64 trước/sau build. R12 ký đủ
+A0/B0/B1/A2. Archive CP1 đã xác minh SHA-256, tệp chuyển và
+scratch r12 đã dọn. [Evidence CP1](build/evidence/rl09-vmware-r12-20261207/cp1-evidence.tar)
+và [kế hoạch đã duyệt](docs/development/rl09-health-bootstrap-commit-plan.md).
+Base `3a1c988`, chưa commit/CI. RL09 vẫn mở.
+
+**RL09 QEMU r11 — 07/12/2026.** Native 30/30, ARM64 và provenance
+210/210 đạt. QEMU startup và signed install/activation đạt. Cold boot B
+ghi bank và staged head rồi hết hạn trên đồng hồ guest. Active head vẫn
+zero, stop chưa bật, session còn hợp lệ. [Bằng chứng r11](build/evidence/rl09-vmware-r11-20261207/summary.md).
+Đã trình [kế hoạch tách chuẩn bị và công bố head](docs/development/rl09-health-bootstrap-commit-plan.md)
+cho Admin Coordinator. RL09 chưa có target health của cohort hiện tại, cold
+reopen, rollback dữ liệu dịch vụ hoặc chuỗi signed job 5. Base `3a1c988`, chưa commit/CI.
+
+**RL09 QEMU r10 — 07/12/2026.** Provenance health helper khớp 210/210
+tệp native/ARM64. Startup và signed install/activation đạt. Cold boot B
+dừng ngay sau lần ghi bank đầu với record/file error `cancelled`. Active và
+staged head vẫn zero. Không có xác nhận health. Đã lưu archive và SHA-256.
+[Bằng chứng r10](build/evidence/rl09-vmware-r10-20261207/summary.md). R11 đưa
+kiểm ngữ nghĩa ra một lần trước ghi, tiếp tục đọc lại bytes và checkpoint
+identity ở các mốc commit, giữ guard và thêm timing để xác định nguyên nhân
+cancellation. Base `3a1c988`, chưa commit/CI. RL09 vẫn mở.
+
+**RL09 QEMU r8 — 07/12/2026.** Native 43/43 và ARM64 4/4. Startup,
+signed install và activation đạt. Cold boot tới B, qua record verification
+rồi dừng ở kiểm tra `bootstrap signed boot scope`. State cho thấy lần ghi
+bank đầu chưa xảy ra. [Evidence r8](build/evidence/rl09-vmware-r8-20261207/summary.md).
+Trong scope health owner đã duyệt, r9 lấy proof sau lần đọc metadata và
+activation quy mô lớn, tách mã lỗi boot/pair/policy và chạy hồi quy hết hạn
+giữa bank sync và head exchange. Base `3a1c988`, chưa commit/CI. RL09 vẫn mở.
+
+**RL09 r9 native.** Trên VMware/Noble với scratch ext4, 29/29 ca bootstrap,
+revocation, commit-cut và lineage đạt. Lượt build đầu thấy lỗi fixture gán
+`optional` vào `string` và hai header lệch mirror. Đã sửa fixture, dùng overlay
+header cho native, rồi so manifest dependency của health helper. Trong 210
+tệp source và header, chỉ hai header lineage lệch giữa bản native và ARM64 r9.
+R9 qua startup và install/activation rồi dừng trước target health. Ảnh và khóa
+tạm đã dọn sau khi archive khớp SHA-256. R10 có overlay chung và đã đối chiếu
+210/210 tệp trước/sau build ARM. Đã ký đủ A0/B0/B1/A2 và qua startup B→A→A.
+Install đang chạy. [Checkpoint r9](build/evidence/rl09-vmware-r9-20261207/summary.md).
+
+**RL09 trên Ubuntu VMware — cohort r7, 07/12/2026.** Startup B→A→A,
+signed install và activation đạt. Cold boot B dừng tại xác minh Root record
+lease trước health confirmation. Đã lưu và đối chiếu SHA-256 báo cáo, lệnh,
+log serial và manifest đầu vào theo từng probe. [Bằng chứng r7](build/evidence/rl09-vmware-r7-20261207/summary.md).
+Theo phạm vi đã duyệt, đang kiểm regression để giảm chi phí xác minh retention
+và tách mã lỗi. Sau đó dựng cohort r8 mới, kiểm health, confirm/reopen, rollback
+và đối chiếu các điều kiện reader/job 5 trước khi đóng RL09.
+[Tài liệu LAB](docs/development/rl09-qemu-vmware.md). Base `3a1c988`, chưa commit/CI.
+
+**CP1 hoàn tất: replay guard health checkpoint — 07/12/2026.**
+
+Trong M6.2, `HistoryIndex` yêu cầu install predecessor trước khi replay
+generation sau health checkpoint; `Journal::scan` chỉ giữ view mà publisher đã
+commit. Schema, bytes bền vững và ELF note không đổi. Ubuntu VMware/Noble build
+`sbk-edge-root-reader-source-tests` thành công; nhóm native focus đạt **18/18**
+ở các test chính và **42/42 ca C++ duy nhất** sau khi thêm bootstrap,
+parameterized no-effect/commit-cut/fallback/revocation. Parser ELF offline chạy
+riêng thêm **13/13** trên VMware. Lượt đầu 10 ca fail vì fixture nằm trên `/tmp`
+tmpfs của bwrap; cùng source/binary chạy lại với scratch ext4 thì toàn bộ nhóm
+liên quan đạt. Sau cập nhật replay guard, lượt hồi quy mới đạt 15/15 runner và
+32/32 Supervisor COW; kết quả cùng log riêng ở checkpoint dưới.
+
+Build thêm năm helper host hoàn tất 11 bước. `rauc_health_owner_contract_test`
+đạt 4/4 và `rauc_activation_variants_test` đạt 4/4 trong Noble dưới UID/GID
+1000. Lần gọi trực tiếp trên host Jammy không được tính: host thiếu GLIBC 2.38
+và GLIBCXX 3.4.31/3.4.32 của binary Noble; log được giữ để truy vết.
+
+Helper ARM64 đã strip/stage với closure 7 ELF, 7.691.600 bytes, SHA-256
+`a9a978897bddb1630ccc5a3b8834fdcca4168d568e3d134543773ba1060cbcf6`. Sau khi
+đặt mode 0755, phép đo ELF chỉ đọc pass và helper SHA khớp manifest; không chạy
+helper. Một query read-only qemu-user ở lượt trước không phải boot A/B và không
+thuộc kết quả checkpoint native này. Lượt này không chạy QEMU.
+
+**CP1 native: regression COW sau cập nhật replay guard — 07/12/2026.**
+
+Trên Ubuntu 22.04 VMware, dùng rootfs Noble/Python 3.12.3 trong bwrap và
+scratch ext4: `rl09_cow_runner_test.py` đạt **15/15**, còn
+`supervisor_cow_job_test.py` đạt **32/32** dưới root namespace với `/run`
+tạm. Lượt Supervisor dưới UID 1000 thoát 77 theo guard môi trường trước khi
+chạy test, không tính là lỗi sản phẩm. Lượt Jammy/Python 3.10 đạt 14/15 rồi
+dừng ở API `hashlib.file_digest` không có trong interpreter đó; không tính
+kết quả. Đối chiếu SHA sáu source giữa mirror và VMware; scratch
+`sbk-rl09-*` đã rỗng rồi xóa, cuối lượt không còn tiến trình `make`. Log và
+source hash ở [bằng chứng COW](build/evidence/native-cow-header-regressions-20261207-r1/report.json).
+
+Ảnh Apport là crash của GNU Make 4.3 khi gọi Buildroot `printvars`, tại
+`handle_function()`; kiểm tra package trên VMware không thấy sai khác. Điều
+này phù hợp với workaround Make 4.3 `printvars` trong Makefile Buildroot, nhưng
+không đủ dữ liệu để xác định chính xác biến gây crash. Runner OK3562-C hiện
+dùng `show-info`, không còn gọi `printvars`. Không gửi Apport report, không
+chạy lại Buildroot trong checkpoint này. RL09 vẫn mở: chưa chạy signed A/B
+boot, NOR/readback/confirm/rollback, QEMU hoặc board/HIL.
+
+Evidence [native checkpoint](build/evidence/native-health-checkpoint-guard-20261207-r1/report.json),
+log build/test và source hash cùng thư mục. Đã xóa scratch test rỗng và overlay
+hardlink cũ sau khi xác minh không có cấu hình build/process tham chiếu; giữ
+build cache native và evidence. Goal tiếp tục theo roadmap M6.2 đã duyệt. Gate
+kế tiếp vẫn là signed A/B boot với NOR/readback/confirm/rollback qua QEMU ARM64
+hoặc board/HIL; checkpoint regression bên dưới chưa chạy gate đó.
+
+**CP1 native: ELF reader floor lineage v3 — 07/12/2026.**
+
+Trong scope M6.2, actor rolling mới quảng bá v3. `FileView` công nhận v3 khi
+có đủ note rolling và Profile3 đã đo. Actor Profile3 trước đó và CLI inspect
+window giữ v2. R1 build 23 bước. R2/R3 đạt 65 ca gồm 17 lineage/health/retained,
+30 reader policy, 5 FileView, 9 CLI và 4 Supervisor. Actor v3/v2 giữ đúng note
+sau strip. Đối chiếu 76 nguồn, 5 contract input và 8 ELF. Evidence
+`build/evidence/native-health-lineage-floor/`; đã dọn tệp tạm hai máy.
+Base `3a1c9883`, chưa commit/CI. Chưa cấp phép writer hoặc thay ảnh đã ký.
+Tiếp theo pin frontier theo generation và ghép thử vào retirement planner.
+
+**CP1 native: reader lineage v3 — 07/12/2026.**
+
+Trong scope M6.2, reader v3 dùng phạm vi retirement như v2, với frontier
+rolling canonical thay cho legacy witnesses. Nó kiểm generation, digest
+last-good, hai slot sau prefix và replay kề sau. Writer/retire còn khóa, ELF
+note hiện tại giữ nguyên. R3 fixture sai digest all-zero. R4/R5 chỉnh fixture
+và observation boot. R6 đạt 60 ca gồm 17 lineage/health/retained (4,007 s),
+30 reader policy, 9 CLI và 4 Supervisor trên Ubuntu VMware. Đối chiếu 76
+nguồn, 5 contract input và 8 ELF, dọn tệp tạm cả hai máy. Evidence
+`build/evidence/native-health-lineage-reader/`, base `3a1c9883`, chưa commit/CI.
+Bước sau nối reader floor với ELF mới và pin frontier theo generation cho
+retirement planner. RL09 còn mở.
+
+**CP1 native: job kế nhận rolling last-good — 07/12/2026.**
+
+Trong scope M6.2, Root policy nhận map `records.retained_health_windows` từ
+reservation cũ tới kho riêng. `Retained` giữ khóa head đã commit, kiểm sáu
+record activation và trạng thái đã đóng rồi cấp last-good cho job kế. R1 lỗi
+chuyển kiểu của fixture. R2 build năm bước gồm actor activation/retention v2.
+R3 đạt 90 ca gồm 47 Root (36,228 s), 30 reader policy, 9 CLI và 4 Supervisor.
+Ca hai reservation trên ext4 từ chối digest sai, nhận last-good revision 2,
+hoàn tất install journal bằng readback mô phỏng và giữ nguyên head job 1.
+Base `3a1c9883`, chưa commit/CI. Evidence `build/evidence/native-health-window-retained/`
+đối chiếu 76 nguồn, 5 contract input và 8 ELF. Đã dọn tệp tạm hai máy.
+Bước tiếp theo là giữ frontier rolling qua lineage retirement để kiểm đủ chuỗi
+reclaim rồi chạy job 5. Boot A/B ảnh ký và RL09 còn mở. Đợt này dùng native.
+
+**CP1 native: rolling health ở actor xác nhận boot — 07/12/2026.**
+
+Trong scope M6.2 đã duyệt, actor mới có mode target/fallback cho head đã
+commit. Nó giữ khóa và reader floor đã xác minh, rồi mở phạm vi I/O riêng
+cho startup recovery và từng yêu cầu confirm. Foreground dùng lại admission,
+intent, plan, receipt và last-good của Root actor. Compaction chỉ chạy khi
+journal đã đóng. Supervisor nối policy v2, kiểm root trùng reservation và
+cùng scope với source release. Actor tự khởi tạo ở boot đầu khi head chưa
+commit và activation ledger hợp lệ. R3 nhóm Supervisor đạt, fixture C++ hết
+500 ms khi ghi nhiều record. R4 build 6 bước, dùng đồng hồ điều khiển trong
+fixture và giữ hạn startup đã cấp trong actor. R5 đạt 89 ca native gồm 46 Root
+(33,565 s), 30 reader policy, 9 CLI và 4 Supervisor với actor mô phỏng. Kiểm hết
+hạn sau plan, recovery receipt/last-good và hủy compaction trước exchange.
+Đối chiếu 76 nguồn, 5 contract input và 7 ELF. Evidence
+`build/evidence/native-health-window-foreground/`. Tmp năm lượt và manifest
+đã dọn trên hai máy. Không QEMU, commit hoặc CI. Job kế chưa đọc được last-good
+từ rolling storage. Signed A/B confirm/rollback và timing target còn mở.
+
+**CP1 native: bootstrap qua actor Root sau boot — 07/12/2026.**
+
+Mode `--bootstrap-config-window` dùng policy, kho đã reserve và activation
+ledger của reader phục hồi. Đo native boot, startup, signed slot pair và reader
+floor trước cấp scope I/O riêng chỉ cho commit đầu. Giữ expiry thấp nhất của
+operation và các bằng chứng. Scope bootstrap chặn append, capacity và compact.
+Review bỏ mở reservation đòi free floor do đã có metadata committed và khóa
+Root. R2 build 10 bước, R3 đạt 84 ca gồm 45 Root/release/bootstrap (32,086 s),
+30 policy và 9 CLI contract. Mode mới bị chặn ngoài LAB. Đối chiếu 76 nguồn,
+3 contract input và 7 ELF. Evidence `build/evidence/native-health-window-native-bootstrap/`.
+Tmp ba lượt và manifest chuyển đã dọn trên hai máy. Chưa có ca dương signed
+actor boot hoặc timing target. Bước tiếp theo nối publisher ở foreground health
+cho admission, intent, plan, receipt/last-good trong budget từng operation.
+Sau đó nối retained history vào install kế để chạy chuỗi job. RL09 vẫn cần
+signed A/B confirm và rollback giữ config/profile/data/credential. Goal active,
+đợt này chỉ native, không QEMU/commit/CI.
+
+**CP1 native: source release đọc rolling last-good — 07/12/2026.**
+
+Source release có thể mở rolling head qua cấu hình Root, đối chiếu sáu
+activation records và giữ các reader ELF thật trong suốt proof. Chỉ release
+khi window đã đóng và last-good khớp boot, slot, ảnh và NOR. Thêm regression
+target/fallback từ disk sau compaction và admission mới còn pending.
+R1 build tám bước. R2 đạt 84 ca chọn gồm 45 release/Root/bootstrap (32,706 s),
+30 policy và 9 CLI contract. Đối chiếu 76 nguồn, 3 contract input và 7 ELF.
+Evidence `build/evidence/native-health-window-source-release/`. Tmp hai lượt
+và manifest chuyển đã dọn trên hai máy. Chưa signed boot, grant release thực,
+writer foreground và retained history của job kế. Goal active, RL09 mở.
+
+**CP1 native: reserve kho health trước effect của installer — 07/12/2026.**
+
+Trong scope M6.2, policy records tùy chọn `health_window_root` yêu cầu hai
+reader thực từ candidate preflight và trust v2. Installer gắn kho đã provision
+với intent cuối ở bind callback trước disarm record/grant. Chỉ retry store còn
+trắng và đúng intent. Giữ nguyên hành vi ghi health Profile3, chưa chọn window
+ở đường xác nhận. Thay đổi installer, candidate gate, store và kiểm thử native.
+R1 build 13 bước. R2 đạt 84 ca chọn gồm 45 nhóm liên quan (48,176 s), 30
+policy và 9 CLI contract. Case mới kiểm bất biến inode/allocation khi retry,
+intent khác và ngắt sau bank sync. 76 nguồn, 3 contract input và 7 ELF đã
+đối chiếu. Evidence `build/evidence/native-health-window-reservation/`.
+Tmp hai lượt và manifest chuyển hai máy đã dọn. Chưa chạy signed install
+hay boot A/B, chưa bật writer. Tiếp ghép last-good vào nhánh source release.
+Goal active và RL09 mở.
+
+**CP1 native: reader phục hồi của actor Root — 07/12/2026.**
+
+Thêm target `sbk-edge-rauc-health-owner-window-lab` và mode
+`--inspect-config-window`. Mode mở head đã commit, đối chiếu sáu activation
+records với Root ledger và kiểm signed slot mapping, native boot và startup.
+View từ chối ghi, cấp capacity và compaction. Files actor, native source,
+health window/recovery, CMake, unit và CLI contract. R2 build 9 bước, R3 đạt
+526 ca chọn gồm 18 Root I/O/bootstrap, 470 reader/journal, 30 policy và 8 CLI
+contract. Ca mới kiểm open exact, last-good và từ chối ghi/capacity/compact
+hoặc activation khác. Actor mới có note sau strip, actor cũ giữ note cũ, cả
+hai từ chối role ngoài LAB. Đối chiếu 74 nguồn, 2 contract input, 5 ELF.
+Evidence `build/evidence/native-health-window-recovery/`. Tmp ba lượt và hai
+manifest chuyển đã dọn. R1 chặn source mirror cũ, đã sửa danh sách sync.
+Ca dương signed boot và writer foreground còn mở. Intent gắn kho phải là
+intent cuối sau khi Root xác minh đề xuất disarm, trước grant đầu tiên.
+Không commit/push/CI. Goal active, đợt này chỉ chạy native.
+
+**CP1 native: bootstrap health window bằng Root session — 07/12/2026.**
+
+Tiếp scope M6.2 đã duyệt. Thêm bootstrap_reserved trong publisher: nhận bank
+đã reserve, kiểm đúng Root record session, full history/inventory và activation,
+chặn current health/pending recovery, đo lại source tại commit cuts. Không
+allocate hoặc tự seed head đã commit. Thêm native regression với actual mapped
+Root records, missing terminal/admission, foreign session và cut recovery.
+Files tests/lab health window/owner, Root reader unit và technical đi cùng.
+R2 incremental 4 bước. R3 đạt đủ 521 ca chọn gồm 17 Root/Bootstrap (12,074 s),
+470 reader/journal (91,903 s), 30 policy và 4 CLI contract. Chín ca mới kiểm
+đúng active head ở bốn exception cut, giữ activation records/inode, từ chối
+thiếu terminal, admission có sẵn, session khác cùng bytes và mất owner. Đối
+chiếu 72 nguồn, 2 contract input và 4 ELF. Evidence
+`build/evidence/native-health-window-bootstrap/`. Tmp ba lượt và hai manifest
+chuyển đã dọn. Foreground actor chưa gọi handoff. Tiếp nối entrypoint Root với
+signed slot mapping và native boot proof trong M6.2 đã duyệt. RL09 mở, đợt này
+chỉ chạy native.
+
+**CP1 native: reader floor và Root I/O lease — 07/12/2026.**
+
+Trong scope M6.2 đã duyệt, thêm exact health-window ELF note/parser, FileView
+floor cho hai root, native read-only frontend và NativeSource gate. Actor cũ
+không tự nhận note. Root I/O lease giữ broker/reservation/session thực, pin
+metadata reset và reader, guarded clock giữ deadline/cancellation gốc. Publisher
+chọn explicit storage fixture hoặc Root scope, kiểm tại commit cuts. Thêm
+positive Journal/frontend và negative revocation/compaction cùng test note.
+Files tests/lab, tests/CMakeLists và Root reader unit; technical đi cùng.
+R4 đạt8Root I/O +470reader/journal +30policy +4CLI contract, không skip trong
+scope chọn. Review lifetime khóa copy/move của lease vì guarded clock tự trỏ;
+hai static assert kiểm compile. R5 incremental4steps, R6 đạt lại8/8Root I/O
+trong5,303s. Dùng lại504ca R4 theo72source/2contract input/4ELF: header owner
+chỉ thêm bốn delete; C++ ngoài Root fixture chỉ thêm hai static assert; hai
+ELF policy/actor không đổi. Coverage512ca ghép R4/R6, không một run512ca cuối.
+Có broker kernel credentials thật trong cùng process, metadata/record roots
+thực và hai ELF frontend. Journal/frontend positive; reader đổi, owner stop,
+peer mất, reset đổi, hủy/hết hạn đều deny và không renew bằng caller window
+mới. Owner mất giữa compaction không exchange active head. Broker giữ5s,
+original window4s. R2 fixture vượt limit20s rồi tiếp tục sau helper setup
+thất bại; đã sửa bound/guard và đo ELF trước handshake, log giữ lại.
+Evidence `build/evidence/native-health-window-owner/`; tmp6run/3manifest
+chuyển tạm đã dọn, giữ Debug cache. Dedicated-loop RaucV2TargetView nằm ngoài
+scope, không tính skip thành pass. Technical
+[native health checkpoint](docs/development/native-health-checkpoint.md#reader-floor-và-io-lease-của-root)
+đã cập nhật. Không full matrix/sanitizer/QEMU/board/commit/CI; chưa actual
+signed root mapping, native boot/source/NOR authority, replay boot sau GC,
+foreground writer hoặc migration. Tiếp compose authority/lifecycle/recovery
+thật; RL09 còn signed A/B confirm/rollback bảo toàn config/profile/data/
+credential. Goal active, đợt hiện tại chỉ native, không QEMU.
+
+**CP1 native: rolling health publisher — 06/12/2026.**
+
+Scope M6.2 đã duyệt. Refactor Store thành BasicStore<Model> giữ bytes/codec
+frontier cũ; thêm window model version1/magic riêng và publisher health dùng
+Journal hiện có. Snapshot chứa activated base hoặc frontier+suffix; atomic
+append/cut qua bank/head đã reserve, không recreate inode. Thêm12health Journal
+cycles/reopens, no-effect +boot mới, admission pending, immutable record và
+4process cuts compaction. Technical native-health-checkpoint đi cùng.
+R5 đạt10/10publisher,40,894s:12lượt Journal health thực với revision1–12,
+disk reopen/compaction giữ11records (fallback12),6inode store +owner.lock
+journal, không allocate/create/truncate sau reserve.4process exits compaction
+giữ journal result và retry đúng; no-effect trước/sau cut chỉ retire khi có
+health mới, pending admission chặn cut, fallback hai chiều giữ boot binding.
+Append marker last_record buộc cut ngay sau last-good, không sau no-effect mới.
+R1 compile dependent-name template; R3 có7lỗi publisher do pre-plan capacity
+yêu cầu plan đã tồn tại, đã sửa đúng contract Journal. R3 vẫn đạt435journal/
+Store và58durable; R5 dùng lại theo fingerprint source ngoài publisher block,
+70source/2ELF và ELF durable không đổi. Coverage503ca là ghép kết quả, không
+phải một run503ca. R4 incremental2steps. Evidence
+`build/evidence/native-rolling-health-publisher/`; tmp5run/3manifest đã dọn.
+Chưa nối actual reader floor/Root actor/ELF rollout, chưa migration Profile3;
+giới hạn4boot chỉ được vượt trong publisher native mới, không foreground cũ.
+Không actual boot/OTA job/NOR effect/sanitizer/full project matrix/ARM/QEMU/
+board/commit/CI. Tiếp actual reader declaration/floor và global Root resource
+owner/cancellation/reset/retention trước khi bật foreground. Goal active,
+RL09 còn signed A/B confirm/rollback bảo toàn config/profile/data/credential.
+
+**CP1 native: kho health checkpoint bền vững — 06/12/2026.**
+
+Scope M6.2 đã duyệt. Thêm primitive Linux atomic exchange hai allocated files,
+kho health checkpoint root riêng có binding inode/extent và hai bank/head cố
+định. Writer CAS và process recovery, không chọn staging. Thêm test platform,
+Store12commit/reopen,8process cuts (đầu/kế), lỗi I/O và inode/extent thay.
+Technical native-health-checkpoint đi cùng. R5 đạt8/8store,2,279s:12commit/reopen
+giữ6inode/extent,8process exit tại4boundary cho first/successor, partial write,
+lost directory ACK, replaced inode/binding, hole và active padding/lost head.
+Checkpoint đã lưu đọc được qua Journal/generation source. Dùng lại427journal
+và58durable đã passR3 theo fingerprint phần C++ ngoài store block,69source và
+ELF durable không đổi; tổng coverage493ca, không phải một run493ca. R1 compile
+fixture macro trùng dòng; R3 lỗi đọc owner.lock qua payload API đã sửa dùng
+lease/inventory. R2 recopy header không đổi khiến build51steps; đã đổi sync theo
+checksum, R4 chỉ2steps. Evidence `build/evidence/native-health-checkpoint-store/`.
+Tmp cả5run và3manifest chuyển đã dọn, giữ Debug/evidence. Không full project
+matrix/sanitizer/ARM/QEMU/boot/board/commit/CI. Còn ghép health window publisher,
+reader floor, foreground và GC; Profile3 vẫn4boot. Goal active, RL09 còn mở.
+
+**CP1 native: health frontier cộng suffix — 06/12/2026.**
+
+Scope M6.2 đã duyệt. Thêm opaque HealthCheckpointBoundary, nối HistoryIndex,
+inventory, plan journal và generation source qua publisher view riêng. Adapter
+chỉ đọc giữ exact owner lock và frontier, đọc suffix thật trên ext4; không
+publish/capacity/grant. Thêm ca checkpoint health4 không prefix, health5 theo
+từng phase, no-effect, staging, mixed proof, owner lock và fallback hai chiều.
+Source trong tests/lab và Root reader unit; technical native-health-checkpoint
+đi cùng. R3 đạt427journal +30policy =457ca, không skip trong scope chọn,61,036s
+và0,025s. Gồm8ca suffix mới: health4 không prefix, phases của health5, no-effect,
+partial stage, mixed proof dù đang pending, lock thay và fallback A/B hai chiều;
+binding cùng boot giữ nguyên sau cut. R1 lỗi tên regex che parameter đã sửa.
+R2 user namespace có46lỗi atomic no-replace link và1skip cần dedicated ext4
+loop; không sửa primitive. R3 dùng đúng2ELF đã kiểm SHA trong sandbox root
+capability thực, source RO và PID/network riêng. Exclude riêng
+RaucV2TargetView (cần mount fixture, ngoài scope này).64source/2ELF đối chiếu
+trước/sau. Evidence `build/evidence/native-health-checkpoint-suffix/`.
+Tmp cả3run đã dọn,2manifest chuyển tạm đã xóa; giữ Debug cache/log/XML.
+Không full project matrix/sanitizer/ARM/QEMU/boot/NOR effect/board/commit/CI.
+Reader đã nối; tiếp reserve profile storage riêng và head commit/recovery trước
+writer. Suffix sang thế hệ install tiếp chưa kiểm trong batch này; kiểm cùng
+composition resource/lineage. Writer/ELF rollout chưa bật, Profile3 vẫn4boot. RL09 còn nghiệm thu
+signed A/B confirm/rollback bảo toàn profile/data/credential; goal active.
+
+**CP1 native: reader health checkpoint — 06/12/2026.**
+
+Trong scope M6.2 đã duyệt, thêm regression bốn health hoàn tất của Profile3
+và reader format `sbk.edge.qemu.health-checkpoint` version1. Reader pin scope/
+digest, giữ frontier đóng 11/12witness và kiểm successor/fallback hai chiều;
+fixture metadata 32frontier cùng negative probes. Capture candidate đọc owner
+lock/publisher thật, kiểm full prefix cùng mọi admission của job, chặn missing/
+mixed proof ở boot cũ và pending admission. Native file journal hoàn tất4health,
+reopen4session trong cùng tiến trình, fifth admission vẫn bị deny và24inode/
+payload không đổi. Không phải4boot hoặc reboot thật. R4 đạt55/55, không skip,
+20,406s sau incremental Root reader target2steps;64source đối chiếu trước/sau.
+R1 sai fixture receipt; R2 trùng install bootID và thiếu owner.lock trong input;
+R3 đạt55/55, sau review tăng kiểm admission toàn prefix và R4 là source cuối.
+Evidence `build/evidence/native-health-checkpoint-reader/`; giữ log/XML của các
+lượt. Tmp ext4 cả4run đã dọn,4manifest chuyển tạm đã xóa, giữ Debug cache.
+Files: tests/lab/rauc_health_checkpoint.hpp, Root reader unit, technical
+native-health-checkpoint/native-journal và SESSION. Chưa tích hợp publisher,
+Root actor, capability ELF, writer hoặc migration; chưa bỏ giới hạn4boot trên
+foreground Profile3. Tiếp theo nối reader frontier+suffix và storage profile
+riêng, kiểm cuts/reader floor native trước khi bật writer. Không sanitizer/full
+matrix/ARM/QEMU/power-cut/board/commit/CI mới. Goal active, RL09 vẫn mở.
+
+**CP1 native: crash/reopen service giữ dữ liệu đã ACK — 06/12/2026.**
+
+Trong scope RL09 native process/fault đã duyệt, mở rộng fixture persistence
+bằng nhánh SIGKILL ba owner qua pidfd và Supervisor, sau các ACK save polling/
+time policy3. Reopen phải đọc/apply3 với instance mới, giữ primary2,22files
+credential và4row/cursor SQLite đã commit. Thay test Python/CTest registration
+và technical docs, không runtime/schema. Source cuối R3 đạt2/2, không skip:
+normal11,8368s/crash21,5131s. Ba owner +Supervisor SIGKILL; ba lượt service
+đọc lại polling/time3, primary2,22credential/identity và4row SQLite.
+Commit IPC trước crash sequence23/cursor3, cursor sau cùng4. SQLite exclusive
+lock giữ nguyên: oracle dùng IPC trước kill, chỉ phục hồi bản sao có sidecar
+sau khi owner thoát, rồi để owner tự mở lại bản gốc. Bản sao/fixture đã dọn.
+R1 crash từng bị oracle đọc live database đang locked; đã sửa test, không
+runtime. R2 đạt trước khi thêm copy oracle; R3 là evidence source cuối.
+Preflight10sources (cho phép tương đương CRLF/LF),6ELFs có SHA. Evidence:
+`build/evidence/native-service-crash-persistence/`. Không sanitizer/full
+matrix/ARM/QEMU/OS reboot/power-cut/commit/CI hoặc COW boot authority mới.
+Goal active; tiếp rà ngân sách health/admission và recovery trong phạm vi
+native đã duyệt, dùng lại các kết quả component không đổi. RL09 vẫn mở.
+
+**CP1 native: persistence các service thật qua lần mở lại — 06/12/2026.**
+
+Scope RL09 process/native đã duyệt; không QEMU. Thêm kịch bản
+`gateway-persistent-services-process` với hai lần chạy Supervisor/Manager/
+Runtime/Connector, save primary/polling/time policy qua owner, giữ bốn row
+SQLite và inventory credential/identity. Kiểm trước/sau provisioning và ca
+âm rename/mode; không xuất byte/hash riêng của credential. Files: test Python,
+đăng ký tests/CMakeLists.txt và technical native-service-persistence.
+Build batch hoàn tất sau khi khôi phục mount prefix libmodbus đã khóa trong
+CMake cache; không đổi dependency/flags. CTest r4 đạt1/1, không skip,12,7973s
+trong namespace mount/network/PID riêng và ext4. Primary/polling/time đều
+revision2; giữ4row SQLite, ACK/cursor2→3 và22credential/identity files.
+Rename/mode guards từ chối đúng; fixture/tmp đã dọn. Trace10sources/6ELFs,
+4file chỉ khác CRLF Windows/LF Linux đã xác minh tương đương, không sửa
+line ending workspace. Evidence `build/evidence/native-service-persistence/`.
+Native test r2 từng bị fixture thiếu wiring maintenance, đã sửa đúng contract;
+r3 đạt trước khi tăng gate cursor khác0, r4 là kết quả source cuối. Chỉ đọc
+credential preimage trong RAM, không xuất giá trị/hash riêng. Không sanitizer,
+full matrix/ARM/QEMU/commit/CI. Chưa OS reboot/OTA/COW authority mới, RL09 mở.
+
+**CP1 native: dữ liệu đã lưu qua rollover job thứ năm — 06/12/2026.**
+
+Người dùng đã bật lại goal. Đợt hiện tại không chạy QEMU. Trong scope Manager
+rollover đã duyệt, đã mở rộng regression job thứ năm để lưu payload riêng
+ở từng branch, kiểm dữ liệu/version sau ba process cuts và cold reopen, rồi
+ghi target thứ năm mà không đổi hai branch được giữ. File thay đổi:
+`tests/unit/manager/config_branch_files_test.cpp`, technical Manager và SESSION.
+Không đổi runtime/schema/API. Một incremental owner target (2steps) và nhóm
+rollover/directory/startup đạt19/19 trong1,942s, gồm3process cuts. Source SHA
+`922510a35564885dcd9569a0e977eb8bb8ffb8b083bb53cd105dd1a6f9f40466`
+đã đối chiếu mirror. Log/XML/report:
+`build/evidence/native-cow-saved-data-rollover/`. Native temp ext4 đã rmdir,
+giữ cache Debug. Không sanitizer/full matrix/ARM/QEMU/commit/CI mới.
+
+Đây là bảo toàn FileConfigStore và cold Manager startup với boot authority
+LAB hiện có; chưa chứng minh toàn bộ Runtime/Connector stores hoặc credential
+qua boot A/B thật, không đóng RL09. Goal hiện active, tiếp tục phần native
+trong scope đã duyệt; ràng buộc không chạy QEMU ưu tiên hơn next-cold lịch sử.
+
+**Đã chuyển sang Ubuntu 22.04 mới; đủ điều kiện xóa VM cũ cho dự án — 06/12/2026.**
+
+Người dùng đã cài Ubuntu22.04.5 tại192.168.17.129/fancy-vm, UID/GID1000,
+kernel6.8.0-149,12vCPU/16GiB; đã xác nhận clipboard/độ phân giải fixed.
+SSH public key Windows đã cài, host fingerprint đã đối chiếu trong guest,
+StrictHostKeyChecking bật; KEXcurve25519 cho lỗi keyscan Windows. Private SSH
+key không chuyển vào VM. Source chính Windows và checkpoint Root57 giữ nguyên.
+
+Theo yêu cầu thu gọn102GiB, giữ8roots tại `/home/fancy/work`: source/Debug,
+Noble, toolchains/lineage, boot inputs, OTA tools, QEMU cache/evidence và chỉ
+6run active/recovery cùng2keydirs + preflight settings. Đã kiểm dependency
+không trỏ vào run/cache bị loại. Target còn23.573.286.912byte allocated
+(21,95GiB); bỏ khoảng71,5GiB run lịch sử và7,5GiB ASan/TSan/Release có thể dựng lại.
+Đã dọn144copy thừa20.326.043.648byte trên VM mới và backup bỏ dở35.396.866.048byte
+trên Windows; native temp/rsync partial đã dọn. Các vùng làm việc khác giữ nguyên.
+
+Rsync55476 exit0. Full checksum83679 khớp mọi nội dung file, chỉ báo2directory
+mtime do cleanup (script exit1 vì diff không rỗng). Đã phục hồi đúng2mtime;
+metadata final42274 exit0, diff0; không hash lại32,7GB vì file data không đổi.
+Giữ UID/GID/mode/hardlink/ACL/xattr/sparse;9anchor khớp SHA/size/owner/mode/links,
+whole Root57 NOR khớpbe5ebec0. Source chính Windows không đổi code/schema.
+
+Native50/50 đạt90,819s trên kernel mới; incremental native/ARM thật đều exit0,
+`no work to do`, ARM ELF64 AArch64 đúng. Noble giữ GCC13.3/CMake3.28/Ninja1.11/
+Python3.12. QEMU8.2.2/TCG/U-Boot smoke exit0, không disks; chưa Linux/cold/fallback
+trên VM mới. Không chạy lại sanitizer/full matrix hoặc nghiệm thu board/HIL.
+
+Backup22014 exit0 tại
+`E:\NamNN\sbk_vm_backup\ubuntu22-20261206-selected\sbk-work-selected.tar.zst`,
+11.687.538.150byte (~10,9GiB), SHA256
+`3fa883538165ef45b2d0385c51a098458b8c2fa366128012b5bf03c3a1d0c8d6`.
+Archive integrity và selection170.261entries/8roots/9run dirs đạt; không raw
+lịch sử, cache native bị loại hoặc partial. ACL riêng cho owner/SYSTEM/Admins.
+Manifest/report tại `build/evidence/ubuntu22-migration/migration-checkpoint.json`.
+
+Default development target đã là192.168.17.129; không còn phụ thuộc VM20.04 cũ
+cho bộ dự án đã giữ. Đã thông báo đủ điều kiện tắt/xóa VM cũ; agent chưa xóa VM.
+VMDK mới LSI Logic không hỗ trợ discard, chưa compact offline. Xem
+[technical migration](docs/development/ubuntu-vm-migration.md). Roadmap vẫn
+paused theo yêu cầu trước; RL09 còn mở. Khi người dùng cho tiếp tục: fresh
+Root57 cold từ baseline57, rồi fresh fallback; không replay pendingr2.
+
+**Đã chốt checkpoint; tạm dừng theo yêu cầu để cài VM mới — 06/12/2026.**
+
+Người dùng yêu cầu xong checkpoint này thì tạm dừng. Baseline pipeline28316
+natural exit0 trên Root57/Gateway85: startup3, install đủ5phase, boot B,
+Root effect1/Main phase3/journal3/revision3/reason12/confirm1 và release nguồn
+observed/error0/broker0/registry5. Boot fb4091e1-7aee-4967-8881-b2a8c60df2b2,
+operation7930a77dc27c83dff61d25385ed1314a, updaterPID281. Last-good revision1,
+payload0431d3501f6d425ec19c5c47e0cf96f8a945f3d06bab1b893c9e3eec796c592e.
+
+Offline readback khớp journal/Main/NOR/raw image, source parent mọi disk giữ
+nguyên. Finalization B: env unchanged1/boot_error0/window_live1/fallback0,
+capture23965us/publication0us/readers97us/total26783us/window500ms; prep156680us.
+Main original effect window1000ms giữ. Chưa kiểm nhánh fallback publication
+của bản sửa này: cold và fallback Root57 chưa được khởi động do yêu cầu dừng.
+Root261 cold5 đã đạt trước đó và r2 pending vẫn giữ; không replay pending.
+
+Archivebfb9421d8cb44edcf89d79c8b01292de33ff1b756e20f62fd287b9df8f4866b5,
+checkpoint0b3d78d5d4e8648349a9f0460219cd5d9a5d55708364bdaede51221eb3775c3d,
+readback367de8e352db56eaba5b2dbef6ee02826c09d097ccc9ca299ae5aaff92eabdd3
+đã SCP/SHA verify dưới `build/evidence/qemu-vmware-rl09-cow-startup/fallback-finalize/`.
+Confirmed state5e4f9b25dd331db27c4166e1a5ee9f9f36f30861f4a3cabda2a31658b3194eca.
+Native temp/readback scratch đã dọn, không QEMU còn chạy trong checkpoint hiện
+tại. Source health04c8 đã freeze/SHA verify, package/cohort metadata và logs lưu
+trên Windows. Không commit/CI mới, RL09 chưa đóng.
+
+Sau khi người dùng cho tiếp tục: kiểm SSH/môi trường VM mới và khôi phục cache,
+rồi chạy cold từ `fallback-finalize-health-r1-1796483156232`, tiếp fallback bằng
+fresh sibling; collector/wrapper đã chuẩn bị nhưng chưa chạy. Vẫn còn dữ liệu
+service ghi trước OTA, chuỗi5jobs/rollover/quota/GC và chốt tích hợp.
+
+Handoff tại lúc tạm dừng được lưu trong
+[inventory](build/evidence/qemu-vmware-rl09-cow-startup/fallback-finalize/fallback-finalize-pause-handoff.json).
+Các guest roots cần dùng nay đã chuyển theo bộ thu gọn và backup nén trên
+Windows; đọc checkpoint chuyển VM mới nhất phía trên. Roadmap vẫn paused;
+không tự chạy cold/fallback cho đến khi người dùng cho tiếp tục.
+
+**RL09 đang sửa finalization fallback sau r2 — 06/12/2026.**
+
+Lượt trước có tiến triển thật: CP1 guards11, QEMU3faultB→A, durable fallback
+observation và readback phân biệt chưa Main/health. Tiếp trong scope đã duyệt:
+dời full journal read phục vụ diagnostic last-good sang preparation dưới cùng
+owner lease, thêm boolean/error/timing cho guard sau publication. Giữ window
+500/1000ms và toàn bộ fresh NOR/native/reader checks, không đổi persistent format.
+Native47188 exit0: incremental4steps cho hai health actors,25regressions
+fallback/health plan/generation đạt590ms. ARM92576 exit0 incremental4steps.
+Root package57db36ca8ed31db732b3acbe4fdb91d07729cacc3afa40bee8ef89feed8311ef
+chỉ mapped health actor đổi byte, Gateway85 giữ. Signed cohort79885 exit0 đủ
+A0/B0/B1/A2; pipeline28316 đang chạy startup/install/health trên cohort
+`cow-fallback-finalize-1796483156232`. Không replay pendingr2. Sau terminal
+kiểm baseline/cold/fallback bằng fresh sibling và readback; chưa QEMU fix pass.
+Package/log/source SHA đã SCP/verify dưới evidence/fallback-finalize; native
+temp đã rmdir. Không sanitizer/full matrix mới vì parser/storage không đổi.
+
+**RL09 fallback đã boot A; Root còn chặn trước Main — 06/12/2026.**
+
+Phạm vi QEMU ARM64 A/B đã duyệt. Đã thêm payload fault trước service,
+source A health/release composition và CLI fresh sibling từ cold5. CP1 Python
+guards r1 đạt10/10; r2 đạt11/11 trong0,505s sau regression cho booted B hết lượt
+nhưng RAUC primary đã là A. Syntax năm file đạt; Root261/Gateway85 và C++ giữ,
+không rebuild/full matrix. Snapshot cold5 nguồn mọi disk không đổi.
+
+45926 r1 exit1 do host oracle, đủ3boot lỗi tự nhiên B2→1→0, không health owner;
+archivec85f8c439cbc3600ad936d4859b7eee30bf1f31d39aabcce0faab11a0c3e83df
+đã SCP/SHA verify rồi dọn đúng clone2.485.606.393logical bytes. Không replay.
+72055 r2 exit1 sau actual Root validation reject, không natural completion A:
+ba boot fault tự nhiên, boot4 A fb1adb39-cb8d-44b0-a544-56ce958b85e2 chọn
+đúng source branch/full version. Root lỗi `native fallback observation changed
+during publication` trước Main; chưa phân biệt NOR/native proof/window từ
+combined guard nên chưa kết luận chỉ là timeout. Không có health effect mới.
+
+Offline replay copy xác nhận fallback observation đã durable, last-good vẫn2,
+health banks2/3 unused, records cũ/registry bytes5/plan và26credential files
+giữ nguyên. NOR chỉ giảm B3→0/A2→1, không rearm hoặc đổi health marker.
+R2 state2a6e9ec456a217e3a76c4dcfafb7f286b23e799e8f04e7545e1942fe003eea84
+giữ cho recovery; archive0321bd1d25cba315de9d044d8e457e1828ef650064f836724df457299e8d38c6,
+checkpoint6dc4d563777d06e92a67eeb9ac43a0889d37ce86be53a7427c73c7a5751f8524
+đã SCP/SHA verify dưới evidence/fallback. Scratch readback đã dọn.
+
+Tiếp phân tách diagnostic guard sau publication trong
+`rauc_health_native.hpp::NativeSource::finalize_generation`, kiểm I/O/journal reads
+trong window; giữ giới hạn500/1000ms. Không replay pending r2. Sau fix dùng
+incremental/component checks và fresh signed cohort nếu C++ thay đổi. Ba nhóm
+nghiệm thu còn mở: fallback health/release COW, dữ liệu service ghi trước OTA,
+5jobs/rollover/quota/GC; sau đó chốt tích hợp RL09. Chưa board/HIL/production,
+không commit/CI mới. Đã trả lời người dùng tiến độ, không ước lượng phần trăm.
+
+**RL09 cold health đạt lưu bền trên Root261 — 06/12/2026.**
+
+Cold5 handle96791 natural exit0, bootBafde29c0-6450-40d2-baf8-06b0c2a87339,
+ope3e593d2ba084cdcfc3864bc424b0527, updaterPID270. Root effect1/Main phase3/
+journal3/rev3/reason12/confirm1; source release observed/error0/broker0 giữ5.
+Offline validator trên copy: last-good revision1→2, previous payload
+b72c40bd3968939b54a7ade6724052e56b1bcf9bc7e258e0ae91679f9c3855b5 → current
+d09c6faa8c76c341f1ec0cb07e83303626dbb995788cc4076e8617105bd266a1,
+Root/Main/NOR/hash images khớp. Old health records, registry bytes5 và source
+mọi disk giữ nguyên;26credential files so khớp, không export value/hash secret.
+Counter B tự3→2 rồi health về3; net chỉ health BOOT/OP đổi, không rearm.
+Prep631542us/native31311us/window500ms; grant_health_ready953108us từ Root
+enter, scoped effect giữ original issued/deadline1000ms. Timing không authority.
+
+Archive3f66fe631b82a699e6b1a260951a591fe6f6d7669f47a5cf098234f3049521c3,
+checkpoint1e3ac8ab56c0ec2776ca77104758cbeee4737befabd6c8afdbdab17f85f5f3e5
+đã SCP/SHA verify dưới evidence/confirmed-cold. Source state
+c0957930757fe3823da1154f498d20f6cc7066be850d26e9f60a4027c5d5d1f3 giữ;
+cold state292652f1e4fefc285975aa838e7b94dfd595dac9e447904a925d6584cba32ff0.
+Scratch replay copy đã dọn, không QEMU còn chạy trong scope này. Positive
+baseline/cold5, activated parent và cold4/3 pending giữ cho recovery; không
+replay. CP1 Debug25/ASan25/ARM6 của6a05/af82 được dùng lại, không build mới.
+
+Tiếp fallback COW trong scope đã duyệt: payload fault3boot để U-Boot B3→0→A,
+actual source Manager/Root/Main health+release cùng operation3/actor7/trace9,
+old source version và last-good/fallback observation. Sau đó ghi service stores
+thật trước OTA và5jobs/rollover/quota/GC. Chưa COW fallback/full preservation/
+5jobs/full CP2 matrix/board/HIL hoặc production admission; RL09 vẫn mở.
+Technical docs cập nhật; không commit/CI mới.
+
+**RL09 Root261 baseline đạt lưu bền; cold5 đang chạy — 06/12/2026.**
+
+14347 exit0 đủ startup3/install5/health/release; clone
+inventory-parse-health-r1-1796483156232 bootB17b481c2-67d1-43d9-8ab8-3f3e7c0baa55,
+opcf7029da49554cad6b484e3d8d828104, updaterPID277. Root effect1/Main3/3/rev3/
+reason12/confirm1, release observed/error0/broker0/registry5. Marker
+grant_health_ready883547us từ Root enter; effect giữ original issued/deadline
+1000ms. Finalization prep164152us/native26952us/window500ms; timing không là
+authority hoặc physical evidence. Readback copy khớp journal/NOR/plan/job/
+reset/context; raw slots/source giữ, scratch đã dọn. Archive
+bd00ef4b25f08d270a1bef9df49a2f26323e74f9ab2032400cd353678eed0730 và checkpoint
+9cb8bd78af0a16dff7fe0844c1d0a2693c020875ceb0e837f38af6d7a8bdc84c đã SCP/SHA
+verify dưới evidence/inventory-parse. Source state
+c0957930757fe3823da1154f498d20f6cc7066be850d26e9f60a4027c5d5d1f3, last-good revision1 payload
+b72c40bd3968939b54a7ade6724052e56b1bcf9bc7e258e0ae91679f9c3855b5.
+
+Cold5 handle96791 live từ positive này sang fresh sibling
+confirmed-cold-health-r5-1796483156232, bootBafde29c0-6450-40d2-baf8-06b0c2a87339
+đã quan sát, không rearm. Poll96791 không restart/replay. Sau terminal cần
+inspect-confirmed-cold-r5.py / rl09-save-confirmed-cold-r5, kiểm last-good1→2,
+previous hash/boot/op mới, Root/Main/NOR, registry bytes5 và service credentials.
+Giữ cold4/3 pending và các source/recovery; chưa cold health pass. Chưa data
+trước OTA/COW fallback/5jobs/full matrix/board/HIL; không commit/CI mới.
+
+Đã rà contract fallback:3startup faults readonly trước gateway, U-Boot tự
+tiêu thụ B3→0 rồi A; release-fallback cùng operation3/actor7/trace9 đã lưu,
+active source branch/version. Kế hoạch ghi riêng trong QEMU technical, chưa
+implementation/evidence. Lượt này chưa sửa C++/helper đang pin, reuse CP1.
+
+**RL09 cache inventory đạt CP1; Root261 baseline đang chạy — 06/12/2026.**
+
+85199 terminal exit1 sau diagnostic stop tại actual scoped deadline unwind,
+không restart/replay/natural completion. ColdB2749eb08-322b-440c-b9df-f6f015284e28
+qua finalization838222us/40419us/window500ms, MainPID273. Confirmation unwind
+1078614us, final readers1025984us, original1000ms giữ nguyên. Readback copy:
+intent/plan durable, receipt/outcome/good unused; last-good1/health markers cũ
+giữ, chỉ counter B3→2; chưa NOR health effect mới. Registry bytes5/source mọi
+disk/raw slots giữ nguyên, scratch đã dọn. Archive46c8d2c90cfff6cd11e9293ef990535d0cfb9111e37cc472693053e46117ec9c,
+report9f157feb00c45134bf7f7380632454ac69d59f95cafac3a6c0e95799bd54409c đã
+SCP/SHA verify. State2159b444543b16c952d34e4f5000316fdae65878d789d76846cddeea2c15786c
+giữ cho recovery cùng cold3 và positive Root913; không replay pending clone.
+
+Đã lưu source F506/unit9675 của Root913 vào evidence/health-decode/source và
+kiểm SHA trước sửa. Đã thêm private InventoryValidation vào Profile3 Publisher:
+owned full map bytes + checkpoint SHA/generation/version, fresh checkpoint
+lookup và physical/extent/capacity/reader checks giữ nguyên, không cache `.next`;
+Profile1/2 giữ classify cũ. Native41640 build4steps đạt, fixed24 có23pass/1fail:
+ca mới đòi lease tự phục hồi sau đổi namespace trái actual owner contract.
+Đã sửa expectation lease vẫn revoked sau bỏ file, thêm ca valid outer plan
+nhưng previous proof sai để kiểm full classify fail lặp. Product header6a05
+giữ nguyên sau test fix; technical docs cập nhật. Native r2 handle47448 exit0:
+Debug25 đạt19636ms, incremental4steps; chưa ASan/QEMU bản inventory cache.
+Unit sourceaf82a34e228aac055cf026c2776974c95381f8e99edaff5682748ef2efabab41.
+ASan29887 exit0:25fixed-health đạt47903ms. Instrumentation và3temp roots đã
+kiểm; report97b833b29555a1eb6d2146d5ab72294dc53c2faaccf5ab498cea76bac2419d7e
+cùng logs/source SHA đã SCP/verify dưới evidence/inventory-parse, giữ log
+regression lượt đầu để truy vết. Scope12 reuse từ CP1 trước, không chạy lại.
+ARM87530 exit0 incremental6steps. Root package261a905e5b8530cf566264ddef0dd63c2d48a32b2be201c75d89e80f1a8d05f5,
+Gateway85 giữ;3actor installer/trial/health mapped đổi byte. Manifest/seal/
+source lineage và logs đã SCP/SHA verify. Signed build98706 exit0 đủ4images,
+signed/settings/cohort-lineage/source hashes đã SCP/verify.
+Pipeline14347 live cho cow-inventory-parse-1796483156232: startup3 đạt, đang
+install5 trước clone inventory-parse-health-r1-1796483156232. Poll14347 không
+restart/replay. inspect-inventory-parse-r1.py pin Root261 và cold5 validator
+đã syntax/hash verify Windows/VM, chưa chạy. Sau terminal cần store
+rl09-inspect-inventory-parse-r1 / rl09-save-inventory-parse-r1 rồi mới
+rl09-confirmed-cold-r5-qemu fresh sibling; không replay cold4/3 pending.
+Chưa health QEMU cache inventory; không full matrix mới
+hoặc schema/layout/note/deadline mới. Product header6a05/unitaf82 như store.
+RL09/data-before-OTA/rollback/5jobs vẫn mở; không commit/CI mới.
+
+**RL09 Root913 baseline đạt lưu bền; cold4 đang chạy — 06/12/2026.**
+
+Pipeline12886 exit0: startup3/install5, exact clone
+health-decode-health-r1-1796483156232 bootB816f0347-bd72-432f-bafb-0810d9759f97,
+operation cbcffbc77f3e02465806b17949f8bd60, updaterPID288. Root effect1/Main
+phase3/journal3/revision3/reason12/confirm1 và source release observed/error0/
+broker0/registry5 khớp. Marker grant_health_ready ở924117us tính từ Root enter;
+scoped guard vẫn enforce issued/deadline original1000ms cho effect. Phần
+receipt/last-good hoàn tất sau effect, không dùng total_elapsed làm effect time.
+Readback copy khớp journal/NOR/plan/job/reset/context, raw slots và source giữ
+nguyên; scratch đã dọn. Archiveeeb234f06463d2f81cfbca858923d13139814f4cfd1e0fe84f59982ac48bb1b6,
+checkpoint b039e3b0f91579893f52e7615bc06e50dd3c2432e22f779909d154b01993af25
+đã SCP/SHA verify dưới evidence/health-decode. Source state
+0d78061c1d073f94e651558d3ac2a4dd013b094488050ea046a2a88f614069e8,
+last-good1 payload fc5f97093bfe8a424a579dc7aff5fdb0abe9b8c4b4a85456fba82154ae3dd14f.
+
+Cold4 handle85199 live, fresh sibling confirmed-cold-health-r4-1796483156232
+từ positive Root913/Gateway85; bootB2749eb08-322b-440c-b9df-f6f015284e28 đã
+quan sát, không rearm. Poll85199 không restart/replay. Sau terminal cần
+inspect-confirmed-cold-r4.py và save SHA: last-good1→2/previous hash, boot/op
+mới, Root/Main/NOR, registry bytes5 và credential count/boolean. Chưa cold
+health pass; giữ cold3 pending và các source/recovery. Chưa full matrix mới,
+data-before-OTA/rollback/5jobs/board/HIL hoặc production admission.
+
+Lượt này dùng lại CP1 Debug35/ASan23/ARM6 của source F506, không sửa C++/helper
+pipeline đang pin. Đã cập nhật kế hoạch reciprocal: COW implementation/evidence
+hiện có, và đợt ghi thật trước OTA phải lấy expected version/inventory sau
+Manager save, không dùng factory version1 hoặc sửa metadata để làm plan khớp.
+Technical docs đi cùng checkpoint; không commit/CI mới.
+
+**RL09 decode đạt CP1; baseline Root913 đang chạy — 06/12/2026.**
+
+79965 terminal exit1 sau diagnostic SIGTERM đúng guest tại lỗi đã quan sát,
+không natural completion/restart/replay. Cold bootB519d1283-f713-42b9-9e64-1ffc388abf01
+qua finalization prep868104us/native33344us/500ms và Main đã chạy. Scoped
+confirm unwind1129194us > original1000ms tại final reader check; readback copy
+xác nhận intent/plan mới durable, receipt/outcome/good unused, last-good1 và
+health markers cũ giữ. Chỉ counter B3→2, NOR không có health effect mới;
+registry bytes5/source mọi disk/raw slots giữ nguyên. Archive2b89d2aac629cfed84dc676c2e8a94d2a56722ab7bfa6efb9e0f6f980c97ce3f
+và report dbd5f06f507e8c9a6d1e8f008bc11faa174b020e5cceef433d255ceb55a58a54
+đã SCP/SHA verify. Scratch replay đã dọn; clone state
+6cfb75176797cb9e31e4b1704399e5ed5678d24a05a09db2c30ec12254e4a4dc giữ
+để recovery cùng source positive/cold2. Không replay pending snapshot.
+
+Đã sửa rauc_journal_slot_adapter.hpp: memoize deterministic health decode theo
+exact24payload owned bytes và immutable planned install; mọi call vẫn fresh
+physical capture/envelope/extents/inventory checks. Candidate inspect riêng,
+đổi bytes/decode lỗi bỏ cache cũ. Bổ sung regression warm cache rồi mất extent
+hoặc inner health bytes sai sau outer record hợp lệ; technical docs cập nhật.
+Debug49638 exit0: incremental4steps, scope12 đạt23ms và fixed-health23 đạt22785ms,
+bao gồm regression warm cache/extent và inner bytes sai. Temp Debug đã dọn bằng
+trap rmdir. ASan4875 exit0: fixed-health23 đạt74414ms; readelf kiểm ASan/UBSan
+instrumentation, source/log/binary SHA và hai temp roots đã dọn. Report
+954b30660fb8be2a8b96e1f3a78fa547b96066eaa69951482138b464f9f891cf cùng logs
+đã SCP/SHA verify dưới evidence/health-decode. ARM23507 exit0 incremental6steps,
+package Root9138d059679dad90a5ff6285923acaf06fcb48585e9c770bb6d933f2a9c630f2,
+Gateway85 giữ nguyên. Ba actor installer/trial/health mapped đổi byte; manifest/
+seal/source lineage và logs đã SCP/SHA verify. Signed cohort28866 exit0 đủ
+A0/B0/B1/A2, signed/settings/cohort-lineage/source hashes đã SCP/verify.
+Pipeline12886 live cho cow-health-decode-1796483156232; startup3 đã đạt,
+tiếp theo install5 và clone health-decode-health-r1-1796483156232.
+Poll12886 không restart/replay. Validator inspect-health-decode-r1.py pin
+Root913 và inspect-confirmed-cold-r4.py đã syntax/hash verify Windows/VM,
+chưa thực thi. Sau baseline terminal kiểm lưu bền và SCP/SHA bằng store
+rl09-inspect-health-decode-r1/rl09-save-health-decode-r1 rồi mới cold4 fresh
+sibling bằng rl09-confirmed-cold-r4-qemu. Giữ cold3 pending để recovery.
+Chưa health QEMU cache, không full matrix mới. Header source
+f506193795a5b654848f3b898bb1ff4d8709459c44b30266adccae5b02964535,
+unit source967534775b52e8fcf112b492e548f75105a940a584e4849e07d4f0371fe05b7b.
+Không tăng deadline/schema hoặc đổi reader note; chưa QEMU bản cache.
+RL09/data-before-OTA/rollback/5jobs còn mở; không commit/CI mới.
+
+**RL09 finalize baseline đạt lưu bền; cold3 đang chạy — 06/12/2026.**
+
+Pipeline30595 exit0: startup3/install5, boot B30a75cc5-79c9-43b5-a3cd-3443025b0ce6,
+operation a37ace5a03c974e8dd2ea214e39f6dec, updaterPID276; Root effect1 và Main
+journal3/revision3/reason12/confirm1 khớp. Release observed/error0/broker0,
+registry5. Validator trên copy đối chiếu journal/NOR/release plan/job/reset/context,
+signed slots và original state không đổi; scratch đã xóa. Archive
+c962b815c80d14e63f28db5d83a4cecfa0991cb083980a6b90cb1d4f97c58fbf,
+checkpoint e1308c64c7ac10fab0c559975256b3689d4ffabc9d499064e00d5842ad1ea9b4
+đã SCP/SHA verify dưới evidence/finalize-preflight. State source
+a3492deb68ec465e9edd3df3360f7b8582437e1c856fb946c2a5285306eb2305.
+Diagnostic guest: preparation163520us/native32212us/window500ms; không dùng
+timing làm authority hoặc bằng chứng physical timing. Root365/Gateway85.
+
+Cold3 handle79965 đã boot B519d1283-f713-42b9-9e64-1ffc388abf01 từ positive
+finalize-preflight-health-r1-1796483156232 sang fresh sibling
+confirmed-cold-health-r3-1796483156232; source dừng và hash đã khớp evidence
+trước launch. Poll79965, không restart/replay hoặc rearm. Hai validator mới
+đã kiểm syntax/hash khớp Windows/VM; chưa chạy cold validator trước terminal.
+Cần last-good1→2/previous hash, boot/op mới, Root/Main/NOR, registry bytes5
+và service credential so khớp. Giữ cold2 negative và source positive/recovery.
+Chưa cold health pass, actual rollback/data-before-OTA/5jobs, full CP2 matrix
+hoặc board/HIL. Không commit/CI mới.
+
+**RL09 finalize signed baseline đang kiểm QEMU — 06/12/2026.**
+
+Build5305 exit0 đủ A0/B0/B1/A2. Pipeline30595 live cho
+cow-finalize-preflight-1796483156232: startup3/install5/exact clone
+finalize-preflight-health-r1-1796483156232. Root365/Gateway85 giữ theo CP1,
+poll30595 không restart hoặc replay. Sau baseline source release/readback
+mới cold3 từ positive clone mới. Cần kiểm timing prep/native stderr và
+last-good revision2 trên cold; chưa có kết luận runtime cho bản sửa window.
+
+**RL09 finalize preflight CP1 đạt; signed build đang chạy — 06/12/2026.**
+
+Native12scope+22fixed-health và8 owner contracts đạt. Diagnostic đổi sang
+stderr vì Supervisor lọc stdout event mới, không đổi logic qua reroute;
+native final rebuild4steps và ARM5steps đạt. Package chỉ mapped health actor
+đổi byte, Root365da06fa87b25a5a17124d07ab2c9fdcca88a2630aa0e01aeddfc695aa49297,
+Gateway85 giữ nguyên. Log/hash/seal đã SCP/verify evidence/finalize-preflight;
+native-finalize-preflight-temp đã rmdir. Không ASan/TSan/full matrix mới.
+
+Signed build handle5305 live cho cow-finalize-preflight-1796483156232,
+poll5305 không restart. Sau terminal chạy store
+rl09-finalize-preflight-baseline-pipeline, rồi cold3 từ baseline mới đã kiểm
+lưu bền. Chưa xác minh finalization mới trên QEMU; không renew window đã có:
+setup read-only bounded30s, native window một lần≤500ms/cap bởi deadline30s,
+Main1000ms giữ nguyên. Snapshot cold2 còn để hồi quy, không replay.
+
+Cold2negative archive865fd2ff3a2b30211c1fb50b5dc275b42ad32a9b62e6f282b51233e4e7573ad6
+đã SCP/SHA verify; registry bytes5, signed slots và source không đổi. Stateclone
+3818ce7afe07296366b24d909c32ed0a51d14f9da0bc8b318a9af24e51abba9a có
+service reopen, Root dừng trước Main/fresh admission. Giữ cold2 và source.
+
+**RL09 cold-r2 negative ở Root finalization; đang sửa preflight — 06/12/2026.**
+
+24480 terminal exit1, không QEMU live. Boot0fdf2545-7427-4790-9ddf-e13f1820aef9:
+readonly RAUC rootfs.1/denied Mark/NOR unchanged, actual Manager target fork
+đã đạt. Root lỗi native fallback observation expired before publication,
+chưa Main. Source snapshot finally SHA không đổi; cold-r2 còn để archive.
+
+Đã sửa nháp rauc_health_native.hpp: chuẩn bị journal/history/reader floor
+read-only dưới owner lease, bounded startup30s; tạo native window500ms một
+lần sau chuẩn bị, cap theo deadline startup gốc, full native+NOR checks trước/
+sau publication giữ nguyên. Không renew Main1000ms. Thêm timing event numeric
+cho setup/native; không authority hoặc secret. Technical component đã cập nhật,
+chưa build/test. Bước tiếp archive cold-r2, native nhóm34 và owner contracts,
+ARM nhóm Root, package riêng/fresh signed baseline rồi cold3. Không replay
+cold-r2/source; giữ positive primary baseline và activated parent.
+
+**RL09 baseline primary đạt lưu bền; cold-r2 đang chạy — 06/12/2026.**
+
+86088 terminal exit0 đủ startup3/install5/target health/release. Baseline boot
+c13813ef-79cc-44a2-b7b5-d425bdf09364, opa63e37b6b8eb56716981f15631886588,
+updaterPID288, Root/Main cùng confirm1/reason12, registry5. Readback trên copy
+đã đối chiếu plan/job/reset/context, journal/NOR và image; original không đổi.
+Archive ec8fbbbb8223b94441458e120e03a5a0acd71d28a179408c90862c5105808029,
+checkpoint4f01217ea0f415b63c507048bdbbfeef4fe3bf19c35f8d68d62cce2ab6b69cdc
+đã SCP/SHA verify. Source state
+a1f4989df872c319683a4f363b2f03a603f6cb899e7be09d3d8836720930940c.
+
+Cold-r2 handle24480 live, fresh sibling confirmed-cold-health-r2-1796483156232
+từ source confirmed-primary-health-r1-1796483156232; source đã dừng và SHA
+khớp evidence trước launch. Poll24480, không restart/replay. Cần health boot/op
+mới, journal last-good nối revision1→2, registry5 và credential không đổi.
+Validator inspect-confirmed-cold-r2.py đã chuẩn bị, chưa chạy hoặc nhận pass.
+Roota350/Gateway85/code inputs giữ nguyên, không build/test matrix mới.
+
+**RL09 signed primary baseline đang kiểm QEMU — 06/12/2026.**
+
+Build48047 exit0 đủ A0/B0/B1/A2, Roota350/Gateway85 giữ byte; chỉ LAB readonly
+oracle và payload helper thay đổi. Pipeline86088 live cho
+cow-confirmed-primary-1796483156232, clone confirmed-primary-health-r1 khi
+startup3/install5 đã xong. Startup3 hiện đã đạt, install đang reserve,
+QEMUpid489798 live. Poll86088, không restart/replay. Sau baseline
+health+release/readback mới chạy confirmed cold r2 từ clone mới này.
+Cold r1 chưa health: kernelB/counter3→2 đạt, oracle fixed-A chặn trước Main.
+Archive đã SCP/SHA verify rồi dọn clone cold-r1 đúng scope2.485.499.399B logical;
+source positive release-slot-binding-health-r1 giữ nguyên. Không C++/schema/
+ARM hoặc full matrix mới, native6 +LF shell/Python syntax đạt. Full RL09 mở.
+
+**RL09 cold r1 dừng ở readonly probe; signed oracle mới đang dựng — 06/12/2026.**
+
+67601 terminal exit1, QEMU đã dừng. Kernel bootB
+95da6686aa3a460a96cbfb954240785a, B_LEFT3→2 tự nhiên; chưa Manager/Main/health.
+Probe RAUC trong signed root cũ cố định primary rootfs.0, sai khi B đã confirm.
+Đã sửa tests/qemu/rauc-readonly-lab.sh lấy primary từ native readonly NOR
+handler, giữ deny Mark/credential/hash checks; host cold runner kiểm JSON
+primary phải rootfs.1. Roota350/Gateway85 binary không đổi, không patch raw.
+
+Native6guards đạt0,378s +Python/shell syntax LF đạt; không C++/ASan/ARM mới.
+Archive cold-r1SHA811997ed5b0c6c57bd46679da1cb69b2e745c56a7d2e3238c2ff072d1ffb4618,
+state vẫn87b52ab4fa589e2e217e332a134db0e501907b2e76d8f46d481ff0241dce964e,
+signed slots và source snapshot không đổi. Archive đã SCP/verify, clone cold-r1
+đã dọn theo confirmed-cold-r1-cleanup.json; source positive giữ nguyên.
+
+Đang dựng cow-confirmed-primary-1796483156232 bằng store
+rl09-confirmed-primary-cohort, handle48047 live. Poll48047, không restart.
+Sau terminal chạy
+store rl09-confirmed-primary-baseline-pipeline (startup3/install5/health+release).
+Khi baseline đã kiểm lưu bền mới cold clone r2 từ confirmed-primary-health-r1;
+không replay cold-r1 hoặc source positive cũ. Full data/rollback/5jobs vẫn mở.
+
+**RL09 cold-after-confirm QEMU đang chạy — 06/12/2026.**
+
+Handle67601 live, source release-slot-binding-health-r1-1796483156232 đã dừng
+và stateSHA87b52ab4fa589e2e217e332a134db0e501907b2e76d8f46d481ff0241dce964e
+không đổi trước launch. Output confirmed-cold-health-r1-1796483156232 là clone
+riêng; runner xác minh/copy tất cả disk và giữ nguyên counter trước boot.
+Native6guards/syntax đạt, không C++/schema/ARM đổi. Poll67601, không replay
+output hoặc chạy lại source. Chưa cold health pass; cần Root/Main boot/op mới,
+durable last-good revision mới và source release registry5 không đổi.
+
+**RL09 cold-after-confirm đang triển khai — 06/12/2026.**
+
+Đã thêm runner confirmed-cold-probe với fresh sibling output, hash/copy Source
+snapshot file-backed và kiểm lại original ở finally; giữ Roota350/Gateway85.
+Guest mode mới kiểm B_LEFT tự giảm3→2, cùng target fork, Root/Main health boot
+và op mới; dùng lại cow-services và so credential nội bộ, release registry5
+giữ nguyên. Hai guard native mới kiểm thiếu evidence và không replay output.
+Các file đổi: runner, gateway_cow_rl09/health và rl09_cow_runner_test, technical
+rl09-qemu-vmware. Native6guards đạt0,385s và syntax ba helper đạt; không đổi
+C++/schema/migration nên không build/ASan/ARM lại. Fixture native tmpfs đã dọn.
+Chưa cold QEMU đợt này.
+Scope cold/reopen nằm trong QEMU RL09 đã duyệt; full data-before-OTA,
+rollback/recovery và5job vẫn mở. Bước tiếp: native6guards +syntax, sync helpers,
+clone từ positive release-slot-binding-health-r1 sang confirmed-cold riêng,
+kiểm QEMU và journal last-good mới; không sửa source snapshot/counter.
+
+**RL09: health B và source release đã kiểm chứng lưu bền — 06/12/2026.**
+
+Pipeline70445 terminal exit0, không QEMU live. Cohort Roota350/Gateway85 qua
+startup3/install5 và exact clone release-slot-binding-health-r1-1796483156232.
+Bootf40e7da1-225a-4734-a681-a208ea90e828, healthopbf170a34937d0af45f058232bd7879ff,
+Main phase3/journal3/revision3/reason12/confirm_calls1/updaterPID275 khớp Root
+effect1 và receipt/last-good. Release observed/error0/broker0 ở registry5.
+
+Offline validator replay journal trên copy, giữ original stateSHA
+87b52ab4fa589e2e217e332a134db0e501907b2e76d8f46d481ff0241dce964e.
+Release operation/context, job, canonical plan hash, source version/reset và
+revision đúng durable registry; health Root/Main khớp raw NOR, signed slots
+và activated parent không đổi. Không actor override/rearm/replay, window1000ms,
+freshness500ms và Manager4s giữ nguyên. Readback/zip/checkpoint đã SCP/verify:
+archiveSHA c48d75a0ff1e1982539392ab394b9c210b2600511b7447b22aa7fd041f482ca8,
+checkpointSHA0a058c264a6c8795d44071169e80572f68a36ef71c1a5209bd6064f31c4f16f9.
+Evidence ở release-slot-binding/. Giữ positive snapshot/parent cho cold boot,
+rollback/recovery và bước tiếp. Native23/ARM6 dùng lại, không full matrix mới.
+
+Đã dọn đúng hai clone negative diagnostic/preflight sau archive/SHA và kiểm lại
+state/image, xác nhận không QEMU tham chiếu. Tổng4.971.002.622B logical; report
+release-slot-binding-checkpoint-cleanup.json đã lưu Windows/VM. Các parent,
+package, positive clone và snapshot phục vụ recovery khác giữ nguyên.
+
+Bước tiếp: triển khai cold health và actual rollback
+cùng bảo toàn config/profile/archive/credential qua service writes trước OTA;
+chuỗi5jobs/rollover/quota/GC vẫn cần QEMU. RL09 còn mở; không gọi phần còn
+lại là đã đạt từ hai factory fixture hash hoặc gate source release này.
+
+**RL09 mapping slot signed pipeline đang chạy — 06/12/2026.**
+
+Build25231 terminal exit0 đủ signed A0/B0/B1/A2. Pipeline70445 live cho cohort
+cow-release-slot-binding-1796483156232: startup3/install5 và exact clone
+release-slot-binding-health-r1-1796483156232. Poll70445, không restart hoặc
+rearm/replay clone. Roota350/Gateway85 giữ nguyên từ CP1 mapping23native/ARM.
+Tài liệu và cp1-report.json đã lưu cả Windows/VM; fixture native đã dọn.
+Signed/settings/cohort-lineage đã SCP/verify về evidence/release-slot-binding.
+Pipeline đã qua startup3/install5; target clone đang chạy health/release.
+Thu kết quả70445 và đọc lại registry/journal trên copy sau VM dừng.
+Chưa source release pass, không suy từ health B của lượt trước. RL09 mở.
+
+**RL09 mapping slot CP1 đạt; cohort ký mới đang dựng — 06/12/2026.**
+
+Pipeline96400 terminal exit1; startup3/install5 và health B Root+Main đạt,
+confirm1 cùng op d0c29013a4822582f6eecc622395b545, boot
+d0d98dc1-038b-4098-83bf-bccc137162c6, updaterPID287. Release chưa tới issuer:
+guard mới đã so logical slot-a/b với record bootname A/B. Đã sửa qua mapping
+NorBootPolicy, giữ native boot/scope/reset/window và mọi kiểm grant/dispatch.
+Không còn QEMU live của cohort release-preflight; không replay clone r1.
+
+Native23/23 (22,598s) và ARM6steps exit0; package chỉ trial actor đổi byte,
+hai Root actor khác và Gateway85 giữ byte. Source/hash/log/seal đã SCP/verify
+trong evidence/release-slot-binding; native-release-slot-binding-temp đã rmdir.
+Không sanitizer/full matrix mới cho pure mapping; ASan22 handle ở đợt trước
+giữ làm evidence lifetime riêng. Root manifest mới
+a350c045d32ad48be29522b9f91797d1b0eb2e8a215f2e23437443db01560108.
+
+Readback clone preflight trên copy đối chiếu Root/Main/NOR, registry4 và
+release absent; archiveSHA2819a4540d17f39c8619b41937fe124290af92d8d4206f15e5fbc828bf6bf861,
+checkpointSHA c3893c837a3aff54fb39601b3fa5d181e3221b862198485de950e80416cc2ecd
+đã SCP/verify. Giữ snapshot/parent cho hồi quy. Source release vẫn false;
+chưa kiểm được bản sắp xếp preflight hết TTL vì guard đã dừng sớm.
+
+Đang dựng cow-release-slot-binding-1796483156232, handle25231 live, bằng
+command store rl09-release-slot-binding-cohort. Poll25231, không restart.
+Khi build terminal mới chạy store
+rl09-release-slot-binding-pipeline: startup3/install5/exact health clone1,
+không actor override/rearm/replay. Ghi handle pipeline sau khi launch.
+RL09 vẫn mở: source release, rollback/data service thật và chuỗi5OTA.
+
+**RL09 release preflight signed pipeline đang chạy — 06/12/2026.**
+
+Signed build91853 exit0, đủ A0/B0/B1/A2. Root manifest
+a08422513d2057cf50e92a3f5739f8487866def205527f53d854d302aac32f0f,
+Gateway85f9b2c3f6ad737743083e6e4cbe53c830b106037bc5383ff21fbad17097accd.
+Ba Root actor đổi byte, gateway giữ nguyên; seal/lineage đã SCP/verify.
+Pipeline96400 live: startup3/install5/exact clone release-preflight-health-r1
+từ cow-release-preflight-1796483156232. Poll96400, không restart parent hoặc
+rearm/replay clone. CP1 native22/ASan22/ARM6steps dùng lại. Chưa source release
+QEMU pass; snapshot diagnostic và r4 cũ còn phục vụ điều tra/recovery.
+
+**RL09 release preflight CP1 đạt; chuẩn bị signed QEMU — 06/12/2026.**
+
+Đã tách journal preparation trước preflight, fresh InstalledPair và boot sau
+đó, giữ mọi kiểm journal grant/dispatch và deadline500ms/4s. Handle immutable
+giữ RAII session/publication/FD, không cấp lease; regression chống tamper,
+gia hạn/cancellation/clock và thiếu native boot. Debug22/22 (22,395s),
+ASan/UBSan22/22 (76,173s) đạt; ARM ba Root actor6steps exit0, gateway không
+relink. Không full matrix/TSan mới. Log và source hash đã SCP/verify trong
+evidence/release-preflight; native-release-preflight-temp đã rmdir.
+
+Diagnostic r1 đã readback journal replay trên copy, NOR/Main/Root đối chiếu
+đúng; archiveSHA f93b7cc0e63cd651b76631a5575a4219ed972da6093909757d709d21c10104de
+và checkpointSHA1da2c1b6204d74f904e39e148e03e9ff5f2d6c451791c1a960df1b5e36bba4f5
+đã SCP/verify; snapshot/parent giữ. Target health true, source release false.
+
+Bước tiếp: package root-components-release-preflight, Gateway diagnostic85
+giữ nguyên; fresh cohort cow-release-preflight-1796483156232 đủ signed A0/B0/
+B1/A2. Chạy startup3/install5/exact health clone1, không actor override hoặc
+rearm/replay snapshot. Bản sửa chưa được xác nhận trên QEMU; RL09 vẫn mở.
+
+**RL09: đã xác định nguyên nhân source release; bản sửa chưa kiểm thử — 06/12/2026.**
+
+Signed build18192 đã kết thúc exit0; pipeline55990 kết thúc exit1, không còn
+QEMU chạy. Cohort cow-broker-diagnostic-1796483156232 qua startup3/install5.
+Clone broker-diagnostic-health-r1-1796483156232 đạt health B bằng Root và Main
+reason12, cùng boot/operation/PID; source release chưa đạt. Giữ snapshot và
+parent; cần archive/readback diagnostic trước khi dọn bản sao tương ứng.
+
+Diagnostic xác định Root gửi reply khi lease chỉ còn9553us; Manager đã mất
+482840us từ lúc gửi request nên từ chối theo giới hạn bảo thủ, Root nhận lỗi
+ở receive_attachment. Chuẩn bị release journal sau preflight làm cũ proof.
+Đang tách prepare journal trước preflight, sau đó lấy InstalledPair và boot
+proof mới; giữ nguyên kiểm journal tại grant/dispatch, freshness500ms và
+Manager4s. Hai header rauc_config_release_proof.hpp/rauc_config_branch_writer.hpp
+đã có thay đổi cục bộ nhưng CHƯA build/test hoặc đưa vào package mới.
+
+Bước tiếp: regression lifetime/cancellation/tamper cho prepared proof, CP1
+native và ASan theo boundary, build ARM ba Root actor, docs và package riêng;
+Gateway diagnostic giữ nguyên nếu binary không đổi. Sau đó fresh signed
+cohort kiểm source release. Không coi chuẩn bị proof là quyền cấp lease.
+RL09 vẫn mở: source release, rollback/recovery bảo toàn dữ liệu service thật,
+và chuỗi5OTA/rollover/quota/GC trên QEMU. Hai factory fixture hash không thay
+cho kiểm bảo toàn đầy đủ config/archive/credential/identity; chưa board/HIL.
+
+**RL09 broker diagnostic CP1 đạt; signed build đang chạy — 06/12/2026.**
+
+10 ca RootJobBrokerTransport/RootJobBroker đạt native (828ms); privacy case
+kiểm hai phía lỗi không xuất scope riêng tư và không tạo lease. Incremental
+Debug4steps, ARM nhóm gateway/Root6steps đều exit0; chỉ Manager và ba Root
+actor relink. Không đổi deadline/wire/schema; chưa có kết luận timing release.
+Evidence/log/source-hashes/seal đã SCP và verify trong evidence/broker-diagnostic;
+private native-broker-test-temp đã rmdir. Không full matrix/ASan/TSan mới.
+
+Immutable Root manifest b19bf285ad5ee9f0b0517756d6aa19474b34c4b8c31662b82a9476b89e26a721,
+Gateway85f9b2c3f6ad737743083e6e4cbe53c830b106037bc5383ff21fbad17097accd.
+Package lineage pin C++ b86784ec20067365556a12b600660bdb7afdce9d0aaf34cf76a5a768dc57b2ca;
+updater giữ byte health đã đạt. Signedbuild18192 còn live, cohort mới
+cow-broker-diagnostic-1796483156232. Poll18192, không restart. Khi terminal
+mới chạy rl09-broker-diagnostic-pipeline: startup3/install5/exacthealthclone1.
+R4 health snapshot cũ giữ nguyên. Chưa QEMU timing của diagnostic, RL09 mở.
+
+**RL09: đang thêm diagnostic broker, chưa thay hành vi lease — 06/12/2026.**
+
+Checkpoint trước là progress: health B r4 đạt Root + Main/NOR readback;
+release vẫn not_sent/error2/broker4. Đã revalidate VM không QEMU live, r4 còn.
+Trong scope đã duyệt, root_job_broker.cpp thêm một dòng stderr failure-only
+với role/stage và elapsed/budget/request/validation/reply remaining. Không
+log input/nonce/credential/exception, không đổi public API/wire/schema/TTL.
+Thêm privacy/no-lease regression vào RootJobBroker và technical component.
+Chưa build/test đợt này. Tiếp theo CP1 broker component, ARM nhóm Root và
+gateway bị ảnh hưởng, package/cohort riêng rồi đo release; giữ r4 nguyên.
+Không sửa journal/performance theo giả thuyết trước khi có stage/timing.
+
+**RL09: health B đạt Root + Main; source release còn lỗi broker — 06/12/2026.**
+
+R4 session54433 terminal exit1 vì phase release, không phải health. Boot
+700f95e8-fdd1-414b-a6da-6761f8476490: Root effect1, Main phase3/journal3/
+revision3/reason12, confirm_calls1, cùng operation2dd29087870eeaf4859198b68f467e77
+và updaterPID275. Supervisor đợi đủ hai proof rồi actor/services exit0.
+Original window1000ms giữ nguyên; target health không suy từ ACK.
+
+Offline readback trên copy đã so Main/Root với intent/receipt/last-good và
+sector NOR thật; hai signed slots unchanged, factory fixture hashes giữ.
+Registry vẫn revision4, maintenance.release null. Release Root trả not_sent,
+error2/broker4 disconnected, Manager chưa được dispatch command. Stage ngắt
+chưa xác định. Không có QEMU đang chạy; không replay/rearm snapshot r4.
+
+Checkpoint riêng target-health đã SCP/verify SHA
+e3abc4cc2963bcb6cd06d3c545a1134dfd8cae133046f4e974945ed458c22dc5;
+archive SHA9d401b6909c2d5fa8021152879f8ba2ed24bc0888f583b29bd5a23e0327683e0.
+Xem evidence/confirmation-reconcile-r4-target-health-checkpoint.json. Cờ
+pipeline_completed/source_release/rollback/persistent service stores/5jobs
+đều false; chỉ target_health_verified true. Root/Gateway391/8e giữ nguyên.
+30 native Supervisor cases đạt sau fix reason9; 15unit+13process QEMU của
+transport dùng lại. Không commit/CI/full matrix mới.
+
+Đã dọn r1/r2/r3 sau archive/SCP/SHA verify, tổng7.456.674.698B logical cùng
+overlay copies. Giữ r4 cho release/recovery, activated parent và caches.
+R3 từng bắt được Main journal3/reason9; gate nay chờ reason12, không đổi
+schema/deadline. Các cleanup report đã lưu về Windows. Hai link artifact
+native cũ trong ota-supervisor-process chưa có trên máy này; link mới hợp lệ.
+
+Bước tiếp: thêm diagnostic bounded về stage/elapsed/remaining của Root broker
+để phân biệt receive request, validation, reply và attachment; chưa sửa C++
+release theo giả thuyết. Đọc root_job_broker.cpp và release proof/journal trước
+khi triển khai trong scope RL09 đã duyệt. Nếu xác minh đọc logical journal
+lặp làm mất budget, dùng private read view trong đúng một snapshot/lease,
+fresh physical/capacity checks giữ nguyên, không cache authority qua call.
+Gom tests broker/journal/component, docs, ARM/package immutable và signed
+QEMU checkpoint theo thay đổi; không tăng TTL hoặc dùng actor override.
+RL09 vẫn mở: source release, rollback/persistent stores và chuỗi5jobs.
+
+**RL09: clone r4 đang kiểm gate sau resume — 06/12/2026.**
+
+Lượt trước có tiến triển: package mới qua startup3/install5, ACK về Main;
+gate Main được triển khai và có regression. R3 session22156 đã kết thúc
+negative, parent không đổi. Diagnostic chứng minh Main đi từ phase6/reason5
+đến phase3/journal3/revision3, nhưng reason9 rate_limited. Gate đã từ chối
+quá sớm. Đã sửa để kiểm shape/mode/journal rồi chờ reason12 receipt_verified;
+không chấp nhận reason9 như receipt hoặc gia hạn deadline.
+
+30 ca native Supervisor đạt sau sửa (7,426s), thêm tình huống thực vừa thấy:
+không gửi quit khi reason9, chỉ tiếp tục sau reason12. Log và source hashes
+lưu ở evidence/confirmation-reconcile-signed/main-rate-limited-source-hashes.json.
+R3 UART/readback archive SHA7b9a565b4094f46be7dddc281bfaf4df2ed2ce79ce86cf284f4e2e81f18c27fb
+đã SCP/verify. R2 đã dọn2.485.557.874B logical và hai bản overlay; R3 có thể
+dọn sau khi lưu bằng chứng. Giữ R1 để debug broker và activated parent.
+
+Fresh clone4 session54433 đang live, Root/Gateway391/8e không đổi; chỉ payload
+Supervisor sửa gate. Poll54433, không replay/rearm hoặc chạy lại install.
+Chưa health/source-release pass. Sau Main reason12 cần kiểm lại broker release
+đã lỗi ở R1; chưa xác định stage disconnect, không sửa TTL theo giả thuyết.
+
+**RL09 r3 live — Main gate giữ chặt, thêm diagnostic đã đạt30cases — 06/12/2026.**
+R1 pipeline59006 terminal exit1 sau startup3/install5 đạt. BootBf4994afe-
+ce7d-4e73-9d10-62e559412a83, Rootconfirm22 ACK177/177 tớiMain, total1927,184ms;
+original1000ms/finalgrant931,157ms, durable receipt/last-good valid. Supervisor
+cũ báoRoothealthy nhưng chưa chứng minhCore receipt; release broker từchối
+state not_sent/error2/broker4(disconnected). R1archiveSHA b2ae593c3c24f261c836d72a6ba1bd844be78f54e533cba2028a6dba19b6245b
+đãSCPverify; giữR1 đểdebugrelease. Không gọiwholehealthpass.
+Main receipt gate đã triển khai đúngscope,28native overlaycases đạt; VMsource
+chỉsync sauR1terminal. R2session17648 terminal exit1 ởwaitMainstatus trước
+release, bootf367f92d-7e9e-4832-a503-622bc9cdc654, RootACK177/177,total1932,412ms.
+Gate không nhậnRootreceipt riêng hoặcACK. R2offlineRootenvelope+payloadvalid,
+signedslotsunchanged; archiveSHA5f183e6ea1d5f5d6fa52ba4faee426552d1e8e75b64ec70b6053887437445720
+vàreadbackSHA758a60431e12e4fb1e89c9d5c0b6490b75142a7e874b24c7e33be07b7dfcb559
+đãSCPverify. R2cóthểdọn saucheckpoint, R1vàactivatedparent giữ.
+Thêm config_cow_main_status diagnostic numeric/flags/field-setmatch,
+tốiđa8projectionthayđổi/child, khôngoperation/secret/authority. Native30
+cases đạt7,281s bằngoverlay; khôngASan/ARM/fullmatrix vìchỉPython. SourceVM
+đãsync diagnostic sauR2terminal. Fresh clone3session22156 đanglive:
+confirmation-reconcile-health-r3-1796483156232; Root/Gateway391/8e vàsigned
+slots giữnguyên, reuse startup/install; KHÔNG replaysameclone.
+Poll22156/UART đểphânbiệtMainCorestate vàschema, chưa đủevidence rootcause.
+Read-onlyreleasecode: preflight=true (đãđọcpolicyparent), broker4cóthể ở
+recv request hoặcrecv attachment; chưachứngminhstage. Managerworkerwait4s,
+Rootleaseclampboot/installedfreshness500ms; khôngtăngTTL. Giảthuyết Root
+checkI/O làmremainingTTL nhỏhơnconservativeRTT chưađượcxácminh, khôngsửatheo
+giảthuyết. ParentrawA49da09e10e571ba57f328cee2550ef997888cc64f8f98ce7664396d2bf17fe05,
+rawB4909c2e1b6e6794bfebad23e20f0eb6a93acc40f5a8752b5ac5fef50b4bd946e.
+RL09 vẫn mở: Mainreceipt/fullrelease, rollback/data và5jobs chưanghiệmthu.
+
+**RL09 Main receipt gate đang triển khai; pipeline cũ giữ nguyên — 06/12/2026.**
+Pipeline59006 đã qua startup3, reserve/hold/prepare, đang signed install khi
+khảo sát UART; QEMUpid467920 live. Root/Gateway391/8e giữ byte, mirror VM chưa
+đổi Supervisor. Phát hiện confirm_cow_boot gửiquit ngay terminal Root, chưa
+đợi Core phaseconfirmed/journalconfirmed. Trong scope đã duyệt, host sửa
+Supervisor chờ thêm Main stdout receipt quaRoot cùngop/updaterPID, reason12,
+channel mode, journal3; bounded1projection/duplicateheartbeat/sai proofdeny.
+Thêm2process cases với nhiều fault/order variants, technical cập nhật;
+CHƯA test/sync patch này vào active VM source. Kiểm CP1 bằng overlay2files
+riêng, giữ pipeline59006 inputs cũ. Khi pipeline terminal mới sync và kiểm
+fresh clone attempt2 từactivatedparent, không build/ký lại Root nếu chỉ
+payloadSupervisor đổi. Không nhận health trọnluồng nếu thiếu Main receipt.
+
+**RL09 signed updater mới đang kiểm full pipeline — 06/12/2026.**
+Lượt trước là progress: IPC reconciliation đã triển khai, buildnative/ARM,
+15unit+13process QEMUkernel6.8 đạt và dọn332.104.833B logical. Đợt hiện tại
+đã tạo immutable Gateway manager-cow-confirmation-reconcile: manifestSHA
+8e651c90cfdf9d46247e8ed8e62890cc66157dbdea36ff72fe181f9e910a5dd8,
+updaterstrip29d9b4d6db7bc05f82f5175b99b8f1c1115469ba8e970f631f87f03a68747409
+đúng binary CP1. Ba service khác giữ hash. Rootpackage mới chỉ relocate paths,
+mọi Rootbinary giữ byte d5; manifest3911904ced7f2bea0d9afabfb1a11b8d76619f19bb4b2f3e2f75999445bbb96e.
+Seal/package lineage/settings/signed metadata đã SCP và verify. Signedbuild
+34550 terminal exit0 đủA0/B0/B1/A2. Pipeline59006 đang live: startup3/install5/
+exacthealthclone1 trên cow-confirmation-reconcile-1796483156232. Poll59006;
+không restart parent hoặc clone confirmation-reconcile-health-r1 khi đã boot.
+D5 negative snapshot đã readback trên copy+journal replay, originalSHA giữ
+52587fda01f5154b24c18b8da887917e9428409dd1294948e724a3931c7369fd.
+Intent/plan/receipt/last-good đều valid envelope+payload hashes; good pin đúng
+intent/receipt/boot7e5d28a3-8279-41ca-b576-09619f42ec06/op5e6525fc1a393588727fd4fd5f799207.
+NOR so activatedparent chỉB_LEFT1→3 và healthmarker đúngboot/op; tail unchanged.
+SignedA/B unchanged; toànhealthpipeline vẫn negative Mainexit4. ArchiveSHA
+b3e2289aa66f4ff169d04afc749eff97724dc37e6188dbe9c37291ee64737eae
+đã SCP+verify cùngreadbackSHAf00d5c166c1c7edc4a6cc0531ef4942d53313de2a2eb4d9e6d9b4bf440e418ce.
+Scratchcopy tựdọn; giữ d5clone/parent cho recovery, không rearm/replay.
+Chưa healthpass của package391/8e; RL09 cònrollback/persistent stores/5jobs.
+
+**RL09 transport CP1 đạt trên kernel QEMU — 06/12/2026.**
+Native incremental2targets exit0. VMware kernel5.15 thiếu SO_PEERPIDFD,
+native Root suite exit1:6pass/9constructorfail; process suite chưa chạy ở
+host đó. Đã kiểm capability errno92; không weaken boundary hoặc nâng kernel.
+ARM2targets10steps đạt. Regression QEMU riêng session88282 terminal exit0:
+15unit +13process đạt trên kernel6.8.0-151-generic, Cortex-A53/RAM256MiB,
+readonly root.ext4 unchanged. Delayed1800ms reply/original1000ms, lateACK-only,
+bounded1pending/old observation discard/no second confirm và peer/clock/cancel
+negative cases đạt. Không NOR/install authority; KHÔNG health A/B pass.
+UART SHA dbd25d3700146468dd5db06a9548a4a8b2830d25e24bf892183c81a6e2e9621e,
+inputs SHA e47248e4447166a023f648af729fdcd6315f766df780a469c0a4d3e82e27afb5.
+Report/inputs/command/UART/build logs đã SCP về evidence/confirmation-reconcile
+và verify SHA; source-hashes.json pin4input. Technical channel+RL09 cập nhật.
+Không thêm commit/CI/ASan/TSan/full matrix ở CP1. Cleanup image/stage/transfer
+tar sau evidence; giữ caches, d5 signed parent và negative clone cần recovery.
+Tiếp theo immutable Gateway package thay đúng updater mới, Root seal pair mới
+(d5 binaries unchanged nếu không sửaRoot), ký cohort mới rồi startup/install/
+target-health. Không patch signed raw hoặc dùng actor override. Sau đó còn
+rollback/persistent stores và5jobs/quota/GC; RL09 vẫn mở. D5 negative UART/NOR
+readback cần archive trước khi dọn clone; chưa làm ở checkpoint transport.
+
+**RL09 health reply muộn — đang sửa transport, chưa kiểm thử — 06/12/2026.**
+Pipeline15102 đã terminal negative; không coi snapshot d5 là health pass.
+Root trace confirm22: grant_health_ready936,307ms trong original1000ms;
+receipt durable1330,710ms, total1924,390ms/unwinding=false. Main hết hạn RPC,
+fence channel và exit4; cleanup health pipe closed. Parent giữ nguyên, clone
+native-reobservation-health-r1 giữ để readback/recovery, không replay/rearm.
+Đã trả lời người dùng: RL09 còn health trọn luồng, rollback/persistent stores
+và5jobs/quota/GC; không có cơ sở hứa sắp đóng hoặc phần trăm.
+Trong scope QEMU/RL09 đã duyệt, sửa ConfirmationChannelBackend: tối đa1pending,
+confirm đã gửi hết hạn chờ trả indeterminate, chỉ read-only reconciliation;
+authenticate+discard reply cũ rồi inspect mới, không replay/gia hạn effect.
+Sai peer/context/frame/cancel/clock vẫn fence. Test unit delayed/bounded/fault
+và process delayed ACK/receipt mới thêm; wire/schema không đổi. Technical
+ota-boot-confirmation-channel đã cập nhật. Chưa build/test bản transport;
+bước kế CP1 native channel+process, rồi ARM updater/package/cohort mới khi đạt.
+Không nhận Rootreceipt riêng là health toàn luồng hoặc đóngRL09.
+
+**RL09 d5 five-phase đạt, health snapshot đang chạy — 06/12/2026.**
+Pipeline15102 vẫn live, cow-native-reobservation đã đủ5phase source boot
+72602aa6-5295-430d-b5ac-c12bc18ded16; registry1/2/4/4/4, install/activation
+recovered=false, actor_package null. RawA85f987c0dc8efb1e8983ba468038cc9215854ca3ce4aa3c3decade2952b878df,
+RawB978522aae2e40d101e8cfad0c37718453cae8a0805dc4cf167c320b8907b12c9.
+Health snapshot native-reobservation-health-r1 đang chạy, chưa terminal.
+Startup/install/settings/signed/cohort +Root manifest/sealed đã SCP và verify
+d5 SHA về evidence/native-reobservation. Poll15102; không restart parent.
+
+**RL09 reobservation pipeline live — 06/12/2026.**
+Signed build9055 terminal exit0, pipeline15102 đang live (toolstore latest).
+Startup3 đạt, source generation75d0f9ce218f66ead605b4185c6f54b7;
+identitySHA04aaf951.../credentialSHA0d601afa... ổn định. Đang install theo
+5phase, chưa target health result. Dùng rl09-native-reobservation-pipeline
+chỉ để truy command; KHÔNG chạy lại khi session15102 hoặc QEMU của cohort
+còn live. Rootd5/Gatewayf5, generic32/nativefresh500ms/original1000ms giữ nguyên.
+Native32/ASan32/realRootRequester1/contract11/ARM3 đã chốt, không chạy lại.
+
+**RL09 reobservation ARM/package đạt — signed cohort đang dựng — 06/12/2026.**
+ARM85615 exit0,6steps cho3Rootactors. Immutable Root manifest mới
+d5d4fb63c148d3f0ee1a22c22169450afd0a8f57b2b131a1604b87a0a7afa6a9,
+Gatewayf5 giữ nguyên. Build signed cohort session9055 chạy từ settingspreflight
+qua rl09-native-reobservation-cohort; không sửa old signed assets. Khi terminal
+mới gọi rl09-native-reobservation-pipeline (startup3/install5/exacthealthclone1).
+Native32/ASan32 +realRootRequester1/contract11 đã đạt. Code/schema budgets
+giữ nguyên; generic_count32 trong LAB cũng giữ nguyên. Chưa QEMU đợt này.
+
+**RL09 reobservation CP1 native32/ASan32 + kernel/contract12 đạt — 06/12/2026.**
+Native53685 và ASan51376 exit0:12Scope pure +20Fixed. RootRequester case
+không chạy trong userns1UID; đã chạy riêng real VM Root cùng11owner/effect
+contracts, session66161 exit0 không skip. Rootstore42 test unchanged dùng lại.
+ARM85615 còn chạy; chưa ký/QEMU đợt reobservation. Logs đã SCP, native temp
+đã dọn sau khi tests terminal; script Root tmp cũng tự rmdir. Không thêm
+ABI/schema/budget/freshness. Reader inventory preflight được callback copy
+ownership, không giữ pointer local; final/post-write vẫn fresh.
+
+**RL09 original native observation đang triển khai CP1 — 06/12/2026.**
+Lượt trước là progress: batching/scoped reads có native62/ASan62/ARM đạt,
+QEMU chỉ rõ còn stale500ms view sau durable plan879,695ms. Đợt này đã sửa
+scoped source window dùng nguyên original issued/deadline, reobserve native
+boot sau journal trong window đó + exact preimage/full facts. Không đổi
+Guard500ms hoặc request1000ms; comparator và expired-window tests mới.
+Capacity check gộp một strict capture preserve_floor; plan budget≤4batches.
+Preflight trước write tái dùng immutable initial reader inventory dưới cùng
+lease, recheck pinned readers/compatibility; post-write/final gates fresh.
+Files: boot_effect_support.hpp, rauc_journal_slot_adapter.hpp, Root owner,
+RaucConfirmationScope/fixed-health tests và technical. Chưa build/test đợt này.
+Tiếp theo CP1native Scope+20Fixed và owner/effect contracts; ASan tests liên
+quan, ARM3Root, package/cohort mới. Không replay da7R1 hoặc sửa ảnh đã ký.
+
+**RL09 read-scope CP2 negative nhưng timing giảm rõ — 06/12/2026.**
+Session53481 kết thúc negative, không QEMU active; parent unchanged. Da7 đã
+qua startup3/install5/bootB đúng fork. First confirm49: issued/Rootenter32259,
+deadline33259ms; intent durable537,120ms, plan durable879,695ms; unwind893,601ms.
+Chưa final grant_enter lần2, reply177/177 tới Main; vẫn chưa Root health pass.
+So f03 unwind2394,450ms: tối ưu đã đưa hai journal writes vào Original1000ms.
+Nguyên nhân tiếp: exercise() dùng source_window=window(clock)500ms và giữ
+ObservedLinuxBoot qua journal I/O. Source window bắt đầu trước intent_readers
+351,662ms, hết hạn tối đa851,662ms; check ngay sau plan879,695ms chắc chắn
+window_closed. Guard.finish cũng giới hạn freshness500ms. Không nới freshness
+hoặc original deadline: cần capture quan sát native mới trong cùng issued/
+deadline gốc, so toàn boot/root/NOR geometry/vars + exact preimage, rồi check
+ngay trước grant. Legacy unscoped giữ behavior. Chưa sửa phần này.
+Tối ưu thêm hợp lệ: check_health_completion_capacity đang session.check()
+rồi capture_bound() lặp proof toàn bộ; dùng một strict capture preserve_floor
+để giữ đủ floor/namespace/inode/bytes/extents. Có thể dùng lại initial reader
+inventory dưới cùng lease ở preflight trước mọi write, nhưng final reader gate
+và pre-intent/receipt reader gates vẫn fresh; đánh giá trước khi sửa.
+Next files: boot_effect_support.hpp, rauc_confirmation_scope.hpp/facts tests,
+rauc_journal_slot_adapter.hpp; không thay Guard500ms/Core1000ms hay schema.
+Evidence parent/clone/package đã archive/SCP/SHA verify (health-read-scope-r1-
+evidence.json); signedA/B unchanged. Giữ da7R1 cho recovery, không replay/rearm.
+Attempt stop PID460159 bị no-such-process vì đã terminal tự nhiên; không kill
+process khác. Toàn bộ62native/62ASan/ARM vàfocused1+1 đã đạt; stage26Supervisor
+dùng lại. Latest toolstore ended-negative; KHÔNG restart pipeline53481.
+
+**RL09 optimized five-phase đạt, target-health clone đang chạy — 06/12/2026.**
+Session53481 vẫn live, parent cow-health-read-scope đã hoàn tất đủ5phase với
+source boot53f79e55-66a1-4523-a481-07c2afce2970. RawA ad19a5e60b934725e3d4bf513b22616406162137046148df6fac9e75b83f3080,
+RawB 3c7303442a719201999e1f610d28e237b027aaeceff257a790730a0a4e521d66.
+Registry revisions1/2/4/4/4; install+activation recovered=false, actor package
+null (signed-slot actors). Exact health-read-scope-health-r1 hiện live; chưa
+health result. Phải poll53481, không chạy lại parent. Physical timing/board
+vẫn false. Rootda7 metadata/reports cần SCP sau khi probe kết thúc.
+
+**RL09 optimized cohort — startup3 đạt, install đang chạy — 06/12/2026.**
+Pipeline session53481 vẫn live. Ba bootB/A/coldA mới đạt với source generation
+69a4852cfc323272bd98e09f8c4fcc2c, identitySHAd9d7cf97.../credentialSHA28e7734c...
+Các bootUUID và đầy đủhash trong startup-report của cow-health-read-scope.
+Focused reused-Journal native68905 và ASan68167 đều exit0 đúng1case sau
+test-only tăng fidelity; không chạy lại toàn62. Logs đã SCP, native temp đã dọn.
+Chưa target health positive. Khi tiếp tục phải poll53481 hoặc kiểm exact
+qemu/cmdline trước khi quyết định terminal; không restart pipeline từ đầu.
+
+**RL09 read-scope native62/ASan62/ARM đạt, QEMU pipeline mới — 06/12/2026.**
+Native42+20 và ASan/UBSan42+20 đều exit0, không diagnostic. ARM3Roottargets
+8steps đạt. Immutable Root manifest da7ee54ddf59d41a26c92eb7760d1b9ce7fb8efed6e0faf5bae0bd7081348e53,
+Gatewayf5 giữ nguyên. New signed cohort cow-health-read-scope đã dựng đủ4
+release; full startup3/install5/exact target-health clone1 đang chạy qua
+rl09-health-read-scope-pipeline, xem sessionhandle trong rl09-latest-active.
+Không replay parent/clone cũ. Chưa QEMU health pass của bản tối ưu.
+Đã tăng fidelity test dùng cùng Journal qua nhiều call/exception/terminal;
+chỉ test đổi, Root binary không đổi. Focused native session68905 và ASan68167
+đang build/test lại đúng1case; full62 product checks được dùng lại.
+CP1 logs đã SCP về host; selected proof flags sanitizer kiểm trong Ninja.
+Giữ private native temp đến khi focused tests kết thúc, không dọn khi còn live.
+
+**RL09 read-scope CP1 native62 đạt, ARM/ASan đang chạy — 06/12/2026.**
+42 RootRecords và20 RaucFixedHealthSlots đạt exit0. Test mới bắt đường
+capacity check còn per-slot; đã batch check() giống strict capture, không
+relax byte/inode/extent. Intent dùng tối đa3 verifier batches; plan tối đa5
+gồm read phase, fresh capacity check/capture và concrete pre/post publication.
+Đã test thay byte sau zero-read trước batch: fail/không partial view/thu hồi
+session. Đã test immutable intent, terminal denial và lost extents/floor.
+ARM session53003 và ASan/UBSan62cases session84629 đang chạy. Không full matrix.
+R2/R3 f03 đã archiveSHA5733b547... SCP/verify rồi dọn4.970.862.640B logical;
+giữ activated parent và R1 pending-health recovery. Timing nằm trong archive.
+26 Supervisor cases vẫn dùng lại; Python không đổi từ lần đạt.
+
+**RL09 timing đã khoanh vượt window — tối ưu scoped reads CP1 — 06/12/2026.**
+R3 session85590 đã negative, parent unchanged; trace hiện xuất đủ. Original
+window issued23785/deadline24785ms, Rootenter23810ms. Intent durable sau
+1044,672ms, plan_enter ngay sau đó; unwind2394,450ms. Chưa final grant/NOR
+health effect. Không tăng TTL. Đang gom strict unused record proof thành
+batch và private logical read view chỉ trong một health Journal call, invalidate
+trước/sau write. Capacity/publication đi qua concrete verifier mới, không cache
+authority. Format/ABI giữ nguyên. Source: RootJobRecords, HealthPlanJournal,
+hai regression components và technical docs. Native CP1 đang chạy, xem
+rl09-health-read-scope-native; chưa ARM/package/QEMU của bản tối ưu. Native26
+Supervisor đã đạt, không lặp sau thay đổi C++ này. Giữ R1 cho recovery;
+R2/R3 negative đợi archive/verify rồi dọn checkpoint.
+
+**RL09 timing r2 negative — sửa vocabulary diagnostic — 06/12/2026.**
+Session69711 kết thúc, parent unchanged. Scoped confirmation vẫn lỗi; chưa
+root cause. Trace không export vì allowlist thiếu readers_ready. Đã bổ sung
+nhãn và test đối chiếu toàn vocabulary trace.mark từ C++ thay vì fixture subset.
+Native26 cases đạt; chỉ payload/test đổi, không Root ABI hoặc TTL.
+Fresh clone attempt3 đang chạy, xem rl09-latest-active; không replay hai clone
+lỗi. Giữ r1 cho recovery, r2 chờ archive và dọn sau khi thu đủ evidence.
+
+**RL09 — timing payload đạt25 Supervisor cases, clone r2 active — 06/12/2026.**
+Lượt trước là progress: sửa grant-stage, native19/contract11/ARM đạt, signed
+5phase đạt và negative QEMU thay đổi hành động tiếp theo bằng journal/NOR.
+Đợt này chỉ thêm bounded timing forward trong Supervisor/CowPhase; native25
+cases đạt (3mới kiểm schema/no-authority/once-per-child). Ca test cleanup
+thiếu manager=None ở lượt đầu đã sửa; rerun exit0, không ResourceWarning.
+Không build/ký lại Rootf03 hoặc chạy lại startup/install. Fresh exact clone
+health-grant-stage-health-r2 từ activated parent đang chạy, xem tool store
+rl09-latest-active và rl09-health-grant-stage-timing-r2. Không replay r1.
+Root timing được forward như diagnostic, không vào terminal map. Chưa health
+pass. R1 giữ nguyên để pending-health recovery/fallback; scratch đã dọn.
+
+**RL09 CP2 negative — scoped confirmation, chưa đóng ID — 06/12/2026.**
+Session77640 đã kết thúc, không có QEMU active. Cow-health-grant-stage qua
+3startup và đủ5phase từ signed raw actors Rootf03a2496.../Gatewayf5bb7b34...
+Source bootca6a392e-a4f9-408f-a9e7-ca878e2b0373; target clone r1 bootB
+88b458ed-dff1-47d8-afd6-9f5fadc02a16 đúng fork. Root first confirm sequence56
+lỗi `scoped RAUC confirmation not complete`, send=-1. Không nhận health pass.
+Offline journal replay trên copy: admission/intent5/plan1 có checksum hợp lệ;
+receipt/outcome/good zero. NOR chỉB_LEFT1→0, tail unchanged. Original state
+SHA d3e508d4232f9c327ef1cd9c535d80156a9e9cb8fd1a9475ad9eb809158c409c;
+không rearm/replay hoặc sửa ảnh lỗi. Scratch đã xóa, clone giữ để recovery.
+Evidence/install/startup/Root manifest và negative archive đã SCP/verify về
+build/evidence/qemu-vmware-rl09-cow-startup. Native19+contract11/ARM đạt như
+checkpoint dưới; không commit/CI/full matrix mới. Root cause bên trong
+scoped writer chưa rõ: serve() đang catch-all, timing JSON bị CowPhase bỏ qua.
+Tiếp theo forward diagnostic timing đã có qua Supervisor (bounded/static,
+không effect authority), kiểm focused Supervisor rồi fresh clone attempt2 từ
+activated parent; không build/ký lại Root nếu chỉ payload diagnostics đổi.
+Sau health còn actual rollback/persistent stores và chuỗi5jobs/quota/GC.
+Người dùng hỏi status đã được trả lời candid: ba gate còn mở; không hứa sắp đóng.
+Phạm vi QEMU VMware đã được duyệt sau goal cũ có chữ native-only; tiếp tục
+tự động trong phạm vi này, không hỏi duyệt lại. Tool store rl09-latest-active
+lưu ended-negative; clone helper rl09-health-grant-stage-pipeline KHÔNG replay.
+
+**RL09 CP1 — health grant stage đạt native/ARM — 05/12/2026.**
+19 fixed-health tests đạt; 11 owner/effect contract cases đạt khi dùng real
+VM Root. CTest lượt đầu không đạt do userns không đổi UID65534 và thiếu
+launcher binary; đã build dependency và chạy lại đầy đủ3 groups bằng script
+`native-health-contract-root.sh`, exit0. ARM targets đạt, Root manifest mới
+`f03a2496a1c35f0b8220a26b4803f2aef8f94d743986c34f40aefd6116d0fff0`.
+Signed cohort build session71655 đang chạy; tiếp theo3startup/5phase rồi
+exact health clone qua `rl09-health-grant-stage-pipeline`. Chưa health pass.
+Đã SCP/verify transient parent metadata17files (archiveSHAf3d5f466...) và
+negative health-r1/r2/r3 archiveSHA835d0ffc..., sau đó dọn7.456.508.788B logical.
+Giữ signed parents/runtime/keys và package caches; private native tmp đã dọn.
+
+**RL09 QEMU — sửa thứ tự capacity health, CP1 đang chạy — 05/12/2026.**
+Health-r3 session32941 đã kết thúc negative, activated parent unchanged.
+Sau sửa /run, main/Root trao đổi được nhưng first confirm bị chặn bởi
+`fixed health operation unavailable`: preflight đòi operation binding trước
+durable intent. Đã tách stage preflight/prepared_grant trong LAB Instance;
+Root kiểm exact completion slots sau intent/plan và trước NOR grant, giữ
+requester/readers/health ở cả hai stage. Thêm regression strict journal,
+không nới schema/TTL hoặc cho replay. Native CP1 session40540 và ARM rebuild
+đang chạy (xem tool state); lỗi namespace ở build đầu đã sửa. Chưa tạo package
+mới hoặc nhận health pass. Tiếp theo seal Root mới, signed cohort với transient
+boot profile từ factory, rồi kiểm actual health/rollback/job5.
+
+**RL09 QEMU — chốt lỗi /run, health-r3 active — 05/12/2026.**
+Session66039 đã kết thúc sau full5 phase đạt và health-r1 lỗi main updater.
+Native Root đã qua lineage/signature/startup, gửi inspect response959B;
+main thoát2. Health-r2 session72778 xác định static `update_lab_root`:
+/run0711, các parent khác0755, journal21005:21005/0700. Remount mode không
+đổi inode; không phải RAUC helper chmod /run. Đã thêm explicit chmod0755
+trong COW init tương lai và LAB health setup hiện tại, chỉ nhận trustedRoot
+dir0711/0755; private leaves0700/0600. Không đổi C++/DurableFiles/auth/TTL.
+Health-r3 đang chạy (xem `rl09-latest-active`), exact snapshot từ cow-transient.
+Chưa health confirm/release, rollback hoặcjob5. Full pipeline không chạy lại.
+Đã trả lời status người dùng: còn ba gate này, chưa thể gọi RL09 sắp đóng.
+
+**RL09 QEMU — transient five-phase đạt, exact health clone — 05/12/2026.**
+Cow-transient đã hoàn tất install/activation cùng source boot
+`66d635f5-8d1f-4ea2-b6ab-56120dafe8b2`; Source/credential preservation events
+đạt, đang thu report và chờ health clone từ session66039. Không restart job.
+Ba clone marker-health-r1/r2/r3 đã archive, SCP và verify SHA
+`e109348e37347fa84a8a980bb6759154df41cce8d44470603d39f8a6f1c5f0eb`,
+rồi dọn7.473.201.423B logical. Hai NOR comparison logs đã thu. Giữ tất cả
+source signed assets và host runtime được cow-transient tham chiếu.
+
+**RL09 QEMU — fresh transient cohort, session66039 — 05/12/2026.**
+R3 đã dừng: NOR chỉ đổi counterB và filesize do đổi boot artifact sau
+activation; scratch legacy và marker đã giữ nguyên. Không sửa NOR/digest.
+Đã tạo `cow-transient-1796483156232`: verify/reuse signed A0/B0/B1/A2 của
+marker-guard, fresh factory NOR/state, transient boot script cố định từ đầu.
+Ba startup B/A/coldA đạt, source generationd70879d28f1395dc052764b386d5fcc3;
+pipeline đang install sau prepare4, session66039. Khi đạt sẽ tự clone exact
+`transient-health-r1-1796483156232` gồm cả boot artifact rồi kiểm Root health
+và release. Không khởi động lại pipeline hay target boot chỉ vì chưa có
+stdout. `rl09-latest-active` trong tool store ghi đúng handle66039.
+Cloner script nay trỏ tới cow-transient, --attempt1, không boot override.
+Giữ cow-marker-guard vì fresh cohort tham chiếu signed assets/host runtime;
+không dọn parent này. Root health/rollback/job5 chưa đạt.
+
+**RL09 QEMU — transient boot scratch, health-r3 active — 05/12/2026.**
+Marker-guard health-r1 vẫn từ chối lineage. Đã so NOR đầy đủ: chỉ counterB
+1→0 và sbk_selected/root/kernel_device đổi A→B; marker/tail giữ nguyên.
+Không nới Root digest. Đã nối transient_scratch vào COW boot builder, dùng
+Hush locals sbk_local_* để không bị env legacy cùng tên shadow (đối chiếu
+U-Boot2025.10 docs). R2 chưa khởi động QEMU do thiếu Image khi gọi helper
+paired_boot trên fresh stage; r3 dựng script-only boot artifact đúng helper.
+R3 session49311, clone `marker-guard-health-r3-1796483156232`: raw slots,
+NOR/state byte-identical, chỉ readonly boot artifact có SHA mới; lineage
+ghi rõ khác profile. Parent activated giữ nguyên, không rearm hoặc install
+lại. Native8 boot-format +4 runner guards đạt sau thay đổi helper. Chưa nhận
+Root health pass; tiếp tục thu terminal từ session49311.
+
+**RL09 QEMU — marker-guard signed pipeline đạt — 05/12/2026.**
+Đã thu full install report/UART/inputs của cohort marker-guard: đủ5 phase,
+no external actors, clean generation1 install+activation, source/target
+SHA `d228388347cad8905bf7009549827d9b887ca0116345265c59021fb12dc8c632` /
+`a6eaff8a47f4ebafcf74c755c9ea763c8aafff058e1362579df25b2aa193953e`.
+Boot install `622b7b8d-7b4c-48c7-99b7-666c4959631b`, target trial1.
+Report nằm tại `build/evidence/qemu-vmware-rl09-cow-startup/marker-guard/`.
+Session69239 tiếp tục natural B health trên clone
+`marker-guard-health-r1-1796483156232`, chưa có health result. Giữ parent
+activated; không gọi lại pipeline/install đã hoàn thành.
+
+**RL09 QEMU — marker-guard startup và cleanup đạt — 05/12/2026.**
+Cohort marker-guard đã qua B/A/coldA, factory marker write giữ hành vi cũ.
+Native CP0 đạt shell syntax theo LF normalization của packager,8 boot format
+và4 runner guards; Python helpers đã compile. Không rebuild C++ vì code
+không đổi sau native23/ARM8. Pipeline session69239 đang chạy install phases,
+sau success sẽ tự clone natural B health-r1; chưa có health pass.
+Archive health-r1-r5 SHA
+`c707d6f9b78617bc7918c49f57a2ab235065696899c28afee8b9e9f3288dadef`
+đã SCP/verify rồi dọn12.427.426.981B logical. Giữ cả hai activated parents,
+cohort mới, Root/Gateway/toolchain cache. Selected source hashes tại
+`build/evidence/qemu-vmware-rl09-cow-startup/marker-guard-source.json`;
+không phải manifest toàn bộ build. Native log và cleanup report đã thu.
+
+**RL09 QEMU — giữ NOR lineage sau activation — 05/12/2026.**
+R3 định vị helper flat /payload không có parents[2]; đã dùng explicit
+fixture paths. R4 tới simulator RTU, thiếu devpts; R5 setup devpts đã qua
+composition và tới Root health. Root từ chối đúng vì env-tools init ghi
+SBK_LAB_MARKER mới trên B, làm stable NOR khác activation preimage.
+Đã sửa init: đọc env thành công, không ghi marker khi có trial generation;
+không thay digest/lineage/deadline. Factory B vẫn kiểm write marker như cũ.
+Runner health kiểm env-tools.wrote:false sau activation. Cohort mới
+`cow-marker-guard-1796483156232` đang dựng, cùng Root sealed73419620...
+và Manager packagef5bb7b...; chưa chạy health positive. R1–R5 đã dừng,
+activated parent nguyên hash. Chưa đóng RL09; tiếp tục full signed pipeline
+trên cohort init mới rồi fresh natural target boot/Root health/release.
+
+**RL09 QEMU — target fork boot đạt, health-r2 đang chạy — 05/12/2026.**
+Health-r1 đã boot B thật, UUID `a1d60984-8b80-4ef0-9d0e-db24e784e5ad`,
+Manager actual boot issuer/UID21001/caps0 mở branchd/storee/epochf/gena,
+native counter1→0 không rearm. Identity/credential đúng, parent activated
+hash giữ nguyên. UART/lineage/inputs đã thu về `target-health-r1/`.
+Harness dừng trước health do thiếu importsys; đã thêm import, health-r2
+đang chạy session33235 trên clone fresh của cùng activated parent. Không
+restart/rearm r1; không nhận health confirm hoặc rollback từ target boot.
+
+**RL09 QEMU — evidence đã thu, health-r1 đang chạy — 05/12/2026.**
+SSH/automatic approval review hoạt động lại. Full startup/install reports,
+UART, inputs/settings/signed metadata và Root sealed manifest đã thu về
+`build/evidence/qemu-vmware-rl09-cow-startup/writer-revision/`; đối chiếu
+boot UUID, raw A/B hashes và đủ5 phase với checkpoint trước khớp.
+Archive r1/r2 đã SCP và verify SHA hai phía, cleanup report deleted:true,
+đã dọn4.970.870.302B logical cùng native-test-temp trống. Parent prepared
+và activated signed cohort giữ nguyên. Health-r1 đang chạy qua session21840,
+clone `writer-revision-health-r1-1796483156232`, không rearm counter.
+Chưa có target health report; không restart job chỉ vì chưa thấy stdout.
+
+**RL09 QEMU — signed five-phase pipeline đạt — 05/12/2026.**
+Session SSH1399 đã kết thúc exit0. Cohort `cow-writer-revision-1796483156232`
+đạt B/A/coldA và đủ reserve/hold/prepare/install/activate trong một bootA,
+không external actor package. Registry revisions1/2/4/4/4; clean native
+install+activation receipts `recovered:false`, generation1, target trial1.
+RawA SHA523d22f... và rawB SHA197067a... đúng signed releases; factory
+identity/credential giữ đúng. Boot install `6310555a-409e-4e52-93c0-42e8679be921`.
+Kết quả thu từ stdout của session đã chạy; full report/UART còn trên VM,
+chưa SCP về Windows. [Checkpoint](build/evidence/qemu-vmware-rl09-cow-startup/writer-revision-checkpoint.json).
+Chưa boot target B, health, rollback hoặc job5; RL09 còn mở. Tiếp theo giữ
+snapshot activated rồi chạy `--target-health-probe` trên clone natural cold
+boot, tuyệt đối không retry install hoặc rearm trial counter để ép pass.
+
+Automatic approval review báo workspace hết credits, lệnh SCP/archive verify
+và cleanup chưa thực thi. Archive public r1/r2 đã tạo trên VM, SHA
+`a6ec71ac7dc5b5608cacfbca297d100a957781a8aa94e7ac4ce4ae84235a6e85`;
+hai clone tổng4.970.870.302B logical chưa xóa. Sau khi credits được nạp:
+thu full startup/install report, UART, sealed manifest và native logs;
+SCP archive, verify SHA rồi mới chạy `cleanup-prepared-diagnostics.py`.
+Không khởi động lại pipeline đã đạt, không đánh dấu dọn xong trước evidence.
+`clone-activated-health-r1.py` local đã trỏ đúng cohort writer-revision và
+clone fresh `writer-revision-health-r1-1796483156232`; chưa chuyển/chạy trên
+VM. Script giữ byte-identical NOR/slot/state trước cold boot, ghi lineage,
+không rearm counter và kiểm parent SHA không đổi kể cả lỗi.
+
+**RL09 QEMU — sửa kết quả revision của prepare — 05/12/2026.**
+Đã xác định nguyên nhân: prepared BranchReply theo wire schema không mang
+registry revision; Root helper lấy0 từ DTO này khiến Supervisor từ chối
+sau khi prepared thật đã commit4. `RootBranchCommandResult` nay giữ riêng
+revision từ held-source maintenance query đã xác minh trong cùng observe;
+không đổi wire/persistent schema, không thêm RPC hoặc kéo dài proof.
+23 ca WriterAuthorityOwner/ActivationIpc native và2 host contract đạt;
+ARM8 bước đạt. Root package sealed
+`73419620e11154699bec023f30430e0b1cce2a0ec202796ad0c862bb6a1c530a`.
+Cohort `cow-writer-revision-1796483156232` đang dựng ký mới. R2 dùng actors
+cũ đã xác nhận được prepare nhưng assertion terminal revision0 dừng trước
+install; giữ nguyên parent. Chưa có health/rollback hoặc job5 QEMU pass.
+
+**RL09 QEMU — prepared commit trước Supervisor stop — 05/12/2026.**
+Protected cohort đã qua ba startup, reserve và hold. UART dừng ở prepare;
+replay journal trên bản sao xác nhận registry revision4 có prepared target
+và hold chưa release, NOR chỉ owner.lock. Raw image gốc giữ nguyên hash.
+Không retry toàn job. Clone `protected-prepared-r2-1796483156232` đang cold
+boot A (counter2→1), xác nhận prepare idempotent rồi tiếp tục install/activate
+bằng actors trong signed raw image; không rearm và chưa nhận pass.
+Supervisor thêm diagnostic loại exception/function/line tĩnh trên stderr,
+không log message/locals/argv.22 Supervisor cases +4 runner guards đạt native.
+Clone r1 chưa khởi động QEMU do chọn cold_index không hợp lệ; không có tác
+động guest, sẽ dọn sau khi lưu lineage. Kết quả này không là power-cut test.
+
+**RL09 QEMU — protected input cohort — 05/12/2026.**
+Lượt signed-current trước đã dừng ngay reserve: chữ ký hợp lệ nhưng
+`rootfs.ext4` trong bundle có mode0664 do caller import dùng umask0002.
+Không có hold/prepare/install ở lượt lỗi này. Builder nay tự giữ umask0077
+và khôi phục caller, không đổi reader hoặc policy. Cohort mới
+`cow-protected-inputs-1796483156232` dựng xong dưới caller0002; assertion
+khôi phục umask đạt, metadata SquashFS xác nhận rootfs/manifest0600.
+Đang chạy ba boot startup; chưa nhận install/health pass cho cohort này.
+Native profile một RS485 đã đạt full gateway health với bốn UID dịch vụ,
+telemetry2.5kW, catalog/time/archive; đây là file-backend, chưa Root NOR.
+20 regression dispatch native và ASan/UBSan của C++ hiện tại đều đạt.
+
+**RL09 QEMU — cohort signed-current boot đạt — 06/12/2026.**
+Cohort `cow-pinned-owner-1796483156232` với Root package4e88cbf... đã qua
+B/A/coldA, actual branch4/full version1, UID/GID21001/caps0, raw images và
+factory identity/credential không đổi. Đang chạy đủ5 phase OTA bằng actor
+trong signed raw image, không external execution actors. Source generation
+`e6ea7b15fb2fb4eed435dfd191d4e78b`, identity SHA
+`a89e7ca9d458bd0decd308c8fdaae47bc82088111e9dfc98564991632f48632a`.
+Target-health sẽ dùng natural B boot, counter1→0; chưa chạy.
+
+**RL09 QEMU — actual NOR activation đạt — 06/12/2026.**
+R13 đã hoàn tất install/publication/activation trong cùng boot, clean
+receipts `recovered:false`, sourceA0/targetB1 hashes đúng, canonical không
+đổi và identity/credential giữ nguyên. Publication1395ms, final admission
+1324ms, còn164ms tại permit. NOR readback receipt `activated`, target trial
+counter1 theo contract hiện tại; boot B lần đầu sẽ còn0, không rearm.
+[Evidence](build/evidence/qemu-vmware-rl09-cow-startup/activated-r13/resume-report.json).
+R13 dùng pinned LAB actors ngoài raw slot (`fully_signed_updated_root_cohort:false`),
+chưa target boot/health/rollback. Cohort pinned-owner ký đầy đủ đang dựng.
+20 native +20 ASan/UBSan dispatch cases đạt;2 host contract đạt. Target-health
+runner đã thêm guard trước reboot,22 Supervisor +4 runner guard cases đạt.
+Đã dọn12.378.367.171B clone/cohort cũ sau khi archive và xác minh checksum;
+giữ r5 recovery, r11 cut marker và r13 activated. Dọn vendor scratch, giữ
+installed native dependency root/cache. RL09 còn health/rollback/retention/job5.
+
+**RL09 QEMU — gom journal snapshot trước grant — 06/12/2026.**
+R12 publication đạt nhưng grant recheck dừng `native.before_publish`.
+Đã bỏ full record capture trùng: một fresh snapshot + concrete resource
+exact publisher/owner/session/inventory, không callback/publication ở giữa.
+20 regression native,2 host contract và ARM6 bước đạt. R13 đang chạy,
+package `4e88cbf4f568774fc8671a71762401a983975f257bb824bb10cb3c42a5c0f919`.
+ASan20 đang kiểm; ASan19 của bản trước đã đạt, không dùng thay bản mới.
+Health harness target-health và source release đã nối, syntax/handoff/runner
+đạt (22 Supervisor cases +3 guard cases); chưa chạy positive target health.
+Native default composition nhiều UID đã đạt, tách khỏi Root NOR health.
+Cohort pending-dispatch dựng xong nhưng chưa boot, actor trước tối ưu snapshot;
+chưa dùng làm final acceptance. Giữ r11 cut-marker case, r5 recovery và active
+r13. Dọn các clone cũ sau khi lưu metadata/hash/log; RL09 còn mở.
+
+**RL09 QEMU — late grant, native health profile — 06/12/2026.**
+R10 gate đạt nhưng permit hết hạn trước grant; r11 tới marker durable rồi
+issuer từ chối staging. Bản r12 pin concrete pending dispatch resource,
+kiểm marker read-only và vẫn observe-only sau restart.19 regression native
+và2 host contract đạt, ARM6 bước đạt. Package root
+`5536e954783789364866ce655cd3a0b24efcec5f60c2dfa29151cf28d3aded67`.
+R12 đang chạy. Cohort post-publication đã boot B/A/coldA đạt, có branch/full
+version thật, identity/credential/raw slots giữ đúng; cohort này chứa actor
+trước late-grant nên chưa là final acceptance cohort.
+
+Native Debug đã bật RTU/TCP/IEC104/archive, giữ cache; libmodbus3.1.10,
+lib60870 và SQLite đúng hash lock. Default composition health native đạt
+với actual UID21001/21002/21003/21005, telemetry2.5kW, catalog/time/archive.
+Đây là file-backend health, chưa Root NOR health. Bwrap single-UID không
+chown21001 được; lượt đạt dùng real VM Root trong mount/PID/network namespace,
+source RO và /tmp sticky root-owned. Fixture tạm đã dọn. Log tại
+[native health](build/evidence/qemu-vmware-rl09-cow-startup/native-gateway-root-health-cp1.log).
+ASan/UBSan24 activation đạt; chưa sanitizer pending-dispatch group mới.
+
+**RL09 QEMU — native proof sau publication — 06/12/2026.**
+R9 xác định `final.native` hết hạn98/76ms sau cửa sổ500ms. Đã nối callback
+trusted cấp lease mới sau publication, cùng intent và deadline operation/
+broker; batch slot-device bracketing giữ hai NOR/root checks; final Manager
+requery chạy sát grant.24 activation native và4 contract/process đạt,
+ARM18 bước đạt. Package sealed root
+`a77eec09f2693efc6de0aab59cc05f2951e885caa9939ee33abed64a861f6986`.
+R10 đang chạy; cohort ký mới đang dựng, chưa nhận activation/target health
+pass. Nguồn/hash tại [manifest](build/evidence/qemu-vmware-rl09-cow-startup/activation-post-publication-source.json).
+Đã archive r6/r7/r8 với hash raw A0/B1 rồi xóa7.471.208.494B; giữ canonical,
+r5 recovery và r9/r10. XML kiểm và log còn giữ, native temp đã dọn.
+
+**RL09 QEMU — chẩn đoán final admission — 06/12/2026.**
+R8 install/publication cùng boot đạt, activation `gate_5_0` chưa đạt. Thêm
+nhãn bước tĩnh và giữ đúng lỗi final check thay vì quy mọi lỗi thành expired.
+21 ca activation native và hai host contract đạt; ARM6 bước đạt, actor
+manifest `cbfab3632201db769c2cb874d51ff3d1e3c8cd0e3d0b9be483c4a2cce1386dc4`.
+R9 đang chạy trên clone prepared, không thay canonical. Đã viết quan sát
+branch/full version và target trial probe; phần này chưa build/signed boot.
+Tiếp theo xử lý lỗi đo được, tạo signed cohort mới rồi kiểm boot/health/
+rollback và job5. RL09 còn mở.
+
+**RL09 QEMU — chuẩn bị cohort health schema2 — 06/12/2026.**
+Manager COW schema2 đã build ARM64 cùng health owner (3 bước/2 target).
+22 Supervisor process cases và Manager process native đạt; schema1 giữ
+tương thích. Đây mới là kiểm parser/handoff/build, chưa positive signed
+boot schema2 hoặc full service health. Activation r8 còn đang kiểm; native
+2 bước và hai host contract của actor r8 đã đạt. Giữ installed r5, same-boot
+r6/r7 và active r8 để đối chiếu. [Technical](docs/development/config-branch-native-boot.md).
+
+**RL09 QEMU COW — metadata commit đạt, đo mới final proof — 06/12/2026.**
+R7 xác định activation gate `expired` với metadata outcome `saved`; chưa
+công bố activation receipt. Actor r8 cấp broker sau phần readback I/O chậm,
+đọc signed ELF note một lần dưới pinned pair, và chỉ cho đo proof mới đúng
+một lần khi metadata đã saved/loaded, lỗi expired và broker còn sống, trước
+NOR grant/dispatch. Không tăng TTL. ARM2 bước đạt; native build/contract đang
+kiểm. Actor manifest
+`2d44e55ff295cc0603c0afec3edcd9133f842b08e1c4a2da0a6640451098af04`.
+Đang chạy cùng boot từ prepared checkpoint. Manager COW/Supervisor đã nối
+startup schema2 cho persistent time owner dùng chung parser, native Manager
+process và22 Supervisor cases đạt; chưa positive signed boot schema2.
+[Gate UART](build/evidence/qemu-vmware-rl09-cow-startup/same-boot-r7/install-serial.log),
+[technical](docs/development/rl09-qemu-vmware.md). RL09 còn mở.
+
+**RL09 QEMU COW — install/publication cùng boot đạt — 06/12/2026.**
+Lượt r6 đã emit `uboot_generation_installed` với clean receipt generation1,
+A0/B1 hashes đúng, `recovered:false`, min available146.832KiB và sampled
+RAUC PSS5.997KiB. Phase publication riêng đã hoàn tất trong process install.
+Đang chạy activation cùng boot `3ec569c5-1569-4280-ba34-9b5407b45127`.
+Native incremental4 bước và hai host contract đạt; ARM4 bước đạt. Lượt
+activation riêng sau cold recovery bị từ chối do contract same-boot, giữ
+negative evidence. Đã dọn ba clone r3/r4/activation cũ sau lưu log/metadata,
+tổng7.471.188.572 byte logical, giữ installed r5, active r6, canonical state
+và caches. Chưa target boot/health/rollback hoặc gạch RL09.
+[Cleanup](build/evidence/qemu-vmware-rl09-cow-startup/fresh-reader-cleanup.json),
+[technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — RAUC B1 và publication recovery đạt — 06/12/2026.**
+Root installer r5 đã ghi inactive B và qua clean native readback. Direct
+hash A=`6dd828515768ae1e67ee293957f073ca1004ecae4c5f68cbd3027b3df0c88a1d`
+khớp signed A0, B=`b5833dd30ca974d94f8c2d09cb8c3956eb5b7c17172be42d4bf74abbba509225`
+khớp signed B1. Publication trong process install dừng ở owner/input check;
+đã thêm typed diagnostic và phase publication bounded30s riêng, đang kiểm.
+Cold source boot với counter giảm tự nhiên đã dùng Root recovery: giữ clean
+receipt `recovered:false`, `effect_dispatches:0`, công bố đúng pending v2
+reference. Hai raw image hashes giữ nguyên; không cài lại. Recovery đo lại
+cùng boot/NOR sau full readback. Đang kiểm activation trên clone của r5,
+rearm counter factory được ghi rõ ở clone; r5 giữ nguyên. Native/ARM của
+installer r5 và host contract đạt. Chưa target boot, health hoặc rollback;
+chưa đồng bộ tất cả Root mới vào raw signed cohort. Chưa gạch RL09.
+[Bằng chứng](build/evidence/qemu-vmware-rl09-cow-startup/installed-r5/publication-recovery-report.json),
+[technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — vòng đời file proof500ms đang kiểm — 06/12/2026.**
+Lượt r3/r4 cho thấy phải tách cả slot-reader parsing và fresh file proof khỏi
+IPC cold handshake. `update_file_detail::Guard::finish` cố định lifetime500ms
+của file proof; tăng work window không làm proof cũ sống lại. Installer nay
+warm-up hai authenticated IPC session, bỏ observation warm-up, hash/verify
+lại files rồi lấy observation mới và native boot mới cho grant. Sau Job tự
+unmount target, giữ transition evidence cùng ownership/unclaimed guard và
+signature fallback; hash/verify mới source ở từng admission. Raw preimage/
+readback vẫn do journal kiểm trước/sau effect. Không revive proof cũ. Đang
+kiểm clone r5, actor manifest
+`c692d8b88d34fbb6125ef6db19fa7ad9f19da0674db301db03ba7f55718eae2e`.
+ARM incremental2 bước đạt; native build/contract đang chạy. Chưa xác nhận
+full install, activation, health hoặc rollback. Giữ canonical prepared state
+và current3 reservations. [Technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — final admission của installer đang kiểm — 06/12/2026.**
+Sau retention fix, observer actual IPC xác nhận Source/Prepared hợp lệ ở
+revision4. Resume clone r2 chỉ rõ retained reader proof hết hạn sau truy
+vấn. Installer đã tách work window5s và final boot capture500ms, so lại cùng
+boot UUID/device/NOR và lấy min deadline của toàn bộ evidence; không tăng
+lifetime grant. Native incremental2 bước và installer contract1/1 đạt;
+ARM incremental2 bước đạt. Đang chạy clone r3 với actors pin theo manifest
+`128fd9150dc6094793611aab81d06abba77dc41a955d3467b10ad735bb537404`.
+Native33/33 và ASan/UBSan33/33 của retention đã đạt. Lưu log/metadata rồi
+dọn ba observer/resume clone cũ tổng7.195.386.499 byte logical, giữ canonical
+prepared state, current3 reservations, r3 đang chạy và build caches.
+[Cleanup](build/evidence/qemu-vmware-rl09-cow-startup/retention-observer-cleanup.json),
+[technical](docs/development/rl09-qemu-vmware.md). Chưa gạch RL09.
+
+**RL09 QEMU COW — xác định receipt retention, native33 đạt — 06/12/2026.**
+Read-only observer trên clone xác nhận source hold revision4 hợp lệ nhưng
+target receipt bị từ chối ở `record.limits`. Root so retention bằng đúng
+capacity parser16 trong khi Manager default8. Đã sửa về giới hạn dương,
+không quá16 và còn headroom cho các target versions; các hash/version/
+signature/producer/freshness guards giữ nguyên. Native33/33 và ASan/UBSan
+33/33 đạt, gồm actual Manager receipt default8 và biên0/17/thiếu headroom.
+Fixture fault9 cần producer đã pin được giữ ở ca producer chuyên biệt;
+không dùng fresh transport để khẳng định đã quan sát producer cũ. ARM
+incremental5 bước đạt. Đang resume install/activation trên clone với Root
+LAB actors mới, sau actual read-only proof; không replay prepare hoặc sửa
+image checkpoint gốc. Observer lần đầu thiếu group endpoint, lượt cold
+tiếp hết boot attempts; giữ log, dùng clone với explicit factory counter
+setup để chẩn đoán. Chưa full signed install/health/rollback hoặc gạch RL09.
+[Technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — hold đạt; prepare commit, đang kiểm observation — 06/12/2026.**
+Cohort preflight có Manager mới và Root mới cùng nằm trong bốn ảnh đã ký.
+Ba actual boot B → A → cold A đạt. Job1 reserve generation1 và hold đã
+được Root quan sát revision2. Prepare dừng với `indeterminate/conflict`,
+broker không lỗi. Khảo sát replay journal chỉ trên bản sao cho thấy job
+đã prepared ở revision4, source hold còn nguyên, NOR journal chỉ owner.lock;
+chưa install hoặc activation. Image gốc đối chiếu hash không đổi; bản sao
+đã dọn. Đang thêm read-only observer để xác định lỗi receipt qua IPC trước
+recovery, không replay prepare. Broker9/9 ASan/UBSan đạt. Dọn fixture current2
+đã thay thế khoảng5.008.360.747 byte logical, khóa LAB cũ và strip package
+bỏ dở; archive76 log/metadata files. Giữ current3 reservations và active
+preflight state/cohort/cache. Chưa gạch RL09.
+[Evidence](build/evidence/qemu-vmware-rl09-cow-startup/preflight/startup-report.json),
+[cleanup](build/evidence/qemu-vmware-rl09-cow-startup/preflight-checkpoint-cleanup.json),
+[technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — reserve thật đạt, sửa handoff lease — 05/12/2026.**
+Current3 đã qua ba boot COW B → A → cold A. Root reserve generation1 cho
+job1 đã đạt; hold dừng ở `not_sent` trước ghi registry/NOR. Giữ nguyên hai
+reservation, source/candidate và journal để bảo toàn bằng chứng. Root đo
+lại cùng boot/sector sau xác minh chậm. Manager/Supervisor thêm preflight
+tùy chọn có kiểm SCM_CREDENTIALS trước khi bắt đầu xin lease; giữ nguyên
+lease tối đa5s và boot proof500ms. Sửa giữ stdin Manager tới hết Root phase.
+Native incremental16 bước/5 target đạt; broker9/9, Supervisor21/21 và ba
+CTest Manager/Root contract đạt trên ext40700. Lượt đầu gọi sai target rồi
+dùng fixture tmpfs/quyền thư mục không phù hợp đã được giữ log; không dùng
+các lượt đó làm bằng chứng pass. ARM64 incremental14 bước/4 target đạt với
+overlay compile-only cũ. Đang ký cohort mới gồm cả Manager và Root cập nhật
+để kiểm lại boot/startup/install. CP1 sanitizer và full install/confirm/
+rollback/quota còn đang kiểm. Chưa gạch RL09 hoặc tạo commit/CI mới.
+[Contract](docs/development/config-branch-activation.md#preflight-của-broker-trước-lease),
+[QEMU](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — B → A → cold A đạt — 05/12/2026.**
+Ba actual boot UUID, signed current reference v2, native NOR boot authority,
+Manager UID/GID21001/caps0 và revision1 đều khớp. Identity/credential hash
+giữ nguyên, hai raw slot không đổi. Dùng instruction clock với sleep pacing,
+RAM256MiB/hai NIC, không nghiệm thu timing vật lý. Native focused có bốn
+CTest đạt và 18 Supervisor process cases đạt. Boot-handler lúc đầu thiếu
+hai executable, build đúng hai target rồi chỉ replay ca đó đạt. Đã lưu
+report/input/command/UART/cohort, dọn hai fixture chẩn đoán cùng khóa LAB.
+Giữ bộ current2 và cache để tiếp tục signed install, health và rollback.
+Chưa gạch RL09. [Báo cáo](build/evidence/qemu-vmware-rl09-cow-startup/startup-report.json),
+[technical](docs/development/rl09-qemu-vmware.md).
+
+**RL09 QEMU COW — đang chốt bootstrap và nối Root job — 05/12/2026.**
+Đã triển khai runner/harness dùng actual signed Manager, NOR issuer và
+reference v2. Manager COW đã startup revision1 dưới UID/GID21001, caps0 ở
+B và A với instruction clock. Lượt tổng còn lỗi fixture RAUC readiness và
+CRLF từ Windows, đã sửa và đang chạy lại. Manager capture lại NOR sau bước
+xác minh chậm, diagnostic giữ typed error. Factory cấp branches lock và
+polling trước handoff. Supervisor thêm public-key paths thuộc UID Manager,
+18/18 process cases đạt; Manager process CP0 native đạt. Root installer
+được nối lại optional manager_startup ở outer parser và ARM incremental
+2 bước đạt. Chưa công bố full COW install/confirm/rollback hoặc gạch RL09.
+Đã lưu log/input của hai bộ ảnh lỗi và dọn cả hai cùng khóa LAB, giữ cohort
+đang kiểm và cache. [Technical](docs/development/rl09-qemu-vmware.md),
+[cleanup](build/evidence/qemu-vmware-rl09-bootstrap/failed-cow-cleanup.json).
+
+**RL09 QEMU trên VMware — bootstrap B → A → A đạt — 05/12/2026.**
+QEMU 8.2.2 Ubuntu 1.20 và dependency giải nén riêng theo 36 gói SHA-256;
+đối chiếu ba InRelease có chữ ký. Rebuild fw_env với sysroot runtime, tool
+giữ cùng SHA và firmware/config giữ nguyên hash. Fixture 256 MiB/hai NIC
+boot B rồi fallback A và cold boot A, có ba boot ID, actual NOR/slot/root
+readback và marker Linux giữ qua restart. Chưa signed install hoặc health
+confirm ở checkpoint bootstrap. Đã lưu log/command/input/report và dọn
+hai bộ ảnh thử cùng script tạm, giữ runtime và package cache để tiếp tục
+COW OTA. [Bằng chứng](build/evidence/qemu-vmware-rl09-bootstrap/boot-smoke/report.json).
+
+**RL09 M6.2 — duyệt QEMU ARM64 trên Ubuntu VMware — 05/12/2026.**
+Người dùng yêu cầu tiếp tục tự động dựng QEMU ARM64, kiểm boot A/B cho
+RL09 và dọn file tạm ở từng checkpoint. Phạm vi hiện tại gồm QEMU và
+thay điều kiện native-only của các checkpoint trước. Máy VMware x86_64
+có 16 GiB RAM và 160 GiB disk khả dụng. Firmware/kernel/module và cache
+ARM64 còn đủ để bắt đầu. Đang chuẩn bị QEMU trong prefix riêng theo APT
+metadata/SHA, sau đó kiểm boot/NOR/fallback/cold reopen rồi nối COW OTA.
+[Kế hoạch đã duyệt](docs/development/ota-global-root-owner-composition-plan.md#qemu-arm64-trong-ubuntu-vmware).
+
+**RL09 M6.2 — chờ môi trường nghiệm thu boot A/B — 05/12/2026.**
+Kiểm tra chỉ đọc xác nhận máy SSH là x86_64, DMI VMware Virtual Platform,
+không có device-tree compatible. Workspace và source mirror đều mới có
+profile qemu-arm64. Không có build/test đang chạy. Các checkpoint native,
+sanitizer và bộ ARM64 đã ký bên dưới đã hoàn tất.
+Gate còn mở cần chạy toàn lệnh thu hồi qua quota, boot/confirm/rollback A/B
+và đối chiếu cặp software/profile/data cùng identity/credential trên môi
+trường boot tương ứng. Đã yêu cầu model/revision, BSP hoặc image, cách kết
+nối và layout boot/A-B. QEMU giữ ngoài phạm vi chạy trên máy hiện tại.
+Điều kiện thiếu target đã lặp qua các lượt tiếp tục; goal chuyển blocked
+để chờ thông tin hoặc môi trường mới. RL09 giữ trạng thái còn mở. Lượt
+này cập nhật checkpoint, không thay mã sản phẩm hoặc chạy lại build/test.
+[Tiêu chí RL09](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md),
+[kế hoạch nghiệm thu](docs/development/ota-global-root-owner-composition-plan.md).
+
+**RL09 M6.2 — ASan/UBSan cho Manager rollover v3 — 05/12/2026.**
+Build tăng dần **62 bước/3 target** bằng preset linux-asan trên Ubuntu
+VMware. Đạt **155/155 ca** gồm 54 Root/journal, 77 Manager branch/activation
+IPC và 24 registry, không skip hoặc diagnostic sanitizer. Cả ba ca ngắt
+tiến trình đều mở lại hai branch giữ và hoàn tất job thứ năm. Ba executable
+đều link libasan/libubsan, bật leak detection và dừng ngay khi có lỗi.
+Đã đối chiếu 23 SHA nguồn với checkpoint native, lưu ba SHA ELF và dọn
+scratch. Đợt này bổ sung kiểm thử và tài liệu. Nghiệm thu toàn lệnh thu hồi,
+boot/NOR, confirm và rollback cần target có BSP/profile/layout đúng chuẩn;
+đã yêu cầu thông tin target trong khi lượt native đang chạy. RL09 còn mở.
+[Báo cáo sanitizer](build/evidence/native-cow-manager-rollover-asan/report.json),
+[bộ ARM64 đã ký](build/evidence/native-arm64-rl09-manager-v3/report.json).
+
+**RL09 M6.2 — signed ARM64 LAB có Manager reader v3 — 05/12/2026.**
+Đã build Release tăng dần **54 bước/15 target** từ 872 Git blob và 23
+SHA nguồn của checkpoint native. Dùng lại toolchain và overlay compile-only
+đã có, lưu patch trong evidence. Đọc lại cả bốn ảnh đã ký, kiểm hash
+component, kernel, BOM và note sau strip. Probe native chấp nhận reader
+v3 ở current/fallback và giữ reference khi đảo vai trò slot. Fallback ký
+thiếu riêng note v3 bị từ chối tại `manager_reader`, sau khi chữ ký và
+component đã được xác minh. Lượt đạt sửa quyền namespace/staging/CA và
+bản sao executable của fixture, giữ nguyên bytes bundle đã ký.
+Giữ ba bundle và hai reference ngoài raw image tại
+`~/work/sbk-arm64-signed-images/rl09-manager-v3-1796480481099`.
+Chứng thư ký LAB hết hạn **14:26:13 UTC ngày 06/12/2026**. Đã lưu bằng
+chứng, đối chiếu artifact và dọn **3.669 MiB** scratch. Đợt này cập nhật
+fixture evidence và tài liệu. RL09 còn mở ở target có model/BSP/NOR/layout
+đúng chuẩn để kiểm trọn thu hồi, boot, confirm và rollback A/B.
+[Báo cáo](build/evidence/native-arm64-rl09-manager-v3/report.json),
+[proof chữ ký](build/evidence/native-arm64-rl09-manager-v3/signed-report.json),
+[hash artifact](build/evidence/native-arm64-rl09-manager-v3/retained-artifacts.sha256).
+
+**RL09 M6.2 — Manager rollover v3 và job thứ năm trên VMware — 05/12/2026.**
+Theo phạm vi đã duyệt, Manager commit registry v3 từ checkpoint giữ hai
+slot rồi thu hồi branch cũ theo định danh thư mục và khóa. Root kiểm hai
+Manager ELF có capability v3 và làm preflight quota trước khi reserve.
+Trên Ubuntu VMware, cả ba ca dừng tiến trình đều mở lại được hai branch
+đã chọn, tiếp tục thu hồi rồi prepare và release thành công job thứ năm.
+Debug đạt **77/77 Manager**, **24/24 registry**, **54/54 Root/journal**,
+**54/54 release files**, **13/13 RAUC contracts** và **17/17 Supervisor**.
+Bộ release files đạt sau khi chạy lại với fixture quyền 0700 có cùng bytes.
+Đã đối chiếu 23 SHA nguồn, lưu 10 SHA ELF và dọn scratch/tar checkpoint.
+Proof native dùng boot authority fixture. Bước kế tiếp là build và ký lại
+hai ảnh ARM64 LAB có reader v3, rồi nghiệm thu lệnh thu hồi toàn luồng,
+signed boot/NOR, confirm và rollback A/B trên target. RL09 còn mở.
+[Báo cáo](build/evidence/native-cow-manager-rollover-v3/report.json),
+[contract Manager](docs/development/config-branch-manager.md#rollover-registry-v3),
+[contract thu hồi](docs/development/config-branch-directory-factory.md#thu-hồi-branch-theo-checkpoint).
+
+**RL09 M6.2 — tìm thấy quota độc lập của Manager registry — 05/12/2026.**
+Probe native trên VMware tạo bốn job Manager nối tiếp, có dữ liệu branch,
+prepared receipt và source release thật. Sau thu hồi, Root record store
+cấp được reservation thứ năm. Manager vẫn nhận hold thứ năm rồi trả
+`capacity` tại `begin`; mở lại vẫn thấy hold hoạt động. Bỏ tổ tiên cũ
+trực tiếp làm codec từ chối lineage. Đã đối chiếu năm SHA nguồn, ba tệp
+khớp sau chuẩn hóa CRLF, lưu probe và dọn scratch. Đợt này chỉ thêm chứng
+cứ và kế hoạch bổ sung, chưa sửa mã Manager. RL09 còn cần rollover phía
+Manager và nghiệm thu signed boot/NOR/confirm/rollback trên target.
+[Báo cáo](build/evidence/native-cow-manager-registry-rollover/report.json),
+[kế hoạch bổ sung](docs/development/ota-global-root-owner-composition-plan.md#quota-riêng-của-manager-registry).
+
+**RL09 M6.2 — factory provision từ đúng bộ ARM64 lineage v2 — 05/12/2026.**
+Fixture native giải nén hai ảnh đã ký, xác minh note lineage v2, tạo kho
+record/metadata/checkpoint riêng và import candidate. Chạy lại provision
+giữ device identity, archive, reference và khóa trên cùng inode. Reader
+mở được checkpoint root; writer cấp bank 512 KiB và `active.next` 1 KiB
+trên ext4. Lần mở lại giữ nguyên bytes và inode, head vẫn chưa publish.
+Manager dừng ở gate boot/NOR trước store và IPC. Đã xác minh 23 tệp
+bằng chứng, đối chiếu 871 Git blob cùng 13 SHA nguồn và dọn 793 MiB scratch.
+Workspace hiện có profile ARM64 LAB. RL09 còn cần model/revision của target
+nghiệm thu, BSP và ánh xạ NOR/A-B để chạy trọn thu hồi, boot, confirm và rollback.
+[Báo cáo fixture](build/evidence/native-arm64-rl09-lineage-v2-factory/report.json),
+[tóm tắt checkpoint](build/evidence/native-arm64-rl09-lineage-v2-factory/checkpoint.json).
+
+**RL09 M6.2 — bộ RAUC LAB ARM64 có checkpoint lineage v2 — 05/12/2026.**
+Ubuntu VMware build Release ARM64 tăng dần **84 bước/15 target**. Đối chiếu
+871 Git blob nguồn và 13 SHA-256 của checkpoint native. Audit đọc lại
+673 tệp gateway, 17 tệp Root, note `lineage-checkpoint:2` sau strip và
+lệnh thu hồi trong ELF của ảnh đã ký. Probe x86_64 xác minh chữ ký, đảo
+vai trò cặp slot với cùng reference ngoài raw image và từ chối fixture
+fallback thiếu note Manager. Lần probe đầu bị chặn vì mode ghi nhóm của
+sandbox. Lượt đạt dùng bản sao mode 0700 cùng SHA-256 và nguyên ba bundle
+đã ký. Giữ bundle current/fallback/candidate, hai factory reference và
+CA công khai tại `~/work/sbk-arm64-signed-images/rl09-lineage-v2-1796469345903`.
+CA LAB hết hạn 11:21 UTC ngày 07/12/2026. Đã dọn 3,3 GiB scratch, ảnh
+trung gian và tệp chuyển nguồn. RL09 còn mở ở target có BSP/profile
+đúng chuẩn để kiểm trọn lệnh thu hồi, vượt quota, NOR, confirm và rollback
+A/B; chạy VMware này vẫn dùng kiểm native, không chạy QEMU.
+[Báo cáo](build/evidence/native-arm64-rl09-lineage-v2/report.json),
+[SHA-256](build/evidence/native-arm64-rl09-lineage-v2/SHA256SUMS).
+
+**RL09 M6.2 — lệnh Root LAB thu hồi record, ledger và archive — 05/12/2026.**
+`--reclaim-config-checkpoint` yêu cầu đúng SHA checkpoint v2 đã commit,
+giữ hai slot được xác thực và đọc lại last-good sau thu hồi. Các phần
+record, metadata và archive/reference tiếp tục được từ trạng thái dở
+khớp bằng chứng. Cấp reservation mới chờ tập thu hồi hoàn tất. Ubuntu
+VMware Debug build chín target, qua **53/53 Root/journal**, **40/40 Root
+records**, **49/49 metadata**, **28/28 staging** và **13/13 ca contract RAUC**.
+Đã đối chiếu 13 SHA nguồn, lưu chín hash ELF và dọn scratch/tar. Các test
+native kiểm từng thành phần cùng contract từ chối lệnh ngoài LAB. Bước
+kế tiếp dùng cache ARM64 để build và ký lại artifact, rồi xác minh trọn
+lệnh qua quota, NOR, confirm và rollback A/B trên target. RL09 còn mở.
+[Báo cáo](build/evidence/native-cow-lineage-maintenance-reclamation/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#ghi-bank-và-commit-head).
+
+**RL09 M6.2 — thu hồi record reservation có thể tiếp tục — 05/12/2026.**
+Record store xác minh binding từ checkpoint v2, đổi tên sang `.retiring`,
+sync parent rồi xóa từng tệp theo manifest. Khi bị ngắt, nó chỉ tiếp tục
+trên đúng inode và giữ quota khi tên tách dở còn tồn tại. Mapped journal
+mở lại được với tập thu hồi đã commit. Ubuntu VMware Debug build ba
+target, qua **52/52 ca Root/journal** và **40/40 ca Root job records**.
+Fixture dừng tiến trình tại năm mốc, chặn tệp/khóa bị thay và cấp được
+reservation khác sau thu hồi. Đã đối chiếu sáu SHA nguồn, lưu ba hash ELF
+và dọn cả hai scratch cùng tar. Bước kế tiếp nối ledger, record,
+archive/reference vào cùng lệnh maintenance. RL09 còn mở ở kiểm thu hồi
+toàn luồng, signed boot/NOR và confirm/rollback A/B trên target.
+[Báo cáo](build/evidence/native-cow-lineage-record-reclamation/report.json),
+[contract](docs/development/root-job-record-store.md#vòng-đời-thu-hồi-record-reservation).
+
+**RL09 M6.2 — checkpoint v2 giữ bằng chứng thu hồi — 05/12/2026.**
+Bank v2 lưu cặp metadata/record và signed archive đủ điều kiện. Mapped
+journal dùng bằng chứng đã commit để đọc khi chỉ còn một phần prefix,
+chặn reservation còn trên đĩa nếu ID, inode hoặc SHA nội dung lệch. Preview
+vẫn chạy khi chạm quota archive và có thể lập checkpoint generation 0 cho
+factory archive khi cả hai slot đã tiến. Head và reader v1 giữ tương thích.
+Ubuntu VMware Debug build tăng dần bảy target, qua **52/52 ca Root/journal**,
+**37/37 ca Root job records** và **4/4 nhóm contract RAUC** gồm 13 ca.
+Đã đối chiếu 19 SHA nguồn, lưu hash bảy ELF và xác minh đã dọn scratch/tar.
+Checkpoint này chưa giải phóng quota. Bước kế tiếp thuộc phạm vi thu hồi
+đã duyệt gồm tách từng mục dưới khóa Root, mở lại sau gián đoạn và kiểm
+quota sau khi hoàn tất. Signed boot/NOR và confirm/rollback A/B còn mở.
+[Báo cáo](build/evidence/native-cow-lineage-retirement-v2/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#ghi-bank-và-commit-head).
+
+**RL09 M6.2 — danh tính reservation để lập kế hoạch thu hồi — 05/12/2026.**
+Preview ràng buộc cặp metadata/record theo job và generation. Inventory ghi
+inode của kho, khóa, thư mục reservation, manifest cùng SHA manifest và
+SHA nội dung record. Root đọc lại các binding trước khi đổi head. Ca native
+chứng minh record mới đổi digest, manifest thay inode trong lúc đo bị loại,
+và slot còn quyền boot bị giữ. Ubuntu VMware Debug đạt **49/49 Root/journal**,
+**47/47 metadata** và **37/37 Root job records**. Đã đối chiếu tám SHA nguồn,
+lưu hash bốn ELF và dọn scratch/tar.
+
+Để rút ngắn vòng sau, gom định dạng proof, replay prefix từng phần và thu
+hồi tiếp tục được theo quota vào cùng một đợt native. VMware còn cache
+cross-build Release ARM64 và dependency; ba bundle v2 cũ cùng CA LAB khớp
+SHA. Note và trial helper trong đó thuộc snapshot cũ. Dùng cache để build
+incremental và ký lại một lần sau khi luồng thu hồi ổn định. RL09 vẫn mở ở
+proof thu hồi bền vững và signed boot/NOR, confirm/rollback A/B trên target.
+[Báo cáo](build/evidence/native-cow-lineage-retirement-bindings/report.json),
+[kế hoạch](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-checkpoint-lineage-bền-vững).
+
+**RL09 M6.2 — Root maintenance publish checkpoint — 05/12/2026.**
+Thêm `--prepare-config-checkpoint` và `--publish-config-checkpoint` cho
+dispatch-v2. Root ràng buộc SHA từ preview với last-good, raw SHA hai slot,
+ELF reader floor, health policy và reservation của generation đã xác nhận.
+Ngay trước đổi head, Root kiểm lại metadata, registry, archive và policy.
+Sau publish, Root mở lại mapped journal dưới cùng owner lock và đối chiếu
+last-good. Writer v1 yêu cầu đủ prefix vật lý trước khi tiến boundary.
+Ubuntu VMware Debug build sáu target, qua **49/49 ca native** và **4/4 nhóm
+contract RAUC** gồm 13 ca. Đã đối chiếu năm SHA nguồn, lưu sáu hash ELF và
+dọn scratch cùng tar. Bước kế tiếp là gắn danh sách thu hồi và identity bền
+vững vào checkpoint để replay được khi prefix đã thu hồi một phần. Nghiệm
+thu lệnh maintenance trên signed boot/NOR và rollback A/B vẫn thuộc target.
+[Báo cáo](build/evidence/native-cow-lineage-root-maintenance/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#ghi-bank-và-commit-head).
+
+**RL09 M6.2 — cấp trước dung lượng ghi checkpoint — 05/12/2026.**
+Writer LAB chuẩn bị 512 KiB cho bank chưa active và 1 KiB cho `active.next`.
+Publish kiểm đủ block bằng FIEMAP trước lần ghi đầu, sử dụng đúng inode đã
+cấp và xác minh lại head sau commit. Ca sparse chặn ghi bank rồi cấp lại
+dung lượng. Ca dừng ở bốn mốc commit vẫn mở lại đúng checkpoint.
+Ubuntu VMware Debug đạt **47/47 Root/journal**, **55/55 durable files** và
+**36/36 Root job records**. Ca platform ép đường cấp phát trả `ENOSPC`
+và xác nhận ghi trên inode sẵn có. Đã đối chiếu năm SHA nguồn, lưu hash bốn
+ELF và dọn scratch cùng tar chuyển nguồn. Root maintenance còn cần nối
+preview vào publish và giữ proof qua các lần thu hồi gián đoạn. Sức ép đầy
+filesystem thực tế, mất điện, NOR và boot/rollback A/B còn cần kiểm riêng.
+[Báo cáo](build/evidence/native-cow-lineage-preallocated-capacity/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#ghi-bank-và-commit-head).
+
+**RL09 M6.2 — tích hợp native checkpoint lineage — 05/12/2026.**
+Snapshot mới nhất đã kiểm sáu target RAUC trên Ubuntu VMware Debug, qua
+**46/46 ca native** và **4/4 nhóm contract RAUC** gồm 13 ca. Lượt này gom
+replay Profile3, policy và floor ELF, context-only recovery, bốn mốc dừng
+writer và preview retention. Đã đối chiếu 24 SHA nguồn và sáu hash ELF,
+lưu evidence và dọn scratch. Cache build incremental được giữ. Hạng mục
+tiếp theo là cấp trước dung lượng checkpoint và cơ chế thu hồi tiếp tục
+được sau gián đoạn. Root maintenance publish từ preview, signed boot/NOR
+và rollback vẫn cần bằng chứng riêng.
+[Báo cáo tích hợp](build/evidence/native-cow-lineage-native-integration/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#reader-cho-checkpoint-lineage).
+
+**RL09 M6.2 — preview checkpoint từ retention — 05/12/2026.**
+Event v4 thêm `lineage_checkpoint.next`, lấy generation ngay trước slot có
+generation nhỏ hơn. Preview yêu cầu journal hoàn tất, hai archive được xác
+minh, Manager registry phù hợp và cả hai install intent còn trong suffix.
+Verifier xác minh witness của predecessor. Ca native giữ generation 6 và 7,
+chọn generation 5, rồi từ chối health receipt thiếu hoặc install intent bị
+thay. Ubuntu VMware Debug đạt **7/7 ca** trong nhóm preview, writer và replay.
+Đã đối chiếu ba SHA nguồn và dọn scratch/tar. Bước tiếp theo là vùng ghi cấp
+trước cho writer và proof để các actor phục hồi được qua gián đoạn giữa các
+lần thu hồi. Root chưa publish head từ preview. Biên bản signed boot/NOR và
+rollback vẫn thuộc mốc target.
+[Báo cáo](build/evidence/native-cow-lineage-retention-preview/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#xác-định-generation-cho-checkpoint-tiếp-theo).
+
+**RL09 M6.2 — transaction ghi checkpoint — 05/12/2026.**
+Writer LAB so sánh head, kiểm revision/generation và SHA predecessor, ghi
+bank chưa active rồi đổi tên head sau sync. Đọc lại chính inode đã stage và
+digest bank. Retry cùng payload nhận ra phiên bản đã commit. Ca native dừng
+subprocess ở bốn mốc ghi bank, stage head, đổi tên head và sync thư mục.
+Ubuntu VMware Debug đạt **6/6 ca** trong nhóm writer và mapped replay. Đã
+đối chiếu hai SHA nguồn, lưu ELF test và dọn scratch/tar. Mốc tiếp theo là
+nối writer với bằng chứng retention, vùng ghi cấp trước và policy hai slot.
+Thu hồi reservation/archive và signed boot/NOR/rollback còn mở.
+[Báo cáo](build/evidence/native-cow-lineage-head-commit/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#ghi-bank-và-commit-head).
+
+**RL09 M6.2 — policy checkpoint và reader floor của Root — 05/12/2026.**
+Reservation, installer, candidate, activation, recovery, health Profile3 và
+branch release lấy checkpoint từ `records.lineage_checkpoint`. Pha context
+đã publish riêng cần ledger đúng của job còn dở và selection cũ khớp checkpoint.
+Đường hiệu ứng khi checkpoint active yêu cầu note đọc checkpoint version 1
+trên hai ELF Profile3 thực đo. Ubuntu VMware Debug build sáu target, qua
+**43/43 ca native** và **4/4 nhóm contract RAUC** gồm 13 ca. Đã đối chiếu 19
+SHA nguồn, lưu hash sáu ELF và dọn scratch cùng tar. Chưa có active checkpoint
+do phần mềm tự ghi. Tiếp theo triển khai publish head có readback và fault
+injection. Thu hồi chỉ triển khai sau khi có proof giữ được qua nhiều lần
+reopen. Nghiệm thu signed boot, policy cài trên hai slot, NOR và rollback
+vẫn là mốc target riêng.
+[Báo cáo](build/evidence/native-cow-lineage-root-owners/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#reader-cho-checkpoint-lineage).
+
+**RL09 M6.2 — replay checkpoint trong mapped journal — 05/12/2026.**
+Mapped Profile3 và `--inspect-config-retention` dùng boundary đã xác minh.
+Reader đối chiếu toàn bộ prefix còn giữ, witness và last-good cuối. Khi
+prefix đã được bỏ hết, suffix vẫn cho cùng SHA kiểm kê. Prefix thiếu một
+phần bị từ chối và reservation còn trên đĩa vẫn tính quota. Event v4 thêm
+`journal_replay_verified` khi metadata và journal khớp checkpoint.
+Ubuntu VMware Debug build sáu target, qua **39/39 ca journal** và **4/4 nhóm
+contract RAUC** gồm 13 ca. Đã đối chiếu tám SHA nguồn, dọn scratch và tar, giữ
+cache incremental. Bước kế tiếp là nối policy đọc checkpoint cho installer,
+candidate reader, recovery, activation và health owner trước khi công bố
+reader floor. Writer, thu hồi, NOR, boot và rollback còn mở.
+[Báo cáo](build/evidence/native-cow-lineage-mapped-replay/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#reader-cho-checkpoint-lineage).
+
+**RL09 M6.2 — reader cho checkpoint lineage — 05/12/2026.**
+Root kiểm kê đọc checkpoint qua head version 1 dưới owner lock. Reader kiểm
+SHA, inode, metadata và bộ witness của predecessor. Fixture native replay từ
+generation 5 sang 6 và chặn sai SHA last-good, sai raw image, hụt generation,
+thiếu health receipt, reset mới hoặc thay bank bằng inode khác dù giữ bytes.
+Ubuntu VMware Debug đạt **38/38 ca journal** và **1/1 host contract RAUC**.
+Đã đối chiếu năm SHA nguồn, dọn scratch, giữ cache incremental. Bước tiếp theo
+là nối checkpoint active vào replay của mapped journal và reader floor, rồi
+triển khai writer và thu hồi. Root install/NOR thật, boot và rollback còn mở.
+[Báo cáo](build/evidence/native-cow-lineage-checkpoint-reader/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#reader-cho-checkpoint-lineage).
+
+**RL09 M6.2 — inventory archive/reference v2 và thứ tự mount namespace — 05/12/2026.**
+Root xuất event kiểm kê v3 với cả hai slot, inode của root/lock/reference/archive,
+generation, operation/job và bundle digest. Inventory nối đúng metadata/record
+reservation, giữ draft, archive bận và mục mồ côi. Archive lịch sử được kiểm
+lại chữ ký và manifest. Đã sửa lỗi tạo private mount namespace sau khi pin
+chính sách. Actor giờ tạo namespace trước khi pin input và giữ cùng namespace
+khi mở lại slot sau cài.
+Ubuntu VMware Debug đạt **88/88 CTest**, **4/4 ca activation**, và **1/1 ca loop
+ext4**. Đã đối chiếu 20 hash nguồn, dọn scratch và loop, giữ cache incremental.
+Mốc tiếp theo là reader cho checkpoint lineage bền vững, sau đó mới tới ghi
+checkpoint và thu hồi. NOR, Root install end-to-end và boot/rollback còn mở.
+[Báo cáo](build/evidence/native-installed-retention-inventory-v2/report.json),
+[contract](docs/development/native-journal-fixed-slots.md#kiểm-kê-reservation-trước-rollover).
+
+**RL09 M6.2 — đọc archive retained dưới khóa có sẵn — 05/12/2026.**
+Root `--inspect-config-retention` dùng `StagingAccess::inspect` để đo signed
+pair. Mode mới giữ owner lock, kiểm SHA và identity, từ chối tạo lock hoặc
+sửa kho. Ubuntu VMware Debug đạt **34/34**, gồm 26 staging, một verifier
+fixture và bảy ca reserve/retention. Ca mutation được sửa để đặt mtime khác
+rõ ràng, tránh phụ thuộc việc rewrite rơi vào cùng clock tick. Đã đối chiếu
+6 hash nguồn, dọn scratch. Bước tiếp theo là kiểm kê các reference và archive
+theo slot/generation từ cả hai root, rồi ghép với tập scope cần giữ.
+[Báo cáo](build/evidence/native-installed-retention-readonly/report.json),
+[kỹ thuật](docs/development/ota-artifact-staging.md#mở-archive-để-kiểm-kê-retention).
+
+**RL09 M6.2 — Root quản lý mount slot đích v2, CP1 native — 05/12/2026.**
+Người dùng đã duyệt vòng đời mount slot đích và yêu cầu các bước roadmap kế
+tiếp chạy tự động, không hỏi duyệt lại. Root v2 đã gắn view chỉ đọc theo
+phase, nhả fallback và kiểm claim trước RAUC, mở lại sau clean readback.
+Recovery dùng cùng publisher, activation có view riêng. Ubuntu VMware Debug
+đạt 52 ca release files, 23 ca journal/host contract, 4 ca activation,
+17 ca Supervisor mô phỏng và một ca C++ trên loop ext4 thật. Đối chiếu SHA
+11 tệp nguồn giữa Windows và Ubuntu. Đã dọn scratch và loop, giữ cache
+incremental. Tích hợp Root/RAUC/NOR và boot/rollback trên target còn mở.
+Bước native tiếp theo là bổ sung kiểm kê archive/reference v2 cho rollover,
+bắt đầu từ reader dưới global owner. [Báo cáo](build/evidence/native-installed-slot-v2-mounted-owner/report.json),
+[kỹ thuật](docs/development/ota-installed-pair.md#vòng-đời-mount-của-inactive-slot).
+
+**RL09 M6.2 — đối chiếu mount qua các Root actor — 05/12/2026.**
+Đã rà nguồn của Supervisor, Manager, reservation, branch writer, installer,
+recovery và activation. Supervisor chờ phase cũ thoát rồi tạo process kế tiếp.
+Các Root call site cần cặp slot ngoài Manager gồm reserve/branch writer trước
+cài, installer trước và sau raw write, recovery và activation sau readback.
+Kế hoạch quy định mỗi actor giữ view inactive slot trong namespace riêng và
+activation mở lại sau khi publisher đã thoát. Lượt này chỉ rà source và cập
+nhật tài liệu. Triển khai cùng các ca tích hợp chờ duyệt phần quản lý mount.
+[Kế hoạch](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-quản-lý-mount-của-slot-đích-khi-cài-v2).
+
+**RL09 M6.2 — kiểm claim của block device từ nhiều mount namespace — 05/12/2026.**
+Ubuntu VMware đạt **8/8 điều kiện** trên loop device của ảnh ext4 tạm. Linux
+trả `EBUSY` khi mount nằm trong namespace con hoặc chỉ còn descriptor của
+detached mount. Đóng descriptor hoặc gỡ mount thì claim exclusive lại được.
+Source RAUC ext4 đã ghim mở thiết bị với `O_WRONLY | O_EXCL`. Một fd đọc
+thường không chặn exclusive open. Probe giữ nguyên SHA của ảnh. Đã xác nhận
+dọn scratch và loop. Chỉ cập nhật tài liệu và evidence. Cách áp dụng ở Root
+installer còn chờ duyệt cùng kế hoạch quản lý mount slot đích v2.
+[Báo cáo](build/evidence/native-installed-slot-v2-block-holder/report.json).
+
+**RL09 M6.2 — RAUC thật trên ảnh ext4 tạm — 05/12/2026.**
+RAUC 1.15.2 đã ghim chạy native trên Ubuntu VMware với bundle verity đã ký
+và hai ảnh ext4 riêng. Ca namespace con giữ mount cũ bị từ chối tại gate
+`Destination device already mounted`, hai ảnh giữ nguyên SHA. Tạo namespace
+mới sau unmount cho phép cài, SHA toàn ảnh đích 256 MiB khớp manifest đã ký,
+ảnh nguồn giữ nguyên và mount `ro,noload` mới đọc đúng SHA Manager. Đã tháo
+loop và kiểm không còn scratch. Lượt này chỉ cập nhật tài liệu và evidence.
+Ghép vòng đời mount vào Root installer và publication v2 vẫn chờ duyệt.
+[Báo cáo](build/evidence/native-installed-slot-v2-rauc-filebacked/report.json),
+[kế hoạch bổ sung](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-quản-lý-mount-của-slot-đích-khi-cài-v2).
+
+**RL09 M6.2 — rà vòng đời mount khi ghi slot v2 — 05/12/2026.**
+Đã kiểm source cài của RAUC ghim tại `4fb7c798d6ae412344fb8f8d310d773046af3441`
+và thứ tự giữ reader của Root installer. Ubuntu VMware đạt **5/5 điều kiện**
+trong phép kiểm bind mount cách ly, xác nhận file đang mở chặn unmount và
+namespace con có thể giữ mount cũ sau khi phía cha đã gỡ. Đã dọn fixture.
+Chỉ cập nhật tài liệu và evidence. Bước tiếp theo chờ duyệt phần quản lý
+mount qua raw install/readback, gồm fixture kiểm mới. Actual raw install,
+NOR/boot và rollover/GC vẫn mở.
+[Báo cáo](build/evidence/native-installed-slot-v2-mount-lifecycle/report.json),
+[kế hoạch bổ sung](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-quản-lý-mount-của-slot-đích-khi-cài-v2).
+
+**RL09 M6.2 — ENOSPC thật ở retained filesystem v2 — 05/12/2026.**
+Ubuntu VMware Debug đạt **2/2 ca publication**. Ca mới lấp tmpfs 128 KiB
+trong mount namespace và xác nhận kernel trả `ENOSPC`. Root dừng khi staging
+chưa có `ready`, draft và record cuối đều vắng. Sau khi giải phóng dung lượng,
+cùng job dùng lại đúng inode staging và mở archive bằng đúng identity. Đã
+đối chiếu 87 hash nguồn, lưu 10 tệp evidence và dọn scratch. Manifest
+`b17c889fdc98b1b92b5a9a1d123be07dbbfca15b95c5abd82465f4ebcd8e615b`.
+[Báo cáo](build/evidence/native-installed-slot-v2-enospc/report.json).
+Lượt này thay fixture kiểm thử. Nghiệm thu NOR/boot và rollover/GC vẫn mở.
+
+**RL09 M6.2 — native Release cho installed-slot v2 — 05/12/2026.**
+Ubuntu VMware build offline preset `linux-release` từ cache dependencies đã
+khóa và host `protoc` đã đối chiếu SHA. **97/97 ca đạt** gồm deployment
+catalog 11, storage source 24, release files 51 và Manager bootstrap 11.
+Không skip. Ca bind mount chạy riêng trong user namespace. Bootstrap kiểm
+hạ UID/GID bằng `CAP_SETUID` và `CAP_SETGID` trong sandbox. Đã đối chiếu 87
+hash delta và 28 tệp evidence, dọn scratch, giữ cache để chạy incremental.
+Manifest `fbf1288b2b2708b715910504530d633aec026a653b0a8a8ac2544ce5fed47017`.
+[Báo cáo Release](build/evidence/native-installed-slot-v2-release/report.json).
+Kế hoạch rollover đã nêu quota v2 và điều kiện giữ hoặc thu hồi cả installed
+reference lẫn retained archive. Chờ duyệt phần đổi contract và GC. Nghiệm thu
+NOR, boot và rollback vẫn cần profile/target ARM64.
+[Kế hoạch](docs/development/ota-global-root-owner-composition-plan.md#archive-và-reference-v2-trong-phạm-vi-rollover).
+
+**RL09 M6.2 — kiểm bind mount v2 và đầu vào target — 05/12/2026.**
+Native Debug đạt **6/6 ca installed-slot** trên Ubuntu VMware. Ca mới dùng
+bind mount thật trong mount namespace riêng, UID 0 mapped sang UID 1000.
+Cùng bytes trong mount lồng bị từ chối, proof cũ vẫn bị fence sau unmount,
+và hai slot cùng device/inode qua bind alias bị từ chối. Đã kiểm 87 hash
+delta, 10 tệp evidence và dọn scratch. Manifest
+`05a37e6bed95cb44cb8418d935a17259f8c608cf8ac667c9502b9112bc114f26`.
+[Báo cáo](build/evidence/native-installed-slot-v2-mount-binding/report.json).
+Bundle hiện có dùng compatible QEMU LAB và chỉ phục vụ đối chiếu ngoại
+tuyến trong đợt này. Repo có profile `qemu-arm64`, còn model, BSP và layout
+NOR/A-B của board nghiệm thu chưa được chốt trong workspace. Tách riêng
+[đầu vào và bằng chứng target](docs/development/ota-installed-pair.md#đầu-vào-nghiệm-thu-target-rl09)
+với phần rollover/GC chờ duyệt.
+
+**RL09 M6.2 — kiểm fault recovery của installed reference v2 — 05/12/2026.**
+Commit đọc lại bytes đã xác minh dưới lock, từ chối draft đổi hoặc record
+đã có khác bytes, và giới hạn deadline theo proof NOR/ELF. Native Debug
+**50/50 release files**, hai host-contract tests và **4 ca ASan/UBSan**
+trực tiếp đạt. Mất ACK sau rename và lỗi sync đều mở lại đúng inode,
+chỉ sync directory, không rename lại. Hết deadline sau đọc draft giữ
+record chưa publish. Quota đầy chặn generation mới. Đã kiểm 13 tệp evidence
+cho mỗi lượt, 87 hash nguồn và dọn scratch.
+[Debug](build/evidence/native-installed-slot-v2-recovery-cuts/report.json),
+[ASan](build/evidence/native-installed-slot-v2-recovery-cuts-asan/report.json).
+Đã cross-build hai Root binary thay đổi và đối chiếu gateway package cũ
+khớp SHA. [Package](build/evidence/native-arm64-installed-v2-recovery-package/package-report.json).
+Đã ký lại bốn image LAB và đọc SHA Root installer/trial từ từng raw image.
+Probe native đảo vai trò với cùng record, giữ nguyên SHA raw và từ chối
+fallback chỉ thiếu note v2. Lượt đầu fixture âm có release ID 67 ký tự;
+lượt đạt dùng ID trong giới hạn 64. Giữ 3 bundle mới và CA công khai, dọn
+raw image, khóa ký và bundle của lượt bỏ dở. Provision generation 0 từ
+cặp mới vẫn giữ đúng hai archive retained sau nhận candidate. Manager
+dừng đúng gate NOR trên VM. Signed manifest
+`fff04f50ae76d01efb9d246086aa3188102330bdea618159e8b13e5b2b5cf2b7`.
+Factory manifest `769e3b06e91f91816b1f8ff1010428e0f9e153b1dd1bfc798588508a4feb9555`.
+[Signed pair](build/evidence/native-arm64-installed-v2-recovery-signed/report.json),
+[provision](build/evidence/native-arm64-installed-v2-recovery-factory/report.json).
+Publication dương, boot và rollback cần môi trường ARM64/NOR cùng profile
+đúng target. Rollover/GC vẫn chờ phạm vi duyệt riêng.
+
+**RL09 M6.2 — provision generation 0 từ bundle ARM64 v2 — 05/12/2026.**
+Provisioner chạy hai lần với state root ngoài image và giữ nguyên identity.
+Native resolver mở lại 2 archive retained đã ký, kiểm bytes thực của ELF
+ARM64 và đổi vai trò với cùng hai reference. Đưa candidate mới vào staging
+rồi khởi động lại resolver vẫn mở đúng cặp retained. Ca generation lệch bị
+từ chối. SHA raw giữ nguyên. Manager native nhận trust v2 rồi dừng ở
+`manager_branch_actual_boot` trên VM; IPC và store chưa được mở. Đã kiểm
+28 tệp evidence, 87 hash nguồn và dọn cây provision tạm trong sandbox.
+Manifest `9809e261c1d3e68d594d4a92dc1907036942375da39dd2d85e4bc9a9f8292d9e`.
+[Báo cáo](build/evidence/native-arm64-installed-v2-factory/report.json).
+Bước nghiệm thu còn mở cần target ARM64 với NOR và slot thật. Rollover/GC
+chờ phạm vi duyệt riêng.
+
+**RL09 M6.2 — ASan/UBSan cho installed-slot v2 — 05/12/2026.**
+Ubuntu VMware build incremental 71 bước từ 87 hash delta nguồn đã đối chiếu.
+**82 ca khác nhau đạt** gồm 11 deployment catalog, 24 storage source và
+47 release files. Lượt đầu Manager ELF ASan vượt giới hạn fixture 256 MiB;
+strip debug vẫn vượt. Hai ca đó đạt khi verifier ASan đọc Manager ELF Debug
+160.404.016 byte, đã so hai note capability trùng byte với Manager ASan.
+Không có sanitizer diagnostic. Đã kiểm 31 tệp evidence và dọn scratch.
+Manifest `efd12b7aee758b9a37578c70d4dc8f5ecebfda97731737b97344bc4a55438dc1`.
+[Báo cáo](build/evidence/native-installed-slot-v2-asan/report.json).
+
+**RL09 M6.2 — package và signed pair ARM64 v2 ngoại tuyến — 05/12/2026.**
+Cross-build Release incremental 38 bước, 87 hash delta khớp snapshot native.
+Audit package 673 tệp gateway và 17 tệp Root. Manager ARM64 sau strip có
+cả note legacy và installed-slot v2; bỏ riêng note v2 giữ được kiểm v1.
+Ký bốn image ext4 LAB 256 MiB, đọc lại kernel, component và note. Cặp v2
+đảo role dùng nguyên record, SHA raw giữ nguyên. Bundle fallback âm vẫn
+qua chữ ký nhưng bị từ chối tại reader v2 khi chỉ còn note legacy. Hai
+factory reference generation 0 có SHA được đối chiếu. Giữ 3 bundle và
+CA công khai trên VM, dọn raw image, khóa LAB và bundle âm. Package
+manifest `991f368f50b6c2284461cb8370e759213f7fcbda18660762242ee26a260a9c85`.
+Signed manifest `dfe1eba9501f8af32d912a933c3e1b045f82adbc41f5108369da50dbf4ec8315`.
+[Package](build/evidence/native-arm64-installed-v2-package/package-report.json),
+[signed pair](build/evidence/native-arm64-installed-v2-signed/report.json).
+Chưa chạy ELF ARM64, publication qua NOR, signed boot hay rollback target.
+
+**RL09 M6.2 — Root publication và recovery v2, CP1 native — 05/12/2026.**
+Root giữ bản archive theo slot/release và sync `.pending` ngoài raw image
+trước effect. Chỉ publish sau clean install receipt, pinned reader v2 và
+đúng raw target device. Recovery nhận cùng trust và xác minh lại readback;
+chỉ tiếp tục record từ clean receipt đã lưu. Hai generation mỗi slot, giữ
+artifact còn tham chiếu, chặn thiếu sức chứa. VMware Debug đạt **47/47 ca
+release files, 17/17 ca Supervisor và hai host-contract tests** gồm 44 lệnh
+từ chối ngoài LAB. Ca mới kiểm draft dở, retry, archive giữ và các trường
+hợp không tạo reference khi thiếu raw proof hoặc receipt chỉ do recovery.
+Đã đối chiếu 87 hash delta source và 22 tệp evidence, dọn scratch, giữ cache.
+Manifest `54c8a7e70e6995156eda02a67c3f141f8234013e352ffa82aa7421fae5247b15`.
+[Báo cáo](build/evidence/native-installed-slot-v2-publication/report.json),
+[kỹ thuật](docs/development/ota-installed-pair.md#root-publication-và-recovery-v2).
+Root publication dương qua NOR, signed boot/rollback ARM64 và HIL còn mở.
+Rollover/GC vẫn là phạm vi duyệt riêng.
+
+**RL09 M6.2 — Root mở archive và signed pair v2 — 05/12/2026.**
+Root reservation, branch writer, retention và activation chọn từ context/job
+qua resolver v2. Actor giữ role theo slot và đọc cùng commit/receipt. Manager
+ELF có note reader v2 riêng, giữ note v1. VMware Debug đạt 46 release files,
+2 ca note, 44 lệnh host-refusal qua hai test contract và **5/5 ca signed ext4
+v2**. Đảo role dùng lại hai record, SHA raw của ext4 không đổi sau đọc và
+provision reference ngoài image. Đã kiểm 86 hash delta và 15 tệp evidence,
+dọn signer key LAB, ảnh và fixture tạm. Manifest
+`b42f171d6edcddb972c24b8b9f25bde99a7ef68ca1a47c1ae264bf5b56ef7d55`.
+[Báo cáo](build/evidence/native-installed-slot-v2-root-reader/report.json),
+[signed pair](build/evidence/native-installed-slot-v2-root-reader/tests/signed-pair.json).
+Phase tiếp theo phát hành record từ Root installer sau clean raw readback.
+Signed NOR/boot và rollback ARM64 còn mở.
+
+**RL09 M6.2 — chọn archive v2 cho Manager — 05/12/2026.**
+Manager chọn theo NOR boot và install context; resolver pin SHA của reference
+và dựng tên từ slot, generation, manifest. Archive dùng staging giữ riêng của
+slot, vai trò lấy từ caller. Trước khi giao store, Manager đối chiếu lại
+lineage trong context và device của cây component với proof boot. CP1 VMware
+Debug **81/81** gồm 46 release files, 24 storage source và 11 Manager
+bootstrap. Đã kiểm 86 hash delta source và 18 files evidence, dọn scratch.
+Manifest `79adcf8bb6f0a43b116f04bf452cb3313f1008ea1b0450c1c467ba27f7e657d4`.
+[Báo cáo](build/evidence/native-installed-slot-v2-manager/report.json).
+Nối các caller Root COW với cùng resolver và publication là bước tiếp theo.
+Boot/NOR ARM64 chưa chạy.
+
+**RL09 M6.2 — installed trust/reference v2, CP1 reader — 05/12/2026.**
+Người dùng đã duyệt kế hoạch v2. Hai parser giữ contract v1 và đọc v2 với
+slot vật lý, install lineage và hai root tách riêng. Pair verifier kiểm hai
+cây executable, kể cả khi record cùng state root. Ca đổi vai trò xác minh lại
+cùng hai hash record. Ubuntu VMware Debug đạt **90/90** gồm deployment catalog
+11, storage source 23, release files 45 và Manager bootstrap 11. Release files
+dùng bản sao fixture khớp byte với quyền owner-only. Bootstrap chạy UID 0 với
+`CAP_SETUID` và `CAP_SETGID`. Không có skip trong các lượt được tính. Đã kiểm
+86 hash delta source và 35 tệp evidence giữa VM và Windows, dọn scratch và
+giữ cache incremental. Manifest `39c4c9e1191010e08e4dd44f62f22e2146d06b4f6d3b8a127107228938acc29c`.
+[Báo cáo](build/evidence/native-installed-slot-v2-reader/report.json),
+[kỹ thuật](docs/development/ota-installed-pair.md#installed-trust-và-reference-v2).
+Tiếp theo nối resolver archive theo boot và install context, rồi publish từ
+Root installer. Signed boot/NOR và rollback ARM64 còn mở.
+
+**RL09 M6.2 — rà contract installed reference trước triển khai — 05/12/2026.**
+Đã đối chiếu verifier, trust parser, Manager startup và Root install/activation.
+V1 gắn role trong JSON nên việc dời record ra ngoài image chưa giải quyết
+đảo slot. Kế hoạch v2 dùng identity slot vật lý, tách hai root, làm rõ điểm
+publish sau clean raw readback và ca khôi phục khi dừng giữa receipt và record.
+Đã kiểm hash báo cáo signed pair v1 và đối chiếu các ca wrong role, same slot,
+wrong bundle. `ArtifactStaging` chỉ có một `ready`; kế hoạch yêu cầu giữ
+bundle theo slot/release để xác minh được sau khi staging nhận candidate mới.
+Đã ghi các file, tương thích v1 và lệnh kiểm vào [kế hoạch](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-đặt-installed-reference-ngoài-raw-slot).
+Checkpoint chỉ cập nhật Markdown. Bước tiếp theo chờ duyệt phạm vi v2.
+
+**RL09 M6.2 — TSan cho Root–Manager broker và COW IPC — 05/12/2026.**
+Ubuntu VMware x86_64 dùng Clang 19.1.1, preset `linux-tsan` và hai target
+đã xác minh có `__tsan_init`. Build offline khớp 75 hash delta với Windows.
+Preset nguyên bản dừng ở cảnh báo Clang về zero-length array của Linux
+`fiemap`. Lượt đạt giữ cảnh báo này bằng `-Wno-error=zero-length-array`
+trong CMake cache của VM. Ca đối chứng đã đồng bộ trả 0, còn ca cố ý tranh
+chấp trả 66 và có diagnostic TSan. **76/76 ca đạt** gồm 70 Manager/IPC và
+6 Root broker/transport, không có skip hay diagnostic sanitizer trong hai
+lượt dự án. Test dùng ext4, UID/GID 0 trong user namespace, CapEff 0.
+Đã đối chiếu 25 tệp bằng chứng từ VM và dọn scratch; giữ build/cache để
+chạy incremental. Manifest
+`175951516d3564166cb7ef1f9753924e9246b840eb886d937d7179b5f7cb18e9`.
+[Báo cáo](build/evidence/native-cow-thread-sanitizer/report.json),
+[kỹ thuật](docs/development/config-branch-activation.md#kiểm-threadsanitizer-trên-vmware).
+Signed boot/NOR, rollback ARM64 và CI mới còn mở. Bước kế tiếp là tách
+installed reference khỏi raw slot theo [đề xuất đổi contract](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-đặt-installed-reference-ngoài-raw-slot).
+Phạm vi đó và rollover/GC vẫn chờ duyệt riêng.
+
+**RL09 M6.2 — ASan/UBSan cho các nhóm native hiện tại — 05/12/2026.**
+Ubuntu VMware build incremental 35 bước, khớp 75 hash delta với Windows.
+**527 ca khác nhau đạt** gồm journal/reader 410, metadata publication 46,
+Root job records 36, branch registry 24 và Manager bootstrap 11. Cả hai
+shard journal đạt trên ext4 với `CAP_DAC_READ_SEARCH` thực của VM. Ca hạ UID/GID
+đạt trong sandbox riêng. Các lượt đạt không có diagnostic sanitizer hoặc skip.
+Lượt đầu dùng tmpfs/nonroot và có diagnostic UBSan sau lỗi fixture tạo record.
+Lượt ext4 trong user namespace vẫn bị `linkat(AT_EMPTY_PATH)` từ chối. Giữ các
+log chẩn đoán riêng và dọn scratch sau khi xác nhận mọi lượt dừng.
+Manifest `10d4dda9a758701edc47fcd7faa101327caad76e9ce81700d108256ada442e78`.
+[Báo cáo](build/evidence/native-cow-sanitized-boundaries/verification.json),
+[kỹ thuật](docs/development/native-journal-fixed-slots.md#kiểm-asanubsan-m62-trên-vmware).
+TSan được ghi ở checkpoint kế tiếp. Signed boot/NOR, rollback ARM64 và CI
+mới còn mở.
+
+**RL09 M6.2 — provision trust và bộ verifier ARM64 — 05/12/2026.**
+Đã cross-build bridge RAUC reader ARM64, staging cùng sandbox và unsquashfs.
+Đã kiểm SHA, ABI và GNU symbol-version toàn closure. Provisioner native giữ
+identity khi chạy lại. Cả ba trust policies (Manager A/B và Root) được Manager
+native đọc, chữ ký và installed files đạt trước khi dừng ở gate NOR thật.
+Reference sai `bundle_sha256` bị chặn tại `manager_branch_release_files`.
+Provisioner giữ giới hạn 1 MiB, ELF staging riêng theo SHA. Chèn reference vào
+bản sao ext4 giữ filesystem hợp lệ nhưng đổi SHA raw image. Đã dọn file tạm,
+giữ bộ verifier ARM64 và báo cáo. Chưa chạy binary ARM64, commit hoặc CI.
+Manifest `2fd61615d33c4277a2c6369079e5eb0031bd2479cb641249fd56c7cd9bdecb1e`.
+[Bằng chứng](build/evidence/native-arm64-cow-provisioning/attempt2/report.json).
+[Tách root của installed reference](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-đặt-installed-reference-ngoài-raw-slot)
+là phạm vi đổi contract chờ duyệt. Signed boot/NOR và rollover/GC vẫn mở.
+
+**RL09 M6.2 — ký và kiểm cặp rootfs ARM64 ngoại tuyến — 05/12/2026.**
+Bốn image ext4 256 MiB từ package gateway/Root ARM64 đã ký RAUC verity và
+đọc lại đúng kernel, hash các service, metadata và notes Root. Probe native
+đạt ca cặp current/fallback, từ chối fallback thiếu reader sau khi ký và
+installed pair đạt. Bundle khoảng 46 MiB vượt probe LAB 32 MiB ở lần đầu.
+Lần đạt dùng bản probe tạm 64 MiB. Quyền ghi manifest tạm đã sửa sau lỗi đầu
+tiên trong namespace CapEff 0. Đã dọn raw images, khóa LAB và bundle âm, giữ
+ba bundle và CA công khai trong cache VM. Chưa commit/CI mới.
+Manifest `b1b4eee816ed4ace0ff19a415232bccef0eaa3bbfb2d20451229b159026011d6`.
+Xem [kỹ thuật](docs/development/ota-installed-pair.md#cp1-m62-kiểm-cặp-arm64-từ-bundle-đã-ký)
+và [report](build/evidence/native-arm64-signed-images/attempt3/report.json).
+Cohort dùng cùng build cho các role. Provision boot, raw slot/NOR, xác minh
+owner startup thực tế và rollback còn mở. Rollover/GC vẫn chờ duyệt phạm vi.
+
+**RL09 M5/M6.2 — package gateway và Root ARM64 ngoại tuyến — 05/12/2026.**
+Build Release bốn service, helper Root/OTA và ba simulator từ 75 hash delta
+source khớp giữa Windows và VM. RTU/TCP/IEC104/archive đều được bật. Dùng
+overlay CMake compile-only riêng. Lần đầu libsodium thiếu đường dẫn libc khi
+Autoconf link. Đã sửa cờ linker riêng cho sandbox và build incremental đạt.
+Gateway package v2 qua audit 673 file. Root staging qua audit 17 file gồm 11
+helper. Reader note của Manager, Trial dispatch-v2 và Health fixed-health v3
+đọc được trên ELF ARM64 đã strip. Bỏ note Manager bị từ chối. Scratch và fixture
+đã dọn cùng tmpfs, giữ gói/build/staging trong cache VM. Chưa commit/CI mới.
+Manifest `4be83153619cc43dc7ab6a91d69339de26616e8816f942ad2a47fd5f3916eb1a`.
+Xem [tài liệu và evidence](docs/development/ota-gateway-startup.md#package-arm64-ngoại-tuyến-trên-vmware).
+Sẵn sàng dùng package để làm bước ký/provision image COW ngoại tuyến. Signed
+boot/NOR và rollout/rollback trên ARM64 vẫn chưa nghiệm thu. Rollover/GC chờ duyệt.
+
+**RL09 M5/M6.2 — RAUC target ARM64 cross-build ngoại tuyến — 05/12/2026.**
+RAUC 1.15.2 build trên Ubuntu VMware từ source lock và 27 gói ARM64 đã khóa,
+giữ cờ service của recipe. SHA `7b5d42174d6150fa528bdb29b8d97b2fd928229c8936348ade618eb367716d2c`
+trùng artefact R2. Bổ sung tám gói thư viện từ chỉ mục APT đã ký cho sysroot
+LAB. Kiểm closure ELF đạt 16 file cho RAUC, 17 cho D-Bus, cùng 37 và 39 quan
+hệ GNU symbol-version. Recipe gốc giữ nguyên. Metadata ngoại tuyến riêng,
+chưa chạy `rauc --version` hoặc binary ARM64. Đã dọn 28 snapshot trùng và
+tmpfs, giữ cache và xác nhận lại SHA. Chưa commit/CI mới.
+Manifest `591f5cf54f9fbfbf9644bbb057d047cebe155b04873aa8606d1e1a300b27c708`.
+Xem [kỹ thuật và evidence](docs/development/ota-rauc-target.md#cross-build-ngoại-tuyến-trên-ubuntu-vmware).
+Gateway COW và signed boot/NOR chưa nghiệm thu. Rollover/GC còn chờ duyệt.
+
+**RL09 M5/M6.2 — artefact boot ARM64 ngoại tuyến trên VMware — 05/12/2026.**
+U-Boot 2025.10, `fw_printenv` và `fw-env-guarded` đã build từ các đầu vào đã
+khóa. Firmware SHA `2009d3867332f98386c45dc356665cb4f5b224f8fc3579b2719917f10fd1378c`.
+Hai helper qua kiểm closure ARM64. Kernel `6.8.0-151.151`, BusyBox và hai gói
+module đã đối chiếu hash. Kiểm tĩnh Image, 9 module MTD và 3 module
+verity/RTC đạt. Giữ cache artefact boot trên VM. Đã dọn 3 thư mục build/clone
+của guarded helper và tmpfs giải nén kernel. SHA vẫn khớp sau dọn. Chưa
+commit/CI mới. Manifest `6f23742582c04f0fafa5cb96ce3fd077779993ca7fc5fb9484f40794e3ff5ddd`.
+Xem [kỹ thuật](docs/development/ota-qemu-uboot.md#artefact-boot-ngoại-tuyến-trên-vmware)
+và [evidence](build/evidence/native-arm64-boot-inputs/attempt1/).
+RAUC target và signed gateway COW chưa có artefact qua boot. Đợt này chỉ kiểm
+ngoại tuyến trên x86_64. Nghiệm thu signed boot/NOR và rollover/GC vẫn mở.
+
+**RL09 M5/M6.2 — khôi phục đầu vào ARM64 trên VMware — 05/12/2026.**
+Đã giữ 25 gói GNU cross toolchain và 27/27 gói RAUC target đúng lock trong
+cache `~/work/sbk-arm64-offline` của VM. Kho live trả 404 cho bốn gói
+`libblkid`/`libmount`; Launchpad cung cấp đúng bytes đã khóa. GCC 13.3
+cross-link ELF mẫu AArch64; parser native đọc note sau strip và từ chối bản
+bỏ note. Cross-link với `libcrypto.so.3`, `libmount.so.1`, `libblkid.so.1`
+đã đạt. Host protoc 36.2 khớp lock và đã ghi hash. Scratch, ELF mẫu và thư
+mục extract tạm đã dọn cùng tmpfs. Gói và toolchain giữ lại để dùng tiếp.
+Chưa commit/CI mới. [Kỹ thuật và evidence](cmake/toolchains/README.md#đầu-vào-arm64-trên-ubuntu-vmware),
+manifest `39fea5318be9a8b418fe65bd781f177e409ae7d353286ce86174fddb7df4dc3d`.
+Chưa chạy QEMU hoặc target ELF. Recipe gateway/RAUC hiện tại còn cần môi
+trường ARM64 theo cấu hình đã chốt, cùng kernel và artefact boot của cohort.
+Rollover/GC còn chờ duyệt phạm vi.
+
+**RL09 M6.2 — đọc lại ext4 từ bundle đã ký, CP1 VMware — 05/12/2026.**
+RAUC 1.15.2 ký bốn tệp ext4 32 MiB. Runner trích từng image từ bundle, kiểm
+SHA và `e2fsck -fn`, rồi lấy component bytes bằng `debugfs`. Probe dùng bytes
+đọc lại để so với manifest đã xác minh chữ ký và kiểm reader note. **13 ca
+ext4, 13 ca Manager MODEL, 12 ca MODEL mặc định đều đạt** trên x86_64. Ca
+fallback thiếu reader bị từ chối sau khi cặp và chữ ký đã qua. C++ chỉ rebuild
+probe LAB. Giới hạn staging tăng riêng khi runner dùng ext4 fixture. Đã kiểm
+75 hash nguồn, dọn ba tệp transfer trên mỗi máy và tmpfs fixture/key/bundle.
+Chưa commit/CI mới. Xem [kỹ thuật](docs/development/ota-installed-pair.md#cp1-m62-đọc-lại-ext4-từ-bundle-đã-ký)
+và [report](build/evidence/native-cow-signed-ext4/attempt1/ext4-pair.json).
+Manifest `47fbe9cbcd72003322a201c08dc4759e5c13351b1098696f388c94e149c70d13`.
+VMware hiện thiếu cross toolchain/sysroot ARM64, kernel và boot artifacts của
+cohort. Toolchain CMake hiện tại yêu cầu emulator QEMU; đợt này chỉ chạy native.
+Signed boot/NOR và rollover/GC vẫn mở.
+
+**RL09 M6.2 — ký và kiểm reader Manager ngoại tuyến, CP1 VMware — 05/12/2026.**
+Ubuntu VMware x86_64 build và kiểm lại bộ release files **41 ca đạt**. RAUC
+1.15.2 theo source lock ký MODEL trong sandbox. Runner với ELF Manager đã strip
+đạt **13 ca**. Current và fallback có note đều qua. Fallback có chữ ký hợp lệ
+và installed files khớp nhưng thiếu note bị từ chối tại `manager_reader`.
+Runner mặc định đạt **12 ca**. Lần đầu verifier từ chối fixture group-write;
+rerun dùng bản sao có cùng SHA trong tmpfs với quyền owner, giữ nguyên verifier.
+Private keys LAB, fixture/bundle tạm, bản tải RAUC trùng cache và năm tệp
+chuyển nguồn trên mỗi máy đã dọn. Cache công cụ ghim phiên bản giữ lại.
+Chưa commit/CI mới. Evidence
+[`native-cow-signed-pair/attempt2`](build/evidence/native-cow-signed-pair/attempt2/),
+manifest `caad3ccd4b3f989bd58bbc014ec1d4953dc1b391cd50a06b89d9dcf9c18f0e4b`.
+Xem [kiểm installed pair](docs/development/ota-installed-pair.md#cp1-m62-trên-ubuntu-vmware).
+Provision và nghiệm thu signed boot/NOR ARM64 cần môi trường ARM64 phù hợp.
+Rollover/GC vẫn theo đề xuất checkpoint lineage trước khi triển khai.
+
+**RL09 M6.2 — đối chiếu registry Manager trước rollover, CP1 VMware — 05/12/2026.**
+Policy retention có thể thêm `manager_startup`. Root pin startup đã provision,
+kiểm cùng context/selection root và giữ `owner.lock` của registry Manager trong
+maintenance. Báo cáo v2 đối chiếu revision/SHA, reset lineage và branch của slot
+đang boot. Hold đang active và reset barrier được ghép với metadata reservation
+liên quan. Manager còn giữ khóa, có staging hoặc lineage lệch đều tạo blocker
+riêng cho thu hồi. Policy cũ trả event v1. Registry và Profile3 vẫn dùng format
+hiện hành. Quyền thu hồi cần checkpoint lineage bền vững và reader floor.
+VMware native x86_64 **28 ca đạt** gồm 23 journal/COW reserve và 5 ELF/CLI.
+Lặp lại hai ca registry và một ca host-refusal trong namespace UID 0 CapEff 0
+đều đạt. Đã kiểm trạng thái hold → release → reset bằng registry Manager thật
+trên file, lock contention, chọn sai branch và thay inode cùng nội dung. Build
+tăng dần bốn bước. Signed boot/NOR ARM64 chưa nghiệm thu.
+Evidence `build/evidence/native-cow-retention-manager/attempt1/`. Manifest
+`53ab0c999e5706a05b85500535faac7ec3239961bc9b781aa1e49260448e566b`.
+Manifest UID 0 `9bc7a9e6dd8a223561a6980de44e5339b8a81e85d6349fdd557031c43365a16d`.
+Đã dọn bốn tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa commit/CI mới.
+Xem [registry Manager](docs/development/config-source-maintenance.md#đối-chiếu-registry-manager-trước-rollover)
+và [đề xuất checkpoint lineage](docs/development/ota-global-root-owner-composition-plan.md#đề-xuất-checkpoint-lineage-bền-vững).
+
+**RL09 M6.2 — kiểm kê reservation trước rollover, CP1 VMware — 05/12/2026.**
+Root trial W `--inspect-config-retention` ghép metadata ledger, record store,
+selection của signed slot pair và journal Profile3. Báo cáo giữ các thư mục
+dở hoặc hỏng trong quota và chỉ ghép lineage đã xác minh. Reserve kiểm quota
+tên tệp trước khi cấp metadata; ID đã có phải mở được bằng exact request và
+toàn bộ record phải còn nguyên trạng chưa dùng. Kiểm kê là read-only và bước
+sau cần đối chiếu hold/reset đang chạy từ Manager trước khi thiết kế thu hồi.
+VMware native x86_64 **93 ca đạt** gồm 21 journal/COW reserve, 36 record
+store, 26 metadata, 5 ELF/CLI, 4 broker và 1 Manager startup thiếu proof.
+Bốn ca broker chạy trong UID 0 CapEff 0. Host-refusal W cũng đạt lại ở UID 0.
+Lượt đầu fixture ảnh sai vô tình dùng lại digest đúng; lượt cuối dùng fixture
+khác và đạt. Build tăng dần 27 rồi 24 bước. Signed boot/NOR ARM64 chưa nghiệm thu.
+Evidence `build/evidence/native-cow-retention/`. Manifest cuối `attempt2`
+`eabf512a51f0e41b41fb17f37e5bf5a7e0941aa74bd8c3226346b7cc43c88e34`.
+Manifest UID 0 `ddc3854a3993f696eb8cafdbfcb0d2fedba70430d43fe6ab363e14205cadd957`.
+Đã dọn 18 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa có commit/CI
+mới. Tiếp theo là chốt binding từ Manager và checkpoint lineage bền vững cho
+rollover trước khi cấp quyền thu hồi. Xem
+[kiểm kê reservation](docs/development/native-journal-fixed-slots.md#kiểm-kê-reservation-trước-rollover).
+
+**RL09 M6.2 — nhả source hold từ boot rollback, CP1 VMware — 05/12/2026.**
+Deployment fallback version 2 nối health với Root `--release-config-fallback`.
+Root ràng buộc last-good của slot nguồn với boot, generation và health
+operation vừa quan sát, đồng thời kiểm hai image, NOR hết lượt của slot đích
+và metadata commit. Broker bind proof vào đúng role của slot và lease chỉ
+cấp cho active version của source trong plan. Manager kiểm registry/reset
+fence và lưu terminal release bằng wire operation sẵn có. Retry đúng scope
+đọc kết quả đã lưu. Ca Manager khởi động lại ở source mở được ghi sau release
+và giữ nguyên dữ liệu đã save ở branch đích. Fallback version 1 vẫn health-only.
+VMware native **86 ca đạt** gồm 18 journal, 40 Manager/registry, 5 ELF/CLI,
+17 Supervisor COW, 1 startup/maintenance legacy, 4 broker và 1 startup
+Manager thiếu proof. Host-refusal của W cũng đạt lại ở UID 0 CapEff 0.
+Build tăng dần 22 bước rồi 2 bước cho fixture Manager. Lượt đầu fixture
+đợi kết quả của request đã bị từ chối ngay khi submit. Lượt cuối kiểm đúng
+kết quả admission và đạt cả suite. Kiểm Supervisor dùng actor mô phỏng và
+socket thật, journal dùng file đã reserve. Signed boot/NOR chưa nghiệm thu.
+Evidence `build/evidence/native-cow-fallback-release/`. Manifest journal và
+ELF/CLI `attempt1` `7cf3d095ebef898e406fd7437b3ef39a4ae229bcdee2d6ec2eb58cfe0707a01d`.
+Manifest Supervisor `cd391bf277768c2b15b4605fd03ca807042f56f6616568853cdd3afd3b3ea5f5`.
+Manifest cuối `attempt2` `6ae1232f93e256fa3804aa737abb715c397c448a87cffd959526976e1dcdcf23`.
+Manifest UID 0 `e48e0cb377f2d7f85d2ccb75a1484dd159fc3c71f06ebce8d460752edb436473`.
+Đã dọn 13 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa commit/CI
+mới. Tiếp theo là kiểm kê retention trước rollover, rồi provisioning signed
+images. Xem [cổng release từ slot nguồn](docs/development/config-source-maintenance.md#release-source-hold-sau-rollback-về-slot-nguồn).
+
+**RL09 M6.2 — health trên slot nguồn sau rollback, CP1 VMware — 05/12/2026.**
+Supervisor `--confirm-config-cow-fallback` chạy deployment của slot nguồn
+qua startup Manager hiện có và gọi health owner W `--serve-config-fallback`.
+Root chốt đúng job, boot, slot và generation bằng Profile3 và NOR. Cùng boot
+có thể mở lại sau effect trước receipt. Khi quay lại branch khác config/data,
+Root cho phép chốt terminal lịch sử của slot đích theo durable plan, với cùng
+hardware và bằng chứng readback. Admission slot nguồn dùng context hiện tại.
+Source hold còn hiệu lực tiếp tục khóa ghi. Cổng release từ slot đích giữ
+policy hiện hành.
+Ubuntu VMware Debug **74 ca đạt** gồm 42 journal, 9 startup Manager, 8 hợp
+đồng ELF/CLI, 14 Supervisor COW và 1 startup/maintenance legacy. Lượt native
+thường gặp bốn lỗi link inode ẩn danh ở journal legacy do thiếu capability.
+Năm ca journal legacy đạt khi chạy lại với `CAP_DAC_READ_SEARCH`, gồm một ca
+lặp. Host-refusal W cũng đạt lại trong namespace UID 0 CapEff 0. Build tăng
+dần 8 rồi 6 bước. Ca Supervisor dùng actor mô phỏng, ca Manager mở store thật
+và ca Profile3 kiểm file đã reserve. Signed boot/NOR chưa nghiệm thu.
+Evidence `build/evidence/native-cow-fallback/`. Manifest C++ cuối `attempt2`
+`6a1159788fb1cc9cecaafc20f44b2affa186195cc8bf706e58483597e9d166a`.
+Manifest journal privileged `962d5b633df7b93af09a0e977fa434726690885182f5a6121fbaca4945c2a0ae`.
+Manifest Supervisor `attempt1`
+`680d75d2874e901732e01c34bfcbabf18a4c3a60945e06398fdb00e3f6a361a2`.
+Đã dọn 13 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa có commit/CI
+mới. Tiếp theo là proof và policy nhả source hold từ slot nguồn đã confirm,
+sau đó retention/rollover và provisioning signed images. Xem
+[Supervisor fallback](docs/development/ota-supervisor-process.md#supervisor-cow-sau-rollback-về-slot-nguồn).
+
+**RL09 M6.2 — lịch sử Profile3 nhiều generation, CP1 VMware — 05/12/2026.**
+Root ghép journal đã hoàn tất từ các reservation cũ đã xác minh dưới cùng
+owner lock. Installer, candidate reader, activation, health, release và
+recovery cùng kiểm lịch sử trước khi xử lý job hiện tại. Reservation cũ chỉ
+đọc, giữ inode đã provision và last-good. Ca hai generation luân phiên B→A
+kiểm mở lại từ ext4, thiếu lịch sử và thay inode bằng tệp có cùng nội dung.
+VMware native **139 ca đạt** gồm 60 journal, 35 Root records, 26 metadata,
+13 hợp đồng ELF/CLI, 4 broker và 1 Manager startup. Bốn ca broker chạy lại ở
+UID 0 CapEff 0 sau khi skip ở lượt thường. Host-refusal cũng đạt khi lặp lại
+ở UID 0. Lượt compile đầu dừng ở lỗi khai báo C++, đã sửa và link thành công.
+Evidence `build/evidence/native-cow-history/attempt2/`. Manifest báo cáo
+`d87b53864a31d4a642471776ab04436e95e6be6ddf762890ebef71e782db2d1c`.
+Manifest UID 0 `4edf3215a2ed3f93759ee9dd2cc9b5102a718f5fe7e7fb08a446721057399ac8`.
+Đã dọn 19 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa có commit/CI
+mới. Tiếp theo là rollback về cấu hình theo slot, rồi policy retention khi
+đạt giới hạn journal và provisioning signed images. Đường recovery hiện quan
+sát được phase `fallback`. Bước rollback kế tiếp cần bind startup Manager và
+health vào boot/slot nguồn đã đo; source fence vẫn giữ cho tới khi có proof
+và policy release dành cho rollback. Chưa nghiệm thu signed boot/NOR.
+Xem [lịch sử Profile3](docs/development/native-journal-fixed-slots.md#lịch-sử-profile3-qua-nhiều-generation).
+
+**RL09 M6.2 — supervisor COW sau reboot, CP1 VMware — 05/12/2026.**
+`--complete-config-cow-job` chạy deployment cho health, chờ bằng chứng từ
+supervisor con của boot hiện tại và gọi health owner W `--serve-config-target`.
+Chỉ sau khi health đã xác nhận đúng job/boot/slot và hai actor đã dừng sạch,
+supervisor mở release bằng Root broker và quay lại vòng dịch vụ. Root đọc
+lại exact release đã commit trước khi quyết định gửi IPC. Supervisor con
+dừng dịch vụ khi pipe điều khiển đóng.
+VMware native **115 ca đạt** gồm 59 journal, 26 metadata, 13 contract,
+11 ca supervisor COW, 1 startup/maintenance legacy, 4 broker và 1 Manager
+startup. Host-refusal của W được lặp lại ở UID 0 CapEff 0. Incremental C++
+10 bước, dùng lại kết quả C++ sau hai lượt sửa riêng Python. Fixture lần đầu
+ghi status 0664 nên gate từ chối, đã sửa quyền theo production và kiểm lại.
+Evidence `build/evidence/native-cow-postboot/`. Manifest C++ `attempt1`
+`8ddb8cddcb343775d94ad42ee7045d775e23e9f8e73fe05fdf9906056452207e`.
+Manifest final supervisor `attempt3`
+`27fbb7caad28e410b68929b95c4d446ca905061b71cebbf981328bb87282c27d`.
+Đã dọn 13 tệp chuyển nguồn mỗi bên và 16 tệp fixture của lượt bị dừng trên
+Ubuntu. Bước tiếp theo là ghép lịch sử những Profile3 session còn được
+tham chiếu để generation sau dùng last-good đúng, rồi nối rollback và
+provisioning signed images. Ca điều phối dùng actor mô phỏng và socket
+kernel thật. Signed boot/NOR vẫn chưa được kiểm ở checkpoint này.
+Xem [supervisor sau reboot](docs/development/ota-supervisor-process.md#supervisor-cow-sau-reboot).
+
+**RL09 M6.2 — last-good gate trước nhả source hold, CP1 VMware — 05/12/2026.**
+Root writer `release_source` đo cả hai image dưới global owner lock trước
+readiness. Sau Manager handoff, Root chốt boot đang chạy, metadata đã commit,
+cùng job/generation/bundle/slot và exact last-good từ Profile3. Broker yêu
+cầu native proof và Root kiểm lại journal/NOR trước khi gọi release IPC.
+Scope release chỉ cho branch đích đã confirm. Supervisor đã sửa một lỗi
+hợp đồng để hold và prepare dùng chung operation ID của plan. Health owner
+đọc lại outcome no-effect Profile3 qua logical journal khi resume.
+VMware Debug build 22 bước, **111 ca đạt** gồm 59 journal, 26 metadata,
+13 hợp đồng ELF/CLI, 7 supervisor COW, 1 startup/maintenance legacy,
+4 broker và 1 Manager startup trong user namespace UID 0 CapEff 0.
+Host-refusal được chạy lặp lại UID 0. Evidence
+`build/evidence/native-cow-release-gate/attempt1/`, SHA-256
+`b0052615289848058f7a3121eb0ef81545f9da243441e09474e9baf2456ad665`.
+Manifest UID 0 `d0710a822d8efc42a36b21a8a14bb0c1e6b44116ec28b525fbcd80f5e9070c31`.
+Manifest supervisor `e97ee00202b09f5b8b39cd58b8f0882f98c78b78756989f2c3aa6359c10d09b5`.
+Đã dọn 10 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Tiếp tục nối
+supervisor sau reboot để khởi động dịch vụ, health và release rồi kiểm toàn
+luồng. Rollback, lịch sử nhiều generation và signed NOR còn mở.
+Xem [cổng release](docs/development/config-source-maintenance.md#release-source-hold-sau-health-của-slot-đích).
+
+**RL09 M6.2 — supervisor gọi Root recovery, CP1 VMware — 05/12/2026.**
+Supervisor quan sát lại journal sau lỗi install/activation khi các actor của
+phase đã thoát. Nó báo `config_cow_recovery_observed` và giữ lỗi của luồng
+cài đặt. `--recover-config-cow-job` mở riêng recovery actor bằng policy reserve
+và cùng owner lock. SIGTERM dừng chuỗi sau khi actor hiện tại thoát.
+VMware native **6/6** ca COW với tiến trình mô phỏng và socket kernel, gồm
+ảnh ghi dở, activation mất kết quả và restart vào mode chỉ phục hồi. CTest
+startup/maintenance legacy **1/1**. Evidence
+`build/evidence/native-cow-supervisor-recovery/attempt1/`, SHA-256
+`c06e902cc099ae10dfb51e3bbceabeabe605c53ee8464ab8e87a16e5706ac48dd`.
+Đã dọn 3 tệp chuyển nguồn mỗi bên và kiểm scratch Ubuntu trống. Tiếp theo là
+boot proof, health và release; cần ràng buộc source release với last-good
+của chính boot/slot đã confirm. Xem
+[Supervisor COW](docs/development/ota-supervisor-process.md#supervisor-cow-trước-reboot).
+
+**RL09 M6.2 — Root recovery Profile3, CP1 VMware — 05/12/2026.**
+Trial W có `--recover-config-generation`. Root kiểm phase metadata và mở
+đúng reservation Profile3 dưới owner lock. Disarm-only đối chiếu lại plan
+theo hai SHA durable. Install phân biệt nguyên trạng, toàn bộ candidate và
+ảnh dở, ghi terminal vào slot cấp sẵn khi readback đủ. Activation đã tác
+động đòi cả witness và metadata commit. Đường recovery giữ marker còn trống
+và không cấp grant mới. Install receipt recovered vẫn chưa đủ để activate.
+VMware Debug 19 bước, **58/58** journal, **26/26** metadata, **13/13** hợp đồng
+ELF/CLI; bốn ca broker đạt **4/4** khi chạy lại UID 0 CapEff 0, cùng một ca
+host-refusal được lặp lại. Evidence `build/evidence/native-config-recovery/attempt1/`,
+manifest SHA-256 `e5e745afe1289fd6ab7f5ae13a5ca03bb3f7bd07ec2505fe1ce8dcaabf1660bf`.
+Manifest lượt UID 0 `035082d80fda213aeb090c1c4165976ee9eb4281f99eedd38e2076afa47b481d`.
+Đã dọn 11 tệp chuyển nguồn mỗi bên, scratch Ubuntu trống. Phần tiếp theo
+ghép recovery vào supervisor, xử lý health/release sau boot và lịch sử nhiều
+đời. Xem [Root recovery](docs/development/native-journal-fixed-slots.md#phục-hồi-install-và-activation-cow).
+
+**RL09 M6.2 — supervisor COW trước reboot, CP1 VMware — 05/12/2026.**
+`--config-cow-job` nối reserve → hold → prepare → install → activate bằng
+Root actor và Manager foreground hiện có. Supervisor chuyển socket/PID,
+kiểm startup receipt, dùng registry revision thực đã quan sát và chờ Root
+actor thoát trước khi chuyển phase. Lỗi hoặc SIGTERM giữ chuỗi tại phase
+đang làm, chờ actor đang chạy thoát trước khi dừng Manager. Output thành công
+dừng ở `config_cow_awaiting_reboot`.
+VMware native **4/4** ca supervisor COW với actor mô phỏng, PID và socket
+kernel thật trong user namespace UID/GID 0 CapEff 0. **1/1** CTest startup/
+maintenance legacy và **1/1** ca supervisor gọi ELF installer thật, từ chối
+reserve ngoài NOR LAB trước khi mở Manager. Evidence
+`build/evidence/native-cow-supervisor/attempt3/`, manifest SHA-256
+`a0023c7689e76acab58568620563bebf067795afef5d0e9ffc5cb45d30d6b105`.
+Manifest ca installer thật
+`cd58c12852c21fc74ec13a94c352abe253796403e14a101deed4749ab0a1e9cf`.
+Đã dọn 10 tệp staging mỗi bên và kiểm scratch Ubuntu trống. Bước tiếp theo
+là nối recovery Root cho install/activation bị gián đoạn, sau đó ghép boot
+proof → health → release và lịch sử nhiều đời. Signed images/NOR và rollback
+chưa được kiểm ở checkpoint này. Xem
+[supervisor COW](docs/development/ota-supervisor-process.md#supervisor-cow-trước-reboot).
+
+**RL09 M6.2 — health foreground COW, CP1 VMware — 05/12/2026.**
+Health owner W nhận `--serve-config-generation` với policy version 6. Root
+đọc hai inode metadata đã commit theo ledger, rồi mở lại đúng Profile3 session
+của installer và trial. Health bind actual boot/image/NOR và yêu cầu cả hai
+ELF reader có note Profile3. Admission, intent, plan, receipt, outcome và
+last-good đi qua cùng logical journal. Resume admission và ghi terminal dùng
+lại inode đã cấp khi mất floor. Khởi tạo việc mới vẫn yêu cầu floor.
+VMware Debug build cuối 11 bước, **55/55** journal, **26/26** metadata và
+**13/13** contract R/W, health owner, installer. Bốn ca broker được bỏ qua ở
+UID thường và đạt **4/4** khi chạy lại trong user namespace UID/GID 0,
+CapEff 0. Ca host-refusal của W cũng chạy lại trong namespace đó. Evidence
+`build/evidence/native-health-foreground/attempt3/`, manifest SHA-256
+`e0ec98dda056213d8e3c854e6c2e46e86ea46d3c7b5a1f26d8dd6b8c33331e7c`.
+Manifest lượt UID 0
+`19accf20f35b391b9b8e13894efe468f19dcd0e635cc0772ec61554e9e48ec1e`.
+Đã lưu log và dọn 22 tệp staging mỗi bên, scratch Ubuntu trống. Tiếp tục
+phạm vi M6.2 từ supervisor chuyển phase, rồi recovery của install/activation
+và lịch sử qua nhiều Profile3 session. Signed NOR, thay branch đổi context
+khi rollback và positive end-to-end còn chờ kiểm chứng. VMware dùng native,
+QEMU nằm ngoài đợt chạy trên máy này. Xem
+[health foreground COW](docs/development/native-journal-fixed-slots.md#đường-health-foreground-cow).
+
+**RL09 M6.2 — cấp hai reservation trước source hold, CP1 VMware — 05/12/2026.**
+`--reserve-config-generation` dùng candidate preflight và signed retained
+readers, dựng request từ metadata preimage và actual boot. Root giữ lock khi
+cấp metadata ledger và record session Profile3. Chỉ trả readiness sau khi kiểm
+cả hai reservation và NOR/install journal. Retry cùng ID giữ inode đã cấp.
+Record directory dở dang giữ nguyên và không cấp readiness.
+VMware Debug build 6 bước, **55/55** journal và reservation cases, **3/3** R/W
+contract, **1/1** install contract. Hai ca mới kiểm lỗi giữa hai bước reserve,
+retry qua reopen đúng inode và chặn directory dở dang. Hai ca host-refusal
+chạy lại UID 0 trong user namespace CapEff 0. Evidence
+`build/evidence/native-config-reserve/attempt1/`, manifest SHA-256
+`c4f8d2c8950886610620974e369a2af9b25d44a583b17ad2ea2f7314901d1d86`.
+Đã dọn 7 tệp staging mỗi bên và kiểm scratch Ubuntu trống. Còn nối health
+foreground và supervisor/recovery với cùng Profile3 session. Signed NOR,
+rollback và lịch sử nhiều đời còn chờ kiểm chứng. Xem
+[Profile3 installer](docs/development/native-journal-fixed-slots.md#đường-installer-cow).
+
+**RL09 M6.2 — installer COW ghi Profile3, CP1 VMware — 05/12/2026.**
+`--install-config-generation` mở lại cùng metadata ledger và fixed-health
+session, xác minh staged candidate và retained readers. Manager `root_install`
+cấp quyền đọc cho prepared branch và durable source hold. Root kiểm canonical
+plan, actor/trace/reset, boot và hai reservations trước disarm và dispatch.
+Bind install intent từ NOR proposal đã xác minh rồi ghi receipt vào đúng
+slots. Trial mở lại intent trực tiếp từ journal, kiểm cùng binding và receipt.
+`install_intent_path` cũ là đối chiếu tùy chọn. Lệnh generation legacy dùng Bank.
+VMware Debug build 11 bước, lần cuối incremental 4 bước. **126/126** journal
+ca đạt trong sandbox với `CAP_DAC_READ_SEARCH`. Lượt chạy thường đạt 108/126,
+18 ca legacy cần quyền `linkat(AT_EMPTY_PATH)`. Regression mới mở lại Profile3
+qua inode ban đầu đạt ở cả hai lượt. **2/2** Manager process, **3/3** R/W
+contract, **1/1** install contract. Ba ca host-refusal/startup chạy lại UID 0
+trong user namespace CapEff 0. Manager và journal test ELF giữ nguyên SHA ở
+lần build cuối. Evidence `build/evidence/native-config-install/attempt1/` và
+`attempt2/`. SHA-256 manifest cuối
+`9a8b98a40de9efc43f257d047e67a5c97802274849896af5f6b29a9e66df416d`,
+manifest journal chạy với capability
+`f8ebd4f3f59a75a68dffe557733b40fd5e70213356d1f175609825c8e4e92519`.
+Đã dọn 17 tệp staging mỗi bên và kiểm scratch Ubuntu trống. Bước tiếp theo là
+provision hai reservation thật trước hold, route health foreground tới cùng
+session và nối supervisor/recovery. Signed NOR, rollback và lịch sử nhiều
+đời Profile3 còn phải kiểm. Xem
+[Profile3 installer](docs/development/native-journal-fixed-slots.md#đường-installer-cow).
+
+**RL09 M6.2 — foreground cho phase COW activation, CP1 VMware — 05/12/2026.**
+Root trial W nhận `--activate-config-generation`, mở lại mapped journal và hai
+reservation đã provision, rồi cấp resource lease `SBKJOB1` cho Manager cùng
+plan. `root_activation` trong Manager phục vụ hai principal query riêng cho
+prepared branch và source hold. COW guard dùng native provider trước quyền NOR.
+VMware Debug incremental 12 bước, **2/2** Manager process, **3/3** activation
+R/W contract và **1/1** install contract. Hai ca host/startup được chạy lại UID
+0 trong user namespace có CapEff 0. Ca Manager kiểm thiếu trust, trùng key và
+khai báo đồng thời hai mode. Evidence
+`build/evidence/native-config-activation-foreground/attempt1/`, manifest SHA-256
+`bde366cb1fc8d26c3b54ad12e8599a1e526d9a3494b65de75c1892231e41484b`.
+Đã dọn 11 tệp staging mỗi bên và kiểm scratch Ubuntu trống. Bước tiếp theo
+nối `rauc_install_lab.cpp` vào fixed-health session đã reserve. Install writer
+hiện dùng journal named và health Bank theo lệnh generation cũ. Cần output
+committed intent khớp `journal-binding`, readback trên cùng inode và Root
+supervisor chuyển phase. Thời gian của kênh resource qua raw image readback
+cần đo trên signed lab. Chưa chạy activation/NOR hoặc boot rollback thật.
+Xem [Root activation](docs/development/config-branch-activation.md#đường-root-thực-tế-và-deadline).
+
+**RL09 M6.2 — native lease tại cổng activation, CP1 VMware — 05/12/2026.**
+COW guard tạo lease từ install/activation journal thực, slot đã xác minh chữ ký,
+boot NOR và hai Root reservations. Gate thêm serial recheck trước metadata
+publish và sát NOR grant. Permit lấy thêm deadline của native proof. VMware
+Debug build 8 bước, **44/44** Owner/activation IPC và **3/3** R/W contract.
+Regression mới dùng quyền fixture để mô phỏng pre-publish denial và mất proof
+sau permit, kiểm deadline trong actual IPC. Evidence
+`build/evidence/native-config-activation-lease/attempt1/`, manifest SHA-256
+`c4bfe6c7942f6304e8e496399452d9f0e5d0627018bf851daeef5620934051f5`.
+Đã dọn 6 tệp staging mỗi bên và kiểm scratch trống. Còn nối phase activation
+qua Root/Manager foreground và chạy signed-NOR positive. Xem
+[Root activation](docs/development/config-branch-activation.md#đường-root-thực-tế-và-deadline).
+
+**RL09 M6.2 — Root trial W chạy một thao tác registry, CP1 native — 05/12/2026.**
+`--config-branch-write` dùng chung parser scope với Manager, kiểm LAB và file
+policy đã pin, xác minh staged candidate/current/fallback, mở lại metadata và
+record reservation fixed-health rồi lấy actual installed pair và boot NOR.
+Sau khi Manager đồng bộ qua broker, Root gửi một lệnh và trả kết quả readback.
+VMware Debug build 15 bước, **2/2** Manager process, **3/3** R/W contracts và
+**1/1** install contract. Hai ca host-refusal/startup được chạy lại với UID 0
+qua user namespace, CapEff 0. Evidence `build/evidence/root-branch-launcher/attempt1/`,
+manifest SHA-256 `daa8e1afa0fd9ca690c0ebfaab281dd09a69642203eeab3893854ba1f3c719fc`.
+Đã dọn 7 tệp staging mỗi bên và kiểm scratch Ubuntu trống. Bước tiếp theo là
+native activation authority và supervisor chuyển phase dưới cùng durable job.
+Chưa chạy positive signed-NOR, chuỗi boot/rollback hoặc HIL. Xem
+[Root trial W](docs/development/config-branch-activation.md#đường-root-thực-tế-và-deadline).
+
+**RL09 M6.2 — mở lại metadata reservation đã commit, CP1 native — 05/12/2026.**
+`RootConfigPublisher::open_job` nạp immutable request từ ledger và kiểm actual
+inode/extent, kể cả khi metadata đã publish. Ca mới chạy reserve → reopen →
+publish → reopen và kiểm giữ đúng hai inode. Thiếu job hoặc chỉ có `.next`
+không cấp handle. VMware Debug incremental 17 bước, **41/41** publisher,
+**43/43** Owner/activation IPC và **2/2** Manager process. Evidence
+`build/evidence/root-branch-reopen/attempt1/`, manifest SHA-256
+`c82e62583003208ab0793e795d7b44677cff18007e65534d8b59c413e0e86968`.
+Đã dọn 4 tệp staging mỗi bên và kiểm scratch Ubuntu. Xem
+[Root metadata job](docs/development/root-metadata-jobs.md). Tiếp theo kiểm
+launcher Root nhận lại reservation đã provision, qua cùng broker với Manager.
+
+**RL09 M6.2 — gửi thao tác từ Root và đọc trạng thái registry, CP1 native — 05/12/2026.**
+Writer scope giữ actor và trace. Manager xác nhận đã gắn scope qua
+`SBKJOB2.` trước khi Root gửi lệnh. Root executor gửi một lệnh và đọc lại
+hold, prepared receipt hoặc release receipt qua Manager IPC. Trường hợp
+mất ACK chỉ dùng query trong deadline gốc. `SBKJOB1` giữ wire hiện hành.
+VMware Debug attempt2 build 31 bước, **43/43** Owner/activation IPC,
+**40/40** publisher/transport, **2/2** Manager process và **7/7** ca broker
+và writer trong user namespace UID 0 không có capabilities. Ca startup
+được chạy lại trong namespace này. Ca mới dùng test issuer với socket,
+Manager IPC và registry thật. Native issuer từ chối khi thiếu signed NOR
+proof. Attempt1 bắt warning GCC về default initializer, đã sửa và build lại.
+Evidence `build/evidence/root-branch-dispatch/attempt2/`, manifest SHA-256
+`a767590d310d78af57ab782b75492271f8ecebc99b2ecf0f9166479fb1ba5296`.
+Đã dọn 22 tệp trong hai staging mỗi bên, scratch Ubuntu trống. Baseline Git
+giữ `3a1c9883efe793295b02ecaf19fe3f959c66543f`. Bước tiếp theo nối Root
+install/trial launcher với policy và reservation đã provision. Sau đó kiểm
+điều phối qua nhiều phase và signed NOR. Xem
+[Root activation](docs/development/config-branch-activation.md#lease-ghi-registry).
+
+**RL09 M6.2 — writer lease theo thao tác và registry fence, CP1 native — 05/12/2026.**
+Broker `SBKJOB2` ràng buộc plan, operation, active version và registry/reset
+lineage. Root issuer yêu cầu boot NOR, exact signed slot pair, Manager ELF
+reader và candidate có chữ ký trước khi trả lease. Writer scope giữ hai
+Root reservations. Manager nối lease qua `run-config-cow` opt-in và kiểm
+registry serial trước hold/prepare/recover/release. Prepare/recover yêu cầu
+durable hold đúng plan. Root resource lease V1 vẫn dùng cho activation.
+VMware Debug attempt4 incremental 9 bước, **43/43** Owner/activation IPC,
+**40/40** publisher/transport, **41/41** release-files, **2/2** process.
+**6/6** broker và Owner writer ở namespace UID 0 không có capabilities.
+Ca startup descriptor được chạy lại trong namespace này. **11/11** boot
+source tests ở attempt1 cho source boot không đổi. Ca Owner writer đi qua
+socket thật với test issuer và registry thật, kiểm thiếu durable hold,
+sai participant/revision/reset, restart, release đúng operation và frame
+cũ. Root issuer từ chối khi thiếu signed-slot proof. Chưa có positive
+native Root grant trên NOR thật.
+Evidence `build/evidence/scoped-cow-writer/attempt4/`, manifest SHA-256
+`8254e50e5987b69fcca6ba2c9f1aca0a4d24eed649b1f8fd1d29a8c4729677b5`.
+Đã dọn 31 tệp và 4 thư mục staging mỗi bên, cùng cây fixture riêng, scratch
+Ubuntu trống. Manager hỗ trợ một scoped descriptor mỗi launch. Còn nối
+Root install/trial launcher và điều phối các thao tác liên tiếp qua native
+issuer, rồi kiểm signed NOR. Xem
+[Root activation](docs/development/config-branch-activation.md#lease-ghi-registry)
+và [Manager foreground](docs/development/config-branch-startup.md#manager-foreground-trên-linux).
+
+**RL09 M6.2 — đo actual Manager reader từ ELF, CP1 native — 05/12/2026.**
+Manager foreground có PT_NOTE công bố reader cho registry 1–2, selection 1
+và install context 1. Bootstrap kiểm note từ executable đã khớp signed hash.
+Root COW activation/inspection đọc note từ Manager của hai slot đã đo
+raw image, pin inode và kiểm lại trước grant hoặc recovery write.
+Legacy Root reader dùng chung parser với contract note cũ. Xem
+[Root slot readers](docs/development/ota-root-slot-readers.md#source-thực-và-lifetime).
+VMware Debug **30/30** ELF/journal reader, **24/24** Root file/inventory,
+**2/2** Manager process, **2/2** actor contracts ở attempt2. **41/41**
+release-files ở attempt3 sau khi chạy bằng bản sao trùng byte trong cây
+0700 và cấu hình fixture tới 256 MiB cho ELF Debug. Attempt1 bị verifier
+từ chối workspace có quyền ghi nhóm và lẫn ca journal cần CAP_DAC_READ_SEARCH;
+attempt2 áp filter theo component và dùng cây protected. Mặc định file
+release vẫn giới hạn 128 MiB/component. Report manifests tại
+`build/evidence/manager-reader-note/`, SHA-256 attempt2
+`6155ba25945b05d91136496d77de3ee51c2cb784ca4fecad49a58e4fe330ecdf`,
+manifest phép đo fixture attempt3
+`ed73fac133ef8cab5313f4bdf03cf92f3c78a744ae40bbbb18262e44b8ea6b2b`.
+Attempt4 dời cleanup activation draft của COW xuống sau kiểm reader, đạt
+**2/2** focused cases và **2/2** actor contracts chạy lại. SHA-256 manifest
+`7ddfc8db7cbef3bf41797fe9f12f9392174c881e453b5131ee9ecbcaab3fb0dc`.
+Đã dọn 19 tệp và 4 thư mục staging mỗi bên, cùng các cây fixture riêng;
+scratch VM trống. Chưa kiểm signed boot/NOR, broker cấp quyền ghi registry
+hay release artifact trên board. Bước sau nối issuer xác thực với source hold
+và writer authorization ở Manager.
+
+**RL09 M6.2 — xác minh hạ quyền Manager, CP1 native — 05/12/2026.**
+Đã đưa thao tác hạ quyền vào Linux bootstrap để CLI và test dùng cùng đường.
+VMware Debug incremental 6 bước, **2/2** process tests, **3/3** bootstrap
+không đặc quyền và **1/1** ca hạ quyền bằng đúng CAP_SETUID/CAP_SETGID
+trong sandbox. Tiến trình sau drop không thể lấy lại UID hoặc GID 0.
+Attempt1 lỗi include khi unit test kéo theo catalog development, đã tách
+helper sang native bootstrap. Tệp source staging đã dọn 9 tệp và 2 thư mục
+mỗi bên. Manifest của attempt2 SHA-256
+`46dc24d0201c2cf7ad17b7f4ef3911eb5f894680890051a92438e8ec572a8ae9`, báo cáo
+`build/evidence/manager-privilege-drop/attempt2/`. Xem
+[native boot issuer](docs/development/config-branch-native-boot.md#kiểm-thử).
+Ca này kiểm transition quyền của tiến trình. Signed NOR foreground và nối
+writer lease/retained reader floor tiếp tục ở checkpoint sau.
+
+**RL09 M6.2 — Root activation giữ broker lease, CP1 native — 05/12/2026.**
+Profile3 yêu cầu broker sống trong đường activation. Gate pin đúng hai
+Root handles, so plan SHA, giới hạn deadline và kiểm ngay trước grant.
+Manager-side lease bị từ chối trước khi publish. Xem
+[config branch activation](docs/development/config-branch-activation.md#kênh-giữ-tài-nguyên-rootmanager).
+VMware Debug incremental 12 bước, **18/18** ca activation IPC, **8/8** ca
+journal, **2/2** actor contracts. Namespace UID 0 đạt **4/4** ca broker
+và **1/1** ca activation giữ lease, không sử dụng capabilities. Test cổng
+activation vẫn dùng Lab policy lease cho reader/source. Evidence
+`build/evidence/broker-activation/attempt1/`, manifest SHA-256
+`b3dfd3fc0669c7e7ff6c0b695f736edbcdd2f0dd9e7cb1d08ef4c482e319605c`.
+Đã dọn 8 tệp và thư mục staging mỗi bên, /tmp VM trống. Chưa nối writer
+authority/reader floor thật hoặc chạy signed NOR/board. Tiếp tục composition
+từ retained release/reader proofs và source hold/reset.
+
+**RL09 M6.2 — Manager native branch startup, CP1 — 05/12/2026.**
+Entry `run-config-cow` pin cấu hình root-owned, gọi signed archive/files
+verifier và actual NOR boot issuer. Sau khi drop UID/GID/capabilities, mở
+branch đã chọn và handoff đúng store/binding cho Owner trước khi start IPC.
+Giữ provisioning mẫu ở legacy. Xem [startup](docs/development/config-branch-startup.md#manager-foreground-trên-linux).
+VMware Debug attempt2 incremental 7 bước, **2/2** process tests, **3/3**
+held-source handoff/IPC, **3/3** bootstrap không đặc quyền và **9/9** bootstrap
+trong user namespace UID 0, gồm 2 ca lặp; process COW cũng đã chạy lại ở UID 0.
+Ca startup khóa Root skip ở chế độ người dùng thường đã được chạy ở UID 0.
+Báo cáo tại `build/evidence/manager-native-branch/attempt2/`, manifest
+SHA-256 `eb639136883c1fc157459ddc92b2b428ccf672a9b2041d5186a1a44b4081d99a`.
+Attempt1 phát hiện scratch trống bị sót sau test kill Manager, đã sửa fixture
+và xác minh /tmp trống ở attempt2. Đã dọn 9 tệp chuyển nguồn và 2 staging
+dirs mỗi bên. CLI COW hiện mới kiểm fail-closed, chưa có ca boot ảnh ký qua
+NOR, writer lease foreground, board/HIL. Bước sau nối retained-reader floor
+và source hold/reset vào Root lease.
+
+**RL09 M6.2 — kênh giữ tài nguyên Root–Manager, CP1 native — 04/12/2026.**
+Broker dùng một kênh Unix seqpacket có kernel peer credentials, challenge
+theo yêu cầu và deadline monotonic. Root giữ đúng metadata reservation và
+record session đang mở. Mất endpoint hoặc record session thu hồi lease.
+VMware Debug incremental 4 bước, **40/40** ca publisher/transport, **34/34**
+ca record store và **4/4** ca broker trong user namespace UID 0 đã bỏ toàn bộ
+capabilities. Ca broker xác minh PID sai, phản hồi sai challenge, release
+session và tiến trình Manager con thoát. Báo cáo và hash tại
+`build/evidence/root-job-broker/attempt1/`; manifest native có SHA-256
+`1c4ebd76c8680e68d5dc1007a3b58e60c0644b8831250fd4acbba49cd705de6d`.
+Đã dọn 6 tệp chuyển và thư mục staging mỗi bên. Lease hiện xác nhận tài
+nguyên đã reserve. Bước kế tiếp nối Manager startup với bằng chứng boot,
+reader và source hold trước khi mở COW. Xem
+[config branch activation](docs/development/config-branch-activation.md#kênh-giữ-tài-nguyên-rootmanager).
+
+**RL09 M6.2 — giữ Root record session qua activation, CP1 native — 04/12/2026.**
+Actor sử dụng profile mapped hoặc fixed-health đưa session thật vào config
+gate. Gate kiểm đúng job, install operation, generation, release, reset và
+cặp bootname trước khi publish metadata và trước grant. Permit mất hiệu lực
+khi Root record store dừng. Xem [config branch activation](docs/development/config-branch-activation.md).
+VMware Debug incremental 9 bước, **18/18** ca activation IPC, **8/8** ca
+journal và **2/2** actor contracts, 0 skip. Manifest báo cáo
+`build/evidence/root-activation-records/attempt1/reports.sha256` có SHA-256
+`888b5997d2006657118bbbc1d41b03b09991aa912156b583fe35427238d29452`.
+Đã dọn 8 tệp và thư mục chuyển nguồn mỗi bên, scratch Ubuntu trống. Chưa chạy
+signed boot/NOR, board/HIL. Bước tiếp theo là broker giữ session qua IPC.
+
+**RL09 M6.2 — profile health fixed-slot, CP1 native — 04/12/2026.**
+Người dùng đã duyệt M6.2 và yêu cầu chạy tự động. Profile3 giữ sáu slot
+cho mỗi boot, gồm cả admission, và hiện các record từ đúng inode đã reserve.
+Boot chưa bind intent vẫn tính quota. Đã kiểm mất extent, duplicate, mở lại,
+đúng scope boot và ghi terminal sau mất headroom. Đường activation có thể
+nhận publisher khi config gate và reader đã đo cùng đạt. Chi tiết tại
+[native journal](docs/development/native-journal-fixed-slots.md).
+
+VMware Debug attempt4 incremental 12 bước, **122/122** ca journal,
+**34/34** record store, **2/2** actor contracts, 0 skip.
+Evidence `build/evidence/fixed-health-profile/attempt4/`, patch SHA-256
+`f20091fccd6774c1f7371e86afa79a8dfa4abbd259febabf9cb00b6de0d159d`.
+Attempt1 lỗi so sánh boot ID với JSON, đã sửa theo kiểu của codec. Đã dọn
+24 tệp và 4 thư mục chuyển source mỗi bên, scratch trống. Chưa có signed
+release/foreground Profile3, mount ext4 đầy qua kernel, boot/NOR hoặc HIL.
+Bước sau tiếp tục nối bằng chứng job của Root với lease và broker Manager.
+
+**RL09 M6.1 — kiểm dung lượng thư mục journal trên ảnh ext4 — 04/12/2026.**
+Hai file ảnh ext4 16 MiB trên Ubuntu VMware dùng journal 1 KiB và cùng inode
+Bank đã ghi. Ảnh còn 4.061 inode trống nhưng free blocks bằng 0 từ chối thêm
+tên receipt dài qua `debugfs` dù payload rỗng. Ảnh đối chứng thêm cùng tên và thư mục
+tăng từ 1 KiB lên 2 KiB. Xác minh inode Bank còn nguyên, scratch trống sau
+khi dọn hai ảnh và các file tạm. Báo cáo tại
+`build/evidence/mapped-health-directory-space/attempt4/`, SHA-256
+`69f80499a8c8f0dc65cbde6803d50890155b986cc3cad971cd2970cb60113518`.
+Lượt này chỉ thêm bằng chứng và tài liệu, không chỉnh mã nguồn. Nghiệm thu
+actor trên filesystem đang mount, layout health fixed-slot và Root–Manager
+broker ở thời điểm đó thuộc [phạm vi M6.2](docs/development/ota-global-root-owner-composition-plan.md#phạm-vi-m62).
+
+**RL09 M6.1 — kiểm quota tên journal cho fallback, CP1 native — 04/12/2026.**
+Preflight của mapped Bank cộng số tên hiện có, record install/disarm/activation
+còn thiếu, tối đa bốn tên mỗi health session và ba quan sát fallback. Chặn
+trước disarm nếu tổng vượt ngưỡng 123 của writer fallback. Hai fixture dùng
+các admission record hợp lệ: pool có đủ slot và 110 tên ban đầu đạt, kể cả
+kiểm lại sau bốn record install/disarm đã durable; với 111 tên, Bank bị từ
+chối trước khi tạo resource. Giữ layout và mode5. Foreground vẫn cần budget
+riêng cho admission của boot chưa bind health session.
+
+Ubuntu VMware Debug incremental 9 bước, **114/114** ca focused, **2/2** actor
+contracts và **385/385** ca full journal trong Bubblewrap với
+`CAP_DAC_READ_SEARCH`, 0 skip. Evidence `build/evidence/mapped-fallback-quota/attempt1/`,
+source patch SHA-256 `61dac0a78ebcf755695ce47a870b4abc576de9a91ce554e585c69627849f2fb2`.
+Đã dọn 5 tệp truyền và một thư mục mỗi bên, scratch VM trống. ASan checkpoint
+trước chỉ áp dụng cho snapshot trước thay đổi quota lần này. Nghiệm thu
+filesystem đầy, boot/NOR, board/HIL và foreground vẫn còn mở. Chờ **duyệt M6.2**
+theo [kế hoạch](docs/development/ota-global-root-owner-composition-plan.md#phạm-vi-m62).
+
+**RL09 M6.1 — kiểm thêm slot fallback trước disarm, CP1 native — 04/12/2026.**
+Khi mapped Journal bật fallback, Bank kiểm thêm tám generic slots để lần ghi
+quan sát thứ ba vẫn qua gate sáu slot trống. Pool tối thiểu trước disarm là
+14 generic slots cho Profile1, hoặc 13 generic slots cùng hai record dispatch
+cho Profile2. Kiểm actual extent trong preflight hiện có. Ca tích hợp dùng
+pool tối thiểu, xác nhận health của slot đích, ghi fallback rồi xác nhận health
+của slot nguồn trên đúng inode Bank. Xem [ngân sách và các gate còn mở](docs/development/ota-global-root-owner-composition-plan.md#ngân-sách-từ-writer-hiện-tại).
+
+Ubuntu VMware Debug incremental 9 bước, **112/112** ca journal/health/dispatch
+và **2/2** actor contracts, 0 skip. Evidence `build/evidence/mapped-fallback-budget/attempt1/`,
+source patch SHA-256 `c21038c8e1b45ff446ae9fd9eda623cc03f8febd513f720d219fe17925de4d00`.
+ASan/UBSan offline với GCC13 dùng preset có sẵn. `attempt1` đạt **38/38**
+metadata publication, **17/17** activation IPC và **66/66** journal trên
+snapshot trước vá fallback. `attempt2` dùng nhầm ELF cũ do timestamp của tệp
+đồng bộ, đã loại khỏi nghiệm thu. `attempt3` biên dịch lại hai object và link
+ELF mới, digest `d2fa7aa7f88f8197fe23d6abeb641a08cccfd2a022eb49061b12b48e73984945`,
+source OID khớp Debug. **68/68** ca journal sau vá có `libasan`/`libubsan`,
+0 skip, không có chẩn đoán sanitizer. Bằng chứng ở
+`build/evidence/m6-1-native-sanitizer/`. Hai môi trường đã dọn 5 tệp truyền
+và một thư mục mỗi bên, scratch VM trống; giữ build incremental và báo cáo.
+
+Quota logical, retention/rollover, layout health hoạt động khi filesystem đầy
+và Root owner foreground còn mở. Xem phạm vi [M6.2](docs/development/ota-global-root-owner-composition-plan.md#phạm-vi-m62).
+Lượt này chỉ kiểm native, chưa có bằng chứng ghi NOR, boot/board/HIL hoặc CI.
+
+**RL09 M6.1 — kiểm mount của health writer, CP1 native — 04/12/2026.**
+Mapped Bank xác minh cùng mount ID với journal trước khi reserve và trước
+rename. Trên VM, cùng inode và `st_dev` qua hai bind mount vẫn trả `EXDEV`.
+Attempt1 dừng ở thiết lập Bubblewrap vì đích bind nằm trên root chỉ đọc; lần
+chạy lại đặt đích trong scratch. Incremental Debug 9 bước. **110/110** ca
+focused UID1000, **2/2** actor contracts và **381/381** ca full journal trong
+Bubblewrap với `CAP_DAC_READ_SEARCH`, 0 skip. Không cộng focused vào full.
+Evidence `build/evidence/mapped-health-mount/attempt2/`, source patch SHA-256
+`63179e6b730096f498df30abf147a35ccc989fe18163f5a35219ed23f8670624`.
+Đã dọn 5 tệp truyền và một thư mục trên mỗi môi trường, cùng hai điểm bind
+tạm trên VM; scratch trống. Chưa chạy filesystem đầy, NOR, QEMU, board/HIL
+hoặc CI cho source hiện tại.
+
+Root owner toàn job chưa khép. Mapped health vẫn cần directory entry mới khi
+rename, và chưa có issuer/broker để giữ source maintenance/reset/readers trong
+foreground. Phạm vi [M6.2](docs/development/ota-global-root-owner-composition-plan.md#phạm-vi-m62)
+gồm health fixed-slot, Root–Manager broker và reader trước writer. Chờ **duyệt**
+cho phạm vi đó trước khi sửa source. Working tree vẫn chưa commit hoặc push.
+
+**RL09 M6.1 — kiểm ngân sách install journal ghép health bank, CP1 native — 04/12/2026.**
+Mapped publisher kiểm trước khi tạo hoặc mở lại Bank, khi pending và khi seal:
+cùng install plan, không có draft, đủ original extents cho các record
+disarm/install/activation còn thiếu. Profile1 cần sáu generic slots lúc đầu;
+Profile2 cần năm generic slots và hai record riêng cho dispatch. Test kiểm
+từ chối pool thiếu slot, candidate sai cùng generation, mất extent sau reserve
+và hoàn tất với pool tối thiểu. Xem [native journal](docs/development/native-journal-fixed-slots.md).
+Ubuntu VMware Debug incremental 9 bước, **109/109** ca journal/health/dispatch,
+**2/2** actor contracts, 0 skip. Evidence `build/evidence/mapped-install-budget/attempt1/`,
+patch SHA-256 `1a636bf11518c51f98f3c2e160e648d324711d3439759dabef65081b8cff1350`.
+Đã dọn 5 tệp truyền và một thư mục trên mỗi môi trường, scratch VM trống.
+Chưa bật mapped profile trong foreground mặc định. Còn ngân sách fallback/
+rollover nguyên job, actual native holds và nghiệm thu cấp quyền effect.
+
+**RL09 M6.1 — kiểm mức dung lượng sàn của metadata job, CP1 native — 04/12/2026.**
+Context, selection và ledger giữ kiểm floor riêng theo root, đồng thời xác
+minh actual inode/extent. Mất headroom sau reserve thu hồi handle khi inspect,
+giữ nguyên ledger và các inode. Xem [Root metadata jobs](docs/development/root-metadata-jobs.md).
+Ubuntu VMware Debug incremental 5 bước, **38/38** ca publication và **17/17**
+ca activation IPC, 0 skip. Đã kiểm threshold qua `statvfs` và chặn reopen/inspect
+khi từng root báo hết chỗ qua fault injection. Chưa chạy fill-to-ENOSPC.
+Evidence `build/evidence/root-metadata-floor/attempt1/`, patch SHA-256
+`716454972aa61d58c76f11dad36f21f0c2dbd542e841b992270db0ea0c787bd4`.
+Đã dọn 3 tệp truyền và một thư mục trên mỗi môi trường, scratch VM trống.
+
+**RL09 M6.1 — ràng buộc job của metadata permit và journal, CP1 native — 04/12/2026.**
+Gate giữ đúng reservation đã được `inspect` và `publish` xác minh. Mở lại cùng
+ledger thu hồi permit cũ dù context và selection giữ nguyên. Mapped journal
+từ chối scope mang job ID khác planned install trước khi ghi `journal-binding`.
+Đường hai root và persisted schemas giữ hành vi hiện tại. Chi tiết tại
+[Config activation](docs/development/config-branch-activation.md) và
+[Native journal](docs/development/native-journal-fixed-slots.md).
+
+Ubuntu VMware Debug incremental 27 bước, **36/36** publication, **17/17**
+activation IPC, **41/41** journal/dispatch và **1/1** installer/trial contract,
+0 skip. Báo cáo, SHA-256 và source OID tại `build/evidence/root-job-scope/attempt1/`.
+Patch đã kiểm có SHA-256
+`7e117acedb139b379fd8c7e18ae33539730aca270af2cbbbaad96288ecda9c06`.
+Đã dọn 9 tệp truyền và một thư mục trên mỗi môi trường, scratch VM trống.
+Lượt này chưa chạy full journal, QEMU, HIL hoặc CI. M6.1 tiếp tục kiểm dung lượng
+thực lúc giữ reservation và ràng buộc tài nguyên chung dưới native Root owner.
+
+**RL09 M6.1 — ghép health writer với journal fixed-slot đã qua CP1 native — 04/12/2026.**
+Tiếp tục tự động trong phạm vi M6.1 đã duyệt. Health bank làm việc qua cùng
+mapped publisher. Publisher chuyển một lần, no-replace, đúng inode đã dự trữ
+và fsync payload từ Bank vào tên journal cuối. Namespace và nội dung của các
+record cũ được đối chiếu trước/sau. Gián đoạn sau rename làm view hiện tại
+từ chối; vòng mở lại phải xác minh inode gốc và sync thư mục trước khi xác
+nhận. Không đọc stage `.next` của layout named-file trong writer mapped.
+Giữ layout, schema và CLI mặc định. Hành vi chi tiết tại
+[Health preinstall](docs/development/health-preinstall-capacity.md).
+
+Ubuntu VMware: incremental build 9 bước; **88/88** ca health/journal dưới
+UID1000, **2/2** actor contracts và **376/376** ca journal trong Bubblewrap
+với `CAP_DAC_READ_SEARCH`, 0 skip. Test gồm publish health đầy đủ, mở lại sau
+rename trước sync và từ chối entry lạ trong lúc move. Evidence tại
+`build/evidence/mapped-health-writer/attempt1/` và
+`build/evidence/mapped-health-writer/journal-root-writer-20261204T152302Z/`.
+Patch source đã kiểm có SHA-256
+`c532f4cfea141cae1136e49b9a99c1a288a36ec7516c8e37f46ee6101d6ead57`.
+Đã dọn mỗi môi trường 6 tệp chuyển source và một thư mục; scratch VM trống.
+Chưa kiểm mức đầy filesystem, ARM/QEMU, board/HIL hoặc CI. M6.1 còn ràng
+buộc scope tài nguyên cùng job và lease source/reset/readers trước effect.
+
+**RL09 M6.1 — xác minh tài nguyên metadata và health trước thao tác ghi — 04/12/2026.**
+Scope M6.1 đã duyệt, kiểm native trên Ubuntu VMware. Root metadata publisher
+kiểm extent của các stage chưa ghi trước khi cấp handle, inspect và publish.
+Restart mở lại đúng inode còn đủ extent; nếu mất dung lượng thì giữ ledger và
+từ chối cấp lại. Native generation installer đã pin tên health bank dưới
+`/state` và kiểm original inode/extent sát disarm, NOR grant và install dispatch.
+Chi tiết tại [Root metadata jobs](docs/development/root-metadata-jobs.md) và
+[Health preinstall](docs/development/health-preinstall-capacity.md).
+
+Fixture native ghép bank với cùng publisher fixed-slot qua shared ownership.
+Đã kiểm reserve trước disarm, seal sau installed receipt, mở lại đúng inode và
+mất quyền đọc khi store dừng. Journal fixed-slot bảo vệ cả directory stamp;
+lượt thử ghi health vào namespace này bị chặn. Source cuối từ chối cấp session
+mapped trước khi tạo tệp. M6.1 còn mở ở ghép writer và nối lease toàn job với
+source maintenance, reset fence và reader của các slot còn được giữ.
+
+CP1 UID1000: metadata publication **36/36**, health/fixed-slot journal **86/86**
+và contract installer/health-owner **2/2** đạt, 0 skip trong hai bộ unit. Bản build
+cuối 6 bước Ninja cho các target liên quan. Dùng lại 36 ca từ attempt1 vì source
+và ELF publication không đổi. Attempt1 phát hiện fixture chưa giải phóng extent
+khi EOF0; attempt2 đã đạt 85/85 sau khi sửa fixture. Attempt3 giữ lỗi kiểm
+directory stamp để truy vết quyết định chặn writer; attempt4 đạt 86/86.
+Log/XML, source OID và ELF checksum tại `build/evidence/root-reservations-m6.1/`.
+Patch tái tạo source đã kiểm có SHA-256
+`e76571cc3d9aaaa3ef3591f5b81564843848580428abbf0977a0321eb181ff78`.
+Đã dọn bản sao chuyển file của checkpoint: 10 tệp và 2 thư mục trên Ubuntu,
+8 tệp và 2 thư mục trên Windows. Thư mục test tạm trống, giữ build incremental
+và bằng chứng. Chưa chạy full journal có sudo, ARM/QEMU, board/HIL hoặc CI cho
+source M6.1. Mode5/CLI/layout hiện hành giữ nguyên, chưa bật Profile2 writer.
+
+**Máy mới VMware — M1–M3 đã đạt baseline native — 04/12/2026.**
+Phạm vi đã duyệt: M1–M3, rồi M6.1 Root owner khi baseline native đạt.
+QEMU không nằm trong đợt này. Windows giữ working copy chính. SSH vào VM
+đã xác thực bằng khóa riêng của lab. VM là Ubuntu 20.04.6 x86_64/kernel
+5.15.0-139, 12 vCPU, RAM 16 GiB, source mirror trên ext4.
+APT của Focal chỉ có CMake 3.16 và OpenSSL 1.1.1. Build dùng Ubuntu Base
+24.04.5 đã xác minh chữ ký Canonical và SHA-256, chạy bằng Bubblewrap trong
+thư mục người dùng, dùng kernel của VM. Đã kiểm UID 1000, GCC 13.3.0,
+CMake 3.28.3, Ninja 1.11.1, Python 3.12.3 và OpenSSL 3.0.13.
+
+Mirror `~/work/sbk_linux` clone từ Git bundle Windows đã đối chiếu SHA-256.
+HEAD `3a1c9883efe793295b02ecaf19fe3f959c66543f` khớp snapshot Windows, gồm
+source `8660759`; 139 script `.sh`/`.py` đều dùng LF trong mirror.
+Cấu hình `cmake --preset linux-debug` và build hai target
+`sbk-edge-root-reader-source-tests`, `sbk-edge-root-job-record-tests` với
+`--parallel 2` đạt 643 bước Ninja. Lần chạy đầu dùng thư mục tạm cho phép
+group ghi, khiến bộ mở storage từ chối. Sau khi đặt thư mục tạm riêng mode
+0700, chạy lại cùng ELF: RootRecords **34/34 đạt**, journal **325/371 đạt**,
+46 lỗi ở nhánh xuất bản file qua `linkat(AT_EMPTY_PATH)` và các ca phụ thuộc.
+Probe với `O_TMPFILE` trên ext4 của VM nhận `ENOENT` cho cả UID 1000 và UID 0
+có `CAP_DAC_READ_SEARCH` bên trong user namespace.
+
+Người dùng đã chạy `~/work/sbk-native-noble/run-journal-root-check.sh` với sudo.
+Runner dùng source chỉ đọc, mạng tách riêng, thư mục test trên ext4, giữ
+`CAP_DAC_READ_SEARCH` của VM. Lượt `journal-root-20261204T144518Z` đạt
+**370/371** trong 20,309 giây. Còn một lỗi ở
+`Fixture.MetadataMutationAndFutureSupportCannotBeHiddenBehindSameHelper`.
+Chạy riêng ca này từ cùng ELF thấy lỗi 14/20 lượt; phép đo file tạm cho thấy
+19/20 lượt ghi đổi nội dung cùng kích thước giữ nguyên các trường `stat`
+được `FileView::check()` đối chiếu, gồm `mtime` và `ctime`.
+
+Log, XML và kết quả lặp ở `build/evidence/new-machine-native/` trong workspace
+Windows. Người dùng đã duyệt bổ sung sửa `FileView`. `FileView::check()` đọc và
+đối chiếu SHA-256 của metadata đã pin với giới hạn 8 KiB và vẫn kiểm inode,
+quyền, đường dẫn và stat. Metadata giữ version 1, không cần migration. Contract
+kỹ thuật cập nhật trong [Root slot readers](docs/development/ota-root-slot-readers.md).
+
+CP0 trên VM dùng source base `3a1c988` cùng header sửa có SHA-256
+`ff8a3e7d299256622b27a20a15db217249a2c7c1b54b90f0ceb261072ab422b0`.
+Build incremental 3 bước thành công. Ca metadata đạt 20/20 lần lặp và nhóm
+reader/mapped journal đạt 36/36 test, 0 skip, dưới UID 1000. ELF RootRecords
+giữ SHA-256 `0233ecaa6d343f92b3b0522543d5d0f4fe7c7bf1127a8fefcfc6ca9dbfac915c`,
+dùng lại kết quả 34/34. Log và XML ở
+`build/evidence/new-machine-native/metadata-recheck/`.
+
+Lượt `journal-root-20261204T145610Z` trên ELF mới SHA-256
+`f1f5f7de9ffc6faa1570536f98b72e952c85ea21d478ed2cbb0b502fae3b3f2c` đạt
+**371/371**, 0 lỗi, 0 skip, 20,357 giây. Ca từng lỗi metadata có trong XML
+và đã đạt. XML đã lấy về `build/evidence/new-machine-native/journal-root-20261204T145610Z/`
+với SHA-256 `990788d23c4e8c28ce426bd55362cfeaa44661d4d7a16e4d870bc2395b1ad51b`.
+M3 đạt trên VM này với build Debug. M6.1 chưa triển khai, CI source chưa được
+đối chiếu.
+Sau khi chốt M3 đã dọn 6 tệp fixture và 2 thư mục tạm sót lại từ lượt test lỗi
+trong `~/work/sbk-native-noble/tmp`. Thư mục tạm đã trống, build incremental
+và báo cáo nghiệm thu vẫn dùng các đường dẫn hiện có.
 
 **Bàn giao máy mới — 04/12/2026, source đã commit/push:**
 Người dùng cho đưa cả thiết kế Web (`web_ui/gateway-design`, `web_ui/web.html`)
@@ -3839,7 +10484,3816 @@ startticks85023/CPU175,28s đang signed install B1, chưa completed audit/report
 Không suy backend phase hoặc root cause từ việc serial chưa đổi. Nguồn của
 cả hai cohort frozen; chỉ cập nhật docs/observer, không sửa code khi đang đo.
 
+## OK3562-C B0 xác minh đầu vào (06/12/2026)
+
+Người dùng đã duyệt B0–B1 cho image nền Forlinx OK3562-C Linux 5.10.198 R2.
+Source, script và manifest của dự án đặt trong repo Windows. Ubuntu VMware
+chỉ thực thi build, đọc recipe/BSP qua share chỉ đọc và ghi vào thư mục
+artifact riêng dưới `build/boards/ok3562-c/`.
+
+CP0 trên Windows đạt SHA-256 7/7 archive đầu vào. MD5 Forlinx khớp năm phần
+source và image gốc 6/6. Đã đọc mục lục archive image gốc, có `update.img`,
+`parameter.txt`, `boot.img`, `rootfs.img` và `uboot.img`. Fixture runner
+đạt kiểm nối archive theo thứ tự, tên file có khoảng trắng, giới hạn đường
+dẫn đầu ra, lỗi digest và thiếu file. [Recipe và runbook](docs/boards/ok3562-c/README.md).
+
+VMware đã bật và xác minh cấu hình ba share. SSH vào VM x86_64 thành công.
+VM đang chạy Ubuntu 20.04.6, còn 74 GiB dung lượng trống và thiếu các tool
+như GCC, Git, Make, CMake. Người dùng chọn cài Ubuntu 22.04 theo môi trường
+tham chiếu của Forlinx. Đã thu hồi khóa SSH tạm trên VM cũ và xóa các file
+khóa/ghim SSH tạm trên Windows. Giữ recipe, lock, runbook và thư mục
+artifact đã cấu hình.
+
+B1 chưa chạy. Sau khi VM 22.04 sẵn sàng, xác minh lại SSH, share, tool và
+dung lượng, chạy build BSP R2, kiểm gói và nhận artifact trên Windows.
+Chưa kiểm boot, chưa thao tác board, chưa có commit/CI mới cho luồng này.
+
+## OK3562-C B1 trên Ubuntu 22.04 (06/12/2026)
+
+Tiếp phạm vi B0–B1 đã duyệt. SSH vào đúng VM Ubuntu 22.04.5 x86_64,
+12 vCPU, RAM khoảng 16 GiB và 193 GiB trống lúc preflight. Recipe và BSP
+được mount chỉ đọc từ Windows, chỉ share artifact cho phép ghi.
+
+VM đọc đủ 7/7 archive qua share và khớp SHA-256. Đã trích
+`parameter.txt` từ image R2 gốc làm bằng chứng đối chiếu layout GPT,
+SHA-256 `c5fb3cf142b4c6904c8fd55c2e077c7520476ff856e2b0db863e619f2f25819e`.
+Runner có bước `prepare` để chồng thời gian giải nén BSP với việc cài tool,
+và dùng lại thư mục chuẩn bị theo lock. CLI help và Bash syntax đạt.
+
+Job `prepare` hoàn tất trong scratch Linux
+`/home/fancy/sbk-ok3562-build/ok3562-c-r2-fa7q21tu`. Bundle nguồn có sẵn
+`rockdev` trỏ thư mục firmware rỗng. U-Boot/SPL dùng blob được BSP cấp
+trong `u-boot/imgs`, theo script vendor.
+
+Đã kiểm phương án toolchain riêng từ Ubuntu Base Jammy với GCC 11.4
+biên dịch/chạy mẫu C++20. Build thật dùng bộ gói native người dùng cài
+trên VM. Lượt `b1-jammy-01` đạt chọn defconfig nhưng dừng ở Kconfig vì
+wrapper gọi unversioned `python`. Probe chạy assembler của BSP thành công
+qua Python 3. Runner thêm alias cục bộ cho vendor command. Lượt
+`b1-jammy-02` đạt kernel defconfig nhưng check vendor yêu cầu
+`libmpc-dev`. Đã bổ sung gói vào môi trường Jammy riêng. Lượt
+`b1-jammy-03` chạy qua bubblewrap với UID thường, BSP work trên Linux và
+recipe chỉ đọc từ Windows. Kernel 5.10.198 build xong. Kiểm FIT và DTB
+đúng `Forlinx OK3562 Board` / `rockchip,rk3562`, parameter trong BSP khớp
+byte với archive R2 gốc. Buildroot đang chạy, chưa có firmware mới và
+chưa nạp board.
+
+Log, package inventory và `fit-prepack.txt` nằm trong
+`build/boards/ok3562-c/artifacts/` trên Windows. [Tài liệu board](docs/boards/ok3562-c/README.md) bổ sung hai bộ SDK,
+đường dẫn config từng thành phần, lệnh cấu hình và quy trình lưu thay đổi
+để rebuild. Sau build sẽ kiểm gói RKFW và hash payload từ Windows.
+
+Đã mở firmware factory bằng công cụ R2. Layout, boot và rootfs trong gói
+khớp file rời của archive. Verifier trong repo chạy smoke trên gói factory,
+đọc đúng DTB và kiểm ext4 thành công. Đã lưu log và dọn 5,1 GiB scratch chỉ
+dùng cho phép kiểm factory. Lượt `b1-jammy-03` dừng ở QtWebEngine 5.15.10
+vì Ninja sinh tệp `.rsp` có tên vượt giới hạn ext4. Đã giữ riêng thư mục
+gói lỗi và khởi động lượt `b1-jammy-04` với mount `/b` ngắn trong namespace.
+Giữ config R2 và đường dẫn phụ thuộc cũ trong namespace để dùng lại các
+gói đã đạt. Chưa có firmware mới. Tài liệu SDK có thêm ma trận yêu
+cầu/gói/test cho cấu hình SBK tối giản dự kiến sau B1.
+
+### Viewer log B1
+
+Người dùng đã duyệt viewer Windows cổng 8765. Đã triển khai
+`tools/boards/ok3562-c/view_logs.py` và `log-viewer.html` cùng hướng dẫn
+trong [tài liệu build](docs/boards/ok3562-c/build-image.md#xem-log-qua-cổng-cố-định).
+Kiểm HTTP với lượt chạy/lỗi/hoàn tất, append UTF-8, thay file, đường dẫn
+sai và tranh cổng. Smoke trình duyệt xác minh chuyển lượt và nguồn log,
+khởi động lại viewer và tự cuộn bám cuối sau khi nhận dòng Ninja mới.
+Đã kiểm thêm cuộn lên tạm dừng cập nhật khung log trong khi timestamp
+nguồn tiến tiếp, rồi bật cuộn lại nhận phần log mới và trở về cuối.
+
+Lượt `b1-jammy-04` đã vượt đúng tác vụ gây lỗi Ninja ở lượt trước.
+Log chi tiết `buildroot-live.log` trên Windows bắt đầu từ 100 dòng gần
+nhất lúc mở và tiếp tục đến khi supervisor build thoát. Hai luồng build
+và viewer chạy độc lập. Chưa có image, chưa commit/CI và chưa nạp board.
+
+## OK3562-C B1 tiếp tục cài rootfs (07/12/2026)
+
+QtWebEngine 5.15.10 của `b1-jammy-04` đã hoàn tất biên dịch và cài staging.
+Bước cài target lỗi 23 vì QMake giữ prefix sysroot dài trong Makefile,
+còn Buildroot rsync tìm prefix ngắn `/b`. Đã xác minh có
+`.stamp_built` và thư viện đã tạo. Lượt `b1-jammy-05` dùng lại prefix
+gốc với alias `/b` vẫn khả dụng, để hoàn tất cài rootfs và đóng gói từ
+cùng cấu hình R2. Log và inventory tiếp tục lưu về Windows. Chưa có image
+mới, chưa nạp board.
+
+Lượt `05` đã qua cài QtWebEngine, có `.stamp_target_installed` lúc
+00:27 ngày 07/12. Rootfs chính tạo xong, `e2fsck -fn` đạt và BusyBox là
+ELF64 AArch64, loader `/lib/ld-linux-aarch64.so.1`. Hash BusyBox và
+`libQt5WebEngineCore.so.5.15.10` đọc từ image khớp binary target vừa build.
+Evidence `rootfs-prepack-check.log` và `rootfs-payload-check.log` trong
+`b1-jammy-05/`. Recovery đang build toolchain riêng, viewer đã chuyển
+log chi tiết sang giai đoạn này. Tiếp kiểm recovery, gói RKFW và checksum
+image cuối trên Windows.
+
+## OK3562-C B0–B1 hoàn tất build và kiểm file image (07/12/2026)
+
+Lượt `b1-jammy-05` kết thúc mã 0, image nền R2 đã nhận trên Windows.
+`update.img` có 1.397.602.890 byte, SHA-256
+`b6cd0561810ec665244e6787bec812ea3d9bf9e8b6e728110ee1b7b67d4edda5`.
+Image, `SHA256SUMS`, manifest và logs nằm dưới
+`build/boards/ok3562-c/artifacts/b1-jammy-05/`.
+
+CP1 theo phạm vi BSP đạt mở gói RKFW và so 9 payload với đầu ra build,
+partition map khớp R2 gốc. Boot/recovery chứa đúng kernel và DTB hiện tại,
+ramdisk recovery khớp output và qua gzip check. Rootfs qua kiểm ext4 chỉ
+đọc, BusyBox/QtWebEngine trong image khớp target vừa build. Windows đọc
+lại checksum/header/manifest và digest recipe đều đạt. Viewer đã kiểm
+HTTP, chọn lượt, log nối/thay tệp, UTF-8, tranh cổng và cuộn tay/tự động.
+Chi tiết và evidence trong [checkpoint B1](docs/boards/ok3562-c/b1-checkpoint.md).
+
+Đã dọn thư mục Qt generated bị bỏ dở của lượt 03, giữ source/cache build
+thành công và logs lỗi làm bằng chứng. Verifier tự dọn scratch mở image.
+Image dùng package gốc Forlinx và blob U-Boot/SPL của BSP, build qua môi
+trường Jammy riêng trong VM. Source/recipe vẫn ở Windows. Chưa tích hợp
+app SBK, chưa thử boot/IO/recovery trên board và chưa commit/CI mới.
+Phần tiếp theo là nghiệm thu boot bench hoặc trình scope tích hợp B2.
+
+## Đề xuất image SBK OK3562-C sau B1 (07/12/2026)
+
+Theo yêu cầu người dùng, đã khảo sát chỉ đọc config/package/kernel BSP R2
+và source/dependency hiện tại. [Phương án SBK](docs/boards/ok3562-c/sbk-image-plan.md)
+đề xuất B2.1 rootfs headless/systemd, OpenSSL 3.5 và SDK cùng build, mạng/
+IPsec/chrony, config phân lớp và storage persistent; giữ boot/layout R2.
+B2.2 tích hợp app và B3 A/B có gate riêng. Source còn production guard,
+kernel R2 thiếu ESP và một số tùy chọn nft/cgroup cần thiết.
+
+Lượt này chỉ tạo tài liệu phương án và cập nhật mục lục/session. Chưa duyệt
+B2, chưa tạo hoặc sửa code/script/defconfig, chưa build image SBK và chưa
+thao tác board. Rà bổ sung chính sách boot/readiness/watchdog, offline,
+fail-safe, storage fault/quota, provisioning, reset/backup, diagnostic và
+phân quyền vào phương án; phân mốc nền/app/production rõ ràng. B1 vẫn chưa
+có bằng chứng boot target. Bước tiếp theo là chốt phạm vi B2.1 trước triển khai.
+
+## B2.1 OK3562-C đã duyệt, CP1 config và bắt đầu build (07/12/2026)
+
+Người dùng duyệt B2.1 theo phương án đã bổ sung, source/config/script ở
+repo Windows, VM chỉ build. Đã tạo BR2_EXTERNAL, defconfig headless/systemd,
+kernel fragment, overlay/read-only persistent OS state, UID nền và recipe
+OpenSSL 3.5.10/strongSwan 6.1.0/SQLite 3.54.1 có source pin/hash. Runner
+thêm profile sbk-dev, snapshot config, baseline guard, SDK/legal-info và
+log chi tiết cho viewer. Thêm share repo chỉ đọc; giữ kết quả B1.
+
+CP1 đạt syntax Python/shell, 8 guard tests và rootfs Kconfig chọn systemd.
+Evidence ở build/boards/ok3562-c/artifacts/b2-configure/. Lượt b2-sbk-01
+lỗi mountpoint bubblewrap trước build; đã sửa launcher. Lượt b2-sbk-02
+đang build kernel trong scratch /var/tmp/sbk/ok3562-c-r2-adpfzns4.
+[Technical build](docs/boards/ok3562-c/sbk-image-build.md) ghi file/config,
+boot/data lifecycle, policy mạng chưa bind và giới hạn hiện tại.
+
+Chưa có image B2/SDK nghiệm thu, chưa kiểm board, chưa app/production,
+chưa OTA/flash hoặc commit/CI. Tiếp theo kiểm package/build, SDK/ABI,
+image/FIT/ext4 và checksum trên Windows, rồi chốt evidence/cleanup.
+
+## B2.1 CP1 runner/CA đạt, build sạch lượt 07 (07/12/2026)
+
+Tiếp tục đúng scope B2.1 đã duyệt. Đã sửa Kconfig legacy, bỏ gọi printvars
+làm GNU Make vendor crash, và thêm khóa work/process-group cancellation
+để không có hai build cùng ghi output. Lỗi hardlink sau lượt 04/05 có
+process con còn sống đã được xử lý; output bị ảnh hưởng và scratch sớm
+được dọn có kiểm đường dẫn, giữ evidence và B1/cache còn dùng.
+
+Lượt 06 build kernel/toolchain rồi lỗi CA bundle: host cryptography 3.3.2
+gọi FIPS_mode không còn trong OpenSSL 3.5. Recipe CA giữ nguồn NSS, trust/
+blacklist/PEM gốc, chuyển cảnh báo expiry sang OpenSSL CLI và bỏ dependency
+host-python-cryptography. CP1 đạt 18 runner/config tests (5.700 s) và 4 CA
+tests (0.183 s) với OpenSSL 3.5, evidence trong b2-configure/. Source pin
+host CMake 3.31.8 và CA archive cũng được kiểm SHA256.
+
+Lượt b2-sbk-07 dùng cây sạch /var/tmp/sbk/ok3562-c-r2-y7bnh7hc, recipe
+snapshot từ Windows. Thêm metadata release, configuration archive và
+verifier image/SDK; verifier chưa có kết quả actual artifact. Chưa có image
+B2/SDK nghiệm thu, chưa app/production, boot/IO/VPN/OTA/flash hoặc commit/CI.
+Tiếp theo hoàn tất build, relocate SDK/cross-build/userspace probe, kiểm
+image/Windows checksum, cập nhật technical docs và cleanup checkpoint.
+
+## B2.1 CP0 build lượt 07/08 (07/12/2026)
+
+Lượt 07 đã qua CA bundle mới, GCC/glibc, OpenSSL 3.5.10, host CMake 3.31.8,
+systemd 250.4, NetworkManager và OpenSSH. So CA parser mới/gốc trên nguồn
+NSS thực cho 127 chứng chỉ trùng tên và byte PEM; evidence
+b2-configure/ca-real-equivalence.json. Cả 48 kernel symbol đạt, graph có
+107 entry và đủ package nền. Dòng E2FSPROGS_E2FSCK không có symbol vendor
+nhưng e2fsck luôn được cài cùng package; binary target đã xác nhận có.
+
+Lượt 07 dừng ở strongSwan staging: libtool relink dùng -L/usr/lib/ipsec
+ngoài sysroot và bị compiler guard chặn. Đã sửa recipe Windows giữ layout
+R2 (core /usr/lib, plugin /usr/lib/ipsec/plugins), không bỏ compiler guard.
+Đã kiểm không có process còn dùng work/không có install stamp, lưu tar và
+dọn đúng 33 entry strongSwan staging cài dở dưới khóa work. Evidence trong
+b2-sbk-07/strongswan-cleanup.json và failed-strongswan-staging.tar.gz.
+Lượt b2-sbk-08 dùng --refresh-profile có guard; giữ cache/toolchain và B1.
+Chưa image/SDK nghiệm thu hoặc target boot/IO/OTA. Tiếp theo kiểm hết
+rootfs/recovery/SDK, checksum và đóng checkpoint. Chưa commit/CI mới.
+
+## B2.1 CP1 timezone guard và rootfs đã tạo (07/12/2026)
+
+Lượt 08 vẫn lỗi relink do tar strongSwan dùng libtool 2.5.4 ngoài nhánh
+patch BSP. Lượt 09 bật autoreconf/host libtool 2.4.6 và sysroot rõ ràng đã
+cài strongSwan thành công; sau đó host-tzdata lỗi vì nhận tên zone thay
+vì file nguồn. Đã sửa BR2_TARGET_TZ_ZONELIST thành asia etcetera, thêm
+guard chỉ cho retry trường này khi host-tzdata chưa build/cài, và copy
+lại defconfig vendor có kiểm hash. Thay ABI/package/kernel vẫn bị chặn.
+
+CP1 đạt 21 runner tests trong 5.720 s (profile-tests-tz.log); 4 CA tests và
+phép so 127 PEM còn hợp lệ vì parser/backend không đổi. Lượt b2-sbk-10 đã
+tạo rootfs ext4/tar và qua hook SBK; đang build recovery R2 output riêng.
+Đã lưu failed-work-config.tar.gz rồi dọn scratch lỗi z2d76s_h, xác nhận
+không có process dùng và khóa work rảnh; evidence b2-sbk-06/cleanup.json.
+Còn 83 GiB trống sau dọn; giữ B1, work B2 đang dùng và external ccache.
+Chưa nghiệm thu image/SDK hoặc boot board; tiếp kiểm artifact sau build.
+
+## B2.1 CP0 chặn publish thiếu IKEv2, rebuild rootfs lượt 11 (07/12/2026)
+
+Lượt 10 đã tạo recovery, SDK/legal-info và RKFW nhưng kiểm cuối phát hiện
+USE_IKEV2 bị undef bởi --disable-defaults của strongSwan. Không publish
+artifact đó. Đã thêm --enable-ikev2 rõ ràng và guard ngay sau configure;
+phép thử GNU Make xác nhận enabled pass/disabled fail, evidence
+b2-configure/ikev2-guard.json. Guard kiểm cuối vẫn giữ.
+
+Vì strongSwan đã được cài, không refresh dependency trên rootfs cũ. Đã
+khóa work, kiểm không có process còn dùng, lưu config/metadata/hash output
+bị từ chối rồi xóa đúng output OK3562_Linux để build sạch. Giữ kernel,
+recovery, BSP/download và ccache. Evidence b2-sbk-10/rootfs-reset.json và
+rejected-output-config.tar.gz. Lượt b2-sbk-11 đang chạy cùng work y7bnh7hc.
+Chưa image/SDK nghiệm thu, chưa thao tác board hoặc commit/CI. Tiếp tục
+build/check artifact, relocate SDK, probe userspace rồi đóng checkpoint.
+
+## B2.1 hoàn tất build/kiểm image và SDK (07/12/2026)
+
+Lượt b2-sbk-11 trả 0. Rootfs sạch đã bật USE_IKEV2, guard configure sớm và
+kiểm cuối đều đạt. Artifact trên Windows: update.img 511754826 byte,
+SHA256 4a5f08d0d850f352c91b2494ff66f7b15050e3135739b0174a12bd08da86b3e0;
+SDK 242556697 byte, SHA256
+3d8091a823fb231abf3a4c4aac49be5a1559670325020b732fb24f60a97db5b6.
+Có legal-info/configuration tar, SHA256SUMS và manifest. Base commit
+3a1c9883efe793295b02ecaf19fe3f959c66543f; thay đổi B2.1 chưa commit/CI mới,
+truy vết bằng profile digest và snapshot. Canonical config/helper khớp input.
+
+CP1 đạt 21 runner tests + 4 CA tests, so 127 PEM và guard IKEv2. CP2 đạt
+9 payload/GPT/FIT/kernel/recovery/ext4, 328 ELF AArch64, release metadata/
+ro/identity, SDK relocate + CMake/C++20 cross-build và ARM userspace
+thread/OpenSSL/SQLite, HTTPS trusted/untrusted, loader và policy sshd.
+Windows đọc lại 4 artifact và checksum/header/recipe đều đạt. Receipt
+sbk-verification.json, windows-verification.json, checkpoint-audit.json
+trong b2-sbk-11; [checkpoint kỹ thuật](docs/boards/ok3562-c/b2-checkpoint.md).
+
+Đã dọn scratch/output lỗi có lưu evidence, verifier/SDK/fixture tạm tự dọn;
+giữ work y7bnh7hc, ccache/download và B1. Rootfs 129 MiB, giữ GPT R2 và blob
+boot, không có A/B/app/production admission. Chưa flash/boot board, kiểm
+IO/RTC/watchdog/VPN/SSH provisioning/OTA hoặc tải RAM. B2.2/B3 chưa duyệt;
+scope tiếp theo là bench có inventory/provisioning hoặc tích hợp app.
+
 ## Mẫu cập nhật ở checkpoint sau
 
 
 Ghi ngày, mục tiêu/scope đã duyệt, file/component thay đổi, checkpoint CP0–CP3, source commit/hash, lệnh và kết quả test thực tế, technical docs/evidence, commit/CI, phần còn mở và bước tiếp theo. Giữ bảng lịch sử gọn, đưa chi tiết vào report riêng; không ghi secret/token hoặc raw log chứa thông tin nhạy cảm.
+
+## RL09 QEMU VMware — checkpoint r5 (07/12/2026)
+
+Trong scope RL09 health đã duyệt, đổi thứ tự để claim inactive slot trước khi paired readers mount hai raw slot. ARM64 incremental build `sbk-edge-rauc-health-owner-window-lab` đạt; helper package thử nghiệm r1 riêng, không sửa package r2 gốc. Signed cohort r5 tạo đủ A0/B0/B1/A2; startup B→A→A đạt, signed install/activation đạt theo phases reserve/hold/prepare/install/activate, generation 1. Không có execution actor package; production admission=false.
+
+Target health r5 thoát mã 1, không tạo target-health report và không chạy lại vì cold serial đã tiêu thụ. Exclusive block claim đã qua; blocker mới là `supervised native process source`. Nguyên nhân được xác định từ contract source: supervisor fixture ghi process evidence trong namespace của parent, còn health owner unshare namespace riêng trước khi đọc evidence. Sửa tiếp theo cho parent tạo namespace private trước khi launch services và để health owner kiểm tra rồi kế thừa namespace đó. Không có QEMU còn chạy. Crash notification `/usr/bin/make` lúc 01:50 UTC thuộc lệnh `printvars` trong cây Buildroot OK3562-C khác, không phải build RL09; kernel log trong cửa sổ đã kiểm tra không có OOM hay hardware error.
+
+Report đã lọc thông tin định danh/credential tại `build/evidence/rl09-vmware-r5-20261207/summary.json`; cohort image/log và package thử nghiệm r1 đã dọn, build cache được giữ. Helper patch về thứ tự mount và marker namespace đã triển khai; build/test cohort mới còn pending. RL09 chưa đóng tới khi target health và các bước roadmap còn lại có bằng chứng đạt.
+
+## OP02 CP1 — gói chẩn đoán offline trên host (07/12/2026)
+
+Theo phạm vi đã duyệt, thêm CLI Python đọc Runtime lab JSON Lines v1 và xuất
+`sbk.edge.diagnostic-bundle` v1. Báo cáo giữ lifecycle, lỗi, số cổng và revision,
+generation của view nếu có. Chỉ xuất mã và số trong danh sách trường cho phép.
+Giữ `null` cho trạng thái chưa có quan sát và hỗ trợ JSONL v1 thiếu `ports`.
+[Contract và cách sử dụng](tools/diagnostics/README.md).
+
+Ubuntu VMware x86_64, Python 3.10.12: `python3 -B -m unittest discover -s
+tools/diagnostics -p test_diagnostic_bundle.py -v` đạt **10/10** trong 0,514 s.
+Smoke xuất báo cáo từ fixture tổng hợp, đọc lại trên Windows và kiểm SHA-256
+khớp VM. Source base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI
+mới. Hash ba input và báo cáo trong `build/evidence/op02-host-20261207-r1/`.
+Đã dọn thư mục staging thử riêng trên VM và xác nhận đường dẫn không còn.
+Windows giữ evidence, không phát sinh cache Python trong `tools/diagnostics`.
+
+Đạt đợt diagnostic export của OP02 với fixture offline. Journal, cảnh báo,
+live IPC/API và kiểm trên board thuộc các phạm vi tiếp theo.
+
+## OP02 CP1/CP2 — journal và cảnh báo trên Linux host (07/12/2026)
+
+Admin duyệt theo ủy quyền của người dùng. `libs/observability` có EventJournal
+SQLite WAL v1 kết hợp commit/retention, đọc theo cursor, lưu revision/generation
+và mã điều kiện cảnh báo. API chỉ nhận event có kiểu. AlarmFilter debounce theo
+clock monotonic, giữ tối đa 15 khóa và giới hạn tốc độ xuất. Đã cập nhật
+[contract kỹ thuật và lệnh build](libs/observability/README.md).
+
+Ubuntu VMware x86_64 Debug (GCC 11.4, SQLite 3.54.1 khớp pin): CP1 journal
+**7/7**, CP1 cảnh báo **4/4**, CP2 fixture filter → journal → reopen **1/1**.
+Journal chạy qua 1.500 event, giữ 12 theo quota fixture, phát hiện cursor cũ,
+rollback khi đầy DB và đọc lại WAL sau khi process thoát không chạy destructor.
+Fixture cảnh báo giữ riêng hai điều kiện cùng nguồn, đọc lại đúng sequence,
+revision và generation. Source base `3a1c9883efe793295b02ecaf19fe3f959c66543f`,
+chưa commit/CI. Log và SHA-256 xác minh ở `build/evidence/op02-journal-20261207-r1/`.
+
+DB/WAL/SHM của fixture tự dọn theo từng ca. Đã xóa staging OP02 trên VM và hai
+archive nguồn tạm trên Windows sau khi kiểm checksum log; giữ evidence và cache
+SQLite chung. Hoàn tất phần độc lập trên host. Chưa có Manager owner hoạt động
+trong ứng dụng, IPC/API hoặc evidence quota/IO trên target. Bước tích hợp cần
+phân quyền file `apps/manager/CMakeLists.txt`, `apps/manager/config_ipc_lab.cpp`
+và `tests/CMakeLists.txt` cùng admin vì cây làm việc đang có thay đổi ở đó.
+
+## OP02 Manager CP0/CP1 — projection confirm trong fixture (07/12/2026)
+
+Admin duyệt theo ủy quyền của người dùng. Chỉ thêm module và test riêng tại
+`apps/manager/observability/`. Capture `OwnerResult` thành công ở `confirm`;
+giữ revision, UTC thực từ caller, để generation số trống vì Manager dùng ID
+128 bit. Worker fixture giữ một event, defer khi busy/full, và fence khi lỗi
+I/O hoặc commit bất định. [Contract fixture](apps/manager/observability/README.md).
+
+Ubuntu VMware x86_64 Debug, GCC 11.4 và SQLite 3.54.1 khớp pin. Build target
+`op02_manager_projection_test`; `ctest --test-dir build -R '^op02-manager-' --output-on-failure`
+đạt **5/5** trong 0,02 s. Kiểm mapping, 2.048 offer vượt slot, stop, fence và
+reopen SQLite. Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI.
+Log và hash lưu ở `build/evidence/op02-manager-projection-20261207-r1/`.
+Đã xác nhận tmp trống sau CTest, kiểm hash log trên Windows và dọn staging/DB,
+archive nguồn tạm của lượt này trên Windows và VM.
+
+OP02 vẫn mở. Chưa có worker chạy trong process Manager. Admin cần serialize
+`OwnerOptions`, hunk completion của ConfigOwner, entry point config IPC lab và
+target CMake tương ứng. [Vị trí nối và gate process/quota](docs/development/op02-manager-observability-plan.md#phép-thử-cp1-và-gate-tích-hợp).
+
+## OP02 Manager CP1 — mailbox một slot trên Linux host (07/12/2026)
+
+Tiếp tục phạm vi tích hợp độc lập admin đã duyệt. Thêm
+`ConfirmedObservationMailbox` trong `apps/manager/observability/`: producer
+`try_offer` không chờ journal, một slot có mutex, `wait_until` monotonic,
+`close` đánh thức consumer và giữ DTO đã nhận. Không sửa vùng Manager dùng chung.
+[Contract và lệnh build](apps/manager/observability/README.md).
+
+Ubuntu VMware x86_64 Debug GCC 11.4, SQLite 3.54.1 theo pin: build
+`op02_manager_projection_test`, CTest `^op02-manager-` **6/6** (ca mới kiểm
+8 producer tranh slot, full, timeout và close). Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. Log có SHA
+`f130a3394f73be83f8ba2a517a310e32689c96c0ab5bd3d384a829c02bbabc6b`
+và hash source ở `build/evidence/op02-manager-mailbox-20261207-r1/`.
+Fixture không còn DB/WAL/SHM sau test. Staging Ubuntu và archive source Windows
+của checkpoint được dọn sau khi xác minh hash log. OP02 chưa đóng: còn hook
+completion, worker service thật, process test và hard quota DB/WAL/SHM.
+
+## OK3562-C bench — người dùng báo tới login, thiếu cấp quyền lab (07/12/2026)
+
+Người dùng đã tự nạp image và xác nhận COM9 hiển thị sbk-edge login:/login:.
+Lúc ghi nhận ban đầu chưa có serial log, nên chỉ xác nhận getty milestone,
+chưa coi toàn bộ boot/unit/mount/IO đã đạt. Log cung cấp sau đó cho thấy
+trước login có Emergency Mode do pre-init thiếu stat; không chỉ thiếu
+tài khoản. Nguồn cấu hình hiện tại có
+sbk-maint UID 1104 nhưng password *, root login khóa, SSH loopback/key-only
+và chưa provision key, nên người dùng chưa thể đăng nhập bằng mật khẩu.
+
+Đã khảo sát và cập nhật checkpoint/technical doc; chưa sửa code/config,
+chưa build/nạp lại. Đề xuất scope console provisioning lab với mật khẩu
+nhập cục bộ, giữ UID/layout/userdata và xuất rootfs riêng để nạp partition;
+cần duyệt trước khi sửa auth/getty/hook/runner và test/verifier. Chỉ kiểm
+nội dung/link Markdown ở lượt này, không chạy lại CTest/SDK/image tests.
+
+## OK3562-C rà log boot thực — cần sửa dependency pre-init (07/12/2026)
+
+Đã đọc log.txt.txt ở gốc, SHA256
+e427eefb8fd93d6489f712b9443b38994111dbce1f342ca1375267d48e60c466.
+Kernel/DTB hash trong FIT khớp output build còn giữ. Lỗi bắt buộc: stat
+không có, pre-init báo OS state permissions và exec emergency.target.
+BusyBox output thực xác nhận STAT/FEATURE_STAT_FORMAT tắt. Source systemd
+250 bỏ qua kết quả sulogin rồi gọi default target; log có bad salt,
+Starting default target và cuối cùng login, nên prompt không là boot pass.
+
+Các unit/conf target thực có mode 0755 gây executable warning; cần chuẩn
+hóa 0644 và giữ script 0755. BPF syscall tắt, systemd -SECCOMP là gap khi
+muốn dùng sandbox tương ứng. RTC RX8010 hoạt động, PCF8563 không đáp ứng;
+camera/touch/PCIe cần inventory/live-DT trước sửa. PCIe DTB build đã disabled
+nhưng runtime vẫn probe. GPT error ở nhánh MMC thử trước, eMMC EFI/rootfs
+mount được; chưa có cơ sở erase/repartition. Báo cáo và scope sửa đề nghị:
+[rà log boot](docs/boards/ok3562-c/boot-log-review.md).
+
+Lượt này chỉ khảo sát và sửa tài liệu, chưa sửa config/source, build lại
+hoặc thao tác board. Đã sửa lại nhận định getty trước đó trong checkpoint.
+Không chạy lại CTest/SDK cho thay đổi Markdown; kiểm nội dung/link/diff.
+
+## OK3562-C CP1/CP2 — sửa boot và console lab, rootfs riêng (07/12/2026)
+
+Người dùng duyệt sửa lỗi bắt buộc, quyền file và đăng nhập console lab;
+build/xuất rootfs để tự nạp, giữ userdata. Source/config/script canonical
+ở Windows; Ubuntu 22.04/Jammy sandbox chỉ snapshot/build/kiểm. Đã bổ sung
+BusyBox stat/format, passwd/mkpasswd SHA-512; pre-init lỗi giữ PID 1/chặn
+normal boot, overlay config/unit 0644 và script 0755. Account template
+khóa trong image, passwd/shadow riêng trong userdata; console lần đầu
+đặt mật khẩu sbk-maint trên ttyFIQ0, getty chờ enrollment. Root và SSH
+password vẫn khóa, UID/GID 1104 và ABI/layout giữ nguyên.
+
+Rootfs-only runner kiểm base full đã nghiệm thu và mở RKFW/AFP để so đủ
+boot/parameter/uboot/recovery/misc/OEM/userdata/MiniLoader trước/sau build.
+Chỉ xuất rootfs.img để nạp; không xuất update.img hoặc userdata.img.
+Base b2-sbk-11 và SDK được dùng lại theo checksum. Bản bàn giao
+`build/boards/ok3562-c/artifacts/b2-sbk-lab-04/rootfs.img`:
+135266304 byte (129 MiB), SHA256
+e8d5425ea9b65952287c5c7532e605961ef76f5d5d316e98b754bc49564dd686.
+
+26/26 runner/hook/process tests đạt (profile-tests-final.log trong
+artifacts/b2-console-fix). Bản 04 build_exit=0, sbk-verification passed:
+ext4, tám payload nền, 328 ELF ARM64, SDK C++20 và target crypto/SQL/
+thread/TLS/SSH policy. ARM TTY kiểm enrollment rỗng/mismatch/đúng, digest
+đúng/sai, credential/sentinel persistence, từ chối mode/digest hỏng và
+không reset. Windows đọc lại bốn SHA256, 45 profile + 11 tool snapshot
+khớp; windows-verification.json passed. Không chạy full CTest ứng dụng
+cho thay đổi packaging; không suy userspace thành boot systemd/board pass.
+
+[Tài liệu config/build/flash và evidence](docs/boards/ok3562-c/console-lab-rootfs.md).
+Chưa nạp/ghi board hoặc đọc userdata thật; người dùng chỉ nạp rootfs qua
+RKDevTool Download Image sau đối chiếu bảng partition. Bench COM9/
+115200/8N1, đặt mật khẩu rồi login sbk-maint, reboot giữ credential/
+machine-id và kiểm mount/unit còn chờ. Kernel/capability BPF/DTS, app,
+OTA/A-B không mở rộng trong checkpoint.
+
+Fixture/SDK/base-payload/host-tools tạm và process group đã dọn, không
+còn publish staging/pycache của lượt này. Giữ evidence/artifact có
+tham chiếu và cache B1/B2/ccache; VM còn khoảng 35 GiB. Base commit
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/push/CI.
+
+## OK3562-C CP2 — build một file firmware tổng sau sửa console (08/12/2026)
+
+Người dùng yêu cầu build lại một file tổng. Dùng pipeline full sbk-dev
+đã có, giữ cấu hình/pin/ABI của bản sửa lab; không thay config phần cứng.
+Source/config/script ở repo Windows, VM chỉ snapshot/build/kiểm. Verifier
+được chỉnh nhận diện enrollment service để chạy boot/auth regression cho
+cả gói tổng và rootfs riêng, tạo account fixture trước kiểm sshd.
+
+Bản bàn giao `build/boards/ok3562-c/artifacts/b2-sbk-full-01/update.img`
+511752778 byte, SHA256
+d6ca71aff22988c68da3e90a59a2c13ca4eff698bfba6b5120059addd94ea76d.
+Build_exit=0; sbk-verification.json passed lúc 09:45 và Windows readback
+passed lúc 09:46 UTC+7. Đã giải RKFW/AFP đối chiếu chín payload, R2 GPT,
+boot/recovery FIT/kernel/DTB/ramdisk và ext4, 328 ELF ARM64. SDK mới
+relocate/cross C++20, target crypto/SQL/thread/TLS/SSH policy và các ca
+console rỗng/mismatch/đúng, digest đúng/sai, persistence/bad state đạt.
+Windows so bốn artifact hash, 45 profile và 11 tool snapshot khớp. Giữ
+kết quả 26 runner/hook tests trước vì source liên quan không đổi; kiểm
+delta verifier bằng CP2 artifact thực, không chạy full app CTest.
+
+[Checksum, cấu hình gói và evidence](docs/boards/ok3562-c/console-lab-rootfs.md#gói-tổng-updateimg).
+Một file nạp là update.img; SDK/legal/config/log đi kèm riêng. Gói tổng
+chứa userdata khởi tạo rỗng, không bảo toàn userdata cũ khi nạp toàn bộ;
+bản rootfs riêng vẫn giữ để dùng khi cần giữ dữ liệu/credential/identity.
+Chỉ build file, không nạp/erase board. Boot systemd, login UID 1104, IO,
+VPN/SSH từ mạng, app và OTA vẫn chưa kiểm trên board.
+
+Đã lưu package-components.json, metadata-cleanup-check.log và Windows/
+native receipts. Fixture/SDK relocate/host-tools tạm và process group đã
+dọn; giữ artifact và cache B1/B2/ccache. VM còn khoảng 29 GiB. Base commit
+3a1c9883efe793295b02ecaf19fe3f959c66543f, chưa commit/push/CI.
+
+## OK3562-C bench — UID/home/build ID và nguyên nhân sshd failed (08/12/2026)
+
+Người dùng cung cấp output board xác nhận sbk-maint UID/GID 1104, HOME/
+pwd /data/maintenance, release b2-sbk-full-01. Console login thật đã đạt;
+chưa có reboot persistence/mount-final/IO hoặc full board admission.
+Hai Ethernet chưa có địa chỉ inet/inet6; eth1 dao động 100/10 Mbps sau
+khi eth0 xuống link. Chưa đổi profile DHCP, zone quản trị hoặc SSH policy.
+
+sshd.service failed: host-key pre-start trả 0, daemon trả 255. Journal
+bị từ chối với user lab theo quyền hiện tại. User xác nhận thiếu /var/empty
+và var-template/empty. Ext4 có /var/empty root:root 0755 nhưng template
+chụp trước mkusers không có; mount tmpfs/seed /var che mất privsep directory.
+Đã tái hiện ARM daemon trên VM với đúng rootfs full-01: thiếu thư mục
+thoát 255/Missing privilege separation directory; chỉ thêm thư mục trong
+fixture private thì daemon listen cổng 22222 và sống 3 giây, sau đó dừng.
+Không kết nối/authenticate SSH, không sửa source/config/image/board.
+
+Log/report tại artifacts/b2-sshd-review-20261208 dưới build/boards/ok3562-c.
+Scratch và fixture key đã dọn. Kế hoạch sửa hook tạo privsep directory,
+bật groups và bổ sung daemon startup regression, build lại artifact:
+[bench và kế hoạch](docs/boards/ok3562-c/console-lab-rootfs.md#bench-consoleip-và-lỗi-ssh--08122026).
+Đang chờ duyệt source/config cho phần sửa; chưa build lại. Cấu hình IP/
+DHCP và mở SSH qua mạng là scope riêng. Không chạy lại full CTest ứng dụng
+trong lượt chẩn đoán.
+
+## OK3562-C — mở rộng kế hoạch DHCP/SSH LAN và agent kiểm board (08/12/2026)
+
+Người dùng yêu cầu sửa cả IP hai Ethernet và SSH, sau đó agent tự SSH
+kiểm tình trạng board. Đã xác nhận router/switch có DHCP, Windows và board
+cùng router. Đọc ipconfig Windows: Ethernet 192.168.3.102/24, gateway
+192.168.3.1; Wi-Fi/VMnet là mạng riêng khác. CIM network query bị sandbox
+từ chối, dùng ipconfig chỉ đọc thành công; không sửa mạng host.
+
+Đã soạn [scope gộp chờ duyệt](docs/boards/ok3562-c/lab-network-ssh-fix-plan.md):
+NetworkManager internal DHCP cho allowlist hai port lab, profile/route/
+firewall từ một input có schema, giữ config persistent hiện có; SSH fix
+privsep, groups, listen theo IP lab, firewall nguồn 192.168.3.0/24; key
+lab riêng Windows, chỉ public key vào provisioning và kiểm host fingerprint
+qua console tin cậy trước strict SSH. Không bridge/NAT/DHCP server hoặc
+tự gán WAN/LAN sản phẩm; console không bị chặn vì cấu hình mạng lỗi.
+
+Source/config/script vẫn Windows, VM build/kiểm. Chưa chỉnh source/config,
+chưa sinh key, build/nạp hoặc mở SSH/network trên board. Cần từ duyệt theo
+AGENTS.md trước triển khai. Sau bản sửa cần nạp rootfs/maintenance được cấp
+vì board hiện chưa có IP và daemon SSH failed; giữ cách người dùng tự nạp
+RKDevTool, không tự erase/ghi userdata. Khi boot lại agent tự SSH kiểm chỉ
+đọc theo scope, chưa tuyên bố DHCP/SSH mạng đã đạt.
+
+## Image SBK — bổ sung giới hạn storage 256 MB (08/12/2026)
+
+Người dùng chốt giới hạn bộ nhớ lưu trữ eMMC hoặc NAND 256 MB, xác nhận
+chưa chốt loại flash. Không đồng nhất với mục tiêu RAM 256 MiB trước đó.
+Đã đối chiếu package/layout: full-01 khoảng 488 MiB, riêng userdata rỗng
+256 MiB; bỏ userdata còn khoảng 232 MiB nhưng factory GPT đặt rootfs tại
+240 MiB và dành riêng 6 GiB cho rootfs. Chưa có app SBK/A-B/staging trong
+ngân sách đó, nên hiện không phải image phù hợp thiết bị storage 256 MB.
+
+Ghi [ràng buộc và audit storage](docs/boards/ok3562-c/flash-256mb-budget.md):
+trần bảo thủ 256000000 byte trong lúc chưa có chip/usable size; khảo sát
+block/eMMC khác MTD/raw NAND, root readonly nén và persistent backend;
+tính cả A/B/rollback, OTA staging, quota và reserve/bad-block metadata.
+Không hứa kích thước slot hoặc một image dùng chung hai backend khi
+chưa đo/chốt BSP/chip.
+
+Đã bổ sung liên kết vào kế hoạch DHCP/SSH. Source/config/layout chưa đổi,
+chưa build/nạp storage profile mới. Không repartition/erase hoặc thay
+userdata trên OK3562-C test. Lượt này chỉ đọc artifact/config, tham khảo
+tài liệu kernel và soạn Markdown; không chạy lại CTest/build.
+
+## Kế hoạch gộp lab và storage 256 MB — chờ duyệt (08/12/2026)
+
+Người dùng hỏi thứ tự triển khai. Đã gom
+[roadmap](docs/boards/ok3562-c/implementation-roadmap.md): 1 DHCP/SSH/groups
+để board thật truy cập được; 2 audit footprint có cả app/dependency,
+hai slot/staging/data/reserve; 3 chốt SoC/ABI/flash/BSP/layout; 4 build
+profile nhỏ theo thiết kế; 5 nghiệm thu target/OTA/rollback/power-cut.
+
+Đề nghị duyệt bước 1–2 trước; không chờ chip để sửa lab/đo size nhưng
+không hứa image 256 MB khi app/backend/geometry chưa chốt. Artifact
+bring-up vẫn giữ GPT/credential/userdata của board test, chưa nhận là
+profile storage 256 MB. Bước audit không đổi kernel/DTS/package/toolchain/
+ABI/layout hoặc C++ business logic. Chưa triển khai source/config/build;
+lượt này chỉ đọc và cập nhật Markdown/link. Cần duyệt source theo
+AGENTS.md; bước triển khai storage cuối sẽ có scope sau khi chốt phần cứng.
+
+## OP02 Manager CP2 — hook và journal opt-in trong process (07/12/2026)
+
+Admin duyệt các hunk Manager/test dùng chung sau khi điều phối RL09/PL10.
+`OwnerOptions` thêm observer mặc định null; Owner chỉ gọi sau kết quả store
+cuối, ngoài state lock. `ConfirmedJournalService` nhận DTO revision/UTC qua
+mailbox một slot, một thread sở hữu SQLite, retry busy/full và fence lỗi bất
+định. `serve-observability` là mode lab opt-in; mặc định CMake flag OFF.
+Config POSIX vẫn là nguồn confirm, journal chỉ là projection. Header
+`HardwareRegistryStore` thêm include `<memory>` trực tiếp, không đổi contract.
+[Contract OP02](apps/manager/observability/README.md),
+[plan và gate](docs/development/op02-manager-observability-plan.md).
+
+Ubuntu VMware x86_64 Debug dùng CMake 3.28.3 từ cmake.org khớp SHA manifest,
+GCC 12.3 và SQLite 3.54.1 theo pin. Target manager-config-lab,
+op02_manager_projection_test và config-owner-tests build đạt. OP02 component
+8/8; process fixture 2 ca (confirm thật/reopen/confirm lặp, journal sai quyền
+không đổi kết quả Owner) đạt, CTest nhóm 9/9 và ca process cuối 1/1 sau
+chỉnh test Python. ConfigOwner 174 pass/3 skip; process Manager mặc định 1/1.
+GCC 11.4 của VM không compile minimal `atomic<shared_ptr>` dù `-std=c++20
+-pthread`; GCC 12.3 compile đúng cùng source. Bảy package GCC12 mới được cài,
+không upgrade package khác; GCC11 vẫn là mặc định.
+
+Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. Log,
+SHA archive và manifest 16 file source đã đối chiếu với staging Linux ở
+`build/evidence/op02-manager-process-20261207-r1/`; fixture service riêng trước
+integration ở `build/evidence/op02-manager-service-20261207-r1/`. Đã xác nhận
+temp DB/WAL/SHM fixture không còn; dọn staging OP02 gồm CMake tar/build trên
+Ubuntu và archive source tạm Windows sau khi kiểm hash. Không dùng mirror hoặc
+build cache RL09. OP02 chưa đóng: hard quota tổng DB/WAL/SHM, reset policy và
+kiểm target/QEMU/board chưa nghiệm thu. Không bật journal production lúc này.
+
+## OP02 CP0 quota filesystem host (07/12/2026)
+
+Admin duyệt fixture quota ext4 backing file trong private mount namespace,
+không đổi journal schema/service/Manager defaults. Thêm
+`apps/manager/observability/tests/quota_loop_host.sh` và
+`quota_process_test.py`; cập nhật [technical README](apps/manager/observability/README.md)
+và [plan/gate](docs/development/op02-manager-observability-plan.md). Image thử
+16 MiB ở scratch `/var/tmp/sbk-op02-quota.*`, config/keys ở ngoài mount. Đã
+kiểm canonical regular backing file, loop mapping, DB/WAL/SHM cùng filesystem.
+
+Ubuntu VMware x86_64 Debug, GCC 12.3, CMake 3.28.3, SQLite 3.54.1: target
+`sbk-edge-manager-config-lab` build đạt. Fixture quota trực tiếp đạt: config
+confirm `saved` với receipt site/network thật, journal `commit_unknown`/pending
+và `written=0` khi volume đầy; sau stop/bỏ filler, integrity `ok`, 0 row đã
+commit và reopen `running`. Các lượt fixture đỏ trước đó do sai đường dẫn
+fixture và assert quá chặt với `statvfs`; ba log đỏ sau còn trong evidence.
+Source C++ không đổi so với CP2; không chạy lại component CTest.
+Manifest 18 file source khớp staging Linux; log, binary SHA và snapshot SHA ở
+`build/evidence/op02-manager-quota-20261207-r1/`. Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI.
+
+Bốn lượt mount thử đều báo `quota-cleanup-ok`: unmount đúng mountpoint, không
+còn loop gắn backing file, dọn riêng image/scratch. Staging build và archive
+source tạm được dọn sau khi evidence đối chiếu. OP02 vẫn mở: production layout
+và hard quota/headroom thật, reset participant/catalog, alarm source/lifecycle
+và target/QEMU/board chưa kiểm. Giữ build flag mặc định OFF.
+
+## OP02 CP1 nguồn cảnh báo config apply trong Manager lab (08/12/2026)
+
+Người dùng **duyệt** phạm vi nguồn cảnh báo tại
+[kế hoạch OP02](docs/development/op02-manager-observability-plan.md). Thêm
+`ConfigApplyAlarmSource` và mailbox một slot trong
+`apps/manager/observability/`; AlarmFilter giữ revision/UTC của observation
+xác nhận transition qua rate limit. Worker OP02 dùng một SQLite writer cho
+`config_applied` và `alarm_raised/cleared`, giữ event khi busy/capacity,
+fence khi commit bất định. Mode lab lấy mẫu view Manager mỗi 100 ms; chỉ
+`failed/applied` có view authoritative và UTC trusted lab mới thành active/clear.
+Unavailability không clear; đổi full ConfigVersion reset debounce. Network peer
+`network-failed` là fixture gửi receipt thất bại thật. Schema DB v1, config
+schema/API và build flag mặc định OFF không đổi. Xem [technical README](apps/manager/observability/README.md)
+và [AlarmFilter](libs/observability/README.md).
+
+Ubuntu VMware x86_64 Debug, GCC 12.3, CMake 3.28.3, SQLite 3.54.1: component
+17/17, process OP02 1/1 CTest gồm ba ca Python, Manager mặc định 1/1. Ca mới
+kiểm failure receipt→alarm raised, mất peer không clear, applied receipt từ
+peer mới→alarm cleared, đúng hai row/code/condition/revision trong DB. Fixture
+component kiểm context qua rate limit, đổi epoch không giữ candidate, mailbox
+hữu hạn, capacity retry và commit_unknown fence không replay. Chỉ test trực
+tiếp sau chỉnh fixture cuối; không chạy full matrix hoặc QEMU trong lượt này.
+
+Manifest 26 file source khớp Linux; archive log SHA
+`8909eb3d0252de95512ff971904218100ebf2afb13b351c191799c70abbb04c4`
+và binary hash ở `build/evidence/op02-manager-alarm-20261208-r1/`. Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. Test DB
+tự dọn qua temporary directory; staging Ubuntu 3,1 GiB đã xóa và kiểm vắng,
+ba archive nguồn tạm trên Windows đã so hash rồi xóa. Giữ dependency cache
+read-only của VM và evidence; không sửa mirror/build/image RL09.
+
+OP02 chưa đóng: UTC production từ TimeOwner, layout/quota/headroom thật,
+factory reset participant/catalog, CP2 sanitizer/ARM/QEMU và board/HIL còn
+chưa kiểm. MX05 ack/escalation/suppression là phạm vi riêng.
+
+## OP02 CP2 host variants, một phần (08/12/2026)
+
+Cùng source CP1, manifest 26/26 file khớp trên stage Ubuntu VMware riêng.
+GCC 12.3 Release standalone component 17/17; ASan/UBSan ở boundary chọn lọc
+6/6. TSan build đạt, runtime không chạy: 0/3 CTest, hai ca lỗi
+`unexpected memory mapping`, một ca segfault. Bản TSan tối thiểu PIE mặc định
+và `-no-pie` cũng lỗi mapping, nên đây là gate môi trường, chưa chứng minh
+source có hay không có race. Log, manifest và hash ở
+`build/evidence/op02-manager-alarm-host-variants-20261208-r1/`. Root Release
+process, ARM64/QEMU/board/HIL chưa chạy. Không đổi source sau CP1, không cần
+chạy lại Debug. Stage Linux và archive nguồn tạm Windows dọn sau khi so hash;
+giữ evidence và dependency cache read-only. OP02 vẫn mở ở các gate đã ghi tại
+CP1; QEMU thuộc slot RL09, reset participant và UTC production là scope sau.
+
+## OP02 Root Release chẩn đoán và UTC TimeOwner lab (08/12/2026)
+
+Ubuntu VMware x86_64, GCC 12.3, CMake 3.28.3, SQLite 3.54.1 đã xác minh theo
+lock. Root Release strict dừng ở `hardware_loader.cpp:140` `-Werror=restrict`.
+Flag tạm `-O3 -DNDEBUG -Wno-error=restrict` chỉ áp dụng trong stage OP02;
+còn warning ở `root_job_records.cpp:79` và Abseil. Source cảnh báo 26/26:
+`op02-manager-process` và `manager-config-process` đạt 2/2. Lượt process đầu
+bị từ chối do TMPDIR group-write, chạy lại cùng binary với mode `0700` đạt.
+Evidence `build/evidence/op02-manager-alarm-root-release-20261208-r1/`.
+
+Admin duyệt UTC trong [kế hoạch OP02](docs/development/op02-manager-observability-plan.md).
+`JournalCompletionObserver` nhận snapshot TimeOwner bất biến và project UTC
+cùng monotonic clock cho confirmation/alarm. Opt-in `serve-observability-time`
+không fallback khi mất trust. Manager lab giữ config `saved` và không ghi
+confirmation row khi UTC invalid. Hai row cảnh báo đúng thứ tự qua clock jump
+và resync, confirmation mới có đúng UTC/revision. UTC unit và hai process CTest
+đạt 3/3, gồm 4 ca Python OP02 và 2 ca Manager mặc định. Mtime archive làm lượt
+incremental đầu link object cũ. Làm mới 9 file overlay, xác minh 33/33 đầu vào,
+rồi build/test lại; lưu log đỏ và xanh tại `build/evidence/op02-manager-utc-20261208-r1/`.
+
+Đã kết thúc runner, test scratch trống và đã xóa, dọn archive/scripts tạm
+Windows/Ubuntu sau kiểm SHA. Giữ 669 MiB cache incremental OP02 và toolchain ở
+`/var/tmp/sbk-op02-release.0yuEOhBQ` cho scope kế tiếp. Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. OP02 còn mở ở
+reset participant, production UTC/layout/quota, strict Release, TSan và
+ARM64/QEMU/board. RL09 vẫn giữ slot QEMU riêng.
+
+## OP02 factory reset journal trong Manager lab (08/12/2026)
+
+Admin duyệt đúng scope [reset lab](docs/development/op02-manager-observability-plan.md).
+Thêm participant `observability_store` và namespace `site.observability` chỉ
+cho mode opt-in có maintenance proof. Handle thu hồi event trước stop/join.
+Worker riêng kiểm thư mục đã ghim, purge whitelist DB/WAL/SHM sau durable epoch
+fence, fsync và verify trước receipt. Catalog/admission sai giữ pending. Chỉ
+mở journal mới qua authoritative view đúng epoch. Các kho khác cùng catalog
+reset mặc định được giữ.
+
+Ubuntu VMware GCC 12.3/CMake 3.28.3/SQLite 3.54.1, Release chẩn đoán có
+`-Wno-error=restrict` ở stage riêng. 5/5 CTest, gồm 9 reset process case và
+unit stale admission/sai attempt. Kiểm thêm catalog thiếu participant 1/1
+trên cùng binary. Đã kiểm abort trước intent, restart bốn điểm, file lạ,
+symlink/hardlink, config/factory sentinel và reboot giữ event mới. Manifest
+44/44 cho cả hai lượt. Chỉ delta Python cho ca catalog sau, không rebuild
+hoặc lặp nhóm đã đạt. Evidence ở `build/evidence/op02-manager-reset-20261208-r1/`.
+
+Runner đã dừng, scratch DB trống và đã xóa, dọn archive/log tạm sau so SHA.
+Giữ 672 MiB cache OP02 riêng tại `/var/tmp/sbk-op02-release.0yuEOhBQ`.
+Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI. OP02 còn
+strict Release, TSan, ARM64/QEMU/board, production UTC và quota/layout thật.
+
+## RL09 cold reopen r22 và thu hồi archive trước B3 (08/12/2026)
+
+Người dùng duyệt cả hai phạm vi. Cold reopen kiểm capacity và tạo plan từ
+cùng selected snapshot, còn hai lần kiểm quyền đầy đủ trước stage/exchange.
+CP1 Ubuntu VMware đạt 110/110 ca C++ và build lại Root health helper.
+[Kế hoạch và kết quả](docs/development/rl09-prepared-grant-read-plan.md),
+[bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r22-cold-plan-native-cp1-evidence.tar).
+
+Thu hồi trước B3 xác minh policy của A2/B1, chỉ thu A0/B0 qua checkpoint v2
+generation 0, mở lại exact rolling suffix và đọc lại quota trước reservation.
+CP1 Ubuntu VMware đạt 19/19 ca C++ và 48/48 ca runner. Build lại Root trial
+helper. Cả hai checkpoint dùng rootfs toolchain Ubuntu 24.04, GCC 13.3 trên
+VMware. Gói bằng chứng gồm input, log, lệnh build/test và SHA. Đã đối chiếu
+SHA Windows và VM, dọn scratch cả hai phía, giữ cache và artifact bền vững.
+[Kế hoạch và kết quả](docs/development/rl09-remaining-integrated-gates-plan.md),
+[bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/b3-factory-reclaim-native-cp1-evidence.tar).
+
+Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit hoặc CI. RL09
+còn mở. Bước tiếp theo là parity ARM64 và cohort mới để đo cold reopen thực,
+kiểm rollback, chạy reclaim thật trước B3 và hoàn tất signed job 5 cùng
+reader, rollover và quota/GC. Cohort full-system gần nhất của RL09 là r22.
+Đã kiểm tra VMware và xác nhận không có guest full-system. Lượt QEMU kế
+tiếp dành cho OP02 smoke. RL09 giữ lượt này cho đến khi Admin Coordinator
+báo OP02 đã nhả slot.
+
+## RL09 r23 chuẩn bị cohort cold reopen và B3 (08/12/2026)
+
+ARM64 Release build lại install, trial và rolling health helper. Đối chiếu
+source closure lần lượt 208, 234 và 210 tệp với baseline r21 đã ghim. Phần
+chung với manifest native vừa kiểm có 95, 108 và 100 tệp khớp SHA. Các tệp
+thay đổi lấy từ archive CP1 đã xác minh, và script kiểm lại SHA của source,
+generated/toolchain và thư viện liên kết trong phạm vi build. Giữ bản đóng
+gói AArch64 có note reader, tách riêng khỏi artifact OP02.
+
+R23 dùng bộ bảy release LAB qua một CA mới, bật witness dữ liệu trước OTA.
+RAUC codesign đạt 7/7, gồm A0/B0/B1/A2/B3/A4/B5. Đã đối chiếu hash gói
+evidence giữa VM và Windows, rồi dọn object/link output tạm, giữ helper đã
+strip và cohort đã ký. [Bằng chứng ký và parity](build/evidence/rl09-vmware-release-proof-20261207/r23-signing-provenance.tar).
+
+OP02 đã nhả slot và r23 đã bắt đầu startup, một QEMU ARM64. Pipeline nối
+install, target, cold reopen và fallback trước A2/B3 trên từng fork. Job 5
+còn chốt nâng checkpoint v3 và rollover Manager. Người dùng yêu cầu chờ
+kết quả r23 trước khi duyệt phạm vi này. Đã soạn
+[kế hoạch bổ sung](docs/development/rl09-job5-rolling-rollover-plan.md),
+phạm vi sửa job 5 chờ duyệt.
+
+R23 startup đạt B→A→A. Install dừng trước reserve vì fixture dùng binding
+`local` để đọc kho time. Đã lưu terminal rồi replay journal trên bản sao,
+SHA ảnh gốc giữ nguyên. Kho time và polling thực có binding `time-policy-v1`
+và `polling-v1` revision 2, primary `local` revision 1. Đã sửa hẹp fixture
+đọc đúng binding ở hai phía OTA. Native 49/49. R24 dựng NOR/state mới, thay
+payload harness, giữ 7 bundle r23 cùng SHA và kiểm codesign lại. Bắt đầu
+startup r24 tuần tự một guest. [Startup r23](build/evidence/rl09-vmware-release-proof-20261207/r23-startup-evidence.tar),
+[terminal r23](build/evidence/rl09-vmware-release-proof-20261207/r23-install-evidence.tar),
+[native và provenance r24](build/evidence/rl09-vmware-release-proof-20261207/r24-signing-provenance.tar).
+
+R24 qua startup, dừng trước reserve khi fixture băm trường BLOB của archive
+IEC104 bằng JSON. Đã sửa riêng fixture seed/readback và chạy native 49/49.
+Đối chiếu bản sao archive r24 cho kết quả integrity OK, 4 hàng, cursor 1,
+sequence 6; tái hiện được lỗi cũ và xác minh bản sửa phân biệt BLOB với text.
+R25 dùng cùng bảy release đã ký, khởi tạo NOR, state và payload mới rồi chạy
+startup trên một guest. [Terminal r24](build/evidence/rl09-vmware-release-proof-20261207/r24-install-evidence.tar),
+[native, archive thật và provenance r25](build/evidence/rl09-vmware-release-proof-20261207/r25-signing-provenance.tar).
+
+Tiến độ RL09 được cập nhật tại chat hiện tại theo yêu cầu người dùng.
+
+R25 startup và signed install/activation B1 đã đạt. Guest ghi witness từ
+polling, time và Connector trước Root reserve. Report install xác nhận đúng
+generation 1. Đã lưu terminal và so SHA VMware/Windows. R25 tiếp tục sang
+target health B1. [Startup r25](build/evidence/rl09-vmware-release-proof-20261207/r25-startup-evidence.tar),
+[signed install r25](build/evidence/rl09-vmware-release-proof-20261207/r25-install-evidence.tar).
+
+R25 target B1 đạt xác nhận, đọc lại bốn hàng IEC104, cursor 1 và sequence
+175, polling/time revision 2, primary store format 2, credential giữ nguyên.
+Root source release đã quan sát thành công ở registry revision 5. Đã lưu
+bằng chứng và xác minh SHA. Đang chạy cold reopen trên fork riêng.
+[Target B1 r25](build/evidence/rl09-vmware-release-proof-20261207/r25-target-evidence.tar).
+
+R25 confirmed cold reopen đạt. Main báo `receipt_verified` sau một lần
+confirm. Source release giữ revision 5, hai slot ký và credential được giữ.
+Readback có 4 hàng IEC104, cursor 1 và sequence 284. Cờ tổng hợp data trong
+report r25 còn `false` dù có readback đã kiểm, nên giữ nguyên bằng chứng gốc
+và sửa cờ cho các lượt tạo report sau. Đang chạy thử rollback riêng.
+[Cold reopen r25](build/evidence/rl09-vmware-release-proof-20261207/r25-cold-evidence.tar).
+
+Rollback r25 dùng hết 3 lượt B và boot A, nhưng confirm trên A dừng trước
+effect. Offline có intent và plan, chưa receipt, NOR khớp whole-sector
+preimage. Nhánh A2 từ B1 đã xác nhận qua preflight bundle, dừng ở Root
+retention inspect trước reserve. Context, selection, Manager registry,
+rolling head và hai ảnh slot giữ nguyên. NOR chỉ giảm counter B tự nhiên.
+Đã xác minh bằng chứng terminal, so SHA và dọn bản sao audit. Bản sửa cờ
+report cold đã qua 49/49 ca native riêng, không sửa report gốc.
+[Rollback](build/evidence/rl09-vmware-release-proof-20261207/r25-fallback-evidence.tar),
+[A2 terminal](build/evidence/rl09-vmware-release-proof-20261207/r25-a2-install-evidence.tar),
+[offline](build/evidence/rl09-vmware-release-proof-20261207/r25-terminal-offline-evidence.tar),
+[cold report native](build/evidence/rl09-vmware-release-proof-20261207/r25-cold-report-native.tar).
+RL09 còn mở. Chưa chạy B3 hoặc signed job 5. Phạm vi
+[chẩn đoán tiếp theo](docs/development/rl09-r25-integration-followup.md) chờ duyệt.
+
+Người dùng đã duyệt chẩn đoán rollback và A2. R26 bổ sung pha và mã lỗi
+cho Root retention, role, guard cuối và deadline cho lỗi rolling foreground,
+pha lỗi chuẩn bị plan trong journal LAB. Native VMware 149/149, gồm 32 ca
+mutation/cut; hai helper native đã build. Đã lưu và so SHA Windows/VM, dọn
+453 MiB build scratch. ARM64 build ba helper với closure 208/234/210 tệp,
+giữ baseline và package ngoài scope. Chưa có kết luận guest r26.
+[CP1 native](build/evidence/rl09-vmware-release-proof-20261207/r26-diagnostics-native-cp1.tar).
+R26 xác minh chữ ký 7/7, đã so SHA và dọn object ARM64. Startup B→A→A đã
+qua, đang chạy B1 signed install trên VMware với witness dữ liệu đã ghi.
+[Provenance R26](build/evidence/rl09-vmware-release-proof-20261207/r26-signing-provenance.tar).
+
+R26 signed install, target B1 và source release đạt. Fixture đọc lại 4
+hàng IEC104, polling/time revision 2 và credential giữ nguyên. Fork A2 chỉ
+đọc dừng trước reserve ở `signed_pair` code 5, elapsed 2.046 ms, Root còn
+27.954 ms, `open=1 steady_open=1 stop=0`. Hai bằng chứng đã so SHA. Tiếp tục
+nhánh cold/rollback độc lập.
+[A2 r26](build/evidence/rl09-vmware-release-proof-20261207/r26-a2-source-evidence.tar),
+[Target r26](build/evidence/rl09-vmware-release-proof-20261207/r26-target-evidence.tar).
+
+R26 terminal, không còn guest. Cold reopen B1 đạt bằng receipt và readback
+4 hàng IEC104, credential giữ nguyên. Fork rollback boot A, qua kiểm boot
+identity rồi hết deadline ở `slot_device` với −1 ms. Head revision 17 có
+intent/plan, chưa receipt, NOR giữ exact preimage, hai ảnh slot giữ nguyên.
+Fork A2 chỉ đọc giữ exact context, selection, registry, head và hai bank;
+NOR chỉ giảm counter B từ 3 xuống 2; chưa có reservation A2. Đã lưu bằng
+chứng, so SHA VM/Windows và dọn 682 MiB ảnh replay tạm của hai probe.
+[Rollback r26](build/evidence/rl09-vmware-release-proof-20261207/r26-fallback-evidence.tar),
+[offline rollback](build/evidence/rl09-vmware-release-proof-20261207/r26-fallback-offline-evidence.tar),
+[offline A2](build/evidence/rl09-vmware-release-proof-20261207/r26-a2-offline-evidence.tar).
+
+Chẩn đoán đã hoàn tất trong phạm vi duyệt. RL09 / P0 M6.1 còn mở. Đợt mới
+chỉ native VMware. Hai phạm vi sửa hành vi chờ người dùng duyệt trong
+[kế hoạch](docs/development/rl09-r25-integration-followup.md). Tiến độ cập nhật
+tại chat hiện tại.
+
+Đối chiếu chỉ đọc bốn trace r25/r26 cho thấy fallback tới plan durable
+muộn hơn cold 36,6–56,7 ms. Khoảng intent→plan dài thêm 24,9–29,9 ms, nên
+ưu tiên đo khâu plan trước khi chọn tối ưu. Đã thêm bảng trace vào kế hoạch
+và kiểm VMware có 0 QEMU. Lượt này chỉ cập nhật tài liệu, chưa có scope
+hành vi mới được duyệt.
+
+## RL09 R27 sửa kiểm tra A2 và đo rollback native (08/12/2026)
+
+Người dùng duyệt sửa xác minh cặp slot A2 chỉ đọc và đo từng pha xác nhận
+sau rollback, chỉ build/test native trên Ubuntu VMware. A2 lấy lại proof
+hai slot từ archive đã ghim trong original Root operation rồi so exact
+reference, manifest, artifact và thiết bị. Timing fallback ghi các mốc
+plan và grant khi đóng scope, giữ deadline và thứ tự xác nhận.
+
+CP1 build incremental bốn target với base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f` và snapshot nguồn R27 có SHA-256
+`1a4fd695dfc41d84eaf4bf16beb96151f1796fdac7ac173c28496ecdd25f792`.
+Ubuntu 22.04 VMware, rootfs build Noble, root reader 161/161, release files
+55/55. Release files chạy lại với cùng bytes verifier fixture dưới cây
+Root có mode phù hợp sau khi suite phát hiện owner/mode của mirror.
+Không chạy QEMU, chưa commit hoặc CI. Archive CP1 đã so SHA-256 hai đầu
+`c44fa4cf8b54065e82ec78008dd88dac3b289d34eb6bd9a448f2b1777789d9d1`.
+Đã dọn khoảng 745 MiB scratch VMware và hai gói truyền tạm Windows.
+[Bằng chứng CP1](build/evidence/rl09-vmware-release-proof-20261207/r27-a2-rollback-native-cp1.tar),
+[Chi tiết kỹ thuật](docs/development/rl09-r25-integration-followup.md).
+
+RL09 còn mở. Cần CP2 xác nhận rollback A và readback dữ liệu, A2 đi qua
+inspect rồi cài, sau đó hoàn tất chuỗi ký qua B3/A4/B5 và gate reader,
+rollover, quota, thu hồi. Tiến độ chỉ báo ở chat hiện tại.
+
+### RL09 R27 kiểm tra helper đóng gói native (08/12/2026)
+
+Build Debug sáu helper trên Ubuntu VMware từ overlay R27 cùng SHA-256 đã
+ghim. Installer, trial Dispatch v2 và rolling health owner là ba helper
+runner đưa vào rootfs. Kiểm giao diện activation 4/4, rolling owner 4/4 và
+installer 1/1. Archive kiểm SHA-256 Windows/VMware
+`402ca378ca39e5a2bd2e4c13c8598ff441e7bc699c5e757c1499653956f0a050`.
+Đã dọn khoảng 849 MiB scratch VM. Không chạy QEMU, chưa commit hoặc CI.
+[Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-native-entrypoint-cp1.tar).
+
+So manifest ARM64 R26 và runner xác định ba helper đều phụ thuộc header
+đã đổi và đi vào ảnh ký. Lượt sau cần ARM64 parity và bộ ảnh ký mới. Giữ
+closure đã ghim cho cặp Manager và `durable_files.cpp` trước khi tích hợp
+ba header R27. B1 cold là parent của hai fork A2 và rollback. Phần đóng
+RL09 còn cần CP2 và signed B5 với reader, rollover, quota và thu hồi.
+[Chi tiết kỹ thuật](docs/development/rl09-r25-integration-followup.md#kiểm-tra-đúng-biến-thể-đóng-gói-r27).
+
+### RL09 R27 đối chiếu đầu vào đóng gói (08/12/2026)
+
+Trên VMware, overlay chỉ đọc đã xác minh 1.783 đường dẫn cho ba helper,
+gồm nguồn, generated, toolchain và link inputs. Dùng closure R26 cùng
+ba header R27 từ snapshot CP1. Phần giao native khớp 99/99, 109/109 và
+100/100. Sáu tệp harness khớp R26, runner Windows khác đúng một dòng đặt
+cờ sau readback B1 cold. Không build ARM64, ký hay khởi chạy guest. Archive
+đã so SHA-256 hai đầu
+`ff1a1f124e53f884b33ff9da969ade6145ad8745f39996b31a3863d504b844bd`.
+Đã dọn 1,7 MiB scratch VM. [Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-packaging-preflight.tar).
+
+CP2 vẫn cần build ARM64, bộ ký mới và kiểm boot A/B. B5 có guard riêng
+trong runner và writer checkpoint v3 vẫn cần scope rollover. Chưa thay
+code ở checkpoint này. [Chi tiết kỹ thuật](docs/development/rl09-r25-integration-followup.md#đối-chiếu-đầu-vào-trước-đóng-gói).
+
+### RL09 R27 build chéo helper ARM64 trên VMware (08/12/2026)
+
+Biên dịch ba helper ARM64 bằng trình biên dịch x86_64, dùng snapshot native
+R27 và closure R26 đã ghim. Depfile, nguồn và linker trước/sau khớp. Static
+ELF sau strip xác nhận đúng ABI và reader note. Đã lưu gói 11 helper trên
+VM gồm ba helper build lại và tám helper dùng lại nguyên byte.
+`/var/tmp/rl09-health-inherited-ns-r16-20261207/checkpoint-evidence/r27-arm64-helper-package.tar`
+có SHA-256 `a1106356a12ed871fd61edba58fb3ed2dbb03a9377ca995e6750cc45b8c3f3414`.
+Archive bằng chứng SHA-256
+`a7adec920eab744ce2dd457add0471424539a11d08eb110788cde8673291b94d`
+đã khớp Windows/VMware. Đã dọn khoảng 121 MiB scratch VM. Không ký ảnh,
+không chạy mã ARM64 hoặc QEMU, chưa commit hoặc CI.
+[Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-arm64-cross-build-evidence.tar).
+
+Bước sau là tạo và ký ảnh LAB từ gói này khi mở scope CP2. Boot, A2,
+rollback và chuỗi tới B5 còn chờ tích hợp. Khai báo reader v3 đã xác minh
+tĩnh, còn writer/rollover B5 vẫn cần duyệt riêng.
+
+### RL09 R27 kiểm tra đầu vào ký LAB (08/12/2026)
+
+Kiểm tra chỉ đọc trên Ubuntu VMware đã xác minh 38 gói từ manifest R26,
+firmware, RAUC/fw_env và gói helper R27. Gateway v2 đạt kiểm 4 ứng dụng,
+29 mục closure và 669 tệp boot. Reader chữ ký và 25 thư viện khớp. Đã lưu
+cấu hình đề xuất và archive SHA-256 hai đầu
+`7a9324cb9378c6d715e80ce5066d6d64cabd753475f9df528ddf6ed37f32fffc`, rồi
+dọn scratch. Không tạo ảnh hoặc khoá, không ký và không chạy QEMU.
+[Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-signing-inputs-preflight.tar).
+
+Đường tạo ảnh hiện gọi `qemu-system-aarch64 -version` trước khi ký. Lượt
+sau cần mở scope chạy CP2, hoặc duyệt thay đổi tách lệnh kiểm phiên bản
+sang startup để ký ngoại tuyến. [Chi tiết và kế hoạch](docs/development/rl09-r25-integration-followup.md#kiểm-tra-đầu-vào-ký-r27).
+
+### RL09 R27 CP2 trên Ubuntu VMware (08/12/2026)
+
+Người dùng duyệt CP2 QEMU, ký bộ ảnh R27 mới và kiểm A2/rollback. Ký và
+xác minh codesign 7/7, startup B→A→A đạt. B1 cài và activation đạt,
+target receipt reason 12, source release observed. Cold B1 đọc lại 4
+hàng IEC104, cursor 1, sequence 293, polling/time revision 2, credential
+giữ. A2 read-only đạt cùng boot với catalog, kiểm ngoại tuyến context,
+selection, registry, head, hai bank và ảnh slot khớp. A2 signed install
+và activation đạt trên fork mới, slot B nguyên byte.
+
+A2 boot A rồi fixture dừng ở `explicit successor health request`. Native
+tái hiện từ chính request R27, do parser plan chưa tách `pre_ota_services`
+khỏi bộ trường bắt buộc. Offline thấy cặp A2/B1 khớp ảnh ký, trial A đã
+consumed và job 2 chưa có rolling head. Rollback boot A sau ba lượt B,
+confirm hết budget ở `boot_capture` với −1 ms. Rolling head revision 17
+có intent/plan, chưa receipt, NOR khớp toàn sector preimage của plan.
+
+Hoàn tất lưu và so SHA archive, dọn khóa ký LAB, các bản sao replay,
+fork A2 read-only, fork rollback lỗi, staging A2 và ba ảnh tạm không tham
+chiếu. Còn 0 QEMU. Giữ bộ ảnh ký, B1 đã xác nhận và cold parent, ảnh
+terminal A2. SHA terminal evidence
+`404b6b334cc5ab5edcdfba024b0c6b87065a95758d32964f29f92302b68c8297`.
+Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, không đổi source, chưa
+commit hoặc CI trong checkpoint. RL09 còn mở. Đề xuất sửa fixture A2
+trước rồi tối ưu xác nhận rollback dựa trên trace. B3/A4/B5 vẫn là các
+gate tiếp theo. Chỉ báo ở chat hiện tại.
+[Kết quả và scope đề xuất](docs/development/rl09-r25-integration-followup.md#r27-cp2-trên-ubuntu-vmware) · [Bằng chứng A2](build/evidence/rl09-vmware-release-proof-20261207/r27-cp2-terminal-evidence.tar).
+
+### RL09 R27 đối chiếu handoff A2 sau CP2 (08/12/2026)
+
+Dùng request, event và bản sao đã replay journal của trạng thái terminal
+A2 để thử đường `successor_target_boot()` hiện hành. Tách riêng
+`pre_ota_services` ở công cụ phân tích cho phép kiểm hết plan, boot,
+metadata, signed reference và NOR, năm ca âm vẫn bị chặn. Commitment của
+witness 4 hàng và cursor/sequence đạt. Ảnh gốc khớp SHA trước/sau.
+Checkpoint không sửa source, không chạy QEMU và không xác nhận health.
+Đã lưu archive, xác minh SHA hai đầu
+`a7e0eb11c66dc7fc67a43043873f783ef43411a163c719d39cf2eff07dd5203a`
+và dọn 320 MiB scratch VM. Từ trace R27, fallback intent→plan mất thêm
+31,0 ms và tới cuối kiểm requester muộn hơn 46,2 ms so với B1 cold.
+Hai bản sửa mới cần phạm vi được duyệt. [Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-a2-frozen-handoff.tar).
+
+### RL09 R27 đối chiếu credential A2 ngoại tuyến (08/12/2026)
+
+Bản sao ảnh A2 terminal sau replay journal khớp commitment của 27 tệp
+credential dịch vụ với witness trước OTA. Identity và credential nhà máy
+khớp với báo cáo B1. Ảnh nguồn giữ đúng SHA, không export giá trị. Archive
+SHA-256 `de468114107806c832aebbcd29a97f928190cf082a67cefdc4b6b2fec0e8ebdf`
+đã so hai đầu. Đã dọn 320 MiB scratch. Không sửa mã nguồn hay chạy QEMU.
+Health A2 vẫn chờ sửa bộ kiểm thử và chạy lại. [Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r27-a2-credential-audit.tar).
+
+### RL09 R28 sửa witness A2 và hồi quy native (08/12/2026)
+
+Người dùng duyệt sửa harness A2 và test QEMU từ B1, tiếp tục B3 khi A2
+đạt. `successor_target_boot()` tách `pre_ota_services` ra khỏi plan scope,
+`confirm_target()` nhận request gốc để kiểm witness. Giữ kiểm trường bắt
+buộc, trường lạ, plan SHA và binding boot/NOR. Native VMware 49/49 có
+quyền UID dịch vụ, sau lượt user namespace 47 ca đạt và hai lỗi chown do
+UID ngoài mapping. Archive SHA-256
+`47d2544efc7d0550958fc2057a1c25368c27490d28646a99bb8cf8bd8b8902bc`
+đã so Windows/VMware. Đã xác minh lại 7/7 chữ ký R27. Dọn fork A2 R27
+đã tiêu thụ sau khi kiểm bằng chứng terminal. Chạy CP2 A2 mới từ B1 đã
+xác nhận. [Bằng chứng native](build/evidence/rl09-vmware-release-proof-20261207/r28-a2-witness-native.tar).
+
+### RL09 R28 A2 CP2 terminal (08/12/2026)
+
+A2 R28 cài signed release, activation và boot A đạt. Đã qua điểm chặn
+`pre_ota_services` của R27 và vào health confirm. Hết original window ở
+`boot_capture`, code 5, −22 ms, stop 0. Trace intent durable 504,8 ms,
+plan durable 860,5 ms, requester ready 905,7 ms. Báo cáo ngoại tuyến sau
+khi QEMU dừng thấy rolling head 4, một intent và một plan, zero receipt,
+NOR exact preimage, slot A2/B1 khớp ảnh ký. A2 chưa xác nhận, chưa release
+nguồn, chưa chạy B3. Lỗi cùng điểm guard với rollback R27.
+
+Terminal archive SHA-256
+`ce7c3e560b895d1a7b04793086e197b35b319025685f859aa9831fdd28c92254`
+khớp hai đầu. Đã dọn fork R28 lỗi khoảng 1,4 GiB, fork R27 cũ, staging
+bundle, tệp truyền trên Windows và bản sao replay. Bộ ký R27 và B1 giữ
+nguyên, còn 0 QEMU. Base `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa
+commit hoặc CI. RL09 còn mở. Cần duyệt phạm vi budget xác nhận chung
+trước khi can thiệp đường Root. [Bằng chứng](build/evidence/rl09-vmware-release-proof-20261207/r28-cp2-terminal-evidence.tar) · [Kỹ thuật](docs/development/rl09-r25-integration-followup.md#r28-sửa-hướng-chuyển-witness-cho-xác-nhận-successor).
+
+### RL09 phương án xử lý deadline chung A2/rollback (08/12/2026)
+
+Đối chiếu chỉ đọc xác định `logical_records()` dựng lại map và phân loại
+activation ở các cut. Với rolling predecessor, cache phân loại Profile3
+hiện tại không được dùng. Đề xuất foreground giữ snapshot do Publisher
+tạo và chỉ bỏ parse/classify khi full capture mới, owner, extents, bytes,
+lineage và frontier khớp. Bổ sung phân rã timing capture và plan stage để
+quyết định bước tối ưu tiếp nếu I/O chiếm phần lớn. R28 còn 70,3 ms ở
+requester ready, B1 cold dùng 79,0 ms từ mốc này đến gửi NOR. Chưa chạy
+test hay sửa source, không có guest. Cần duyệt scope trước triển khai.
+[Kế hoạch](docs/development/rl09-r25-integration-followup.md#phương-án-tối-ưu-xác-nhận-a2-và-rollback-chờ-duyệt).
+
+## OP02 ARM64 userspace và chuẩn bị QEMU riêng (08/12/2026)
+
+Theo scope Admin duyệt, dùng snapshot OP02 990 file và 44/44 core inputs,
+Noble x86_64 host + GCC 13.3 cross aarch64, sysroot/dependency chỉ đọc. Sau
+khảo sát đã sửa bố cục mount namespace riêng cho binutils/libc cross. Lần
+build đầu flags Release rỗng; giữ log rồi rebuild `-O3 -DNDEBUG`, armv8-a,
+C++20 và `-Werror` đầy đủ. Manager và năm test ELF compile/link đạt. Snapshot,
+toolchain 2724 file và sysroot 3399 file giữ hash qua checkpoint.
+
+ARM userspace component 25/26, process OP02 4/4, reset 10/10. Ca exclusive
+fork/exec `/proc/self/exe` qua loader chưa đạt, vẫn required trong guest.
+Runner validation 6/6; Python/SQLite runtime và QEMU version preflight đạt.
+Root/data/quota image riêng 256/64/16 MiB đã `e2fsck -fn`; package 760 entry,
+payload 76.452.867 byte. SHA package
+`7e5046456e24f930cf276998e79ae0834d54cb91229b22806696e4771f2f1200`.
+[Evidence](build/evidence/op02-arm64-prep-20261208-r1/) giữ log/flags/manifests
+và cả kết quả trước khi sửa flags, không coi lượt đó là Release optimized.
+
+Đã dọn hai prep cũ/root staging trùng và test scratch, giữ cache/artifact còn
+dùng 668 MiB tại `/var/tmp/sbk-op02-arm64.fDeXC73h`. Chưa boot full-system,
+chờ Admin cấp slot sau RL09. Lệnh và report bắt buộc trong
+[plan](docs/development/op02-manager-observability-plan.md). Native strict
+GCC12/TSan, full-system/board và production quota/provisioning/UTC vẫn mở.
+
+## OP02 QEMU r1 component đạt, package fixture lỗi đã sửa (08/12/2026)
+
+Admin cấp một guest slot sau RL09. QEMU full-system r1 terminal trong 32,04s:
+26/26 component thật đạt, gồm exclusive fork/exec. Pha process lỗi 4/4 do
+compiled Harness root `/src` chưa có trong package; chưa chạy reset/quota.
+Runner exit1, guest exit1, QEMU exit0; xác minh process gone và báo trả slot.
+RAM256 MiB, hai NIC, swap gate đạt; available thấp nhất138.108/208.332 KiB,
+Manager PSS cao nhất12.120 KiB. Không nhận whole guest checkpoint pass.
+
+Admin duyệt package-only alias `src -> opt/sbk-op02/src`. Kiểm 5 fixture paths
+cùng SHA, fixed target/inside root, deny foreign/dangling/missing alias.
+Regression11/11 và ARM fixture path preflight đạt. Package r4 chỉ thêm một
+manifest entry;760 entry cũ cùng mọi ELF giữ nguyên, không rebuild. SHA r4
+`accdd445d407750d0dcb5c8005658839ad0fd26a9d90dcc070f3a85921be2986`.
+Evidence và failed images đã nén/lưu tại `build/evidence/op02-qemu-20261208-r1/`.
+Đã dọn raw failed data/quota, staging trùng và archive tạm sau verify. Giữ
+prepared-r4/cache để chờ Admin cấp slot retry. OP02 còn mở.
+
+## OP02 baseline Manager lab native + ARM/QEMU (08/12/2026)
+
+Admin cấp slot retry r4, prelaunch kiểm không còn guest khác và đúng package
+SHA. QEMU r2 terminal exit0, guest0, runner0 sau184,32s: đủ29/29 pha, gồm
+component26/26, process journal/UTC/alarm4/4, reset/recovery10/10 và quota
+nonroot. Journal-exclusive fork/exec đạt thật trong guest. Giữ RAM256MiB,
+root read-only, hai NIC profile và swap0. UID/GID21001 theo pinned collector
+và owner checks; report không có mẫu UID trực tiếp.
+
+Available thấp nhất139.376/208.332KiB, Manager PSS cao nhất13.494KiB.
+Config ở device khác journal. Khi ext4 quota hết block: confirm saved,
+journal pending/commit_unknown; bỏ filler rồi đối soát0 row, integrityok,
+reopen running. Guest sync/unmount/tắt sạch, xác minh processgone và báo
+Admin ngay. Slot đã trả RL09; không retry/boot thêm.
+
+[Summary](build/evidence/op02-qemu-20261208-r2/summary.json),
+[hash/cleanup](build/evidence/op02-qemu-20261208-r2/checkpoint.json) và
+[archive](build/evidence/op02-qemu-20261208-r2/qemu-r2-evidence.tar.gz)
+đã verify Windows. SHA archive
+`eb4bb6627385b43547c3f59e8168f60dbce9b3a2ac6c281a9a96475469b9fd82`;
+package r4 giữ SHA `accdd445d407750d0dcb5c8005658839ad0fd26a9d90dcc070f3a85921be2986`.
+Đã dọn run data/quota copies, prepared-r3 lỗi thời và archive chuyển tạm
+Windows/Linux sau lưu bằng chứng. Giữ ARM/source/prepared-r4 cache667MiB và
+native cache672MiB còn dùng. Technical README/plan đồng bộ, bỏ các đoạn OP02
+ghi trùng nguyên văn, giữ nội dung worker khác. Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI.
+
+Native baseline trước dùng Release chẩn đoán; optimized ARM13 strict build
+và actual full-system đạt. OP02 chưa tự đóng: còn strict native, ASan cho
+reset lifecycle mới và TSan runtime gate. Đã trình CP0 CP3 trong
+[plan](docs/development/op02-manager-observability-plan.md): GCC13 Noble đã
+có, sanitizer riêng, reuse evidence không đổi, không khởi động QEMU lại.
+Production UTC/provisioning/quota và target power-cut giữ giới hạn riêng;
+QEMU không thay target/HIL hoặc proof TSan.
+
+## OP02 CP3 tìm và sửa finished-attempt reset admission (08/12/2026)
+
+User yêu cầu không gửi thêm báo cáo Admin Coordinator; từ đó chỉ cập nhật
+tại session OP02. CP3 trên snapshot990/core44 phát hiện unit reset FAIL
+trong ASan, dù process/reset integration pass. GDB đúng ELF xác nhận purge
+attempt41 được enqueue lại sau finish pending và bind admission mới, trước
+fresh quiesce42. Bằng chứng FAIL trước sửa đã verify SHA Windows ở
+`build/evidence/op02-software-cp3-20261208-r1/cp3-before-fix-evidence.tar.gz`.
+
+User trực tiếp “Duyệt sửa và kiểm tiếp” cho sáu file đã trình, rồi “Duyệt
+thêm fixture này” cho alarm test. Đã thêm guard từ chối finished attempt,
+regression idle-rebind có receipt làm điểm đồng bộ, nối warning/sanitizer
+vào CMake component và sửa initializer/range-loop fixture. Regression mới
+đỏ trên logic cũ; sau sửa Release29/29 và ASan/UBSan29/29 đều đạt. Strict
+flags proof16 TU C++; sanitizer proof17 TU gồm SQLite, không còn private
+override. Reuse ConfigOwner174 pass/3 skip bằng exact unchanged ELF SHA.
+ARM strict compile/link sáu ELF và updated reset userspace đạt.
+
+Private snapshot `/var/tmp/sbk-op02-cp3.uf2AMomo/src` có990 file/7 delta,
+không sửa mirror/image/cache RL09. QEMU r3 dùng package r5 mới, actual
+resource-free gate trước boot, RAM256/2NIC/swap0/root read-only. QEMU r3 đạt
+29/29 pha trong191,48s: component26/process4/reset10/quota nonroot, cả ba
+exit0 và guest đã unmount/tắt. Available min139.164/208.332KiB, PSSmax13.472KiB.
+Quota đầy giữ confirm saved, pending/commit_unknown; đối soát0 row,
+integrityok/reopen running. UID cấu hình21001, chưa có mẫu trực tiếp. TSan13
+minimal exit66 mapping trước main, giữ gate môi trường, không gọi race-free.
+
+[Summary](build/evidence/op02-software-cp3-20261208-r1/summary.json) và
+[cleanup](build/evidence/op02-software-cp3-20261208-r1/cleanup-after-fix.json)
+đã lưu/hash verify Windows; archive sau sửa SHA
+`1ab4d2fbbe424e5114c84409ebcc740b06b4b1706ff5c7bad4735184d4a89089`.
+Kiểm13 ELF trong native archive trước dọn ASan cache đã xong, GCC12 Release
+cache lỗi thời, prepared-r4 và archive chuyển tạm; thu hồi ước tính4,08GB
+allocated. Giữ GCC13 Release/ARM cache, prepared-r5 và source còn tham chiếu.
+Toolchain2724/sysroot3399/native-root12379 file không đổi; current Windows
+core44 khớp delta đã kiểm. Technical README/plan đồng bộ, lỗi gõ SHA kiểm
+phụ trước launch được ghi và đối soát trong evidence, không nhận false pass.
+Không gửi Admin Coordinator. Chỉ còn TSan environment gate; toàn ID OP02
+chưa tự đóng, production/target rollout giữ scope riêng. Base
+`3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI, OP02 chưa tự đóng.
+
+## OP02 đóng backend baseline sau gate TSan (08/12/2026)
+
+Người dùng yêu cầu tiếp tục xử lý TSan để đóng OP02, tự động làm và dọn tạm;
+đồng thời trực tiếp **“Duyệt hunk FIEMAP”** cho đúng initializer trong
+`platform/linux/src/durable_files.cpp`. Đổi aggregate header sang khai báo
+rồi `std::memset` zero để compile Clang strict; giữ ABI/ioctl/logic và mọi
+hunk của worker khác. Không có thay đổi source OP02 mới ngoài hunk đó.
+
+Chuẩn bị Clang19.1.1/runtime từ11 package Ubuntu đã xác minh chữ ký/index/
+SHA, giải nén vào tool root OP02 riêng. Không apt install, không đổi Native
+Noble root dùng chung, ASLR/sysctl hay mirror/cache RL09. Minimal threaded
+đạt3/3, intentional race được bắt đúng exit66. C/C++ cùng compiler, C++20,
+Debug `-O1 -g`, TSan ON/ASan OFF/Werror;17 TU liên quan và dependency
+codec/transport/SQLite đã kiểm instrumentation, không suppression.
+
+TSan OP02 đạt15/15 theo hai nhóm11 +4: projection/mailbox/service/stop/fence,
+UTC/reset/process. Nhóm11 reuse bằng exact unchanged ELF SHA. Hai process
+fixture gồm4 ca Manager +10 ca reset/recovery; lượt kiểm độc lập giữ TSan
+report ngoài scratch,0 finding và positive control bắt race xác nhận capture
+hoạt động. Durable-files đạt58/58 Clang TSan và58/58 GCC13 Release sau hunk
+FIEMAP. Windows core44 và frozen source990/tool root414/Noble root12379 đã
+đối soát. Dùng lại strict Release29/29, ASan/UBSan29/29, actual ARM/QEMU29/29
+pha sau sửa admission reset và diagnostic10/10 theo hash; không boot QEMU mới
+hoặc gọi đây là lượt full matrix mới.
+
+[Summary cuối](build/evidence/op02-tsan-20261208-r1/summary.json),
+[kiểm bản lưu Windows](build/evidence/op02-tsan-20261208-r1/windows-verification.json)
+và [cleanup](build/evidence/op02-tsan-20261208-r1/cleanup-final.json) đã lưu.
+Archive evidence SHA
+`343d5e1c04332e584d5400ceffd6536a6631cc08e2cdbcd5245f64a79fb83fda`,
+binary archive SHA
+`9fa0fc7d76e03d3e1cf79b216498bdecb35d47a27738f8afed0978ed78b55a72`.
+Đã kiểm checksum bốn transfer artifact, sáu ELF và biên nhận cleanup trước
+xóa bản chuyển trùng. Test/process terminal, TMPDIR rỗng, không mount/open
+handle dùng file đã xóa. Dọn ước tính65.556.480 byte allocated archive/probe/
+handoff, ngoài58.038.840 byte download đã dọn CP0. Giữ Clang19 tool root và
+TSan/GCC13/ARM incremental cache có tham chiếu, source/manifest còn dùng.
+
+**Đã gạch OP02 trong roadmap** với phạm vi story backend: journal có giới hạn,
+cảnh báo debounce/rate-limit, trace revision và diagnostic export an toàn;
+Manager lab opt-in có lifecycle/UTC/reset/quota đã kiểm native và ARM/QEMU.
+Mọi software gate đã chốt trong phạm vi này. MX05 lifecycle cảnh báo nâng
+cao, live API, production provisioning/NTP/RTC/quota layout và board/HIL
+giữ scope riêng; không công bố production/HIL. Technical README Manager,
+observability, linux-build và plan đã đồng bộ; chỉ Markdown sau test nên
+không build/CTest lại. Chưa commit/CI, base giữ nguyên. Không gửi báo cáo
+Admin Coordinator theo yêu cầu người dùng. Dừng OP02 tại milestone đã đóng.
+
+## Đề xuất sau OP02: OP01.1 độc lập (08/12/2026)
+
+Người dùng yêu cầu xem roadmap và đề xuất phần không phụ thuộc RL09/PL10.
+Đã đối chiếu bảng item, persistence mục8.2/19.3, canonical snapshot/time,
+EventJournal và kho replay IEC104. Đề xuất ưu tiên OP01.1 component history
+standalone; lựa chọn tiếp là MX02 spike, rồi lõi MX05 khi tách được phần Web.
+[Kế hoạch đề xuất](docs/development/op01-history-writer-plan.md) nêu vùng file,
+CP0/CP1, giới hạn quota/schema/UTC và các gate tích hợp cần serialize về sau.
+OP01/MX02/MX05 chưa được gạch hoặc triển khai từ đề xuất này. Lượt này chỉ
+khảo sát và bổ sung tài liệu; không sửa source/test/build, không chạy test,
+không tạo scratch/build/job mới và không gửi Admin Coordinator.
+
+### RL09 R29 CP1 tối ưu xác nhận A2 và rollback (08/12/2026)
+
+Người dùng duyệt tối ưu đường foreground và CP2 trên Ubuntu VMware,
+giữ deadline 1.000 ms và các kiểm trước ghi NOR. Publisher đọc lại toàn
+bộ đầu vào activation ở từng cut. Khi byte, identity, extent và rolling
+frontier vẫn khớp, code dùng lại kết quả phân loại đã kiểm. Trace giới hạn
+đo cả target và fallback. Native đạt 163/163 ca C++ và 5/5 ca gọi helper.
+ARM64 đối chiếu source closure và link inputs, build lại 3 helper và dùng
+lại 8 helper khớp byte. Đã lưu SHA-256 hai đầu, dọn scratch native/ARM64
+và các ảnh lỗi cũ đã đủ bằng chứng. Bản ký mới R29 dùng overlay witness
+R28 đã duyệt. CP2 chạy B1, rollback và A2 tuần tự. B3 chờ A2 có receipt,
+source release và readback. Git HEAD nền `3a1c9883efe793295b02ecaf19fe3f959c66543f`.
+Chưa tạo commit hoặc chạy CI.
+[Contract](docs/development/rl09-r25-integration-followup.md#r29-triển-khai-và-cp1)
+[CP1](build/evidence/rl09-vmware-release-proof-20261207/r29-native-cp1.tar).
+
+### RL09 R29 CP2 B1 và A2 (08/12/2026)
+
+B1 cài, xác nhận và source release đạt trên QEMU. Cold reopen lần đầu hết
+hạn ở activation, −2 ms, trước khi gửi NOR. Đã kiểm tra NOR còn đúng
+preimage và chưa có receipt mới trước khi xóa ảnh fork đã lỗi. A2 cài,
+kích hoạt, boot slot A, xác nhận sức khỏe và đọc lại dữ liệu dịch vụ đạt.
+Ngoại tuyến xác thực cặp ảnh ký A2/B1, head rev6, receipt đúng operation
+và NOR khớp effect. A2 source release dừng tại authorize với
+`not_sent/error=5/broker=0`; registry rev8 còn hold, chưa có release.
+B3 chưa được mở. Giữ ảnh A2 có effect đã xác nhận và ảnh B1 đã xác nhận.
+[CP2](build/evidence/rl09-vmware-release-proof-20261207/r29-cp2-terminal-evidence.tar)
+[Registry ngoại tuyến](build/evidence/rl09-vmware-release-proof-20261207/r29-a2-release-offline.tar).
+
+Cold reopen lần hai dùng bản sao B1 mới đã đối chiếu hash, dừng tại
+`grant_storage` trước khi gửi NOR. Đã đối chiếu ngoại tuyến preimage và
+xác nhận chưa có receipt cho boot cold. Rollback chờ cold reopen, B3
+chờ source release của A2. Cả hai fork cold và scratch đã được dọn sau
+lưu bằng chứng, không còn QEMU. RL09 còn mở. Bước chẩn đoán kế tiếp cần
+xác định guard con trả false trong authorize của source release và
+khoanh thời gian kiểm storage của cold grant trong deadline hiện có.
+[Bằng chứng cold lần hai](build/evidence/rl09-vmware-release-proof-20261207/r29-cp2-retry-evidence.tar).
+
+### RL09 R30 CP1 source release rolling (08/12/2026)
+
+Tiếp tục phạm vi source release exact-input đã duyệt. Root giữ pin do
+publisher tạo và vẫn đọc lại record, extent, journal vật lý, lineage và
+rolling frontier ở mỗi lần kiểm. Chỉ bỏ phân loại lặp khi đầu vào khớp.
+Diagnostic LAB phân biệt kiểm metadata/policy/plan/trust/pair, NOR, proof
+và thời gian còn lại. Không thay deadline 1.000 ms, query cũ, wire hoặc
+schema. Native Ubuntu VMware đạt 163/163 C++ và 5/5 ca gọi helper sau khi
+sửa quyền thư mục tạm sandbox cho ca chạy khác UID. ARM64 đối chiếu
+closure và reader notes, build lại ba helper, một ELF trial-dispatch
+đổi byte. Đã lưu bằng chứng SHA-256 hai đầu, dọn scratch và tệp chuyển,
+giữ cache và ảnh R29 còn tham chiếu. Không chạy QEMU ở checkpoint R30.
+Git HEAD nền `3a1c9883efe793295b02ecaf19fe3f959c66543f`, chưa commit/CI.
+[Contract nguồn release](docs/development/rl09-rolling-source-release-plan.md#r30-dùng-pin-activation-cho-source-release-rolling)
+[CP1](build/evidence/rl09-vmware-release-proof-20261207/r30-cp1-evidence.tar).
+
+Phần tối ưu candidate và storage ở cold grant nằm trong
+[kế hoạch bổ sung](docs/development/rl09-r25-integration-followup.md#phạm-vi-đã-duyệt-cho-cold-reopen-và-rollback),
+chờ xác nhận phạm vi mã theo AGENTS.md. Rollback, B3 và gate signed job 5
+vẫn còn mở.
+
+### RL09 chuẩn bị dung lượng cho checkpoint ký tiếp theo (08/12/2026)
+
+Trên Ubuntu VMware, đối chiếu 21 bản sao gói kernel LAB với SHA-256 của
+gói gốc trong dependency lock và kiểm tham chiếu ở manifest/boot command
+trước khi dọn. Đã thu hồi 2.333.904.832 byte, còn 6.131.089.408 byte
+trống. Gói kernel gốc, ảnh signed và bundle được giữ. Đối chiếu lại 10
+ảnh đĩa thuộc baseline B1 và A2 R29, tất cả khớp SHA-256 của checkpoint.
+Không có QEMU live. Đợt này chỉ dọn tệp tạm và kiểm bằng chứng, không
+sửa mã hoặc chạy test mới. Phần cold reopen vẫn chờ xác nhận phạm vi mã.
+[Manifest và xác minh ảnh còn giữ](build/evidence/rl09-vmware-release-proof-20261207/rl09-signing-scratch-evidence-20261208.tar).
+
+### RL09 kiểm thử bổ sung Manager và Root broker (08/12/2026)
+
+Chạy native trên Ubuntu VMware bằng binary Debug sẵn có, đã ghi SHA-256
+trước/sau. Manager đạt 16/16 qua IPC và owner fixture, gồm nhả hold đúng
+một lần qua restart, từ chối khi proof thu hồi và reconcile sau lỗi ghi.
+Root broker đạt 10/10 trong sandbox dùng ext4, gồm peer dừng, đổi
+reservation, mất lease và timeout. Lần chạy đầu với tmpfs thất bại ở
+fixture cấp phát extent trước khi tới broker, giữ log cùng bằng chứng.
+Đã đối chiếu SHA-256 hai đầu và dọn scratch. Không sửa mã, không boot QEMU.
+Kết quả này xác nhận các thành phần native, chưa chứng minh release R30
+trên guest. Cold reopen và CP2 vẫn chờ duyệt phạm vi bổ sung.
+[Log và manifest](build/evidence/rl09-vmware-release-proof-20261207/rl09-r30-release-broker-check.tar).
+
+### RL09 R31 CP1 cold reopen (08/12/2026)
+
+Người dùng duyệt tối ưu cold reopen, native và CP2 trên Ubuntu VMware.
+Append foreground kiểm exact predecessor trước khi dùng lại embedded
+checkpoint đã xác minh. Trước grant giữ các phép kiểm tài nguyên và đọc
+lại chính xác toàn bộ frame head/bank. Deadline 1.000 ms, trình tự gate
+NOR, recovery và format giữ nguyên. Native 169/169 C++ và 5/5 ca gọi
+helper đạt. ARM64 đối chiếu dependency closure và reader notes, ba helper
+đổi byte. Đã kiểm SHA-256 archive hai đầu và dọn native/ARM64 scratch.
+CP2 dùng bộ ký R31. Rollback nối từ B1 cold đã xác nhận; B3 nối từ A2 có
+receipt, source release và data readback. Chưa commit hoặc chạy CI.
+[Contract và CP1](docs/development/rl09-r25-integration-followup.md#r31-triển-khai-và-cp1)
+[Bằng chứng CP1 R31](build/evidence/rl09-vmware-release-proof-20261207/r31-cp1-evidence.tar).
+
+CP2 R31 đã xác minh bảy bundle ký mới, startup và cài B1 đạt. Để dành
+dung lượng cho các fork, đã chuyển năm ảnh raw của B1 cold R27 sang
+archive sparse trên Windows. Đã giải nén kiểm SHA-256 từng ảnh trước
+khi xóa bản sao Ubuntu. Báo cáo R27 và bộ ký gốc vẫn còn.
+[Bản sao B1 cold R27](build/evidence/rl09-vmware-release-proof-20261207/r27-cold-parent-raw-backup.tar.gz).
+
+CP2 B1 R31 xác nhận boot B và source release đạt. Cold reopen B1 từ
+fork riêng thoát 0 và data readback đạt. Trace ghi grant NOR gửi ở
+977,016 ms, đọc lại ở 993,669 ms. Đọc ngoại tuyến xác thực head rev12,
+receipt của đúng boot và toàn sector NOR khớp effect. Đã nối rollback
+tuần tự từ fork cold đó.
+
+Rollback R31 tiêu thụ đủ ba boot lỗi B rồi chọn A. Xác nhận A hết hạn
+tại activation, −2 ms, trước dispatch. Offline head rev17 có intent và
+plan, chưa có receipt, toàn sector NOR khớp preimage. Đã dọn fork
+rollback và chuyển 5 ảnh raw cold B1 sang archive Windows đã giải nén
+kiểm SHA. Script điều phối nhánh bị gián đoạn sau khi đã lưu rollback.
+Đã nối A2 từ B1 confirmed gốc bằng runner mới, không khởi lại rollback
+hoặc dùng lại fork đã tiêu thụ.
+[Bằng chứng rollback](build/evidence/rl09-vmware-release-proof-20261207/r31-cp2-terminal-evidence.tar)
+[B1 cold R31 lưu trên Windows](build/evidence/rl09-vmware-release-proof-20261207/r31-b1-cold-parent.tar.gz).
+
+### RL09 R31 CP2 A2 và rollback lần hai (08/12/2026)
+
+A2 cài, kích hoạt, boot A và đọc lại dữ liệu đạt. NOR gửi đúng một lần
+ở 947,076 ms, đọc lại ở 963,834 ms. Offline head rev6 và receipt khớp
+toàn sector theo plan. Root qua hai lần kiểm proof release rồi gửi IPC.
+Manager trả `forbidden`, Root báo `rejected/error=3/broker=0`; registry
+rev8 vẫn còn hold. B3 chưa được mở.
+
+Rollback lần hai dùng fork mới từ B1 cold, đi đúng B/B/B/A, xác nhận
+A dừng tại activation, −3 ms trước NOR. Cả hai ca có head rev17 và
+intent/plan mới, chưa có receipt, NOR khớp preimage. Đã lưu SHA-256
+hai đầu, dọn các fork hết tham chiếu, native/ARM scratch và gói kernel
+sao. Giữ ảnh gốc B1 và A2 R31, backup B1 cold R31 và A2 lỗi R29 trên
+Windows cùng báo cáo. Toàn bộ QEMU đã terminal. RL09 còn mở.
+[A2](build/evidence/rl09-vmware-release-proof-20261207/r31-cp2-a2-b3-evidence.tar)
+[Rollback lần hai](build/evidence/rl09-vmware-release-proof-20261207/r31-cp2-fallback-retry-evidence.tar)
+[A2 R29 lưu trên Windows](build/evidence/rl09-vmware-release-proof-20261207/r29-a2-terminal-raw-backup.tar.gz).
+
+Phạm vi mới cần xác nhận trước sửa mã. Đã trình chẩn đoán Manager từ
+chối release và tối ưu CPU replay rollback. Giữ hai mục này cùng một
+checkpoint để tránh ký và cài lại hai lần.
+[Chẩn đoán release](docs/development/rl09-rolling-source-release-plan.md#r31-chẩn-đoán-manager-từ-chối-release-a2)
+[Tối ưu replay](docs/development/rl09-r25-integration-followup.md#đề-xuất-tối-ưu-replay-cho-xác-nhận-rollback).
+
+### RL09 rà soát hai điểm chặn R31 (08/12/2026)
+
+Đối chiếu serial B1/A2 và hai lần fallback trên VMware. A2 trả IPC
+forbidden khoảng 1 ms sau kiểm proof cuối của Root, khi boot proof Root
+còn 190 ms theo mẫu. Query maintenance trước đó đã tới bước kiểm
+receipt. Cần chẩn đoán admission/lease phía Manager để xác định nguyên
+nhân. Rà source rollback thấy hai index replay đếm `State::entries`
+khác nhau. Đã thêm điều kiện giữ count/quota và hồi quy tương đương
+vào kế hoạch. Không sửa mã, không chạy lại các ca đã có và không có
+QEMU đang chạy. Hai phần triển khai vẫn chờ xác nhận.
+
+### RL09 kiểm tra reader trên ảnh ký R31 (08/12/2026)
+
+Audit native chỉ đọc trên VMware, dùng nguyên script đã ghim từ CP1.
+Xác minh 7/7 bundle RAUC và khớp checksum ảnh trước khi đọc ELF.
+B3/A4/B5 có đủ note lineage checkpoint v3, rolling health và Manager
+registry v3 trong ảnh ký. Guard chặn rolling retirement vẫn có trong
+trial helper. Runner vẫn chặn reserve/install job 5. Lượt sandbox đầu
+dừng trước audit vì thiếu mount point. Lượt sau sửa mount namespace,
+chạy đạt cùng script. Đã lưu log, SHA-256 hai đầu và dọn scratch.
+Không sửa code hay boot QEMU. Phạm vi chẩn đoán A2, tối ưu rollback và
+tích hợp rollover/job 5 vẫn chờ duyệt riêng.
+[Bằng chứng reader R31](build/evidence/rl09-vmware-release-proof-20261207/r31-signed-reader-floor-checked.tar).
+
+## OP01 bảng dữ liệu v1 để xem trước (08/12/2026)
+
+Người dùng yêu cầu bảng trường dữ liệu, cách tổng hợp và chính sách lưu mặc
+định. Đã đối chiếu canonical catalog/snapshot, clock projection và BESS sign.
+[Bảng v1](docs/development/op01-history-data-v1-proposal.md) đề xuất metadata/
+identity/time/quality, core PCC/inverter/BESS, optional MPPT/Q/S/PF, gauge/
+counter/state aggregation và retention có điều kiện theo quota. Ghi rõ
+observation-time v1, không tự chiếu sample UTC ngược, không average counter,
+không đổi gap thành zero. Lab256MiB/site2GiB là đề xuất, không phân bổ thật;
+ví dụ fleet cho thấy retention có thể bị rút ngắn. Chưa chốt schema/source,
+không build/test hoặc tạo scratch, chỉ kiểm nội dung/link tài liệu; không gửi
+Admin Coordinator. Bước tiếp theo là người dùng xem bảng rồi chốt contract.
+
+## OP01 bổ sung thiết kế nhiều hãng/model (08/12/2026)
+
+Người dùng yêu cầu mở rộng dễ cho nhiều thiết bị và đồng hồ khác hãng. Đã
+đối chiếu profile loader/map hiện có; cập nhật mục7 của bảng v1: inventory,
+role theo config revision, profile/package và point descriptor version hóa,
+samples/aggregate dùng cấu trúc chung. Ghi rõ capability thiếu, meter tổng/
+nhánh/dự phòng không được cộng trùng và thay semantic tạo segment lịch sử.
+Dynamic point registry còn là đề xuất MX02; không nhận rằng mọi protocol/
+model mới đều chỉ cần JSON hoặc đã hỗ trợ. Chỉ sửa tài liệu/kế hoạch; chưa
+chốt schema/source, không build/test/scratch và không gửi Admin Coordinator.
+
+## OP01 bổ sung role nhiều thiết bị và nhiều PCC (08/12/2026)
+
+Người dùng làm rõ một role có thể có nhiều thiết bị/PCC. Đã đối chiếu polling
+schema/validator và EVN projection: code có nhiều PCC source nhưng một view
+tổng, chưa là proof control/topology multi-zone. Bổ sung mục7.1 bảng v1:
+role kind1-N assignment, measurement point/scope/group có ID riêng, policy
+single/select-one/sum-non-overlapping/compare-only là đề xuất. History từng
+meter giữ riêng; derived lineage tránh cộng trùng, failover counter không
+trừ chéo baseline. Ví dụ hai PCC trái dấu cho thấy net site không thay proof
+anti-export từng PCC; giữ gate P1.1/GAP06 riêng. Chỉ cập nhật tài liệu, không
+sửa source/schema/build hoặc chạy test, không tạo scratch/job và không gửi
+Admin Coordinator.
+
+## OP01 workbook dữ liệu từng loại thiết bị (08/12/2026)
+
+Người dùng yêu cầu thiết kế bảng XLSX. Đã tạo
+`outputs/op01-device-tables-20261208-f670a2e1/Bang_du_lieu_thiet_bi_v1.xlsx`,
+13 sheet/102 dòng thông số trên6 nhóm loại/kênh. Kèm inventory nhiều hãng,
+role assignment nhiều PCC,16 mapping từ3 profile repo, policy và trường
+chung. Bảng đánh dấu catalog/profile mẫu so với point mở rộng chưa đăng ký;
+inventory là ví dụ. Có dropdown/filter/freeze và liên kết retention từ một
+vùng policy; đây là tài liệu xem xét, chưa triển khai OP01.
+
+Dùng skill Spreadsheets/artifact-tool, render/đọc13 sheet, export/reimport và
+kiểm thay đổi retention45/trống/0, tắt point, ID thiếu/trùng và số lượng độc
+lập. Saved font/style, công thức và XML order checks đều đạt;571 công thức,
+26 validation rule, không có error cache. Đã kiểm lại bản cuối sau formatter.
+Windows thiếu os.fchmod nên dùng shim scoped chỉ bỏ bước POSIX mode của
+formatter, giữ ACL/thư viện nguyên vẹn; không cài tool hoặc sửa dependency.
+Không có Excel native để nghiệm thu ứng dụng; kết quả là artifact engine và
+saved OOXML, không phải native Excel run.
+
+SHA XLSX `0903c6d7fac1ecf597d28459f6289c622d7361b1c24d16eb0ea78058a55e93fb`.
+Evidence tại `build/evidence/op01-xlsx-20261208-r1/verification.json` và
+`final-reopen.json`; preview13 sheet/inspect được nén và kiểm từng member
+trước dọn raw1607669 byte, xóa junction node_modules tạm, giữ dependency
+target và file XLSX cuối. Receipt `cleanup.json`, archive visual SHA
+`ac2719ebc46a8594a9fed9880c2f2bff390c7026dbb4dce486753ceeb9c119e5`.
+Không sửa runtime/source/schema/build của project, không build/test native,
+không gửi Admin Coordinator. Bước tiếp theo: người dùng xem/chỉnh bảng và
+chốt data contract trước source OP01.1.
+
+## OP01 workbook v2 bổ sung Aquarius/nước nóng/charge controller/chiếu sáng (08/12/2026)
+
+Người dùng yêu cầu làm lại XLSX vì thiếu bốn nhóm này. Đã đọc nguồn chỉ định
+`D:\NamNN\aster_v2\docs\sunspec_api_format_solarbk_padded.xlsx`,34 sheet,
+32 model; SHA nguồn giữ nguyên
+`2b67d04f1e787f4b75c1ecef20d2fce5a5b63bc48763ba02e04e660704cb0e52`.
+Tạo bản riêng
+`outputs/op01-device-tables-v2-20261208-12db9e4a/Bang_du_lieu_thiet_bi_v2.xlsx`,
+không ghi đè v1 đang được process khác mở ở lúc khảo sát.
+
+V2 có23 sheet/621 dòng định nghĩa:594 dòng từ tài liệu, bao gồm khối/list và
+path mở rộng, cùng27 đề xuất ext.* cũ giữ riêng. Bốn nhóm mới có Aquarius87,
+nước nóng44, charge controller17, chiếu sáng54 dòng. Có MPPT/string combiner,
+EMU tổng/PCS con/TOU, gateway, Radian/FX, inventory nhiều hãng và nhiều PCC.
+Giữ model/path/type/unit/ô tham chiếu nguồn, policy/aggregate đề xuất. Path
+lồng suy ra từ object được đánh dấu; không tự sửa kW/kWh/Ah/m3, version đổi
+nghĩa803/804, tiêu đề model lệch hoặc UUID904 thiếu định nghĩa. Password không
+đưa vào history/export, command không dùng để replay.
+
+Dùng skill Spreadsheets. Đã render và đọc23 sheet; sửa clipping ghi chú nhiều
+dòng và phân loại operating temperature/mode, đánh dấu hai counter có unit
+chưa khớp. Đối chiếu typed readback toàn621 dòng,687 công thức/33 validation,
+24 native table/filter, freeze panes và style/XML-order đều đạt, không error
+cache. Thử retention45/trống/0, ID thiếu/trùng, selection count và credential
+guard trên bản trong bộ nhớ; kiểm lại sau formatter. Evidence
+`build/evidence/op01-xlsx-20261208-r2/verification.json`, `final-reopen.json`
+và `semantic-spot-check.json`. Không có Excel native run; không nhận artifact
+engine là nghiệm thu ứng dụng Excel. Windows fchmod shim scoped như r1,
+không sửa dependency hoặc ACL hệ thống.
+
+SHA XLSX cuối
+`5aa5ef8eb39b1e9fa709b6d2eb7cba63b792e710842c0b4efa8fbe7bf083816c`.
+Preview23 sheet và inspect đã nén, kiểm hash từng member trước dọn raw5360417
+byte và junction tạm; giữ file XLSX/evidence, nguồn và thư viện bundled.
+Archive SHA `741628ef180cfd4741f4cd612fd9a8c8b8ddb344f7109f6b964f316a5dba493b`;
+receipt `cleanup.json`. Technical proposal cập nhật link v2. Không sửa
+runtime/source/schema/build của project hoặc chạy VM/native tests; chưa
+triển khai OP01.1 và không gửi Admin Coordinator. Tiếp theo người dùng xem
+bảng, chốt mapping/policy/format version trước source.
+
+## OP01 sửa dòng lặp Dong_ho_AC (08/12/2026)
+
+Người dùng yêu cầu sửa XLSX vì các dòng đồng hồ bị double. Xác minh34 trường
+chung giữa203/210 trùng field/type/unit/policy, chỉ khác một số nhãn/ghi chú
+nguồn. Gộp thành34 dòng áp dụng cả hai model, giữ12 trường biểu giá riêng210.
+Sheet còn46 dòng thay80, giữ đủ80 cặp model/field và tham chiếu/ghi chú nguồn.
+Tổng workbook587 dòng/23 sheet, cập nhật bảng/filter/validation và công thức
+`Tong_quan`. Bản gốc và tài liệu nguồn giữ nguyên.
+
+Artifact:
+`outputs/op01-meter-dedup-20261208-r1/Bang_du_lieu_thiet_bi_v2_da_sua.xlsx`,
+SHA `1492327cab660a1cb8c695fab782d3ff09a282768168299ead6d52ad46648698`.
+Evidence `build/evidence/op01-meter-dedup-20261208-r1/verification.json`,
+`engine-checks.json`, `checks.json`. Đối chiếu typed readback/coverage đầy đủ,
+22 sheet còn lại bảo toàn nội dung/format/native features ngoài E9:G9 tổng
+quan. Kiểm công thức, style, XML-order và error-cache đạt. Thử policy và
+retention45/trống/0 rồi khôi phục; render trước/sau các vùng bị ảnh hưởng.
+Không chạy Excel native hoặc VM/build/test runtime. Đã cập nhật technical
+proposal; chưa chốt contract hay triển khai OP01.1. Preview/inspect nén trước
+dọn scratch và junction thư viện, receipt `cleanup.json`; giữ XLSX/evidence.
+
+## OP01 XLSX bổ sung ba bảng chuẩn/mapping/tổng hợp (08/12/2026)
+
+Người dùng duyệt thêm `Thong_so_chuan`, `Mapping_model`,
+`Quy_tac_tong_hop`, giữ nguyên sheet thiết bị hiện tại. Tạo bản riêng
+`outputs/op01-three-tables-20261208-r1/Bang_du_lieu_thiet_bi_v3.xlsx`.
+26 sheet:23 sheet cũ bảo toàn toàn bộ typed values/formulas/style/dimensions,
+panes/table/filter/validation/conditional format/print; thêm120 định nghĩa
+(45 PointId hiện có +75 ext.* đề xuất),621 cặp model/field,14 rule tổng hợp.
+229 mapping có descriptor ứng viên chờ xác minh,347 chờ descriptor,45
+credential/command/container bị loại khỏi telemetry. Giữ ranh giới UUID
+payload với hãng/model thực, identity/instance, các unit/version chưa rõ.
+Không gọi các mapping này là profile đã triển khai hoặc đã golden pass.
+
+Policy/rule/retention ba bảng liên kết, dùng lại `Chinh_sach`; không tự đổi
+sheet thiết bị cũ. Kiểm thiếu/trùng descriptor, policy Không lưu, retention
+45/trống/0, rule propagation và credential guard; khôi phục trước export,
+mở lại file cuối kiểm tiếp trên bản trong bộ nhớ. Typed readback/coverage,
+catalog ID/unit/instance, formula/style/print/XML-order/error-cache đều đạt.
+Đã xem reference trước và ba bảng sau. Hex ID lưu đúng text; preview engine
+có thể hiển thị numeric. Không có native Excel hoặc VM/runtime tests.
+
+SHA XLSX `07fa814391ed7a498c24144cf6693f8452f03b4971bf71547d73e1951c40bb2c`.
+Evidence `build/evidence/op01-three-tables-20261208-r1/verification.json`,
+`build-report.json`, `final-reopen.json`, `checks.json`; technical proposal
+cập nhật cùng đợt. Nén preview/inspect, kiểm hash rồi dọn file tạm và junction
+của checkpoint, receipt `cleanup.json`. Giữ artifact và evidence, không đổi
+source/schema/build hoặc gửi Admin Coordinator. Bước tiếp: người dùng xem
+policy/semantic và các mapping cần bổ sung packet/profile trước OP01.1.
+
+### RL09 R32 CP1 Manager và replay rollback (08/12/2026)
+
+Người dùng duyệt chẩn đoán Manager và tối ưu replay foreground intent/plan.
+Giữ deadline xác nhận 1.000 ms và các kiểm tra trước khi ghi NOR. Native
+Ubuntu VMware đạt 170/170 kiểm thử rollback, 5/5 helper qua tiến trình và
+10/10 IPC/ownership Manager. Ca mất lease, lease hết và sai trace giữ
+nguyên byte registry và source hold. Bản sửa giữ số entry dùng cho quota.
+ARM64 đối chiếu ba closure của helper và hai closure Manager với native.
+Relink baseline Manager tái tạo đúng byte R31 trước khi cập nhật hai
+archive Manager. Đã lưu evidence và dọn scratch native. Khôi phục và kiểm
+SHA-256 của 25 ảnh lab cũ trên Windows trước khi dọn bản sao VM.
+Workspace ở `3a1c988` với thay đổi local. Chưa có commit hay CI cho R32.
+CP2 sẽ kiểm boot B1, cold reopen, rollback và A2 trên QEMU. B3 chỉ bắt đầu
+sau receipt, source release durable và đọc lại dữ liệu A2.
+[Bằng chứng CP1 native và ARM64](build/evidence/rl09-vmware-release-proof-20261207/r32-cp1-evidence.tar).
+
+### RL09 R32 CP2 B1 và rollback (08/12/2026)
+
+Đã ký và xác minh bảy bundle R32. Startup, cài B1, xác nhận boot B,
+nhả source, đọc lại dữ liệu và cold reopen đạt trên Ubuntu VMware/QEMU.
+Kiểm ngoại tuyến cold reopen đạt. Rollback chạy B/B/B/A đúng thứ tự,
+dừng trước khi ghi NOR ở `boot_capture` sau bước activation. Ngoại tuyến
+xác minh head rev17 có intent/plan và chưa có receipt, toàn sector NOR
+khớp preimage. Thời gian encode/verify plan 58,673 ms nằm trong dải R31.
+Đã giữ evidence/hash và dọn ảnh tạm của nhánh rollback. Mở A2 độc lập
+từ B1 đạt. B3 chờ kết quả target và kiểm ngoại tuyến A2.
+[Bằng chứng CP2 đến rollback](build/evidence/rl09-vmware-release-proof-20261207/r32-cp2-through-fallback.tar).
+
+### RL09 R32 CP2 terminal A2 (08/12/2026)
+
+A2 cài/kích hoạt và xác nhận slot A thành công đến receipt/last-good.
+Ngoại tuyến xác minh NOR khớp sector sau effect, registry rev8 còn hold,
+chưa có release record. Root dừng `stage=authorize`, `not_sent`,
+`error=5`, `submitted=0` khi kiểm `check_branch_write()`. Lúc báo lỗi,
+Root còn khoảng 178 ms lease, operation window live và không stop.
+R32 chưa xác minh lý do nhánh kiểm broker trả false và chưa tái hiện
+Manager `forbidden` ở R31. B3 chưa chạy. Rollback vẫn thiếu receipt;
+RL09 còn mở. Đã đề xuất chẩn đoán Root broker, chờ duyệt phạm vi mã.
+
+Terminal xác minh không còn QEMU. Dọn scratch Windows và native, raw
+nhánh rollback, stage A2, key ký tạm và bản ELF baseline trùng. Đã khôi
+phục đối chiếu SHA-256 tổng cộng 31 ảnh lab cũ trên Windows trước khi
+xóa bản VM. Giữ bản đã dừng B1/cold và A2 cùng package/cache còn dùng.
+[Bằng chứng CP2 terminal](build/evidence/rl09-vmware-release-proof-20261207/r32-cp2-terminal-evidence.tar),
+[biên bản dọn dẹp](build/evidence/rl09-vmware-release-proof-20261207/r32-cleanup-evidence.tar).
+
+### RL09 R33 CP1 Root broker (08/12/2026)
+
+Người dùng duyệt chẩn đoán ở hai đầu Root broker. Chỉ đổi chẩn đoán và
+regression, giữ deadline 1.000 ms và các guard trước khi ghi NOR. Native
+Ubuntu VMware đạt 54/54 publication/broker và 10/10 IPC Manager. ARM64
+tái tạo ba helper và một Manager của R32 trước khi relink archive broker.
+23 dependency repo khớp native. Lưu evidence rồi dọn scratch native và
+khôi phục kiểm SHA-256 25 ảnh lab lưu trên Windows trước khi dọn bản VM.
+Workspace có thay đổi local trên `3a1c988`, chưa commit hay chạy CI R33.
+CP2 dùng lượt ký mới và đi thẳng startup/B1/A2, chưa lặp cold/rollback.
+B3 chờ A2 có receipt, release durable và service readback.
+[Bằng chứng CP1 R33](build/evidence/rl09-vmware-release-proof-20261207/r33-cp1-evidence.tar).
+
+### RL09 R33 CP2 xác nhận điểm chặn release A2 (08/12/2026)
+
+Startup, cài và xác nhận B1 đạt, có source release và dữ liệu đọc lại.
+A2 đạt cài/kích hoạt và xác nhận NOR, receipt/last-good khớp ngoại tuyến.
+Manager từ chối ghi vì lease requester hết 5.564 µs. Root vẫn báo còn
+178.837 µs lease và operation live. Có đúng một yêu cầu release gửi,
+Manager `submit_refused` và registry rev8 còn source hold, chưa có release.
+B3 chưa chạy. Lượt chẩn đoán dùng lại bằng chứng cold reopen và rollback R32.
+Terminal không còn guest. Giữ artifact B1/A2 đã dừng, lưu checksum, dọn
+signing keys, mountpoint ARM tạm, scratch native và A2 staging. RL09 mở.
+Đề xuất đổi thời điểm báo Ready cho release trong preflight hiện có để
+giữ deadline gốc nhưng giảm thời gian hao ở requester. Chờ duyệt mã R34.
+[Bằng chứng CP2 R33](build/evidence/rl09-vmware-release-proof-20261207/r33-cp2-terminal-evidence.tar),
+[biên bản dọn dẹp](build/evidence/rl09-vmware-release-proof-20261207/r33-cleanup-evidence.tar),
+[kế hoạch R34](docs/development/rl09-rolling-source-release-plan.md#r34-chuyển-xác-minh-nhả-source-vào-preflight).
+
+### RL09 R34 CP1 sửa nguồn gây hết lease A2 (08/12/2026)
+
+Người dùng duyệt R34 và CP2 QEMU sau native. Đường nhả source rolling
+đã nhận preflight xác thực chuyển phần xác minh của issuer trước Ready.
+Giữ deadline 1.000 ms của xác nhận, deadline ngắn gốc của issuer, kiểm
+NOR/proof ngay trước dispatch, wire và thứ tự legacy. Native Ubuntu
+VMware đạt 55/55 publication/broker, 10/10 Manager và 5/5 test helper.
+ARM64 đối chiếu depfile, input link, reader notes và package. Đã giữ
+evidence và dọn scratch native. Đã khôi phục kiểm SHA-256 30 ảnh lab
+cũ trên Windows rồi dọn bản VM. Workspace có thay đổi local trên
+`3a1c988`, chưa commit hay chạy CI cho R34. CP2 startup/B1/A2/B3 chờ
+cohort R34 ký mới. B3 yêu cầu A2 có receipt, release và service readback.
+[Bằng chứng CP1 R34](build/evidence/rl09-vmware-release-proof-20261207/r34-cp1-evidence.tar).
+
+### RL09 R34 CP2 A2 (08/12/2026)
+
+Startup/B1/A2 đạt. A2 có receipt, last-good, service readback và release
+bền vững tại registry rev9. Manager nhận submit khi lease còn hiệu lực.
+Ngoại tuyến xác minh exact receipt và NOR sau effect. Đã lưu báo cáo
+target, serial, SHA ảnh và audit rồi dọn thư mục stage A2. B3 quota đã
+bắt đầu từ A2 được xác nhận. Deadline 1.000 ms và guard NOR giữ nguyên.
+
+Ca quota B3 đạt trước reserve. B3 stage đạt, install dừng tại `signed_pair`
+mã 5 ở thao tác thu hồi A0/B0. Kiểm trên hai bản sao replay ext4 xác nhận
+lineage virgin, chưa reserve job 3, context/selection/registry và raw slot
+khớp, NOR chỉ giảm counter A vì boot. Đã đối chiếu SHA của evidence,
+dọn stage B3 và scratch audit, giữ raw terminal và bundle tham chiếu.
+Không còn QEMU. RL09 còn mở, chờ duyệt R35 cho phạm vi retention B3.
+[Terminal R34](build/evidence/rl09-vmware-release-proof-20261207/r34-cp2-terminal-evidence.tar),
+[audit B3 ngoại tuyến](build/evidence/rl09-vmware-release-proof-20261207/r34-cp2-b3-replay-offline.tar),
+[biên bản dọn dẹp](build/evidence/rl09-vmware-release-proof-20261207/r34-cleanup-evidence.tar),
+[kế hoạch R35](docs/development/rl09-remaining-integrated-gates-plan.md#r35-sửa-cửa-sổ-xác-minh-thu-hồi-archive-b3).
+
+### RL09 R35 CP1 cập nhật xác minh cặp slot trước thu hồi B3 (08/12/2026)
+
+Người dùng duyệt R35 và CP2 QEMU sau native. Đo lại cặp đã ký A2/B1 ở
+cut ghi thuộc thao tác factory A0/B0 trong deadline ban đầu. Giữ guard
+NOR và thời hạn xác nhận 1.000 ms. Native Ubuntu VMware đạt 41/41 C++
+và 49/49 runner trên đúng harness CP2. ARM64 tái tạo đúng binary R34
+trước khi build lại trial helper, so 153 input giao với native, reader
+notes giữ nguyên. Đã dọn scratch native sau khi giữ evidence và xác minh
+38 ảnh lab lưu trên Windows trước khi dọn bản VM. Base `3a1c988`, chưa
+commit hoặc CI. CP2 ký cohort mới với cùng Manager R34 và chạy B3 sau A2.
+[Bằng chứng CP1 R35](build/evidence/rl09-vmware-release-proof-20261207/r35-cp1-evidence.tar).
+
+### RL09 R35 CP2 xác định điều kiện lineage chặn B3 (08/12/2026)
+
+B1/A2, quota âm và stage B3 đạt. Root qua kiểm cặp slot R34 từng hết
+hạn. B3 dừng ở `COW factory checkpoint committed slot job` trước ghi
+checkpoint. Audit trên bản sao replay cho thấy B1 vẫn là slot B giữ lại
+và manifest sau B1 rev2 khớp hai preimage của A2 rev3. API đọc committed
+job hiện dùng cho head, nên không đọc được B1 dưới head A2. Không có job
+3, checkpoint chưa publish, hai slot và registry giữ nguyên. NOR chỉ
+giảm counter boot A. Đã lưu evidence, dọn staging và scratch, giữ ảnh
+terminal, không còn QEMU. RL09 mở, chờ duyệt R36 cho phép đọc lineage cặp
+hai job để tiếp tục B3.
+[Terminal R35](build/evidence/rl09-vmware-release-proof-20261207/r35-cp2-terminal-evidence.tar),
+[audit B3](build/evidence/rl09-vmware-release-proof-20261207/r35-cp2-b3-offline.tar),
+[biên bản dọn dẹp](build/evidence/rl09-vmware-release-proof-20261207/r35-cleanup-evidence.tar),
+[kế hoạch R36](docs/development/rl09-remaining-integrated-gates-plan.md#r36-đề-xuất-xác-minh-lineage-b1-qua-manifest-a2).
+
+### RL09 R36 CP1 xác minh manifest B1 qua commit A2 (08/12/2026)
+
+Người dùng duyệt sửa đường đọc lineage và CP2 QEMU B3. Đường đọc mới pin
+manifest B1/A2, kiểm ảnh sau B1 trùng preimage A2, dựng lại metadata hiện
+tại và kiểm lại trước cut factory rolling. Giữ 1.000 ms và kiểm NOR.
+Ubuntu VMware đạt 56 publication, 42 C++ Root/retention và 49 runner.
+ARM64 khớp native ở 153 input trial và 11 input publication giao nhau.
+Giữ gói Gateway và các Root helper khác; ký cohort mới cho trial helper.
+Chạy CP2 tuần tự startup/B1/A2 rồi quota, stage, install, target B3.
+Đã khôi phục kiểm SHA 116 tệp từ archive lưu ở Windows trước khi giải
+phóng 6,58 GB trên VM. Chưa commit hoặc chạy CI ở checkpoint này.
+[CP1 R36](build/evidence/rl09-vmware-release-proof-20261207/r36-cp1-evidence.tar),
+[kiểm archive](build/evidence/rl09-vmware-release-proof-20261207/r36-storage-archive-verification.txt).
+
+CP2 đã xác minh chữ ký cả 7 bundle, dọn thư mục khóa tạm của cohort,
+boot startup và cài signed B1 thành công. Báo cáo từng bước đã lưu và
+kiểm SHA-256. Tiếp tục xác nhận B1 để dựng parent A2/B3 cùng cohort.
+[Gói ký](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-signing.tar),
+[startup](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-startup.tar),
+[cài B1](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b1-install.tar).
+
+B1 xác nhận boot B, Root quan sát nhả source, giữ identity/credential
+và đọc lại dữ liệu dịch vụ. Đã ký đối chiếu đầu vào khi dựng A2 từ B1;
+cài A2 đạt và đã dọn thư mục staging tương ứng. Đang xác nhận A2.
+[Xác nhận B1](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b1-target.tar),
+[cài A2](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-a2-install.tar).
+
+Ngày 09/12, A2 xác nhận boot A, Root quan sát nhả source, giữ identity
+và credential và đọc lại dữ liệu dịch vụ. Đối chiếu offline sau replay đạt.
+Parent này đã qua điều kiện để chạy quota và cài B3.
+[Xác nhận A2](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-a2-target.tar),
+[trạng thái offline A2](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-a2-offline.tar).
+
+Quota âm B3 và staging đạt. Ở ca cài dương, guest đã báo proof factory
+verified cho hai archive và hoàn tất reserve B3, qua điểm R35 dừng.
+Tiếp tục cài, boot xác nhận, nhả source và đối chiếu offline B3.
+[Quota âm B3](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b3-quota.tar),
+[Staging B3](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b3-stage.tar).
+
+Cài và activate B3 đạt; host kiểm archive giảm 2 → 1 ở cả hai slot,
+giữ nguyên slot nguồn và đuôi NOR. Đang boot B để chạy target health.
+[Cài B3](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b3-install.tar).
+
+### RL09 R36 CP2 hoàn tất B3 (09/12/2026)
+
+Target B3 xác nhận boot B và Root quan sát nhả source. Đọc lại dữ liệu
+dịch vụ, identity và credential đạt. Offline sau replay khớp toàn sector
+NOR với effect trong plan, có receipt đúng operation và 1 last-good.
+Core, branches, target B3, audit offline và terminal đều exit 0. Đã
+kiểm SHA của 14 archive trong gói terminal tại Windows. Đã dọn staging
+A2/B3, nhánh quota tạm đã lưu chứng cứ, staging khóa ký và scratch.
+Giữ snapshot B1/A2/B3 và cache cần dùng. Đã xác minh QEMU còn 0 process.
+Chưa commit hoặc chạy CI. RL09 còn rollback có receipt/readback và
+A4/B5 cùng reader, rollover, quota và GC.
+[Terminal R36](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-terminal-evidence.tar),
+[offline B3](build/evidence/rl09-vmware-release-proof-20261207/r36-cp2-b3-offline.tar).
+
+### RL09 R37 native cho rollover B5 (09/12/2026)
+
+Theo yêu cầu tự duyệt và tiếp tục roadmap, triển khai đúng phạm vi rollover
+B5 đã lập. Root có ghi v3 riêng từ v2 generation 0 và rolling frontier
+generation 2. Giới hạn vào A4 đang chạy với B3 giữ lại. Giữ validation,
+deadline xác nhận 1.000 ms và NOR. Harness kiểm hai fork cùng bản A4 trước
+khi chấp nhận kết quả B5, ghi hash quota report, và kiểm registry/suffix
+trước reserve. Health window lịch sử chưa xóa khi thiếu proof GC.
+
+Đối chiếu thêm R32 cho thấy rollback chọn đúng A, `boot_capture` dừng ở
+-1 ms trước NOR; offline có plan/intent, chưa có receipt, NOR khớp preimage.
+Snapshot native R36 chạy bổ sung 135/135 ca liên quan. CP1 R37 cuối đạt
+136/136 C++ và 50/50 runner. Lượt fixture đầu dùng /tmp không đúng owner,
+đã sửa sandbox và chạy lại cả bộ. Chưa commit hoặc chạy CI.
+[Rollback native](build/evidence/rl09-vmware-release-proof-20261207/r36-post-b3-native.tar),
+[R37 CP1](build/evidence/rl09-vmware-release-proof-20261207/r37-native-cp1.tar),
+[kế hoạch R37](docs/development/rl09-job5-rolling-rollover-plan.md#r37-triển-khai-đường-rollover-b5).
+
+ARM64 tái tạo được ELF nền R36. Bản R37 chỉ thay ba header retention,
+lineage checkpoint và adapter trong closure, khớp 151 đầu vào native
+giao nhau và giữ hash 116 input link nền. Gói đầu vào ký đã kiểm reader
+notes và hash. Chưa ký ảnh hay boot QEMU theo giới hạn lượt native.
+Đã dọn ba archive chuyển source ở Windows, tám thư mục fixture treo
+và các bản chuyển nguồn tạm trên VM sau khi kiểm bằng chứng. Không còn
+process QEMU. Giữ snapshot R36 và build incremental R37. VM còn khoảng
+144 MiB sau chuẩn bị đầu vào, cần dung lượng để tạo cohort ký mới.
+[ARM64 R37](build/evidence/rl09-vmware-release-proof-20261207/r37-arm64-parity.tar),
+[đầu vào ký](build/evidence/rl09-vmware-release-proof-20261207/r37-signing-input-provenance.tar).
+
+### RL09 R38 native cho đọc lại B5 sau boot nguội (09/12/2026)
+
+Thêm fork cold B5 vào runner cùng kiểm v3 checkpoint/Manager, selected
+A4/B5, receipt/source release và witness cấu hình, archive, credential.
+Chỉ đo và đọc lại trên guest. So bytes bảo vệ và NOR sau khi U-Boot
+giảm counter, giữ snapshot nguồn nguyên. Cơ chế xác nhận, deadline
+1.000 ms và tất cả kiểm NOR trước ghi giữ nguyên. Native 53/53 trên
+Ubuntu VMware, chưa commit hoặc chạy CI. Đã ghim bốn file harness mới,
+kiểm lại 11 Root helper ARM64 từ R37 và chuẩn bị cấu hình ký R38.
+Chưa ký hay chạy QEMU theo giới hạn checkpoint native.
+
+Lưu và phục hồi kiểm SHA-256 đủ 40 ảnh rootfs lab cũ trên Windows trước
+khi dọn bản tạm cùng SHA trên VM. Giữ bundle đã ký, checkpoint R36/R37
+và thư mục build đang dùng. Dung lượng trống tăng từ 149.757.952 lên
+7.628.107.776 byte lúc dọn. CP2 còn cần cohort ký mới, A4 → B5, thử reader
+âm, cold readback và rollback B1 đến receipt/readback thực.
+[Native R38](build/evidence/rl09-vmware-release-proof-20261207/r38-native-cold-readback.tar),
+[đầu vào R38](build/evidence/rl09-vmware-release-proof-20261207/r38-signing-input-provenance.tar),
+[kiểm archive](build/evidence/rl09-vmware-release-proof-20261207/r38-storage-archive-verification.txt),
+[dọn VM](build/evidence/rl09-vmware-release-proof-20261207/r38-vm-storage-cleanup.tar).
+
+### RL09 R39 native cho ca reader v2 trên A4/B3 (09/12/2026)
+
+Trong phạm vi ca âm ảnh ký của kế hoạch B5, thêm chế độ LAB riêng hạ
+ELF note lineage của A4 xuống v2. B3 giữ v3, cả hai giữ rolling health.
+Runner yêu cầu Root từ chối `prepare` đúng điều kiện hai reader và kiểm
+lại hai raw slot, NOR, checkpoint, registry và các dấu vết bảo vệ.
+Giữ deadline xác nhận 1.000 ms và toàn bộ kiểm tra trước ghi NOR.
+
+Native Ubuntu VMware đạt 55/55. Hai bundle RAUC LAB thu nhỏ xác minh
+được chữ ký dưới cùng CA. C++ đọc ELF/manifest từ ảnh đã kiểm và đo
+`rolling_health_both=true floor_v2=true floor_v3=false`. Cấu hình CP2
+dương và âm ghim 29 mục đầu vào mỗi bộ, cùng closure Root helper R37.
+Workspace HEAD `3a1c988`, chưa commit hoặc chạy CI. Chưa ký bộ ảnh boot
+CP2 hay chạy QEMU trong checkpoint này.
+
+Archive native đã khớp SHA-256 Windows và Ubuntu VMware
+`5d682e80fa3cf08528c871fe9958622e2d75f95060c356c2925bdb39a3f54a97`.
+Đã dọn hai tar chuyển nguồn trên Windows, bốn bundle mẫu lỗi và tệp
+chuyển script trên VM. Giữ archive, đầu vào đã ghim và cache đang dùng.
+RL09 còn mở. CP2 cần rollback B1 tới receipt/readback bền vững, A4 và
+các fork B5 để xác minh quota, rollover/reclaim, reader âm và B5 sau
+boot nguội với dữ liệu thật.
+[Bằng chứng R39](build/evidence/rl09-vmware-release-proof-20261207/r39-reader-v2-native.tar),
+[đặc tả phép thử](docs/development/rl09-job5-rolling-rollover-plan.md#r39-ca-từ-chối-reader-v2-trên-cặp-a4b3).
+
+### RL09 R39 ký và xác minh ảnh CP2 offline (09/12/2026)
+
+Ubuntu VMware ký và xác minh 7/7 release mỗi bộ R39 dương và reader v2.
+RAUC kiểm mã băm ảnh ext4 từ manifest đã ký. Audit đọc ELF/manifest từ
+ảnh và tám tệp harness từ payload. Chỉ A4 của bộ âm khai báo lineage v2.
+Manager, rolling health và harness khớp. QEMU không chạy, bản ghi phiên
+bản lấy từ R36 sau khi executable và 38 đầu vào package khớp. Giữ nguyên
+source, deadline xác nhận 1.000 ms và mọi kiểm NOR. Workspace HEAD
+`3a1c988`, chưa commit hoặc chạy CI.
+
+Đã lưu bảy rootfs mỗi bộ trên Windows và kiểm SHA-256 sau giải nén.
+Bộ dương đã phục hồi đủ bảy rootfs từ bundle trên VM và khớp từng hash.
+Bộ reader v2 giữ bundle và ảnh boot trên VM, dùng archive Windows hoặc
+phục hồi rootfs từ bundle trước lượt chạy. Đã xóa khóa ký tạm, dọn sáu
+ảnh chuẩn bị được thay bằng ảnh cuối và thu gọn bốn raw slot mà không đổi
+SHA-256. VM còn 2.197.688.320 byte sau checkpoint. Kiểm dung lượng trước
+từng fork và kiểm thời hạn chứng chỉ LAB trước CP2.
+
+Hồ sơ ký Windows/Ubuntu khớp SHA-256
+`d6642d925863a657634a6f9376d2e9d996c4b81af9f421b3fcf43d7b14833075`.
+RL09 còn mở. Bước CP2 tiếp theo là B1 confirm, fork rollback tới receipt
+và đọc lại NOR, sau đó A4 → B5 qua quota, rollover/reclaim và cold readback.
+Ca reader v2 chạy từ A4/B3 của bộ âm. Hiện vẫn giới hạn native.
+[Hồ sơ ký](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-offline-signing.tar) ·
+[Rootfs dương](build/evidence/rl09-vmware-release-proof-20261207/r39-positive-rootfs-storage.tar.gz) ·
+[Rootfs reader v2](build/evidence/rl09-vmware-release-proof-20261207/r39-reader-v2-rootfs-storage.tar.gz) ·
+[Kết quả kỹ thuật](docs/development/rl09-job5-rolling-rollover-plan.md#r39-ký-và-kiểm-ảnh-cp2-trên-host).
+
+### RL09 R39 tiền kiểm dung lượng và staging A4 native (09/12/2026)
+
+Đã kiểm phục hồi 18 ảnh raw của R20/R21/R26 từ bundle đã ký. SHA-256 và
+kích thước khớp từng ảnh. Lưu audit sang Windows trước khi dọn bản raw
+dư, giải phóng khoảng 3,86 GB. Giữ bundle/manifest, ảnh R23 có inode dùng
+chung, snapshot R36 và hai bộ R39. Runner R39 đã ghim bundle và template
+policy A4 bằng `--stage-successor-inputs` trên snapshot B3 R36.
+
+Tiền kiểm hai nhánh cùng lúc trên đĩa B3 R36 đạt. Sáu đĩa mỗi nhánh khớp
+SHA-256, 21 tệp payload khớp trước khi dựng lại ảnh. Đỉnh cấp phát thêm
+2.798.407.680 byte và còn 3.209.719.808 byte ở thời điểm đó. Parent giữ
+nguyên SHA-256. Đã lưu bằng chứng, dọn hai nhánh thử, staging A4 và tệp
+chuyển script. VM còn 6.059.282.432 byte sau dọn, QEMU 0 process.
+
+Workspace HEAD `3a1c988`, chỉ cập nhật tài liệu và hồ sơ kiểm thử. Chưa
+commit/CI. CP2 cần chạy trên cohort R39 đã ký, kiểm lại dung lượng từ
+A4 trước các fork B5 và giữ gate rollback, quota, reader, rollover và
+cold readback. Đợt hiện tại vẫn chỉ native.
+[Audit phục hồi và staging](build/evidence/rl09-vmware-release-proof-20261207/r39-preflight-recovery-audit.tar) ·
+[Đo hai nhánh](build/evidence/rl09-vmware-release-proof-20261207/r39-storage-native-preflight.tar).
+
+### RL09 R39 CP2 QEMU đã duyệt (09/12/2026)
+
+Người dùng duyệt CP2 R39 trên Ubuntu VMware, giao chạy B1 rollback rồi
+A4 → B5. Giữ deadline xác nhận 1.000 ms và toàn bộ kiểm tra NOR. Bộ
+dương đã đối chiếu manifest và chứng chỉ còn hiệu lực trước boot.
+Startup QEMU đạt B → A → A. Runner xác minh startup Manager đúng boot,
+ảnh slot giữ nguyên và identity/credential giữ qua boot nguội. Chứng cứ
+đã sao sang Windows và khớp SHA-256.
+[Startup R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-startup.tar).
+
+B1 cài bundle đã ký và activate đạt. Thứ tự Root `reserve → hold →
+prepare → install → activate`, manifest và readback raw A0/B1 đạt.
+Lưu đầu vào, command, serial và kết quả trên Windows. Xác nhận boot B,
+cold reopen và rollback là các checkpoint kế tiếp.
+[Cài B1 R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b1-install.tar).
+
+Target B1 đã xác nhận ở slot B với receipt reason 12 và nhả source
+`observed`, error 0. Đọc lại dữ liệu dịch vụ đã seed trước OTA đạt.
+[Xác nhận B1 R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b1-target.tar).
+
+Fork cold B1 đã boot lại slot B với boot ID mới, giữ hai slot, dữ liệu và
+revision của source release. Runner ghi `cold_after_confirm_tested=true`.
+Đã ghim fork này làm parent cho rollback và lưu log/hash trên Windows.
+[Cold B1 R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b1-cold.tar).
+
+Rollback R39 chọn A sau ba lần B lỗi. Root ghi một intent và một plan,
+rồi hết hạn tại kiểm `activation` trước cấp grant (`remaining_ms=-2`,
+`stop=0`). Ngoại tuyến đọc head revision 17, chưa có receipt, NOR khớp
+preimage và chỉ thay hai boot counter. Đã lưu archive Windows, giữ
+state/NOR và cold parent. Hai raw slot trên nhánh lỗi là bản sao đã đối
+chiếu SHA với hai bản còn giữ. A2 đang chạy từ bản xác nhận B1 độc lập.
+[Rollback](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-rollback.tar) ·
+[Đối chiếu ngoại tuyến](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-rollback-offline.tar) ·
+[R40](docs/development/rl09-r25-integration-followup.md#r40-kiểm-lại-reserve-records-bằng-preimage-đã-ghim).
+
+A2 đã cài và activate đạt từ B1 đã xác nhận. Lưu staging/serial/command,
+manifest và hash ảnh sang Windows, sau đó dọn staging A2. Đang kiểm target
+A2 để đủ điều kiện mở B3. [Cài A2 R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a2-install.tar).
+
+Target A2 và kiểm ngoại tuyến đạt. Receipt đúng operation, toàn sector
+NOR khớp effect, một last-good, source release đã commit và đọc lại dữ
+liệu dịch vụ giữ nguyên. Đã lưu bằng chứng trên Windows. Tiếp tục ca quota
+B3 trước khi thu hồi archive.
+[Target A2](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a2-target.tar) ·
+[Ngoại tuyến A2](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a2-offline.tar).
+
+Fork quota B3 xác minh reserve bị chặn trước reclaim và trạng thái bảo
+vệ giữ nguyên. Đã lưu bằng chứng, dọn fork quota và bắt đầu cài B3 từ
+parent A2 đã xác nhận. [Quota B3](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b3-quota.tar).
+
+B3 thu hồi archive factory A0/B0, cài bundle, activate, xác nhận và nhả
+source đạt. Đọc ngoại tuyến có receipt đúng operation, toàn sector NOR
+khớp effect và last-good. Đã sao evidence sang Windows, dọn staging và
+parent A2 hết tham chiếu. A4 đang cài từ B3 đã xác nhận.
+[Cài B3](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b3-install.tar) ·
+[Target B3](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b3-target.tar) ·
+[Ngoại tuyến B3](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b3-offline.tar).
+
+A4 cài và activate đạt từ B3. Đã sao bằng chứng cài đặt và dọn staging.
+Target A4 đang xác nhận trên slot A trước khi tạo fork quota B5.
+[Cài A4](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a4-install.tar).
+
+A4 xác nhận, nhả source và đọc lại dữ liệu đạt. Kiểm ngoại tuyến khớp
+receipt, last-good và toàn sector NOR. Đã sao evidence và dọn parent B3
+hết tham chiếu. Fork quota B5 đang lấy chứng cứ từ cặp giữ A4/B3.
+[Target A4](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a4-target.tar) ·
+[Ngoại tuyến A4](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-a4-offline.tar).
+
+B5 quota âm đạt. B5 dương dừng sau khi head v3 đã commit đúng digest:
+hai handle suffix cũ vẫn giữ `flock` khi Root mở lại B3/A4. Manager vẫn
+ở v2, chưa có reserve B5, slot raw và NOR ngoài vùng biến môi trường
+không đổi. Giữ state/NOR lỗi và parent A4 đã xác minh. Ca reader v2 riêng
+tiếp tục từ startup của bộ ảnh âm R39 đã ký.
+[Quota B5](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b5-quota.tar) ·
+[Ngoại tuyến B5](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-b5-postpublish-offline.tar).
+
+### RL09 R40 native cho rollback và vòng đời khóa B5 (09/12/2026)
+
+Người dùng duyệt R40 và chuẩn bị song song với chuỗi QEMU đang chạy.
+R40 ghim exact envelope theo phiên Root cho kiểm foreground fallback
+và gộp sửa nhả đúng hai handle suffix khi reopen B5 theo kế hoạch đã duyệt.
+CP1 Ubuntu VMware đạt 45/45 RootJobRecord và 139/139 reader, lineage,
+rollback, rollover. Lượt đầu của phép đo dùng sai tên callback đếm verifier;
+chỉ sửa callback đếm trong regression trước khi chạy lại đạt. Deadline
+1 giây, các kiểm tra NOR, thứ tự publish và định dạng giữ nguyên. Đã lưu
+archive CP1 trên Windows, đối chiếu đủ 7 file nguồn và dọn tar chuyển tạm.
+Workspace HEAD `3a1c988`, chưa commit/CI.
+[CP1 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-native-cp1.tar).
+
+ARM64 build lại 3 helper bị ảnh hưởng, 8 helper giữ đúng byte R39. Đã
+đối chiếu 159 đầu vào chung native/ARM64 trong 172 đầu vào project ARM64
+thực tế. Đã chuyển 12 ảnh checkpoint R36 và 8 ảnh của hai nhánh lỗi R39
+sang archive Windows, phục hồi thử và so SHA-256 từng ảnh trước khi dọn
+bản sao trên VM. Parent A4 và B1 cold R39 vẫn giữ ở VM. Nhánh reader v2
+đã xác nhận A2 và đang cài B3. R40 ký bộ ảnh mới trên host, QEMU vẫn chạy
+tuần tự. RL09 còn mở.
+[Đối chiếu ARM64 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-arm64-parity.tar) ·
+[Di chuyển ảnh R36](build/evidence/rl09-vmware-release-proof-20261207/r40-storage-archive-verification.txt) ·
+[Di chuyển ảnh lỗi R39](build/evidence/rl09-vmware-release-proof-20261207/r40-failed-r39-storage-archive-verification.txt).
+
+Ký R40 hoàn tất 7/7. Đọc offline 7 ảnh đã ký xác nhận cả ba ELF mới,
+reader v3, raw rootfs và payload ghim đúng SHA. Hồ sơ bằng chứng ban đầu
+thiếu hai bảng SHA nên đã kiểm và đóng lại trên cùng bộ ảnh. Đã đối chiếu
+archive Windows, dọn khóa ký LAB, tar không hoàn chỉnh và đầu vào test tạm.
+Sáu đĩa gốc B1 R39 đã được lưu và kiểm phục hồi trên Windows. CP2 R40 chờ
+nhánh reader v2 R39 kết thúc rồi tự chạy startup, B1, cold, rollback và
+chuỗi A2 → B5 tuần tự trên cùng slot QEMU.
+[Hồ sơ ký R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-positive-signing.tar) ·
+[Bộ đĩa B1 R39](build/evidence/rl09-vmware-release-proof-20261207/r40-base-r39-storage-archive-verification.txt).
+
+Ca reader v2 R39 đã cài và xác nhận B3, dọn staging B3 và parent A2
+hết tham chiếu. Đã lưu và so SHA archive cài đặt, target và staging A4
+trên Windows. Guest A4 đang chạy để thiết lập cặp giữ A4/B3 cho ca
+reader floor của B5.
+[Cài B3 reader v2](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-reader-b3-install.tar) ·
+[Xác nhận B3 reader v2](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-reader-b3-target.tar).
+
+Ca âm reader v2 R39 đã đạt trên cặp A4/B3. Root từ chối B5 trước prepare,
+publish và reserve với `retained_reader_floor`. Kiểm namespace checkpoint,
+hai slot ký và vùng NOR khớp oracle. Đã lưu bằng chứng Windows, dọn bảy
+rootfs có bản lưu đúng SHA cùng ba ảnh raw trùng parent của ca âm. Giữ lại
+state/NOR của probe và snapshot A4. R40 bắt đầu startup QEMU sau khi kiểm
+slot trống. Còn rollback B1 và B5 dương đến cold reopen để xét đóng RL09.
+[Reader v2 R39](build/evidence/rl09-vmware-release-proof-20261207/r39-cp2-reader-v2-denied.tar).
+
+Startup QEMU R40 đạt. Đã niêm phong serial, report và SHA ảnh, rồi đối
+chiếu archive trên Windows. Đang cài B1 bằng bộ R40 đã ký. Hai ảnh active
+của parent B1 reader v2 R39 được dọn sau đối chiếu chính xác với rootfs
+đã ký trong archive. Giữ nguyên state/NOR và bằng chứng ca âm.
+[Startup R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-startup.tar).
+
+B1 R40 đã xác minh bundle, cài vào slot B và activate thành công. Đã sao
+bằng chứng cài đặt sang Windows và đối chiếu SHA. Đang xác nhận health
+và source release B1 trước cold reopen và rollback.
+[Cài B1 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b1-install.tar).
+
+B1 R40 hoàn tất health confirmation và source release. Report guest có
+receipt Root/updater, đọc lại các store dịch vụ, identity được bảo toàn
+và hai raw slot khớp. Archive đã xác minh trên Windows. CP2 đang làm cold
+reopen từ B1 đã xác nhận.
+[Xác nhận B1 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b1-target.tar).
+
+Cold reopen B1 R40 đạt trong guest, đã lưu serial, command và SHA ảnh
+sang Windows. Đang thử rollback trên một bản sao riêng để kiểm receipt,
+last-good và toàn sector NOR. Bản B1 đã xác nhận vẫn là parent của A2.
+[Cold B1 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b1-cold.tar).
+
+Rollback R40 chọn A sau ba lần B lỗi. Grant dừng ở `activation` khi
+`remaining_ms=-11` và `stop=0`. Đọc ngoại tuyến thấy head revision 17,
+một intent, một plan, zero receipt. NOR khớp preimage, đuôi NOR và hai
+raw slot khớp parent. Đã sao bằng chứng Windows và giữ snapshot rollback
+cùng cold parent. A2 đang cài từ bản B1 xác nhận riêng.
+[Rollback R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-rollback.tar) ·
+[Kiểm ngoại tuyến R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-rollback-offline.tar).
+
+### RL09 R41 tối ưu kiểm reserve records (09/12/2026)
+
+Người dùng duyệt sửa Linux durable files và test song song với R40.
+Phạm vi là so byte zero theo chunk và bỏ các lượt `stat` liền kề trùng
+descriptor tại cùng cut, giữ mọi kiểm đặt tên, owner, inode, extent và
+deadline trước NOR. Đã triển khai trong hai file được duyệt, đang chạy
+native CP1 và đo workload 64 reserve records.
+[Phạm vi và đo rollback](docs/development/rl09-r25-integration-followup.md#r41-giảm-chi-phí-kiểm-byte-zero-và-định-danh-reserve-records).
+
+R41 CP1 đạt 60/60 durable files, 45/45 RootJobRecord, 139/139 reader,
+rollback và rollover. Lượt đầu dùng thư mục sandbox tạm có owner sai;
+sửa quyền trên thư mục tạm rồi chạy lại đủ nhóm. Batch 64 record giảm
+trung vị từ khoảng 6,10 xuống 5,11 ms trên native. Đã đối chiếu hai file
+nguồn Windows/VM, lưu evidence và dọn tar chuyển tạm trên Windows.
+R40 đã xác nhận A2, nhả source và qua audit offline. Ca thiếu quota B3
+đã bị từ chối trước reserve, sau đó R40 bắt đầu cài B3 trên nhánh dương.
+[CP1 R41](build/evidence/rl09-vmware-release-proof-20261207/r41-native-cp1.tar) ·
+[Xác nhận A2 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-a2-offline.tar) ·
+[Quota B3 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b3-quota.tar).
+
+ARM64 R41 đã đối chiếu source durable files thật từ hai toolchain profile
+Root/Manager với native. Tái tạo byte ELF nền thành công rồi chỉ thay
+member `durable_files.cpp.o` trong hai archive đã ghim. Builder kiểm lại
+ba Root helper và một Manager, giữ các binary từ R40 khi link map xác nhận
+không nhận member đó. R41 đang ký mới, giữ một QEMU cho R40 đến terminal.
+[Đối chiếu ARM64 R41](build/evidence/rl09-vmware-release-proof-20261207/r41-arm64-parity.tar).
+
+Ký R41 đạt 7/7 và đọc lại cả ba Root helper cùng Manager từ từng ảnh
+đã ký. Reader v3, profile, kernel và harness khớp bộ đầu vào đã ghim.
+Đã lưu hai archive bằng chứng trên Windows, dọn khóa LAB và dữ liệu tạm
+CP1. Driver R41 đang chờ terminal của chuỗi R40 rồi chạy lại rollback B1
+trên đĩa R41 mới, một QEMU mỗi lúc.
+[Hồ sơ ký R41](build/evidence/rl09-vmware-release-proof-20261207/r41-cp2-positive-signing.tar) ·
+[Đọc lại ảnh R41](build/evidence/rl09-vmware-release-proof-20261207/r41-cp2-positive-signed-readback.tar).
+
+B3 R40 đã reclaim archive factory từ parent A2, cài bundle, activate,
+receipt, nhả source và đọc lại dịch vụ. Offline xác nhận last-good và
+NOR. Đã lưu proof Windows, dọn staging B3 và bản A2 hết tham chiếu.
+R40 tiếp tục A4 rồi kiểm B5 từ cặp giữ A4/B3.
+[Cài B3 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b3-install.tar) ·
+[Xác nhận ngoại tuyến B3 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b3-offline.tar).
+
+R41 kiểm cả executable reader-source native đạt 591, skip 1 ca mount
+do yêu cầu fixture loop ext4 riêng. Số này bao gồm nhóm 139 ca đã ghi ở
+CP1. Đã lưu log nguyên bản và đối chiếu SHA trên Windows.
+[R41 reader-source đầy đủ](build/evidence/rl09-vmware-release-proof-20261207/r41-native-full-reader-source.tar).
+
+A4 R40 đã cài, xác nhận, nhả source và đọc lại dữ liệu. Ngoại tuyến khớp
+receipt, last-good và toàn sector NOR. Đã sao hồ sơ Windows, dọn staging
+A4 và parent B3 không còn tham chiếu. B5 quota âm chạy từ snapshot A4/B3
+đã xác minh và độc lập với nhánh B5 dương kế tiếp.
+[Cài A4 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-a4-install.tar) ·
+[Xác nhận ngoại tuyến A4 R40](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-a4-offline.tar).
+
+B5 R40 qua quota âm và rollover dương. Root giữ B3/A4, thu hồi B1/A2,
+đọc lại checkpoint v3 và Manager v3, reserve và cài B5 vào B. Watchdog
+host kết thúc QEMU ở activate. Offline thấy checkpoint v3 đúng digest,
+Manager revision 22, reserve B5 và slot A/đuôi NOR giữ nguyên. Đã sao
+evidence và giữ ảnh dừng. Đề xuất R42 thay watchdog của đúng ca B5 host,
+chờ duyệt mã runner theo AGENTS.md.
+[Terminal B5](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b5-install.tar) ·
+[Readback B5](build/evidence/rl09-vmware-release-proof-20261207/r40-cp2-b5-postwatchdog-offline.tar) ·
+[Phạm vi R42](docs/development/rl09-job5-rolling-rollover-plan.md#r42-dành-thêm-thời-gian-host-cho-ca-b5-dương).
+
+Startup R41 dừng tại factory Manager trước `listening`. Kiểm object ARM64
+chứng minh archive Manager nền và object Root mới lệch một mục virtual
+`exchange_allocated_files` (216/224 byte). Bước relink trước đây mới kiểm
+ELF nền và NEEDED, đã bỏ sót ABI này. Cặp Root nền/R41 đều 224 byte. Đang
+ký lại bộ ảnh mới cho rollback với đúng Manager R40 và ba Root helper R41;
+không cần sửa thêm source. Không dùng ảnh startup R41 đã tiêu thụ.
+[Startup R41](build/evidence/rl09-vmware-release-proof-20261207/r41-cp2-startup.tar).
+
+Người dùng duyệt R42 watchdog host 1.500 giây cho riêng cài B5 dương.
+CP1 Ubuntu VMware 57/57, deadline confirm 1 giây và kiểm NOR nguyên.
+Tiền kiểm đầu so `inputs.json` đã thay đổi khi boot với hash khởi tạo;
+sửa đối chiếu bằng archive khởi tạo đúng và SHA ảnh A4 theo checkpoint.
+Không có guest R42 ở lần tiền kiểm lỗi. R43 đã ký/kiểm 7/7, startup QEMU
+đạt với exact byte Manager R40 và ba Root helper R41. R43 đang chạy B1
+và rollback. R42 chờ terminal R43 rồi chạy B5 từ snapshot A4 R40 trên
+cùng slot QEMU. Chưa gạch RL09.
+[CP1 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-native-cp1.tar) ·
+[Bằng chứng ABI](build/evidence/rl09-vmware-release-proof-20261207/r41-manager-abi-rejection.tar) ·
+[Đọc lại ảnh R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-positive-signed-readback.tar).
+
+R43 startup và signed install/activate B1 đã đạt trên QEMU. Đã lưu serial,
+report, command và SHA trên Windows. Đang xác nhận B1 rồi tạo cold snapshot
+cho rollback. R42 đã kiểm xong manifest khởi tạo R40, signed inputs gốc
+và SHA snapshot A4, tự nhận QEMU sau terminal của R43.
+[Startup R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-startup.tar) ·
+[Cài B1 R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-b1-install.tar).
+
+B1 R43 xác nhận health, nhả source, đọc lại dữ liệu và đạt cold reopen.
+Đã lưu hai archive Windows và ghim snapshot cold cho fork rollback.
+[Target B1 R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-b1-target.tar) ·
+[Cold B1 R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-b1-cold.tar).
+
+Rollback R43 đạt QEMU và readback ngoại tuyến. Sau ba boot B thất bại,
+A xác nhận và phát một effect tại 938,943 ms, NOR readback tại 950,429 ms.
+Head rev 19 có đúng một receipt, last-good và full sector khớp plan,
+đuôi NOR và hai raw slot khớp cold parent. Data, credential và source
+release đạt trong guest. Audit đầu dùng sai tên thư mục R40, đã chạy lại
+đúng file R43 khi guest dừng. Đã sao bằng chứng Windows. QEMU đã chuyển
+sang B5 R42 từ bản sao A4 R40 đã ghim.
+[Rollback R43](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-rollback.tar) ·
+[Rollback R43 ngoại tuyến](build/evidence/rl09-vmware-release-proof-20261207/r43-cp2-rollback-offline.tar) ·
+[Staging B5 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-stage.tar).
+
+B5 R42 đã lặp thành công prepare/publish checkpoint v3, rollover Manager,
+reclaim B1/A2, đọc lại suffix B3/A4 rồi reserve/cài/activate B5 bằng ảnh
+R40 đã ký. Hash parent A4 giữ nguyên. Đã lưu evidence cài, dọn staging và
+bắt đầu xác nhận B5 trên slot B trước khi kiểm offline và cold reopen.
+[Cài B5 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-install.tar).
+
+Target B5 R42 đạt receipt, last-good, source release và service readback.
+Root gửi đúng một effect ở 954,015 ms và đọc lại NOR ở 965,556 ms. Offline
+kiểm toàn sector đúng plan xác nhận, slot A4/B5 và Manager v3. Đã lưu hai
+archive Windows. Đang chạy cold reopen độc lập từ B5 đã xác nhận.
+[Target B5 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-target.tar) ·
+[Ngoại tuyến B5 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-offline.tar).
+
+Cold reopen chọn đúng B5 và đọc Root trạng thái đã commit. Ca kiểm dừng ở
+`PRAGMA integrity_check` của SQLite archive IEC104 khi Connector đang
+chạy. Đã lưu serial và SHA ảnh, giữ B5 đã xác nhận và cold fork thất bại.
+Đang đối chiếu SQLite trên bản sao read-only. Đề xuất R44 đọc archive sau
+clean stop của Connector, chỉ ở harness cold và chờ duyệt source.
+[Terminal cold B5 R42](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-cold.tar).
+
+Đối chiếu offline đọc hai bản sao B5 đã xác nhận và cold fork đã dừng.
+Hai archive SQLite đạt integrity, giữ đúng bốn hàng và lineage theo
+witness trước OTA. Cursor giữ 1, sequence 716 → 734. SHA ảnh gốc giữ
+nguyên. Đã lưu bằng chứng và dọn toàn bộ tệp SQLite/WAL/witness và bản
+sao ext4 tạm. RL09 còn report cold tích hợp, chờ người dùng duyệt R44.
+[Đối chiếu witness cold B5](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-cold-sqlite-witness.tar).
+
+Đã kiểm thêm selection, install context, Manager registry, health head
+và lineage bank trên bản sao ext4 của B5 đã xác nhận và cold fork. Cả
+hai khớp SHA lúc xác nhận. Raw A4/B5 khớp ảnh đã ký, NOR ngoài env giữ
+nguyên và `BOOT_B_LEFT` chỉ giảm tự nhiên 3 → 2. Đã sao proof Windows,
+dọn hai bản sao tạm, giữ ảnh gốc. Checkpoint này chỉ đọc mã và ảnh, cập
+nhật Markdown. Ca cold end-to-end vẫn chờ duyệt R44.
+[Đối chiếu Root/slot/NOR cold B5](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-cold-protected-audit.tar).
+
+Thử lại một lần bằng runner R42 đã duyệt từ fork mới của B5 đã xác nhận.
+QEMU kết thúc với lỗi `OperationalError` ở đúng phép kiểm SQLite lúc
+Connector còn chạy. Đã kiểm SHA B5 gốc và fork lỗi đầu giữ nguyên, sao
+serial và hash lần thử lại sang Windows. Dọn ba đĩa trùng exact bytes
+với parent, giữ state/NOR và log lỗi. Chờ duyệt R44 trước khi sửa
+harness, chạy native và boot lại từ B5. Không có QEMU còn chạy.
+[Lần thử lại cold B5](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-cold-retry.tar).
+
+Tiền kiểm R44 đã ghim bảy tệp snapshot B5 đã xác nhận, cả bảy bundle R40
+đã ký, hai runner host R42 và tám tệp harness so giữa source đã mount,
+payload-stage và payload ext4 thực. Ghi manifest cùng SHA trên Windows.
+Chưa sửa harness hay khởi động QEMU cho R44 khi chờ duyệt phạm vi.
+[Đầu vào cold B5](build/evidence/rl09-vmware-release-proof-20261207/r42-cp2-b5-cold-baseline.tar).
+
+Người dùng duyệt R44. Đã sửa harness cold B5 để lưu trạng thái Runtime,
+dừng sạch Connector qua Supervisor rồi đọc kho cấu hình, archive và
+credential trước khi kiểm lại Root state và NOR. Native Ubuntu VMware
+đạt 57/57. Đã sao evidence, ghi SHA hai tệp R44 đã kiểm. QEMU dùng fork
+mới từ snapshot B5 đã xác nhận, giữ các bundle và runner host đã ghim.
+[CP1 R44](build/evidence/rl09-vmware-release-proof-20261207/r44-native-cp1.tar).
+
+### Chốt RL09 ngày 09/12/2026
+
+R44 CP2 cold reopen B5 đạt, runner và probe đều thoát 0. Đọc lại đủ 4
+dòng IEC104, cursor 1, sequence 719, config, polling, time và credential
+theo witness. Root state, hai raw slot, vùng NOR ngoài boot environment
+và toàn bộ snapshot B5 gốc khớp bằng chứng đã ghim. Cold reopen có 0
+dispatch effect. Đã lưu và so SHA của log, report và provenance giữa
+VMware và Windows. Sau khi xác nhận QEMU đã dừng, dọn staging và ba bản
+sao ảnh giống từng byte với B5 gốc. Giữ snapshot gốc, state/NOR/payload
+cold, bằng chứng và cache còn cần.
+[R44 CP2](build/evidence/rl09-vmware-release-proof-20261207/r44-cp2-b5-cold.tar),
+[provenance](build/evidence/rl09-vmware-release-proof-20261207/r44-cp2-b5-cold-provenance.tar).
+
+Đã đối chiếu confirm/release B1 → A2 → B3 → A4 → B5, rollback R43,
+reader v2 R39, quota âm R40, rollover và signed B5 R42, cold R44. Gạch
+RL09 trên roadmap ở phạm vi OTA back-end QEMU ARM64 trên Ubuntu VMware.
+Deadline xác nhận giữ 1 giây. Board/HIL và OTA fault matrix thuộc nghiệm
+thu riêng. Checkpoint lưu tại workspace, chưa commit hoặc chạy CI.
+[Nghiệm thu và bằng chứng RL09](docs/development/rl09-remaining-integrated-gates-plan.md#nghiệm-thu-rl09-trên-ubuntu-vmware).
+
+### RL10 — duyệt quy tắc lỗi truyền gói và kiểm baseline native
+
+Người dùng duyệt báo lỗi, dọn phần gói dở và tải lại từ byte 0 nếu tải
+HTTPS hoặc upload qua Web local bị ngắt. Khi đã bắt đầu cài hoặc boot thử,
+job tiếp tục theo trạng thái bền vững. Đã cập nhật RL06, OTA-T04/T05/T14
+và hướng dẫn nhận gói trong roadmap. Bước thử dùng source hiện có.
+
+Ubuntu VMware 22.04.5 x86_64, toolchain Noble cô lập, build Debug hai
+target thành công. Staging đạt 28/28; updater lab đạt 9/9 ca process.
+Tệp staging chính khớp Windows và mirror. Process dùng snapshot lab trên
+VM theo manifest. Đã sao log/hash, dọn staging và thư mục tạm sau khi đối
+chiếu archive, giữ cache incremental. Lượt này chỉ sửa Markdown, chưa
+commit hoặc chạy CI. Thiếu downloader HTTPS và route upload OTA để thử
+ngắt truyền end-to-end. RL10 tiếp tục mở ở checkpoint tích hợp.
+[Kế hoạch RL10](docs/development/rl10-ota-transfer-interruption-plan.md),
+[bằng chứng native](build/evidence/rl10-ota-transfer-20261209/rl10-native-baseline.tar).
+
+### RL10 — CP1 downloader HTTPS và route upload Web local
+
+Đã triển khai phạm vi người dùng duyệt. HTTPS/libcurl và route admin
+`POST /api/v1/ota/upload` chuyển gói vào một owner staging dùng chung;
+Web relay qua Unix socket kiểm UID hai đầu. Cả hai đường dọn incoming lỗi,
+thử lại từ byte 0, publish đúng size/SHA và giữ artifact đã ready khi
+request mới bị chặn. Staging hoàn chỉnh được bàn giao để xác minh và
+admission theo bước OTA hiện có.
+
+Ubuntu VMware Debug đạt staging 29/29, Web CTest 3/3 và updater lab
+cô lập mạng 9/9. Ca HTTPS và Web thực đã ngắt giữa body rồi nhận lại
+gói B5 đã ký 51.156.812 byte, khớp SHA của RL09. Kiểm lại 20 source
+input khớp SHA Windows/VM. Lưu riêng mã lỗi wrapper dùng nhầm thư mục
+checksum và kết quả parity đúng. Bằng chứng đã sao và xác minh SHA;
+dọn bản chuyển, khóa và staging tạm, giữ cache incremental. Không commit
+hoặc chạy CI. Bước còn lại là CP2 nối admission/cài/boot A/B với hai đường
+mới và đối chiếu OTA-T15 theo backend.
+[Kết quả CP1 RL10](docs/development/rl10-ota-transfer-interruption-plan.md#cp1-nhận-gói-trên-ubuntu-vmware),
+[archive bằng chứng](build/evidence/rl10-ota-transfer-20261209/rl10-ingress-cp1-vmware.tar).
+
+### RL10 CP2 — lần đầu HTTPS trên QEMU
+
+Hai đường HTTPS và Web local đã tạo artifact B1 51.156.812 byte khớp
+SHA của cohort RL09 R43. Từ mốc startup A0/B0 chung, cài và activate B1
+từ artifact HTTPS đạt. QMP hạ WAN khi QEMU đã ghi 4.161.536 byte vào
+slot B. Installer cùng job tiếp tục tới 268.435.456 byte và hoàn tất.
+Boot B sau đó cũng bị hạ WAN trước kết quả health.
+
+Lần boot HTTPS đã đọc lại NOR sau hiệu ứng ở 893,261 ms, nhưng Root từ
+chối hoàn tất khi phiên record đã mất hiệu lực. Sau nhiều lần cùng lỗi,
+dừng đúng guest của ca này để nhánh Web chạy. Đọc ngoại tuyến trên bản
+sao sau khi dừng thấy NOR khớp plan, đã có intent, chưa có receipt hoặc
+last-good. Hai raw slot vẫn khớp A0/B1. Giữ trạng thái này là
+indeterminate, giữ giới hạn 1 giây và chưa kết luận WAN gây ra lỗi
+phiên record. Checkpoint này đã sao bằng chứng và kiểm SHA-256.
+[Bằng chứng lần HTTPS](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-https-first-attempt.tar).
+
+### RL10 CP2 — Web xác nhận B và rollback A với WAN ngắt
+
+Nhánh Web cài/activate hoàn tất sau khi QMP hạ WAN ở 5.201.920 byte
+ghi vào slot B; tổng ghi 268.435.456 byte. Boot B với WAN ngắt đã
+confirm và nhả source. Cold reopen đạt; ba B startup lỗi cục bộ sau đó
+dùng hết lượt thử, về A và xác nhận source khi WAN vẫn ngắt. Kiểm trên
+bản sao sau QEMU xác minh receipt/last-good và toàn sector NOR ở B và A.
+Vùng NOR ngoài env, hai slot đã ký và credential giữ nguyên. Đã sao và
+kiểm SHA archive. Runner native 55/55, test mới 3/3. Đang chạy một lần
+HTTPS từ fork mới của startup và giữ nguyên lần indeterminate đầu.
+[Bằng chứng Web CP2](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-web-confirm-rollback.tar).
+
+### RL10 CP2 — HTTPS chạy lại và đối chứng đã kết thúc
+
+HTTPS chạy lại cài và activate B1 khi hạ WAN trong lúc ghi slot, sau đó
+fork snapshot đã activate cho ca hạ WAN ở boot thử và ca giữ WAN. Ca hạ
+WAN đọc lại NOR ở 895,486 ms rồi lặp `protected_session`. Offline xác
+minh plan/intent và effect trên toàn sector NOR, thiếu receipt/last-good.
+Ca đối chứng cùng preimage giữ WAN đã confirm B và nhả source; kiểm
+offline receipt/last-good đúng operation và toàn sector. Cả hai raw slot
+giữ theo cohort signed. Chưa xác định lệnh Root nào làm session mất
+hiệu lực đầu tiên. Giữ deadline 1 giây và quyền NOR hiện hành.
+
+Đã đối chiếu SHA ba archive, dọn tar chuyển, scratch ngoại tuyến và
+socket QMP. QEMU đã dừng. Giữ ảnh gốc, snapshot đã activate và raw state
+của hai lần HTTPS indeterminate. CP2 chưa đạt gate HTTPS xác nhận boot B
+khi WAN bị hạ; phạm vi sửa Root cần duyệt riêng. Chưa commit/CI.
+[HTTPS chạy lại, đối chứng và audit](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-https-retry-control.tar).
+
+### RL10 CP2 — Root receipt trên Ubuntu VMware (09/12/2026)
+
+Người dùng duyệt sửa Root receipt, test native rồi replay HTTPS hạ WAN từ
+snapshot B1 đã activate. Trace hai lần lỗi vào publisher sau khi đọc NOR
+và rời confirm sát hạn cũ. Bản vá chuyển ghi receipt và last-good của
+rolling sang inspect xác thực, dùng kết quả đã đọc lại sau khi reap
+writer. Giữ deadline 1 giây, kiểm tra NOR và contract fixed/legacy.
+Native 592 pass, 1 skip loop device. ARM64 build thành công, so baseline
+signed B1 và closure chỉ khác ba file helper đã vá.
+
+QEMU boot B từ fork đúng hash và hạ WAN qua QMP. Guard identity từ chối
+helper LAB nạp từ payload trước khi Root xác nhận. Audit offline thấy
+head health, cặp slot và NOR ngoài environment đúng preimage. Chỉ biến
+`BOOT_B_LEFT` giảm 1 → 0. QEMU terminal, CP2 còn mở. Archive 33 mục tại
+`/var/tmp/rl10-checkpoint-evidence-20261209/rl10-cp2-root-receipt.tar`,
+SHA-256 `c79586caae52c67acabf6bd645d7c1b5ad45c9a969547c859c62bbefba95033e`.
+Auto-review chặn tải về Windows vì workspace hết credits. Đã kiểm archive
+trên VM và thu hồi khoảng 1,38 GiB của checkpoint. Giữ snapshot trước
+trial, helper ARM64 và cache incremental. Chưa commit/CI.
+
+Bước tiếp theo đề xuất ký lại cohort LAB với helper trong B1, cài HTTPS
+và activate để có snapshot mới, rồi kiểm receipt, last-good, source release
+và toàn sector NOR khi boot B hạ WAN. [Kế hoạch RL10](docs/development/rl10-ota-transfer-interruption-plan.md).
+
+### RL10 CP2 — ký bộ ảnh LAB cho ca HTTPS (09/12/2026)
+
+Người dùng duyệt ký lại bộ ảnh LAB và chạy HTTPS với WAN bị hạ lúc cài
+và boot thử. Bộ ảnh A0/B0/B1/A2 dùng helper ARM64 đã kiểm native ở checkpoint
+trước. Codesign và đọc ngoại tuyến rootfs xác minh đủ bốn bundle, CA LAB,
+manifest, hash ảnh, helper Root, reader note và Manager. B1 chứa helper
+đã vá SHA-256 `03faf9bb03ce8b65a6343cc9613189075c50d1812e19b3138d914da40f96e583`.
+Không chạy guest trong bước ký. Đã xóa khóa ký tạm sau khi xác minh và
+chuyển archive 26 mục về Windows, SHA-256
+`5abe07c3c7dab54950f04476f380a0d78da0e58f09ed04c2f72dfb1591f8fadc`.
+[Bằng chứng ký LAB](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-signed-b1-provenance.tar).
+Đã chuyển về Windows cả archive Root receipt ở checkpoint trước và xác
+minh SHA khớp bản trên VM. [Bằng chứng Root receipt](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-root-receipt.tar).
+
+### RL10 CP2 — HTTPS xác nhận B khi WAN bị hạ (09/12/2026)
+
+CP2 LAB đạt trên QEMU ARM64/Ubuntu VMware. Native dùng lại 592 pass và
+1 skip loop device của đúng helper đã build. Downloader tải qua HTTPS và
+Root installer nhận đúng gói B1 đã ký. WAN hạ tại 6.774.784 byte đã ghi
+trên slot B. Install ghi xong 268.435.456 byte và activate. Boot thử từ
+fork đã hash hạ WAN khi guest xác nhận chọn slot B. QEMU exit 0, Main báo
+`receipt_verified`, Root nhả source và giữ dữ liệu/credential.
+
+Audit sau khi guest dừng đạt. Confirm dùng deadline 1.000 ms, chỉ một
+dispatch ghi NOR, sector readback ở 900,153 ms sau khi Root vào. Hai
+inspect ghi receipt và last-good với zero dispatch. Hash hai raw slot,
+vùng NOR được bảo vệ và snapshot trước thử giữ nguyên. Giữ evidence
+Web confirm/cold/rollback của cohort trước. Archive 44 mục xác minh SHA
+`69f48036fddc716de18f12c63c95f0a5d460b6d3d05a2f824a3a932200e011f3`
+trên VMware và Windows. Thu hồi 1.361.792 KiB tệp tạo ảnh, staging và
+cache Python. Giữ signed bundle và snapshot nghiệm thu. Chưa commit/CI.
+[Bằng chứng CP2 HTTPS](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-https-wan-off-signed.tar).
+
+RL10 còn mở cho OTA-T15 với backend phát hành và phần còn thiếu của
+ma trận OTA-T01–T16.
+
+### RL10 OTA-T15 — đối chiếu báo cáo và ma trận (09/12/2026)
+
+Người dùng duyệt kiểm backend nhận installed, confirmed và rolled-back
+sau mất mạng/reboot/gửi lại. Khảo sát source, config và build targets
+chưa thấy OTA reporter hoặc cấu hình receiver staging/contract ACK.
+Chạy updater LAB native trong network namespace riêng trên Ubuntu VMware
+đạt 9/9, gồm lost ACK cục bộ, restart, rollback pending và zero duplicate
+effect. Đối chiếu các archive HTTPS/Web đã kiểm SHA cho installed, xác
+nhận B, cold reopen boot ID mới và fallback A. Server receive/dedup chưa
+chạy. Evidence archive sáu mục SHA-256
+`c10256a51f1637cb7ccb47b7be057038eeac4f33cb8c8fcc32357ffcad31be54`
+khớp VMware/Windows. Đã dọn scratch VM sau khi lưu bằng chứng. Không
+đổi mã hay chạy QEMU mới.
+
+Đã rà đủ OTA-T01–T16, ghi ca cần chạy thêm và phạm vi board/HIL.
+OTA-T15 và RL10 vẫn mở. Cần đầu nhận staging, contract publish/ACK và
+quyền đọc lại kết quả commit theo danh tính test. [Bằng chứng native](build/evidence/rl10-ota-transfer-20261209/rl10-ota-t15-local-recovery.tar) ·
+[Ma trận RL10](docs/development/rl10-ota-transfer-interruption-plan.md#đối-chiếu-ma-trận-đóng-rl10).
+
+### RL10 OTA-T15 — đề xuất dựng staging nội bộ (09/12/2026)
+
+Người dùng yêu cầu tự dựng đầu nhận staging trong Ubuntu VMware và kiểm
+mất mạng, reboot, gửi trùng. VM đã xác minh mở được cổng loopback, có
+Python/TLS/SQLite và snapshot OTA đã dừng. Đọc rootfs B1 thấy module TLS
+và SQLite. Runner hiện có fault WAN qua QMP. Khảo sát chỉ đọc, không
+tạo service, code, DB, key hoặc guest mới. Đề xuất đầu nhận HTTPS/SQLite
+và reporter LAB chọn receipt đã xác minh, giữ deadline 1 giây và guard
+NOR. Tài liệu liệt kê file dự kiến và cả CP1/CP2. Chờ duyệt phạm vi mới
+theo AGENTS.md rồi triển khai trong một lượt. [Phương án staging OTA-T15](docs/development/rl10-ota-transfer-interruption-plan.md#phương-án-dựng-staging-ota-t15-trên-ubuntu-vmware).
+
+### RL10 OTA-T15 — staging và reporter native (09/12/2026)
+
+Người dùng duyệt staging LAB và QEMU kiểm đủ ba trạng thái. Đã triển khai
+receiver HTTPS/SQLite, outbox trong guest và fault hook QMP opt-in.
+CP1 native Ubuntu VMware 7/7. Preflight đọc exact receipt install và
+health từ disk đã kiểm, dùng đúng frame header. Không sửa binary Root,
+deadline hay journal OTA. Archive CP1 có 11 mục, SHA-256
+`ab4e83102ab779917b084006b0406584c1fe822e55c45e12e590cc6837659735`
+đã khớp VMware/Windows. Dọn ba thư mục thử lỗi đã dừng, giữ ca CP2 và
+snapshot B1 gốc. [Evidence CP1](build/evidence/rl10-ota-transfer-20261209/rl10-ota-t15-lab-cp1.tar).
+
+### RL10 OTA-T15 LAB — nghiệm thu QEMU ARM64 (09/12/2026)
+
+OTA-T15 LAB đạt trên Ubuntu VMware. Fork từ snapshot B1 đã ký, đọc
+receipt cài đặt gốc, chạy confirm B và ghi hai event vào outbox. QMP hạ
+WAN trước khi gửi. Boot lại B, mở WAN và xác minh server mất ACK sau từng
+commit. Reporter gửi lại đúng event ID và server ACK dữ liệu đã lưu. Tiếp
+tục ba boot B lỗi, fallback A xác minh dữ liệu, giữ `rolled_back` trong
+outbox khi WAN tắt rồi boot lại A để gửi và xử lý mất ACK. Final receiver
+readback có ba bản ghi bền vững, ba lần gửi lại đã ACK và một job ở
+`rolled_back`. QEMU và audit exit 0.
+
+Deadline 1.000 ms và guard NOR giữ nguyên. Trial B, cold B và fallback A
+đọc lại NOR sau 895,412 / 968,841 / 959,717 ms kể từ khi Root vào confirm,
+mỗi pha có một effect. Audit độc lập khớp receipt/last-good, toàn sector,
+NOR bảo vệ và hash ảnh A/B. Reboot chỉ để báo cáo tiêu thụ một lượt boot
+A theo bootloader. Archive 43 mục SHA-256
+`bbb8561af9c19304e89b05c513eae2172515cd91ff669e21a995ea5df265b63f`
+đã khớp VMware/Windows. Dọn 4.654.624 KiB scratch của CP2, gồm receiver
+DB/key, credential payload và ảnh fork. Giữ snapshot B1 gốc và archive.
+[Evidence CP2 OTA-T15 LAB](build/evidence/rl10-ota-transfer-20261209/rl10-ota-t15-lab-cp2.tar).
+
+RL10 tiếp tục mở cho backend phát hành thực và các ca còn thiếu trong
+ma trận. Chưa commit/CI.
+
+## OP01/NB02 ghi nhận lưu-gửi lại nhiều đích (08/12/2026)
+
+Người dùng xác nhận server hiện tại nhận một gói chứa toàn bộ thiết bị mỗi
+120s; mất mạng phải giữ gói để gửi sau. Các SCADA khác có chu kỳ/format riêng
+và cũng cần lưu chờ gửi. Đã bổ sung mục8 của
+`docs/development/op01-history-data-v1-proposal.md` và ranh giới tương ứng
+trong `op01-history-writer-plan.md`: history Manager tách outbox/archive
+Connector, mỗi đích có progress/ACK/retry/quota độc lập; commit record trước
+queued/gửi; retry giữ nội dung nghiệp vụ/time/identity và frame encode đúng
+phiên giao thức. Không đổi format SolarBK hoặc coi120s là average120s.
+
+Đối chiếu contract IEC104 hiện có: peer/cursor/replay riêng, ACK APCI không
+chứng minh server đã lưu DB; capture lab có batch RAM trước flush. Không
+coi là đã đáp ứng multi-destination hoặc durability mọi mẫu. Ghi gate cho
+replay phía SCADA, offline/full/kill/ACK duplicate, đổi endpoint/profile và
+payload bounds. Latest/aggregate, offline retention/quota và receipt đầu
+cuối còn cần chốt trước source. Không tự mở source OP01/NB02.
+
+Checkpoint chỉ tài liệu: kiểm nội dung/link/diff, không build/VM/test hoặc
+sửa XLSX/source/schema. Không tạo scratch/build output mới để dọn; giữ
+artifact/evidence cũ. Không gửi Admin Coordinator. Bước tiếp theo là chốt
+contract nhiều đích và kế hoạch file/API/test trước triển khai.
+
+## OP01/NB02 rà soát tối ưu cấu trúc lưu (08/12/2026)
+
+Người dùng yêu cầu xem lại cấu trúc lưu sau khi chốt server120s full fleet
+và nhiều SCADA khác chu kỳ/format đều giữ dữ liệu khi offline. Khảo sát
+roadmap8.2/19.3, snapshot/config contracts, EventJournal và IEC104 archive;
+đọc thêm MPE1/cloud telemetry/SD outbox ở Aster tham chiếu, không sửa project
+đó hoặc chạy tests. Source Aster online publish trước rồi store khi thiếu
+ACK; đây là điểm khác đề xuất Linux durable-before-send, không gọi baseline
+đó là proof queued receipt bền vững cho mọi capture.
+
+Đã soạn `docs/architecture/telemetry-storage-proposal.md`, nối từ technical
+proposal và writer plan: live RAM, history Manager với metadata ID/bảng chung,
+delivery Connector tự giữ envelope/record đủ replay và progress từng đích;
+giữ IEC104/event DB hiện có. Đề xuất index series/time, cursor/sequence,
+export bounded và retention lease khi cần consistency; không coi high-water
+mark tự chống prune. WAL/FULL, receipt riêng từng DB, group commit hữu hạn,
+ACK/dedup/GC/quota và reclaim được phân biệt rõ. Chưa khóa DDL hoặc tự thêm
+nén/blob dedup/time-sharding; chỉ mở khi benchmark chứng minh cần.
+
+Phép tính minh họa:50×10 point/phút =720.000 row/ngày,21,6 triệu/30 ngày.
+Server720 gói/ngày; giả định100KiB/gói thì payload70,31MiB/ngày,492,19MiB
+trong7 ngày. SCADA1s/1KiB ví dụ84,38MiB/ngày. Chưa gồm index/WAL/FS hoặc
+headroom; không nhận2GiB đủ30 ngày. Đây là arithmetic, không benchmark.
+
+Source Aster đã đọc được pin SHA256:
+
+- `mqtt_publish_envelope.hpp`: `449a07b8ccbdc886ac2e15a6409d45bc419df3e5138da9793257ce51838bd177`.
+- `cloud_telemetry.cpp`: `6ef513958d76f418dbc2a539f78162d346dc06535e02b47d3f73cb0349dad0d5`.
+- `mqtt_outbox_storage.cpp`: `82ec43fc59e0b1aa096354f41382bc22a45520ff4bb2b53f36c5672a4dc4ef85`.
+
+Workspace HEAD `3a1c988` có các thay đổi song song, không commit/CI trong lượt
+này. Checkpoint chỉ Markdown, kiểm nội dung/link/diff; không source/schema/
+XLSX, DB, build, VM/QEMU hoặc native benchmark mới. Không tạo scratch/output
+bỏ dở để cleanup; giữ nguyên artifacts/cache đang tham chiếu. Không báo Admin
+Coordinator. Bước tiếp: chốt yêu cầu retention/offline/ACK và duyệt CP0
+candidate schema/API/benchmark trước source theo phạm vi OP01/NB02 riêng.
+
+## OP01/NB02 cấu hình lưu đề nghị cho đợt thử nghiệm v1
+
+Rà lại đề xuất theo nhu cầu xem realtime, xuất lịch sử từng thiết bị và
+gửi bù nhiều đích. Phương án đề nghị dùng một snapshot mới nhất trong RAM
+theo thiết bị, SQLite history chỉ cho các điểm cần xuất và outbox bền vững
+riêng theo từng đích. Server tiếp tục là một gói toàn thiết bị mỗi 120 giây.
+SCADA có nhịp, kênh replay, ACK và hạn mức riêng. History và outbox có quota
+riêng. XLSX v3 dùng đối chiếu field và mapping.
+
+Pilot history đề nghị 3 chuỗi inverter (công suất AC tổng, công tơ điện năng
+phát tích lũy và nhiệt độ nội bộ khi có), trạng thái/lỗi ghi khi đổi. Bản
+tổng hợp phút thử 7 ngày, đo phương án 30 ngày, các tầng 15 phút và ngày có
+mục tiêu 180/730 ngày theo quota và kết quả đo. Raw và MPPT chi tiết tắt mặc
+định, raw có thể bật theo kênh trong ca chẩn đoán. Với 50 inverter, phép
+tính tầng phút là 216.000 dòng/ngày, 1.512.000 dòng/7 ngày và 6.480.000
+dòng/30 ngày theo giả định một dòng mỗi chuỗi mỗi cửa sổ. Bài thử NB02 dùng
+5.040 gói server cho 7 ngày offline. Đây là cấu hình và tải đề nghị để đo.
+
+Đã cập nhật `docs/architecture/telemetry-storage-proposal.md`,
+`docs/development/op01-history-data-v1-proposal.md` và kế hoạch writer.
+Checkpoint Markdown. Kiểm nội dung, link và phép tính. Bước sau khi duyệt
+là CP0 và benchmark theo từng scope OP01/NB02.
+
+## OP01/NB02 đề xuất chi tiết bảng ghi telemetry (09/12/2026)
+
+Theo yêu cầu người dùng, bổ sung
+`docs/architecture/telemetry-record-schema-proposal.md` và liên kết từ đề
+xuất storage/kế hoạch writer. Đặc tả tách snapshot Runtime trong RAM,
+SQLite History của Manager và SQLite Delivery cùng archive theo giao thức
+của Connector. Mô tả từng bảng, khóa logic, kiểu và thời điểm ghi, CSV,
+các dòng inverter minh họa và ví dụ gửi bù cùng packet identity. Chốt ở
+mức đề xuất các trường hợp thêm hãng/thiết bị, đổi profile, thay hoặc xóa
+thiết bị, nhiều PCC, MPPT/instance và nhiều đích có ACK/cadence riêng.
+
+Đối chiếu PointId/unit với catalog, binding/quality với DeviceSnapshot và
+replay với contract Aster/IEC104 đã đọc. Kiểm tài liệu, link, UTC và phép
+tính mẫu: công suất trung bình 24.000 W ở coverage 55/60 giây, delta
+counter 400 Wh, 50/200 inverter khoảng 1.512.000/6.048.000 dòng lịch sử
+phút trong 7 ngày và 5.040 gói server trong 7 ngày offline. Đây là ví dụ
+thiết kế và tải thử, chưa có số dung lượng/hiệu năng nghiệm thu.
+
+Checkpoint tài liệu trên HEAD `3a1c988`. Kiểm link, định dạng bảng, diff
+và phép tính, không chạy build/test/CI. Không phát sinh tệp tạm. CP0 OP01
+và NB02 sẽ chốt khóa vật lý, kiểu lưu và quota bằng fixture riêng.
+
+## RL10 kiểm bổ sung OTA-T01–T16 trên Ubuntu VMware (09/12/2026)
+
+Theo yêu cầu người dùng, rà ma trận và chạy các ca có đầu vào trên Ubuntu
+22.04.5 LTS. Checkpoint native dùng fixture LAB và bundle B1 đã ký. Giữ
+kết quả QEMU RL09, RL10 CP2 và OTA-T15 LAB theo archive hiện có. Phạm vi
+lượt này gồm test và tài liệu. HEAD `3a1c988`, không có commit hay lượt CI
+mới, không có lần boot QEMU mới.
+
+- RAUC **10/10**, chuyển CA LAB **6/6**, slot file đối chứng giữ nguyên
+  SHA. Hai executable cài/trial từ chối 20 lời gọi thiếu hoặc sai context.
+- HTTPS và Web local đều phục hồi sau khi process ghi dừng giữa body.
+  Job cạnh tranh bị báo `busy`; lần mới nhận đủ B1 từ byte 0. HTTPS trả
+  lỗi đúng cho URL thử nghiệm hết hạn và nội dung sai hash.
+- Staging **7/7**, confirmation **9/9**, compatibility **5/5**, trial
+  health **4/4**, service health **4/4**, arbitration **4/4**, supervisor
+  đạt năm điều kiện. RAUC fixture đạt khi dùng `mksquashfs` LAB đã pin.
+
+Archive `build/evidence/rl10-ota-transfer-20261209/rl10-ota-matrix-vmware-native.tar`
+SHA-256 `a941712a840eeb3eac66f1a2fa8bf5e49a32f5e3de165676c967ece9a7082f4a`.
+Đã kiểm SHA archive hai đầu và 59 digest trong manifest. Dọn khoảng 50 MiB
+scratch VM, gồm key LAB, fixture và output tạm. Giữ bằng chứng, cache và
+snapshot B1 đang tham chiếu.
+
+RL10 còn mở. Backend phát hành cần cho T05/T15 và lý do rollback online
+T07. T02/T03/T13 cần đầu vào trust/profile phát hành. Board/HIL cần cho
+T06/T09/T16 và đối chiếu T01/T07/T12 trên target. T04/T10/T11/T14 còn
+ca tích hợp LAB; T07/T08 còn fixture lỗi/phụ thuộc theo profile. Chi tiết
+trong [ma trận RL10](docs/development/rl10-ota-transfer-interruption-plan.md#đối-chiếu-ma-trận-đóng-rl10).
+
+## RL10 chuẩn bị T04, T10, T11 và T14 trên VMware (09/12/2026)
+
+Người dùng ưu tiên T04 reboot QEMU giữa lúc truyền, rồi T10, T11 và T14.
+Backend phát hành và board để sau. Kiểm chỉ đọc raw A0/B1 đã ký thấy ảnh
+guest hiện thiếu hai executable nhận gói. Runner CP2 nhận gói trên host.
+T04 reboot trong guest cần thêm gói ARM64 và điều khiển QMP. Recovery
+staging hiện dọn lần thử dở nhưng chưa có trạng thái transfer bền theo
+job để Web đọc sau reboot. Build Manager HTTPS chỉ có POST upload.
+
+T10/T11 supervisor native **5/5** trên Ubuntu VMware trong namespace
+riêng, dùng actor fixture. Chặn phiên cài thứ hai, đợi installer đang
+chạy khi nhận yêu cầu dừng, chặn activation sau dừng, tránh replay sau
+kết quả mơ hồ và chặn tiến trình tiếp theo khi hold bị từ chối. Test
+script và supervisor khớp SHA Windows. Archive
+`build/evidence/rl10-ota-transfer-20261209/rl10-ota-remaining-vmware-preflight.tar`
+SHA-256 `25e486a7120e21bca76e35fa05c8c4ea33054f38682e6e885d4f4c40574dc0e2`;
+đã kiểm sáu digest thành viên và dọn scratch 188 KiB. Giữ snapshot đã
+ký và cache. HEAD `3a1c988`, không commit/CI, không sửa source và chưa boot
+QEMU lượt này.
+
+[Kế hoạch bổ sung LAB](docs/development/rl10-ota-transfer-interruption-plan.md#kế-hoạch-kiểm-tiếp-t04-t10-t11-và-t14-trên-vmware)
+đang chờ duyệt phạm vi mã/harness. Khi được duyệt, chạy CP1 trước rồi ưu
+tiên QMP reset T04 cho cả hai đường truyền.
+
+## RL10 CP1 T04/T14 và CP2 T04 HTTPS (09/12/2026)
+
+Người dùng đã duyệt kế hoạch LAB T04–T14. Updater có tùy chọn `--track`
+ghi một lần truyền gần nhất dưới staging owner lock. Manager Web có API
+tra kết quả pha truyền theo job với quyền admin. Native đạt HTTPS/Web,
+phục hồi process bị dừng, sai job, reconnect và đọc kết quả, cùng QMP
+harness 4/4. ARM64 build đạt. Hai signed slot và logic Root giữ nguyên.
+
+T04 HTTPS đạt CP2. QMP reset sau 65.536 byte, QEMU boot lại slot A với
+boot ID mới. Old attempt trả `transfer_interrupted`, retry từ byte 0
+staging đúng 51.160.908 byte và khớp SHA B1 khi đọc ngoại tuyến. Hai raw
+slot và vùng NOR được bảo vệ giữ nguyên. Các archive `rl10-t04-t14-cp1-native`,
+`rl10-t04-arm64-first-boot`, `rl10-t04-https-qemu` và
+`rl10-t04-web-diagnostics` đã chuyển về workspace và xác minh SHA. Đã dọn
+khoảng 10,6 GiB ảnh thử và thư mục tạm của các lượt có archive. Giữ bộ ảnh
+ký, build incremental và lượt r9 chưa xác nhận terminal.
+
+Web T04 r6/r8 hết thời hạn đăng nhập với HTTP 504, trước upload. R9 đã
+khởi chạy trên VM. Khi có lại credits, đọc exit và log trong thư mục
+`/var/tmp/rl10-t04.vaWFrWnO/t04-web-fresh-r9`, gồm serial và QMP, cùng
+`t04-web-fresh-r9.exit` nằm ở thư mục cha. Cổng tự động từ chối lượt
+đọc terminal vì workspace hết credits. Không suy kết quả r9 cho đến khi
+đọc được bằng chứng và xác minh trạng thái tiến trình trước cleanup.
+
+T10/T11 giữ bằng chứng supervisor native đã có. Install/cancel theo job
+và ACK maintenance từ Runtime thực cần nối vào owner trước CP2 tiếp.
+T14 còn thiếu readback receipt cài/xác nhận/rollback qua Web. Các phần đó
+được ghi trong [technical RL10](docs/development/rl10-ota-transfer-interruption-plan.md#phần-tích-hợp-còn-thiếu-của-t10-t11-và-t14).
+HEAD `3a1c988`, không commit/CI mới. RL10 còn mở. Backend phát hành và
+board được hoãn theo yêu cầu người dùng.
+
+## RL10 đọc kết quả Web T04 r9 (09/12/2026)
+
+Cổng duyệt cho phép nối lại. Đã bật đúng VM Ubuntu 22.04 từ cấu hình
+VMware đã xác minh và đọc trạng thái r9 qua SSH. R9 exit 1. QMP reset
+sau 65.536 byte từ phiên Web admin, boot lại A với boot ID khác. Sau
+reboot updater đã dọn lần truyền dở và ghi `transfer_interrupted` cho
+đúng B1. Đọc ngoại tuyến trên bản sao replay journal xác nhận marker
+và absence của `incoming`/`ready`, đúng SHA hai raw slot, boot/payload
+và exact NOR tail. NOR chỉ đổi bộ đếm boot A. Original state giữ SHA
+trong suốt audit. T04 chưa đạt phần upload lại vì đăng nhập Web sau
+reboot trả 504 `request_deadline` sau 2.320 ms.
+
+Archive `build/evidence/rl10-ota-transfer-20261209/rl10-t04-web-r9-qemu.tar`
+SHA-256 `bcce774a28a4ee6a6e053ef15325470fa495ac050cb6d5fd17e99083769bc6b0`.
+Đã kiểm 10 digest thành viên trên Windows. Không còn QEMU dùng ảnh r9
+khi dọn. Đã xóa ảnh và bản sao đọc lại tổng 1.060.164 KiB. Giữ signed
+baseline, build incremental và bằng chứng. Theo điều kiện người dùng,
+chưa khởi chạy T10 → T11 → T14. Lượt này chỉ đọc kết quả và cập nhật tài
+liệu, không sửa mã, build, commit hoặc chạy CI mới.
+
+## RL10 T04 Web đạt và kiểm tiếp T10, T11, T14 (09/12/2026)
+
+Người dùng duyệt sửa HTTP 504 khi đăng nhập lại sau reboot, native rồi
+QEMU, tiếp T10 → T11 → T14 sau khi T04 đạt. `POST /api/v1/auth/session`
+dùng 3 giây riêng cho đăng nhập. TLS, KDF, quyền, deadline Root 1 giây
+và kiểm NOR giữ nguyên. Native tái hiện 504 sau 2.301 ms ở bản cũ,
+xác nhận bản sửa trả 200 có cookie sau 2.315 ms và vẫn trả 504 không có
+cookie sau 3.201 ms. Bộ test HTTPS, OTA ingress với B1 đã ký và build
+ARM64 incremental đạt. Fixture TLS kiểm hostname sai với SAN đúng loại.
+[CP1 native và ARM64](build/evidence/rl10-ota-transfer-20261209/rl10-t04-web-504-native-arm64.tar).
+
+QEMU r10/r11 đăng nhập đạt, upload trả `transfer_interrupted`. R12 dùng
+flow control trong client LAB, tối đa 64 KiB đang chờ ghi. Guest reset
+sau 65.536 byte, boot lại A với boot ID mới, đăng nhập sau 2.036 ms và
+upload lại từ byte 0. HTTP 201, SHA toàn gói 51.160.908 byte khớp B1,
+`incoming` vắng, raw A/B và vùng NOR bảo vệ giữ nguyên. Chỉ bộ đếm hai
+lượt boot A thay đổi. T04 hoàn tất LAB cho cả HTTPS và Web local.
+[CP2 Web r12](build/evidence/rl10-ota-transfer-20261209/rl10-t04-web-504-r12.tar).
+
+T10 xác nhận native HTTPS nhận `busy` khi Web đang ghi và khi gửi lại
+cùng job đã staged, artifact giữ SHA. Ca cài/hủy vẫn thiếu mối nối vào
+install owner. T11 đã đối chiếu actual supervisor, còn thiếu ACK Runtime
+trong guard trước ghi. T14 QEMU r13 đọc HTTP 200 `transfer_interrupted`
+và `staged` từ cùng phiên admin sau reboot. Đọc ngoại tuyến chứng minh
+SHA gói, purge `incoming` và vùng NOR bảo vệ đúng. Cần nối receipt thực
+để Web đọc `installed`, `confirmed` và `rolled_back`.
+[T10 native và khảo sát T11](build/evidence/rl10-ota-transfer-20261209/rl10-t10-native-staging-504.tar),
+[T14 r13](build/evidence/rl10-ota-transfer-20261209/rl10-t14-web-transfer-r13.tar).
+
+Đã đối chiếu sáu archive giữa Ubuntu VMware và Windows, kiểm các digest
+thành viên. SHA-256 r13 `ab3d36ddf5f4c63f6731f04b79c9d82472a483e36e748cac8f90fd61a6f4f2d6`.
+Đã dọn xấp xỉ 4,28 GiB ảnh, output và scratch của lượt này khi QEMU và
+test đã dừng. Giữ bộ ảnh ký, archive và cache incremental. HEAD
+`3a1c988`, không commit hoặc CI mới. RL10 còn mở. Scope tiếp theo chờ
+duyệt theo [kế hoạch kỹ thuật](docs/development/rl10-ota-transfer-interruption-plan.md#phạm-vi-triển-khai-tiếp-cho-t10-t11-và-t14).
+
+## RL10 T10 job cài từ staging trên Ubuntu VMware (09/12/2026)
+
+Người dùng duyệt kế hoạch gộp T10 → T11 → T14. Đã nối staging được
+commit của hai transport vào CLI cài LAB của supervisor. Supervisor
+đối chiếu identity từ plan và policy Root, dùng một install lock và
+marker bền theo staging. Request lặp trả trạng thái hiện có. Request
+hủy trước install chặn installer. Khi installer đã bắt đầu, owner chờ
+receipt và chặn activation ở điểm an toàn. Đường xác nhận Root 1 giây
+và kiểm NOR không đổi.
+
+CP1 trên Ubuntu VMware đạt supervisor 37/37, gồm từ chối gói chưa sẵn
+sàng, lặp job, sai plan và hủy trước/sau installer bắt đầu. Ingress
+native chạy HTTPS và Web với B1 đã ký, kiểm job/hash/pending và thay
+bytes. Build ARM64 incremental đạt. Archive có 12 digest thành viên,
+SHA-256 `0bc5d558447841b286e100ccef87b8de24ac4c17e570cbb4401fcd6f9f444425`.
+[CP1 T10](build/evidence/rl10-ota-transfer-20261209/rl10-t10-staged-job-native.tar).
+
+Ở CP2, HTTPS r1 dừng vì U-Boot thiếu marker LAB. HTTPS r2 nhận đủ B1
+nhưng thiếu policy đóng gói ở `/payload/job-1`, trước reserve/install.
+Cả hai lượt đã đối chiếu SHA archive và từng digest ở Windows. Đã
+sửa runner để dùng marker chỉ trong factory generation LAB và dùng
+chung helper đóng gói signed policy của runner COW.
+[HTTPS r1](build/evidence/rl10-ota-transfer-20261209/rl10-t10-staged-job-https-r1.tar),
+[HTTPS r2](build/evidence/rl10-ota-transfer-20261209/rl10-t10-staged-job-https-r2.tar).
+
+HTTPS r3 đạt T10 positive. B1 tải trong guest, Root cài và activate một
+lần. Invocation lặp trả `activated`. Đọc lại raw A/B, boot, payload và
+NOR xác nhận đúng B1 và trial NOR có ràng buộc boot/generation. QEMU
+dừng trước trial. Archive SHA-256
+`f75ec82eb66c8a98255b7241077f7a572089d1911d70031f38c069506cfd19b7`.
+[HTTPS r3](build/evidence/rl10-ota-transfer-20261209/rl10-t10-https-r3.tar).
+
+Web r3 dừng ở startup Manager khi dùng wall clock. R4 giữ clock của
+bộ ảnh ký và Web staging đạt. QEMU ghi 6.096 sector vào B khi yêu cầu
+hủy được chấp nhận. Root nhận receipt cài và dừng trước activation.
+Invocation lặp trả `cancelled_after_install`. Offline xác nhận A và
+vùng NOR bảo vệ giữ nguyên, B khớp ảnh B1, NOR vẫn chọn A. T10 đạt
+phạm vi LAB của CLI Root. SHA-256 archive r4
+`0ade5eda809eba85dccdcd510cb0377d2b437655ac2f582e16666f30acc9c9cc`.
+[Web r3](build/evidence/rl10-ota-transfer-20261209/rl10-t10-web-cancel-r3.tar),
+[Web r4](build/evidence/rl10-ota-transfer-20261209/rl10-t10-web-cancel-r4.tar).
+
+Sau T10 đã chạy native cả 7 ca arbitration, đạt 7/7. Đối chiếu target
+Runtime hiện chạy polling và IPC đọc, chưa có owner thực thi lệnh nối
+vào arbitration. Chưa có ACK maintenance theo job/boot cho T11.
+T14 còn thiếu đọc receipt `installed`, `confirmed` và `rolled_back`
+từ owner qua Web. Hai ca QEMU đó vẫn mở theo thứ tự đã duyệt.
+[Native T11](build/evidence/rl10-ota-transfer-20261209/rl10-t11-native-runtime-gate-preflight.tar),
+[phạm vi Runtime còn thiếu](docs/development/rl10-ota-transfer-interruption-plan.md#điều-kiện-để-phát-ack-runtime-cho-t11).
+
+Đã kiểm SHA archive và các digest thành viên trước khi dọn 5.193.848 KiB
+tệp tạm. QEMU đã dừng. Giữ bộ ảnh ký, cache ARM và snapshot HTTPS r3 đã
+activate, chưa boot thử, tại `/var/tmp/rl10-job.QmEM6vNP/t10-https-r3`.
+Đã đọc lại manifest `snapshot.sha256` sau cleanup. HEAD `3a1c988`,
+không có commit hoặc CI mới. RL10 vẫn mở.
+
+## RL10 T11 ACK maintenance từ Runtime (09/12/2026)
+
+Người dùng duyệt nối Runtime với arbitration và adapter LAB để kiểm T11.
+Target Runtime có composition opt-in qua descriptor Unix. Một claim
+chỉ được dỡ khi adapter xác nhận đúng completion. Khi maintenance đã
+bắt đầu, Runtime chặn submit mới và giữ trạng thái đến hết phiên.
+Supervisor chốt ACK theo credential, PID, boot, job, operation và hạn
+capture 1 giây trước khởi chạy installer. Deadline xác nhận Root và
+kiểm NOR giữ nguyên.
+
+Native chạy qua `sbk-edge-runtime-service` thật và đạt các ca pending,
+wrong binding/completion, hết hạn, không replay và đúng ACK. Build và
+link ARM64 đạt qua overlay incremental. Archive SHA-256
+`953dd79bc51bc0302e617ba67fb1b43d8420fda28fd3880984eb0177eb7817c2`.
+QEMU pending r1 dừng vì overlay thiếu helper ingress hiện hành. Đã lưu
+archive, xác nhận QEMU đã dừng rồi dọn 1.270.764 KiB của r1. R2 dùng
+helper đúng SHA và bộ ảnh ký gốc. T11 CP2 cần cả `pending` và `drained`.
+[Native và ARM64](build/evidence/rl10-ota-transfer-20261209/rl10-t11-maintenance-native-arm64.tar),
+[QEMU pending r1](build/evidence/rl10-ota-transfer-20261209/rl10-t11-pending-r1.tar).
+
+R2 nhận đủ B1 và khởi động Runtime, dừng tại admission vì binary
+updater cũ thiếu `require-ready`. R3 dùng binary ARM64 có SHA trùng
+artifact đã kiểm ở T10. Nhánh pending đạt. Runtime nhận yêu cầu drain
+cho command 1, supervisor trả `deferred`, installer chưa được launch.
+Đọc offline xác nhận A/B, boot/payload và vùng NOR bảo vệ giữ nguyên.
+Hai lượt r2 và pending r3 đã lưu archive, đối chiếu từng digest và
+dọn ảnh sau khi QEMU của từng lượt dừng.
+[QEMU pending r2](build/evidence/rl10-ota-transfer-20261209/rl10-t11-pending-r2.tar),
+[QEMU pending r3](build/evidence/rl10-ota-transfer-20261209/rl10-t11-pending-r3.tar).
+
+## RL10 T11 đạt và chuyển sang T14 (10/12/2026)
+
+QEMU T11 drained r3 đạt với adapter LAB xác nhận completion đúng command
+1. Supervisor nhận ACK `held`, Root cài và activate B1 một lần. Đọc lại
+raw A/B, boot, payload và NOR xác nhận đúng SHA và trial B gắn đúng boot
+và generation. Vùng NOR bảo vệ giữ nguyên ở hai nhánh. Trạng thái
+drained trước boot thử đã pin SHA để dùng lại cho T14.
+[Bằng chứng QEMU drained](build/evidence/rl10-ota-transfer-20261209/rl10-t11-drained-r3.tar).
+
+T14 bổ sung port đọc Root result opt-in và giữ route auth hiện có. Native
+dùng Web HTTPS thật chạy lại theo từng trạng thái `staged`, `installed`,
+`confirmed`, `rolled_back`, kiểm sai job, sai release và record lỗi.
+Build ARM64 incremental của updater và Web đạt. QEMU fork từ snapshot
+drained với artifact Web mới, dùng lại các slot và Root actor đã ký.
+
+T14 target r1 thiếu helper health trong mirror và dừng trước boot. R2
+lấy các helper từ manifest của T11, xác minh hết SHA rồi boot B. Web
+đọc `installed` từ receipt durable, sau khi Root hoàn tất xác nhận và
+release đọc `confirmed` qua phiên mới. Exact receipt hash của response
+khớp `result.state` đọc ngoại tuyến. Kiểm A/B và SHA NOR tail đạt.
+Archive r1 đã kiểm và dọn 1.326.448 KiB. T11 dọn 4.130.528 KiB. Giữ
+snapshot T11 đã pin và T14 target để chạy cold reopen rồi fallback.
+[T14 native](build/evidence/rl10-ota-transfer-20261209/rl10-t14-receipt-native-arm64.tar),
+[T14 target r2](build/evidence/rl10-ota-transfer-20261209/rl10-t14-target-r2.tar).
+
+Cold reopen r2 đạt bằng một VM mới trên bản fork của target. Fallback
+r2 tiêu thụ ba lượt boot B, tự trở về A và Web admin đọc `rolled_back`
+của cùng job. Không cấp lại bộ đếm. So digest receipt với Root store và
+đối chiếu SHA raw A/B, vùng NOR bảo vệ ở cả target, cold và fallback.
+T14 đạt phạm vi LAB. Đã kiểm cả archive và manifest thành viên trước
+khi dọn tổng 5.491.544 KiB T14. Giữ bộ ảnh ký, snapshot T11 trước boot
+thử và cache build incremental. QEMU đã dừng. HEAD `3a1c988`, không
+có commit hay CI mới. RL10 mở cho các ca ma trận còn lại, backend phát
+hành và board/HIL.
+[Cold reopen](build/evidence/rl10-ota-transfer-20261209/rl10-t14-cold-r2.tar),
+[Fallback](build/evidence/rl10-ota-transfer-20261209/rl10-t14-fallback-r2.tar),
+[Đọc offline](build/evidence/rl10-ota-transfer-20261209/rl10-t14-final-readback.tar).
+
+## RL10 T07 Runtime treo và T08 phụ thuộc ngoài (10/12/2026)
+
+Người dùng duyệt [fixture T07/T08](docs/development/rl10-t07-t08-lab-plan.md).
+Native Ubuntu VMware kiểm treo Manager/Runtime thật, 57/57 hồi quy runner
+và 2/2 hồi quy fixture T07 đạt. QEMU fork từ bản B1 đã xác nhận/cold
+reopen. Ba lượt B dừng Runtime thật, đều mất `trial_candidate`, không
+có Root health grant, chỉ tiêu thụ counter 2 → 1 → 0. U-Boot tự chọn A.
+Đọc offline xác nhận một effect, receipt và last-good của A, deadline Root
+1.000 ms, raw A/B và vùng NOR bảo vệ giữ nguyên. Hash parent khớp trước
+và sau. T07 service treo đạt LAB.
+[Archive T07](build/evidence/rl10-ota-transfer-20261209/rl10-t07-runtime-stall.tar).
+
+T08 dùng lại bằng chứng mất WAN đã kiểm SHA. Ca native Modbus tắt riêng
+peer PCS tùy chọn và quan sát IEC104. Production có quality `0x80` trong
+khi PCC 2,5 kW vẫn `0x00` và `trial_candidate=true`. Cloud r1 dừng trước
+health ở ACK đầu đã chủ động đánh rơi của fixture T15. R2 bổ sung gửi lại
+cùng event một lần để xác nhận đối chứng rồi mới tắt receiver. Native
+preflight ảnh B1 cho thấy thiếu thành phần IPsec và profile polling CP2
+chưa có peer PCS tùy chọn. Giữ hai ca CP2 này mở.
+[WAN](build/evidence/rl10-ota-transfer-20261209/rl10-cp2-https-wan-off-signed.tar),
+[Native Modbus và Cloud r1](build/evidence/rl10-ota-transfer-20261209/rl10-t08-native-cloud-r1.tar).
+
+Đã xác minh SHA archive và digest từng thành viên rồi dọn 2.293.016 KiB
+scratch T07 và 1.182.600 KiB của Cloud r1. Giữ bộ ảnh ký, snapshot đã pin
+và build cache hiện hành. HEAD `3a1c988`. Backend phát hành và board để sau.
+
+Cloud r2 đạt 4/4 hồi quy fixture và 7/7 hồi quy reporting trên Ubuntu.
+QEMU tắt riêng receiver sau ACK của event `installed`, ghi nhận lần gửi
+thất bại trong khi TLS WAN đối chứng vẫn lên. B xác nhận trên cùng boot.
+Offline kiểm Root deadline 1.000 ms, một effect, exact receipt và last-good,
+hai raw slot và SHA vùng NOR bảo vệ. Đã xác minh SHA archive và 19 thành
+viên rồi dọn 1.197.868 KiB scratch T08 cùng tệp chuyển trên Windows. QEMU
+đã dừng. RL10 còn mở cho CP2 VPN và Modbus cùng các mốc đã hoãn.
+[Archive Cloud r2](build/evidence/rl10-ota-transfer-20261209/rl10-t08-cloud-r2.tar).
+
+## RL10 T08 IPsec và peer PCS trong bộ ảnh B1 (10/12/2026)
+
+Người dùng duyệt bổ sung IPsec và profile PCS tùy chọn vào bộ ảnh LAB.
+Native trên Ubuntu VMware quan sát hai hướng ESP mang gói, rồi ngắt ESP
+phía peer trong khi đường đối chứng còn hoạt động. Native Modbus đọc
+production quality `0x80`, PCC 2,5 kW quality `0x00` và trial vẫn đủ điều
+kiện. Hồi quy fixture 5/5, runner 57/57.
+
+Bộ ảnh ARM64 mới chứa iproute2 cùng module XFRM/veth/ESP từ kernel đã khóa.
+Kiểm raw A0/B0/B1/A2 đều khớp digest các file closure và profile đã ký.
+Bài kiểm VPN yêu cầu endpoint đối chứng WAN và đọc lại LAN tại chỗ.
+Bộ ảnh dùng ESP transport/SA tĩnh trong LAB. Hai nhánh QEMU chạy tuần tự
+sau cùng một signed install và activation, mỗi nhánh dùng fork riêng.
+[Bằng chứng CP1](build/evidence/rl10-ota-transfer-20261209/rl10-t08-ipsec-pcs-native-sign.tar).
+
+Signed install và activation đạt trên ảnh B1 mới. Nhánh VPN boot B, ESP
+có gói cả hai chiều trước fault. Sau khi gỡ SA phía peer, WAN và đường
+đối chứng vẫn reachable. B đọc lại IEC104 tại chỗ với PCC 2,5 kW GOOD,
+xác nhận một lần trong deadline 1.000 ms, có receipt/last-good đúng sector
+NOR. Kiểm hai raw slot, vùng NOR bảo vệ và parent đều khớp.
+[Bằng chứng CP2 VPN](build/evidence/rl10-ota-transfer-20261209/rl10-t08-vpn-cp2.tar).
+
+Modbus r1 quan sát được lỗi PCS nhưng gọi lại provision catalog trước
+Root health. R2 bỏ provision lặp, dừng ở import `sys` còn thiếu trong
+fixture. Cả hai lượt đã đọc lại offline, chỉ counter B thay đổi. Dữ liệu
+health window, hai ảnh slot và vùng NOR bảo vệ khớp parent. R3 thêm import,
+57/57 hồi quy native đạt, chạy từ fork mới của cùng parent đã pin.
+[Modbus r1](build/evidence/rl10-ota-transfer-20261209/rl10-t08-pcs-r1.tar),
+[Modbus r2](build/evidence/rl10-ota-transfer-20261209/rl10-t08-pcs-r2.tar).
+
+Modbus r3 có receipt và last-good đã commit, với IEC104 PCC GOOD và
+production `0x80`. Fixture đọc nhầm thông tin fault làm witness dữ liệu
+trước OTA nên nhánh dừng trước nhả source. R4 tách hai biến và giữ đúng
+deployment đã cấp. Native runner đạt lại 57/57. Modbus và IPsec đều
+đạt CP2 trên cùng mã fixture cuối, từ hai fork parent giống SHA. Cả hai
+confirm B và release source, deadline Root 1.000 ms. Đọc offline xác
+minh exact receipt/last-good, một effect, SHA raw A/B và vùng NOR bảo vệ.
+[Modbus r3](build/evidence/rl10-ota-transfer-20261209/rl10-t08-pcs-r3.tar),
+[Modbus CP2](build/evidence/rl10-ota-transfer-20261209/rl10-t08-pcs-cp2.tar),
+[IPsec CP2](build/evidence/rl10-ota-transfer-20261209/rl10-t08-vpn-r4-cp2.tar).
+
+Đã kiểm SHA archive và từng thành viên trước khi dọn các fork QEMU, khóa
+ký tạm, staging và file chuyển. Ubuntu thu hồi 7.555.484 KiB, Windows dọn
+190.624 byte. Giữ bộ ảnh ký và activated parent, đọc lại sáu SHA từ đĩa
+sau dọn. QEMU đã dừng. T08 đạt LAB cho WAN, Cloud, IPsec và Modbus.
+Backend phát hành và board/HIL ở các mốc tiếp theo của RL10.
+
+## RL10 đã chốt phần LAB trên Ubuntu VMware (10/12/2026)
+
+Đã đối chiếu đủ OTA-T01–T16. Cập nhật ma trận, bằng chứng và roadmap với
+hai trạng thái riêng của LAB và nghiệm thu phát hành. Người dùng duyệt
+sửa `bootargs` cho script boot LAB và regression theo generation. Native
+đạt staging 28/28, Root job 43/43, confirmation 38/38, supervisor 34/34
+và generation 50/50. T09 từ chối hết chỗ, từ chối file vượt 512 MiB và
+nhập đúng gói đối chứng trên staging đủ chỗ.
+
+T06 ngắt QEMU ở 12 MiB ghi vào B. Sau boot lạnh, A startup đúng boot ID,
+slot B còn 0 lượt. SHA của A và vùng NOR bảo vệ khớp, B giữ nguyên phần
+đã ghi dở. T16 sau sửa đạt bảy lượt QEMU gồm hai nhánh hai slot lỗi và
+đối chứng B lỗi/A còn tốt. `bootargs` giữ nguyên cả khi vốn vắng và khi
+đặt sẵn. T16 đã kiểm hành vi dừng của U-Boot LAB, còn factory recovery
+khi cả hai slot lỗi hoặc hardware config bất khả dụng thuộc board.
+Deadline Root 1.000 ms và kiểm NOR giữ nguyên.
+
+Đã xác minh 41 thành viên native và 60 thành viên QEMU trên Ubuntu và
+Windows, dọn tổng 6.194.480 KiB scratch sau hai checkpoint. Cả hai
+snapshot ký, archive và cache giữ lại. Không còn QEMU hay worker của
+lượt chạy. HEAD `3a1c988`, không có commit hoặc CI mới. RL10 LAB đã chốt.
+RL10 toàn phần còn mở cho profile/keyring/backend phát hành và board/HIL.
+[Ma trận và điều kiện còn lại](docs/development/rl10-ota-transfer-interruption-plan.md#nghiệm-thu-rl10-lab-trên-ubuntu-vmware),
+[Archive native](build/evidence/rl10-ota-transfer-20261209/rl10-lab-matrix-final-native-20261210.tar),
+[Archive QEMU](build/evidence/rl10-ota-transfer-20261209/rl10-lab-matrix-final-qemu-20261210.tar).
+
+## Chọn OP01.1 sau RL10 LAB (10/12/2026)
+
+Rà roadmap, checkpoint PL10 và đề xuất telemetry mới nhất. Ưu tiên OP01.1
+vì writer, aggregate, retention và ca phục hồi có thể kiểm bằng fixture
+native trên Ubuntu VMware. RL10 LAB giữ trạng thái đã chốt. PL10 đang tạm
+dừng, NB02 còn phụ thuộc contract ACK/gửi bù, backend phát hành và board
+để sau theo yêu cầu.
+
+Đã bổ sung phạm vi trình duyệt và kế hoạch CP0/CP1 cho component history
+standalone. CP2 Runtime → Manager, quota tổng và reboot là đợt tích hợp
+sau. Lượt này chỉ cập nhật tài liệu, kiểm nội dung và liên kết trên HEAD
+`3a1c988`. [Kế hoạch kiểm thử OP01](docs/development/op01-history-writer-plan.md#ưu-tiên-sau-rl10-lab-và-kế-hoạch-ubuntu-vmware).
+
+## Điều phối chung OP01 và OP02 (10/12/2026)
+
+Người dùng duyệt một chat điều phối là **OP02 - Gói chẩn đoán chỉ đọc
+trên host**. Giữ hai ID riêng trong roadmap, checkpoint và bằng chứng.
+OP01.1 là đợt kế tiếp chờ duyệt source, ưu tiên native trên Ubuntu VMware.
+OP02 giữ baseline backend đã đóng. Nếu cần thêm chẩn đoán kho lịch sử,
+trình phạm vi riêng cho phần đọc mã trạng thái và số đếm từ owner OP01.
+Lượt này cập nhật phương án và bàn giao vào chat đã chọn.
+[Phương án điều phối](docs/development/op01-history-writer-plan.md#phương-án-điều-phối-op01-và-op02-trong-cùng-chat).
+
+## Rà phần dùng lại từ OP02 cho OP01.1 (10/12/2026)
+
+Đã đối chiếu schema `op02_event`, `EventJournal` và bằng chứng OP02. Bổ sung
+vào CP0 OP01.1 phần dùng lại SQLite đã khóa, quy tắc giao dịch/đối soát và
+fixture đầy dung lượng/mở lại. Phần mới tập trung vào truy vấn theo thiết
+bị/thời gian và tổng hợp số đo. Lượt này cập nhật tài liệu và kiểm liên kết.
+[Phạm vi CP0](docs/development/op01-history-writer-plan.md#cp0--contract-trước-implementation).
+
+## Phương án OP01.1 sau rà soát OP02 (10/12/2026)
+
+Đề xuất một luồng native trên Ubuntu VMware với DB history riêng, một
+writer ghi theo phút và reader theo thiết bị/thời gian. Tái dùng SQLite
+đã khóa, quy tắc commit/reopen và phương pháp tạo fixture đầy dung lượng
+của OP02. Chốt 5 nhóm bảng ứng viên, coverage, counter reset và chính sách
+mẫu muộn tại CP0. CP1 đo ca 50 inverter/7 ngày trước 30 ngày và tải tăng,
+CP2 kiểm quota tích hợp và reboot. Lượt này cập nhật và kiểm tài liệu.
+Phạm vi source/test OP01.1 chờ duyệt. [Phương án đề xuất](docs/development/op01-history-writer-plan.md#phạm-vi-op011-đề-xuất-sau-rà-soát).
+
+Chat tiếp nhận đã đối chiếu roadmap, kế hoạch OP01.1 và checkpoint OP02.
+OP01.1 ở trạng thái chờ duyệt component/test trong `libs/history/` cho
+CP0–CP1 native trên Ubuntu VMware. CP2 tích hợp Runtime → Manager có phạm
+vi và tiêu chí riêng. Bằng chứng backend OP02 tiếp tục gắn với OP02.
+Checkpoint bàn giao kiểm tài liệu và đường dẫn. Chưa bắt đầu build hoặc
+kiểm thử OP01.1 và không phát sinh tệp tạm.
+
+## Chốt bảng và luồng lấy dữ liệu telemetry v1 (10/12/2026)
+
+Chốt Runtime đọc theo inventory/profile rồi xuất snapshot chuẩn. Live đọc
+bản mới nhất trong RAM, history nhận quan sát mới và ghi theo phút, outbox
+commit gói theo kỳ trước gửi. Bộ lõi gồm 5 bảng history và 5 bảng delivery
+với kho, quota, writer và tiến độ riêng. SolarBK giữ chu kỳ 120 giây, gửi lại
+cùng ID/byte/thời gian và chốt ACK theo stream. Mức ACK backend thật, DDL,
+định mức dung lượng và feed IPC integration được xác minh theo checkpoint.
+Lượt này chỉ chốt tài liệu, giữ các đợt triển khai OP01.1 và NB02 riêng.
+[Thiết kế v1](docs/architecture/telemetry-record-schema-proposal.md),
+[Kế hoạch OP01.1](docs/development/op01-history-writer-plan.md#bảng-lõi-đã-chốt-cho-đợt-đầu).
+
+## Kế hoạch DV01 60 inverter RS485 trên một bus (10/12/2026)
+
+Người dùng tạm giữ thiết kế bảng History để rà lại và đồng ý chọn DV01 cho
+bài thu thập dữ liệu độc lập. Khảo sát xác nhận polling v1 có trần 32 ở
+schema, validator và Runtime. Mẫu logical JSON 60 inverter đo bằng
+serialize gọn có 11.141 byte. Chọn bước đầu chạy direct RTU adapter với
+fixture PTY nhiều Unit ID, đo vòng quét và lỗi/reopen trên Ubuntu VMware.
+Đường Manager → Runtime vượt 32 có kế hoạch tích hợp và tương thích riêng.
+
+Lượt này soạn tài liệu, chưa sửa source/test, build, chạy fixture hay CI.
+Chờ người dùng duyệt phạm vi CP1. [Kế hoạch DV01](docs/development/dv01-rs485-60-inverter-lab-plan.md).
+
+## Ma trận checkpoint DV01, MX02 và MX05 (10/12/2026)
+
+Lập [checkpoint theo từng ID](docs/development/dv01-mx02-mx05-closure-checkpoints.md)
+với điều kiện pass, phạm vi native/QEMU/board và mốc gạch roadmap. CP1 DV01
+là fixture 60 Unit ID trên RTU LAB. CP2 mới xác nhận đường Manager → Runtime
+và CP3 gồm gate RS485 trên board. MX02 chốt ở mức contract và PoC có
+rollback/estimate. MX05 chốt full-stack sau API/Web và các test lifecycle.
+OP01 giữ trạng thái chờ rà schema. Tái dùng baseline DV06 và OP02 theo
+phạm vi. Lượt này chỉ cập nhật tài liệu, chưa sửa source/test, build hay CI.
+
+## DV01 CP1 native 60 inverter trên một bus (10/12/2026)
+
+Người dùng duyệt fixture DV01 và chạy native Ubuntu VMware. Thêm chế độ
+`check-fleet` cho một PTY, dùng profile SG33CX và kiểm dữ liệu theo từng
+Unit ID. Trên `fancy-vm` Ubuntu 22.04.5 x86_64 với Noble bwrap, GCC 13.3,
+Ninja dry-run chọn một object và một link. Dùng recipe đó trong thư mục
+riêng với source mirror/build cache chỉ đọc. Base `3a1c988`, chưa commit
+hoặc chạy CI.
+
+Native đạt baseline một/hai bus và các mức 1/32/33/60 ID. 2.232 lần đọc
+FC04 qua các lượt quét, gồm mở lại PTY mới. Unit 30 exception không chặn
+Unit 31. Im lặng timeout sau 700 ms, phản hồi muộn bị chặn trong quarantine,
+owner nhả khóa và PTY mới đọc đủ 60 ID với giá trị đối chứng mới. Trung vị
+vòng 60 ID là 6,281 ms trên PTY. Đây là kết quả ca adapter LAB.
+
+Đã kiểm SHA archive, 16 thành viên và parity đầu vào, ghi riêng các entry
+lock Web ngoài target. Đã dọn 23 file tạm của lượt tại VM, 25.404.996 byte,
+xác nhận không handle dùng thư mục và đường dẫn đã biến mất. Cache build
+giữ nguyên. CP1 đạt. DV01 tiếp tục ở mốc tích hợp Manager → Runtime và
+nghiệm thu RS485 trên board. OP01 đang chờ người dùng rà schema.
+[Tài liệu DV01](docs/development/dv01-rs485-60-inverter-lab-plan.md#kết-quả-cp1-native-trên-ubuntu-vmware) ·
+[Tóm tắt bằng chứng](build/evidence/dv01-rs485-60-native-20261210/summary.json).
+
+## Kế hoạch DV01 CP2 Manager → Runtime và rollback v1 (10/12/2026)
+
+Người dùng yêu cầu lập kế hoạch CP2 cho 60 inverter, native rồi QEMU
+trên Ubuntu VMware, kiểm tương thích v1 và rollback. Đề xuất giữ polling v1
+với trần 32 và thêm polling v2 trong LAB với root/binding và capability riêng.
+Hai ca rollback gồm apply lỗi về confirmed cùng mode và quay về cặp binary
+v1 trên cùng đĩa có cả hai root.
+
+Kế hoạch có ca 33/60, kiểm mẫu Runtime từng ID, retry/timeout/reopen và
+matrix ba boot QEMU. Board và OP01 thuộc các mốc sau. Lượt này chỉ cập nhật
+tài liệu, chưa sửa source/test, build, chạy guest hay CI.
+[Kế hoạch CP2](docs/development/dv01-rs485-60-cp2-plan.md).
+
+## Sửa lỗi rà soát đợt 1: khởi động và tự phục hồi mức OS (12/12/2026)
+
+Người dùng duyệt đợt 1 của báo cáo rà soát mã nguồn (B1, B9, R41, R42, R43,
+R45, R50). Đã sửa: drop-in watchdog đổi thành `zz-horus-watchdog.conf` để
+thắng `RuntimeWatchdogSec=0` của `sbk.conf`; `pre-init.sh` chọn `userdata`
+chỉ trên eMMC, mount `noatime,errors=remount-ro` và khi lỗi thì sau 300 giây
+`reboot -f` thay vì treo; `bootctl.sh` chọn `misc` chỉ trên eMMC; unit lab
+chỉ còn `Wants=` với NetworkManager; `boot-health.sh` in lý do từng bước và
+ghi `/data/os/boot-health.last`. Chưa làm `e2fsck -p` vì
+`sbk-image-build.md` ghi rõ không fsck ở bước boot; chờ quyết định. Marker
+lab `horus-lab-reject-trial` giữ nguyên vì là móc thử rollback trong
+`compact-ab.md`, chỉ đổi thành log rõ khi gặp.
+
+Đã chạy: `sh -n` ba script, 23 test Python của `tools/boards/sbk-edge-horus`
+(9 skip do thiếu công cụ), test mới thứ tự drop-in watchdog. Chưa build
+image, chưa chạy trên board; các thay đổi cần kiểm trên board bằng
+`systemctl show -p RuntimeWatchdogUSec`, cắm thẻ SD có nhãn `userdata`, và
+ép lỗi health để xem `boot-health.last`.
+
+## Sửa lỗi rà soát đợt 2: đường OTA (12/12/2026)
+
+Người dùng duyệt đợt 2 (B2, B3, R28 đến R36). Đã sửa, chưa biên dịch vì máy
+Windows này không có trình biên dịch C++ và không có WSL: B3 thêm lệnh
+`sbk-edge-ota-transfer --track discard <root> <job>`; R29 reserve dung lượng
+theo filesystem (`staging_reserve`); R30 `fsync` mỗi 8 MiB trong
+`import_stream`; R28 phần ngân sách thời gian tải theo kích thước
+(`transfer_budget`, curl timeout theo window); R36 thêm `bundle-formats=verity`
+vào `qemu-rauc-system.conf`. Không sửa B2, R31, R32, R33, R34, R35 và phần
+resume của R28: cần quyết định thiết kế hoặc kiểm trên board, lý do ở báo cáo.
+Cần build và chạy test trên VM Ubuntu (`ota_staging_test`, build update-agent)
+trước khi coi là xong.
+
+## Đối chiếu báo cáo rà soát mã nguồn trên Ubuntu VMware (12/12/2026)
+
+B3 đã tái hiện lỗi tại cut giữa rename `ready` và transfer history. Bổ sung
+đọc trạng thái staging dưới owner lock, giữ identity đã stage để Root
+receipt vẫn trả phase theo đúng job khi payload đã được thu hồi. Native
+staging 29/29, CLI trước/sau cut có đối chứng, release files 51 đạt và 4
+skip do điều kiện mount. Đợt OS đạt ba lượt kiểm cú pháp shell và 61 ca
+Python. Các ca trên firmware Horus mới còn mở.
+
+Người dùng duyệt B4, B5 và R4. Runtime rút mẫu cũ của bus bị cách ly, giữ
+phiên PTY cũ đến khi kernel báo hangup rồi mới tìm endpoint mới dưới khóa
+độc quyền. Deadline RTU tính cho từng frame. Identity không đọc được báo
+lỗi liên lạc. Native đạt adapter hai bus, ba block chậm, fleet
+1/32/33/60 và Manager → Runtime có tương thích v1/rollback. ARM64 Release
+đã build. QEMU đạt 3/3 boot apply, cold reopen và rollback, đọc lại đủ 60
+inverter sau timeout. Mỗi boot thoát mã 0. Hai archive đã được đối chiếu
+SHA-256 trên Windows, process QEMU đã dừng và thư mục tạm 4,4 GB của đợt
+kiểm đã dọn. B6 và B7 đã rà baseline và có phạm vi sửa đề nghị trong
+[báo cáo](docs/reviews/bao-cao-ra-soat-ma-nguon-2026-12-12.md).
+[Bằng chứng native](build/evidence/source-review-20261212/native-evidence.tar.gz)
+và [bằng chứng QEMU](build/evidence/source-review-20261212/qemu-evidence.tar.gz).
+
+## Rà soát B6 và B7 trên Ubuntu VMware (12/12/2026)
+
+Người dùng duyệt sửa phục hồi IPC của Connector và thu hồi generation
+TimePolicy hết tham chiếu. B6 rút mẫu khi worker chết, tạo lại phiên đọc
+với tối đa bốn lần thử và thoát mã lỗi khi hết lượt hoặc lỗi continuity.
+B7 giữ active, confirmed, pin và generation TimeOwner đang áp dụng.
+Sau thu hồi chỉ thử save lại một lần với revision, operation ID và
+deadline ban đầu.
+
+Native Debug đạt 244/244 ca. Connector IPC process đạt thêm ba lần lặp.
+Test B7 lưu 100 lần, kiểm đầy quota, lỗi sync, stop, reopen và applied
+trước/sau restart. SHA của 10 file sửa và archive đã so trên Windows.
+Dọn 1,8 GB build/test tạm sau checkpoint. B2, B8 và B10 còn mở.
+[Báo cáo](docs/reviews/bao-cao-ra-soat-ma-nguon-2026-12-12.md)
+và [bằng chứng](build/evidence/review-b6-b7-20261212/native-evidence.tar.gz).
+
+## Rà soát và lên kế hoạch B8 (12/12/2026)
+
+Đã đối chiếu mã registry, prepare/recover, Root inventory và archive bằng
+chứng RL09 R40/R42/R44 theo chế độ chỉ đọc. Registry tính đủ bốn job ở cả
+`begin` và `hold_source`. Rollover đã thu hồi B1/A2 trong cohort RL09. Job
+thiếu prepared hoặc sai reset generation cần thêm bằng chứng hết tham
+chiếu OTA và fence chống replay trước khi thu hồi. Kế hoạch CP0–CP2 native
+chờ duyệt, đợt này chỉ cập nhật tài liệu.
+[Kế hoạch B8](docs/development/b8-ota-branch-abandonment-plan.md).
+
+## Triển khai CP0–CP2 B8 trên Ubuntu VMware (12/12/2026)
+
+Người dùng duyệt B8 native. B2 và B10 để sau. CP0 baseline đạt 2/2 ca:
+quota đếm đủ bốn job ở `begin` và `hold_source`, reset cũ không hồi sinh
+job. CP1 có chín ca B8 đạt, gồm mất tiến trình ở ghi pin, dấu hủy,
+rename/unlink/fsync và commit registry. Reopen giữ đúng inode, mất lease
+dừng trước unlink, tham chiếu fallback và Root record giữ nguyên quota.
+CP2 kiểm Root → Manager mở quota cho job thứ năm bằng ID mới, chặn replay
+qua restart, giữ selection và install context. Kèm ca reset cũ, regression
+rollover và các bộ kiểm owner. Tổng **318/318 ca khác nhau**, gồm 13 ca IPC
+chạy riêng trong namespace UID/GID 0.
+
+B8 có đường Root/Manager bật riêng cho native. Phần adapter boot, archive,
+effect và khả năng reader dùng fixture. OTA triển khai chưa bật B8, còn
+cần nguồn xác minh production và kiểm cặp reader đã ký qua rollback. Không
+có commit hoặc CI mới. Tài liệu [Manager](docs/development/config-branch-manager.md#b8--thu-hồi-job-ota-chưa-phát-effect)
+và [kết quả CP0–CP2](docs/development/b8-ota-branch-abandonment-plan.md#kết-quả-ngày-12122026).
+
+[Bằng chứng native](build/evidence/review-b8-20261212/native-evidence.tar.gz)
+đã đối chiếu SHA-256 `dcbdb847f08bfa91cac01541a158dd5d50c05d49e5c6aa5f145171519a5d9d85`
+và SHA của 16 file nguồn. Golden kiểm theo byte LF Git index trong bản sao
+VM. Dọn 1.619.554.304 byte scratch sau khi kiểm hết process. Giữ cache dùng
+chung.
+
+## Kế hoạch CP3 B8 (12/12/2026)
+
+Rà nguồn boot/NOR, journal và archive của RL09, cùng luồng reserve Root
+trước hold/prepare của Manager. Xác định cần đóng đúng reservation và hold
+trước effect, giữ fence qua hai reader đã ký và kiểm rollback thực tế trên
+QEMU Ubuntu VMware. Chờ duyệt CP3. Lượt này cập nhật tài liệu, chưa sửa mã,
+chưa chạy test. B2, B10 và board thật để sau.
+[Kế hoạch CP3](docs/development/b8-ota-branch-abandonment-cp3-plan.md).
+
+## Checkpoint nguồn Root và reader native của B8 CP3 (12/12/2026)
+
+Người dùng duyệt CP3 native rồi QEMU, giữ deadline Root 1 giây và kiểm NOR.
+Đã build trial helper `--inspect-b8-sources` chỉ đọc, dùng hai reservation
+thật và đối chiếu nguồn boot/NOR, journal, last-good, kho archive và staging.
+Đã thêm bộ đọc ELF capability B8 cho Root và Manager. Native tập trung đạt
+10/10 B8 và 27/27 ELF. Lượt rộng còn giới hạn 46 ca atomic link trong VM và
+một ca cần ext4 loop fixture. Kết quả và lỗi môi trường giữ trong archive.
+
+CP3 còn mở ở việc đóng hai extent context/selection và Root job record dưới
+dấu hủy bền vững, nhả đúng source hold và giữ fence qua hai signed startup.
+Chưa khai capability cho binary, chưa ký hoặc chạy QEMU CP3, chưa có
+commit/CI mới. B2, B10 và board thật để sau. Các guard NOR hiện hành giữ nguyên.
+
+[Bằng chứng native](build/evidence/review-b8-cp3-20261212/native-evidence.tar.gz)
+đã xác minh SHA-256 và 12 file nguồn. Dọn 2.248.892.416 byte scratch sau khi
+xác nhận không còn process dùng. [Kết quả CP3](docs/development/b8-ota-branch-abandonment-cp3-plan.md#checkpoint-native-ngày-12122026).
+
+## Checkpoint đóng reservation B8 CP3 trên Ubuntu VMware (12/12/2026)
+
+Scope CP3 đã duyệt. Đã bổ sung transaction đóng hai reservation và source
+hold dưới cùng dấu hủy, worker Manager và cổng startup LAB. Ubuntu VMware
+đạt 13/13 ca đóng, 29/29 ca reader và nguồn Root, 32/32 Supervisor COW.
+ASan/UBSan đạt 13/13 trên transaction trước khi nối worker. Lượt Supervisor
+rộng có một lỗi vocabulary log timing đã lưu cùng các log đạt.
+
+Bước trước khi ký là ghi pin inode thư mục target vào kho Root từ đúng
+Manager đã hạ quyền, kiểm quyền qua hai process và resume. Deadline Root
+1 giây cho effect và kiểm NOR giữ nguyên. Chưa ký ảnh B8, chưa boot QEMU
+CP3, chưa có commit/CI mới. B2, B10 và board thật để sau.
+[Bằng chứng native, 26 hash nguồn](build/evidence/review-b8-close-20261212/native-evidence.tar.gz) ·
+[Hành vi CP3](docs/development/b8-ota-branch-abandonment-cp3-plan.md#bằng-chứng-native-cho-lệnh-đóng-và-startup).
+
+## Checkpoint ledger lịch sử và kênh worker B8 CP3 (12/12/2026)
+
+Root xác minh chuỗi manifest đến metadata đang chọn trước khi đóng một
+reservation. Debug đạt 57/57 publication, 13/13 đóng và 30/30 reader/kênh
+worker. ASan/UBSan đạt 15/15 publication và đóng. Supervisor COW 32/32,
+lỗi vocabulary log timing tái hiện trên bản đối chứng đã bỏ hunk B8.
+
+Đã đối chiếu SHA-256 và 27 file đầu vào của [archive cuối](build/evidence/review-b8-history-20261212/native-evidence.tar.gz).
+Đã dọn 2.633.031.680 byte scratch Ubuntu VMware, giữ mirror và cache Debug
+cho lần build incremental. Tiếp theo nối ghi pin khi Manager tạo thư mục
+đích qua kênh riêng của pha prepare rồi kiểm hai reader đã ký. CP3 còn mở,
+chưa chạy QEMU B8 hoặc có commit/CI mới. B2, B10 và board thật để sau.
+[Hành vi và kết quả](docs/development/b8-ota-branch-abandonment-cp3-plan.md#lịch-sử-ba-job-và-một-reservation-chờ-đóng).
+
+## Checkpoint prepare và startup ký B8 (12/12/2026)
+
+Người dùng duyệt ghi inode từ Manager đã hạ quyền, native rồi signed QEMU.
+Đã nối descriptor riêng, exact registry và inode đọc lại trước ACK.
+Native Ubuntu VMware đạt 36/36 Root/reader, 19/19 Manager và 33/33
+Supervisor COW. Kiểm mất ACK sau commit và từ chối inode thay/thiếu pin.
+ARM64 build đủ bốn helper. Bộ ký `b8-signed-3` đạt startup thật B → A →
+cold A với hai reader từ ảnh đã ký. Index ở trạng thái factory. Lượt
+tiếp theo kiểm pin B1 khi đã ghi, rồi rollback từ snapshot B1 đã dừng.
+Giữ deadline Root 1 giây cho effect và kiểm NOR.
+
+Đã xác minh [archive native và startup](build/evidence/review-b8-prepare-20261212/native-and-signed-bootstrap.tar.gz)
+và đối chiếu 14 hash input trên Windows. Dọn 1.396.293.632 byte staging lỗi
+trên VM, giữ cohort và cache còn dùng. Chưa chốt B8 CP3.
+
+B1 đã hoàn thành cả năm pha qua signed QEMU. Đọc offline khớp bốn inode
+trong index Root với container/branch và hai owner lock của UID/GID 21001.
+Handoff sau khi Manager hạ quyền đã được kiểm trong guest. Tiếp tục
+rollback reader từ fork snapshot B1, giữ snapshot cha để đối chiếu.
+
+Rollback reader B1 → A0 đạt trên fork mới, để U-Boot tự trừ lượt. Đọc
+offline xác nhận index, registry, bốn inode và hai ảnh slot giữ nguyên.
+Lượt chẩn đoán trước đã ghi riêng lỗi RAUC khi cố cold boot A thêm một
+lần trước xác nhận làm cả hai counter về 0. Cổng replay dấu hủy, quota
+và cold sau xác nhận của B8 CP3 vẫn mở. Giữ kết quả trong
+[archive B1 và rollback](build/evidence/review-b8-prepare-20261212/signed-B1-reader-rollback.tar.gz).
+Hai archive Windows đã xác minh. Tổng dọn 3.703.803.904 byte trên VM,
+gồm staging lỗi và hai fork rollback đã dừng. Giữ snapshot B1 đã băm lại.
+
+## Checkpoint xác nhận B1 và cold reopen B8 (13/12/2026)
+
+Scope CP3 đã duyệt. QEMU ARM64 trên Ubuntu VMware xác nhận B1, có Main
+receipt và Root nhả nguồn. Cold reopen trên bản sao đạt với boot ID và
+operation mới, đọc lại cùng branch và bản ghi nhả nguồn. A0/B1 đã ký giữ
+nguyên SHA-256, U-Boot dùng counter thật và giữ cửa sổ effect Root 1 giây.
+[Archive đã kiểm SHA-256 trên Windows](build/evidence/review-b8-cp3-20261213/confirmed-cold-b1.tar.gz).
+Đã dọn 1.179.025.408 byte từ fork cold đã dừng và thư mục xuất tạm.
+Giữ snapshot B1 sau xác nhận cho ca hủy A2, replay và quota. Chưa chốt B8,
+chưa có commit/CI mới. B2, B10 và board thật để sau.
+
+A2 đã đi qua reserve, hold và prepare rồi ghi receipt `cancelled` trước
+dispatch. Binary transfer cũ ở OTA-T11 thiếu `discard`, nên chưa qua lệnh
+đóng Root. Đọc offline thấy artifact staging vẫn tồn tại và dấu hủy của
+Root chưa hoàn tất. Đã cross-build transfer ARM64 có `discard`. Nhóm
+regression runner tập trung đạt 12/12 trên Ubuntu VMware. Lưu bằng chứng
+của hai lượt và dọn thêm 2.698.289.152 byte từ hai fork đã dừng.
+[Lượt dừng trước reserve](build/evidence/review-b8-cp3-20261213/cancel-before-reserve.tar.gz) ·
+[Lượt có receipt hủy](build/evidence/review-b8-cp3-20261213/a2-cancel-receipt-20261213.tar.gz).
+
+Owner ARM64 mới đạt stage/discard/restage cùng một identity trong QEMU
+user-mode. Lượt full-system xác nhận A2 hủy ở Supervisor và đã nhả staging.
+Root dừng với `B8 observation inputs changed` trước transaction ghi dấu
+hủy. Readback trên bản sao sau ext4 journal replay xác nhận registry rev 8
+còn hai job, source hold vẫn hiệu lực và index có pin prepare. Hai raw
+slot giữ nguyên, NOR chỉ đổi counter B từ 3 về 2. Lượt rollback có dấu
+hủy và ca replay/quota chưa đủ điều kiện chạy. B8 tiếp tục mở.
+[Archive lượt cuối](build/evidence/review-b8-cp3-20261213/a2-discard-root-recheck-20261213.tar.gz) ·
+[Phạm vi chẩn đoán cần duyệt](docs/development/b8-ota-branch-abandonment-cp3-plan.md#cổng-còn-mở-tại-root-close).
+
+Tổng dọn 5.653.762.048 byte trên Ubuntu VMware. Giữ signed cohort gốc,
+snapshot B1 đã xác nhận, bundle A2 staged, overlay đã khóa và transfer
+ARM64 đã kiểm. Chưa có commit hoặc CI mới.
+
+## Checkpoint thêm chẩn đoán guard Root B8 (13/12/2026)
+
+Người dùng duyệt log guard lỗi đầu tiên, native rồi ký lại LAB. Trial
+helper ghi phase/mã lỗi và thời gian còn lại, giữ thứ tự guard và vòng
+đời pin. Runner chuyển tiếp dòng B8 cố định. Deadline effect 1 giây, kiểm
+NOR và format lưu trữ giữ nguyên.
+
+Ubuntu VMware đạt 26/26 ca lineage/prepare và 5/5 ca B8 về receipt,
+fence, reader. ARM64 incremental build trial helper đạt. Đã ghim SHA-256
+và 113 input chung trong closure native/ARM. [Archive native và ARM](build/evidence/review-b8-cp3-20261213/native-and-arm-guard.tar.gz).
+
+Đã ký cohort `b8-guard-1213` gồm A0, B0, B1, A2. Kiểm trial helper qua
+đọc lại cả bốn raw image và startup QEMU B → A → A đạt. Đã dọn bản ELF
+trung gian 8.716.288 byte. [Archive bộ ảnh ký](build/evidence/review-b8-cp3-20261213/signed-guard-images.tar.gz).
+
+B1 cài, activate, xác nhận và nhả nguồn đạt. A2 qua chữ ký và ghi receipt
+`cancelled`, rồi discard. Log xác định guard đầu tiên `b8_signed_pair`
+trả `window_closed` khi cửa sổ tổng còn 25.822 ms. Readback offline xác
+nhận quota A2 và source hold còn hiệu lực ở revision 8, dấu hủy Root chưa
+được ghi. Hai raw slot khớp SHA-256 và NOR chỉ đổi counter B 3 → 2.
+Replay và nhả quota qua hai slot còn mở. [Archive QEMU](build/evidence/review-b8-cp3-20261213/qemu-guard-checkpoint.tar.gz) ·
+[Phạm vi sửa tiếp cần duyệt](docs/development/b8-ota-branch-abandonment-cp3-plan.md#phạm-vi-đề-xuất-cho-cổng-cặp-ảnh-b8).
+
+Đã kiểm SHA-256 archive QEMU trên Windows và dọn 1.664.106.496 byte.
+Giữ cohort đã ký, snapshot B1 đã xác nhận và cache build cho checkpoint
+kế tiếp. B8 vẫn mở. Chưa có commit hoặc CI mới.
+
+## Checkpoint chụp lại cặp ảnh B8 sau I/O (13/12/2026)
+
+Người dùng duyệt chụp lại cặp ảnh sau I/O, native rồi ký LAB và QEMU.
+Đã ghim identity cặp ban đầu và đo lại cặp trước transaction và tại các
+cut sau đọc journal. Kiểm exact slot, reference, archive, boot device,
+reader và NOR trong cùng operation. Giữ cửa sổ đọc 500 ms và deadline
+effect 1 giây.
+
+Native Ubuntu VMware đạt 38 ca, bỏ qua một ca bind mount vì sandbox
+thiếu quyền mount. Lần đầu verifier từ chối cây fixture build. Chạy lại
+trên bản sao binary với quyền bảo vệ đúng đã đạt. ARM64 incremental
+trial build đạt. [Archive đã kiểm SHA-256](build/evidence/review-b8-cp3-20261213/b8-pair-native-arm.tar.gz).
+
+Cohort `b8-pair-1213` đã ký và kiểm codesign A0, B0, B1 và A2. Kiểm
+trial helper bằng cách đọc lại bốn raw image. Startup QEMU B → A → A đạt.
+Đã dọn bản sao native fixture và ELF trung gian sau khi lưu bằng chứng.
+[Archive bộ ảnh ký](build/evidence/review-b8-cp3-20261213/b8-pair-signed-images.tar.gz).
+
+QEMU xác nhận B1 và nhả nguồn. Đóng A2 đạt trước dispatch. Dấu hủy hoàn
+tất, hai reservation Root và source hold đã nhả, registry revision 9 giảm
+từ hai job xuống một. Replay cùng A2 bị chặn tại reserve metadata trên
+B1. Fork B → B → A giữ nguyên byte dấu hủy và registry trên hai slot đã
+ký. Offline đối chiếu NOR chỉ đổi counter U-Boot và hai raw slot giữ
+nguyên SHA-256. Deadline effect 1 giây giữ nguyên.
+[Archive QEMU đã kiểm SHA-256](build/evidence/review-b8-cp3-20261213/b8-pair-qemu-checkpoint.tar.gz).
+
+Checkpoint A2 đạt. B8 chưa gạch vì còn ca signed fallback reader cũ, quota
+chạm trần/job thứ năm và replay trực tiếp trên slot còn lại theo CP3b/CP3c.
+Đã dọn 1.871.200.256 byte trên Ubuntu VMware, gồm fork rollback đã dừng,
+bản sao đọc journal và staging. Giữ snapshot A2 đã hủy, B1 đã xác nhận,
+cohort ký và cache build còn dùng. Chưa có commit hoặc CI mới.
+
+## Checkpoint chuẩn bị các ca B8 còn lại (13/12/2026)
+
+Người dùng duyệt QEMU cho fallback reader cũ đã ký, quota bốn job và nhận
+job thứ năm, replay trên A, và crash khi đóng reservation. Các mode kiểm
+thử chỉ thay đổi runner và fixture LAB. Giữ deadline effect 1 giây và
+kiểm tra toàn sector NOR cùng vùng ngoài environment.
+
+Trên Ubuntu VMware, 58 ca runner chạy đạt. Hai ca có `chown` sang UID
+dịch vụ bị giới hạn bởi namespace chỉ map một UID. Kiểm riêng bản ELF
+fallback xác nhận chỉ một byte loại note B8 thay đổi và các note hỗ trợ
+còn lại giữ nguyên. Đã ký cohort fallback riêng và ghim SHA-256 đo được.
+Cohort đầy đủ `b8-full-1213` đã cài và xác nhận lần lượt B1 → A2 → B3.
+Cả ba đã nhả nguồn qua Root và Manager. Giữ các snapshot làm nguồn cho
+những ca QEMU bổ sung. Chưa có commit hoặc CI mới.
+[Archive đã đối chiếu SHA-256 trên Windows](build/evidence/review-b8-cp3-20261213/b8-full-baseline-and-native.tar.gz).
+
+## Checkpoint replay trên A và điểm crash B8 (13/12/2026)
+
+Replay B3 trên A2 đạt. Root từ chối đúng job và candidate đã hủy tại
+reserve metadata, registry giảm từ ba job xuống hai. Cả hai raw slot
+giữ nguyên SHA-256 và NOR chỉ đổi counter boot tự nhiên.
+
+Ca crash A2 trên B1 đã dừng và giết tiến trình Root sau khi reservation
+metadata biến mất. Dấu hủy chưa complete, reservation records và nhánh
+Manager vẫn còn. Lần cold reopen đầu dừng ở startup Manager trước khi
+gọi Root resume. Runner LAB đã chuyển bước resume lên trước startup
+Manager và kiểm lại native 58 ca. Cần chạy lại QEMU từ bản crash đã dừng.
+[Archive replay và crash đã đối chiếu SHA-256](build/evidence/review-b8-cp3-20261213/b8-replay-a-and-crash-cut.tar.gz).
+
+Đã dọn 2.805.567.488 byte của fork replay A và fork cold reopen thất bại
+trên VMware. Giữ ảnh ký, snapshot crash, các snapshot predecessor và cache.
+B8 vẫn mở. Chưa có commit hoặc CI mới.
+
+## Checkpoint dọn dung lượng Ubuntu VMware (13/12/2026)
+
+Người dùng yêu cầu kiểm tra và dọn dung lượng VM. `/dev/sda3` tăng từ
+**1,22 GiB** lên **12,49 GiB** khả dụng, thu hồi **11,27 GiB**. Đã chuyển
+sáu thư mục LAB đã dừng sang ổ E. Mỗi archive được đọc lại, kiểm SHA-256
+theo từng file và so khớp lại manifest nguồn trước khi xóa bản trên VM.
+Tổng archive **7,30 GiB**. Kiểm lại SHA-256 của ba signed index đang dùng
+và báo cáo snapshot xác nhận của B8 đều đạt. File VMDK trên Windows đo
+được **243,47 GiB**. VM vẫn chạy, chưa compact offline.
+[Biên bản và checksum](build/evidence/review-b8-cp3-20261213/vm-storage-cleanup-result.json).
+
+Ca cold reopen B8 sau crash đã đạt khi Root hoàn tất đúng scope trước
+khi Manager khởi động. B8 vẫn mở theo các ca còn thiếu đã ghi trong
+[checklist CP3](build/evidence/review-b8-cp3-20261213/b8-checkpoint-and-remaining.md).
+[Bằng chứng cold reopen](build/evidence/review-b8-cp3-20261213/b8-crash-recovery-report-verified.json).
+
+### Dọn ảnh đĩa QEMU tạm để tiếp tục làm việc (13/12/2026)
+
+Đã xóa 36 ảnh đĩa sinh ra từ tám lượt QEMU RL09 cũ. Từng ảnh đều khớp
+SHA-256 trong archive chứng cứ của lượt chạy trên Windows. Giữ báo cáo,
+serial, bundle đã ký, các snapshot nguồn và cache build. Không tạo thêm
+archive ảnh đĩa cho lượt dọn này.
+
+Thu hồi **7,24 GiB**. `/dev/sda3` còn **18,33 GiB** khả dụng, mức sử dụng
+93%. Đã kiểm lại hai signed index B8 đang dùng, snapshot B3, chứng cứ
+cold reopen R44 và cây build Horus. Guest B8 đang chạy trên bộ đĩa riêng
+vẫn hiện diện sau khi dọn.
+[Biên bản theo từng ảnh](build/evidence/review-b8-cp3-20261213/vm-retired-rl09-cleanup-remove.json).
+
+## Checkpoint A4 trial và fallback B3 (13/12/2026)
+
+Đã đối chiếu lượt chạy lại trên QEMU ARM64 sau lỗi timeout. Runner
+chẩn đoán LAB đã cài và kích hoạt A4 có chữ ký từ B3, dùng identity
+mới sau khi hủy đúng job thứ tư. Registry giảm từ 4 xuống 3. Job đã
+hủy bị chặn tại reserve và không có lần dispatch nào. Ca này chưa
+đi qua guard quota của Manager.
+[Bằng chứng kích hoạt](build/evidence/review-b8-cp3-20261213/b8-a4-activation-report-verified.json).
+
+Từ bản sao riêng của ảnh sau kích hoạt, boot thử A4 và lượt U-Boot tự
+quay về B3 đều tới trạng thái startup hoàn tất. Lượt cold B3 kế tiếp
+tiêu lượt cuối, còn A=0/B=0 và dừng ở RAUC `no bootable primary` trước
+startup Manager. Hai ảnh slot khớp ảnh ký, NOR chỉ đổi bộ đếm boot,
+và index giữ đúng dấu hủy của job trước đó qua đối chiếu offline.
+[Bằng chứng boot và hậu kiểm](build/evidence/review-b8-cp3-20261213/b8-a4-b3-rollback-smoke-verified.json).
+
+CP3b còn guard quota Manager và từ chối đóng trên ảnh fallback reader
+cũ đã ký. CP3c còn replay trên A4/B3, cold B3 qua đường health hợp lệ
+và đối chiếu dịch vụ, IEC104 và credential sau rollback. Lượt này dùng
+lại ảnh đã ký, giữ trạng thái nguồn và chưa có commit hoặc CI mới.
+Đã dọn 1.576.951.808 byte ảnh sao và payload tạm trên VM sau khi
+đối chiếu hai báo cáo Windows. Giữ serial, log runner và snapshot nguồn.
+
+## Checkpoint replay A4/B3 và readiness của B3 fallback (13/12/2026)
+
+Người dùng duyệt tiếp CP3b/CP3c. Đã bổ sung fixture LAB cho successor
+fallback và ca gửi lại đúng job A4 đã hủy. Năm ca hồi quy Python tập
+trung trên Ubuntu VMware đạt. Ca QEMU ARM64 với ảnh đã ký kiểm guest A4
+trial và B3 fallback cùng từ chối replay trước reserve. A4 dừng ở guard
+lượt boot nguồn, B3 dừng ở guard trùng ảnh đang cài. Đối chiếu dấu hủy,
+hai raw slot, NOR được bảo vệ, context/selection và identity/credential.
+Đọc SQLite offline xác nhận bốn bản ghi IEC104 đã ghim, cursor 1 và
+sequence 414.
+[Bằng chứng replay](build/evidence/review-b8-cp3-20261213/b8-a4-b3-replay-verified.json).
+
+Luồng successor fallback đã chọn được đúng B3 và gọi supervisor để
+chờ health. Runtime và Connector healthy, Manager báo
+`owner_available=false` do source hold A4 còn hiệu lực. Supervisor
+dừng trước khi chạy Root health owner. Giữ kết quả từ bản sao ext4
+đã replay journal riêng. Cold B3, replay sau xác nhận và health effect
+vẫn mở. CP3b vẫn thiếu ca từ chối tại quota Manager và tại Root close
+khi fallback có reader cũ. Chưa thay hợp đồng health, chưa ký lại ảnh
+hay có commit/CI mới.
+[Bằng chứng health](build/evidence/review-b8-cp3-20261213/b8-b3-fallback-health-source-hold-verified.json)
+· [Phạm vi xử lý](docs/development/b8-ota-branch-abandonment-cp3-plan.md#xác-nhận-sức-khỏe-b3-khi-source-hold-còn-hiệu-lực).
+
+Đã dọn 6.373.122.048 byte ảnh sao và payload tạm trên VMware sau khi
+đối chiếu bằng chứng. Giữ serial, fixture, báo cáo và snapshot nguồn.
+
+Rà thêm CP3b ngày 13/12/2026. Kho cohort `b8-final-legacy` có log
+`reader-valid` dừng ở `candidate reply progress`, trước khi runner
+nhận verdict cho reserve. Báo cáo riêng vẫn xác nhận ca từ chối sớm
+trước khi ghi. Lượt quota cũ dừng ở retained history và giữ nguyên
+registry, NOR, không tạo reservation mới. Chưa có lượt QEMU mới, chưa
+sửa mã hoặc hành vi health. Giữ kế hoạch bổ sung health chờ duyệt.
+
+## Checkpoint sửa health cho B3 fallback (13/12/2026)
+
+Người dùng yêu cầu tiếp tục triển khai. Manager LAB công bố hash của
+plan giữ branch nguồn khi view đọc còn authoritative. Supervisor chỉ
+dùng tín hiệu này để khởi chạy Root trong ca fallback. Root ghim plan
+đã commit và xác minh boot fallback thật. Root và updater LAB cùng kiểm
+mẫu khớp plan, giữ các điều kiện health còn lại và deadline effect
+một giây. Source hold vẫn chặn ghi cho tới khi nhận receipt hợp lệ.
+
+Ubuntu VMware đạt 16 ca service health, hai ca Python tập trung và
+hai ca Manager giữ dấu plan qua restart, xóa dấu sau release. Hai ca
+Manager chạy lại đạt trong namespace có UID và quyền scratch đúng.
+Ba ELF AArch64 build đạt. Bộ bảy ảnh đã ký qua smoke boot B → A → A,
+đối chiếu reader và SHA ảnh. Chuỗi B1 → A2 → B3 → A4 và ca health B3
+sau fallback đang ở bước kiểm QEMU riêng. Chưa có commit/CI mới.
+[Bằng chứng native, ARM64 và khởi động ảnh ký](build/evidence/review-b8-cp3-20261213/b8-fallback-health-native-and-signed-startup.json).
+
+Ngày 14/12/2026, B1 trên cohort mới đã cài, kích hoạt, xác nhận health
+và nhả source hold. Deadline Root đo được đúng 1.000 ms. Đọc lại bốn
+bản ghi IEC104, cursor 1 và sequence 115. A2 staging lượt đầu thiếu
+biên nhận `cohort-lineage.json`. Đã đối chiếu SHA-256 của signed index,
+tạo biên nhận cho đúng cohort và tiếp tục từ B1 đã xác nhận.
+[Bằng chứng B1](build/evidence/review-b8-cp3-20261213/b8-fallback-health-b1-verified.json).
+
+Đã thu hồi 3.002.421.248 byte từ bản sao native build của lượt sửa
+health sau khi lưu log và hai binary test. Giữ cache chung, build ARM64,
+cohort ký và các snapshot đang dùng cho QEMU.
+
+A2 và B3 trên cohort mới đã cài, kích hoạt và xác nhận ở slot đích.
+Root nhả source hold sau receipt, deadline đo được đều 1.000 ms. Cả hai
+lượt giữ ảnh đã ký, identity, credential và bốn bản ghi IEC104. Cursor
+là 1, sequence lần lượt 231 và 410. Ca A4 nhả job bị hủy rồi cài bằng
+identity mới đã bắt đầu từ snapshot B3 được xác nhận.
+[Bằng chứng A2 và B3](build/evidence/review-b8-cp3-20261213/b8-fallback-health-a2-b3-verified.json).
+
+A4 cài và kích hoạt sau khi thu hồi job cũ. Ngày 14/12/2026, B3 sau
+fallback đã qua readiness, Root ghi receipt và last-good với một effect
+trong cửa sổ 1.000 ms. Bước nhả hold dừng ở `existing_release` với
+`conflict` trước submit. Client coi hold nguồn đang được xác minh là
+xung đột dù chưa có release receipt. Đã sửa cách đọc trạng thái này cho
+đúng scope fallback. Cần kiểm lại khi trial helper mới được ký.
+
+Một bản sao của trạng thái đã ghi receipt boot lạnh B3 thành công, từ
+chối replay trước reserve và giữ dấu hủy, ảnh ký, context/selection,
+identity và credential. Đọc SQLite offline giữ đủ bốn mẫu IEC104, cursor
+1, sequence 581. Source hold vẫn còn trên ảnh đã dùng để kiểm cold boot.
+[Bằng chứng B3 fallback và cold boot](build/evidence/review-b8-cp3-20261213/b8-fallback-health-b3-cold-verified.json).
+
+## Checkpoint kiểm lại các điều kiện đóng B8 (14/12/2026)
+
+Người dùng yêu cầu tiếp tục qua các bước kiểm còn lại. Đã bổ sung preflight
+quota B8 LAB dưới khóa registry của Manager, trước khi đọc installed
+journal. Ca quota yêu cầu đúng kết quả hết quota Manager và giữ nguyên
+registry, NOR, hai kho reservation. Trial helper đọc đúng hold nguồn khi
+chưa có release receipt và tiếp tục qua writer lease hiện hành. Build ARM64
+incremental hoàn tất 15 bước, gồm installer và trial dispatcher.
+
+Đã bổ sung cohort ký riêng để cài B1 từ A0 cũ trước khi tạo job B8 cho A2.
+Lượt QEMU đang kiểm ca từ chối tại Root close với A0 cũ còn trên slot
+fallback. Quota và nhả hold vẫn cần kết quả từ cohort ký với hai helper
+mới. Đã dọn 4.839.473.152 byte ảnh sao và payload chẩn đoán sau khi lưu
+báo cáo B3 cold. Giữ serial, snapshot nguồn và build cache ARM64. Chưa có
+commit hoặc CI mới.
+
+Runner hậu kiểm `postclose-install` đã được lưu trong repo và đối chiếu
+SHA-256 với fixture đang dùng trên VMware. Cohort reader cũ qua hai ca
+native của runner, smoke boot và B1 cài/activate/confirm/nhả hold từ A0.
+A2 đã stage và reboot B1 để kiểm Root close với A0 còn được giữ. Cohort
+bảy ảnh chứa hai helper mới đã ký xong. Signed index lần lượt là
+`82479b4158f21740e144fb2ca5d324dc653fb79a5e68117323ed74a1740fff14`
+và `4845b28dcc18bb0b926beab54606248bc6b9285895a406d23676094d629d1961`.
+[Log build ARM64](build/evidence/review-b8-cp3-20261213/b8-release-quota-arm.log) ·
+[Native fixture reader cũ](build/evidence/review-b8-cp3-20261213/b8-legacy-runner-native.log).
+
+Đã dọn 565.608.448 byte cây dựng ảnh tạm của cohort trước và giải phóng
+347.013.120 byte bằng cách nén bốn ảnh của snapshot A2 đã kiểm xong.
+SHA-256 của byte giải nén khớp ảnh gốc. Serial, manifest, kho signed và
+snapshot B3/A4 của cohort trước vẫn còn.
+[Manifest nén A2](build/evidence/review-b8-cp3-20261213/b8-previous-a2-compaction.json).
+
+Ca signed reader cũ đã đạt. B1 lên từ A0, tạo A2 tới prepare dưới B8,
+đo cả hai reader rồi thử Root close. Root thấy thiếu B8 trên A0 trong
+khi cặp reader Manager đạt. Không ghi dấu hủy, nhả quota hoặc dispatch
+effect. Raw slots, NOR được bảo vệ, context/selection và reservations
+giữ nguyên. Đã lưu báo cáo và dọn 1.594.703.872 byte cây build, payload
+và bản sao raw trùng byte với snapshot giữ lại. Giữ trạng thái sau ca
+âm cùng serial và signed cohort. Chuỗi quota và fallback của cohort
+chứa hai helper mới đang chạy.
+[Bằng chứng Root từ chối close](build/evidence/review-b8-cp3-20261213/b8-old-signed-reader-close-verified.json).
+
+Cohort helper mới qua smoke boot, sáu ca native của runner và B1 cài,
+kích hoạt, health và nhả hold. B1 đọc lại witness IEC104. Lượt stage A2
+dừng trước khi chạy guest vì đợt dọn staging đã bỏ hai file layout còn
+được runner dùng. Đã đọc lại đúng hai file từ rootfs có chữ ký, đối chiếu
+SHA-256 với signed index và chạy tiếp từ B1 đã xác nhận. Chỉ khôi phục
+receipt build phía host. Ảnh ký, NOR và disk state B1 được giữ.
+[Native runner](build/evidence/review-b8-cp3-20261213/b8-current-runner-native.log) ·
+[Smoke boot của cohort mới](build/evidence/review-b8-cp3-20261213/b8-release-quota-signed-startup.json).
+
+A2 và B3 trên cohort helper mới đã cài, activate, xác nhận health và
+nhả hold ở slot đích. Deadline Root đo được đều 1.000 ms. Hai lượt giữ
+đủ bốn mẫu IEC104, cursor 1, sequence lần lượt 227 và 411. Dùng bản sao
+B3 đã xác nhận để chạy quota và giữ riêng bản gốc cho nhánh A4 fallback.
+[A2](build/evidence/review-b8-cp3-20261213/b8-release-quota-a2-target-health.json) ·
+[B3](build/evidence/review-b8-cp3-20261213/b8-release-quota-b3-target-health.json).
+
+Ca quota CP3b đạt trên B3 đã ký. Sau ba job cài thật, job thứ tư dừng ở
+prepare. Installer trả `COW Manager job quota exhausted` cho identity mới,
+giữ nguyên registry, NOR và hai kho reservation. Root đóng đúng một job,
+giảm 4 xuống 3, chặn replay job đã hủy ở reserve metadata, rồi identity
+mới đi qua reserve, hold và prepare. Không dispatch effect trong ca quota.
+Raw slots, NOR được bảo vệ, context/selection và dấu hủy được đối chiếu.
+Tiếp tục A4 trên fork B3 độc lập cho kịch bản fallback và cold.
+[Bằng chứng quota Manager](build/evidence/review-b8-cp3-20261213/b8-manager-quota-verified.json).
+
+Đã đối chiếu và chuyển hai ảnh payload của cohort trước sang workspace
+Windows, giải phóng 676.200.448 byte trên VM. Giữ bản copy có SHA-256,
+ảnh ký gốc, state/NOR và báo cáo của hai lượt.
+[Manifest payload](build/evidence/review-b8-cp3-20261213/b8-previous-payload-relocation.json).
+
+## Đã đóng B8 CP3 trên Ubuntu VMware (14/12/2026)
+
+Đóng các gate CP3b/CP3c còn lại bằng QEMU ARM64 trên hai cohort riêng.
+Legacy A0 khiến Root từ chối close. Cohort đủ capability chặn đúng quota
+Manager khi có bốn job và nhận identity mới sau khi Root nhả đúng một chỗ.
+Dùng lại ca signed crash/reopen đã đạt. Ca postclose riêng cài và activate
+A4 bằng identity mới, giữ đúng dấu hủy của job trước khi boot thử.
+
+Chuỗi A4 → B3 → cold B3 dùng lượt boot thực tế của U-Boot. Replay cùng job
+đã hủy bị từ chối trước reserve ở cả ba mốc. B3 fallback confirm một effect
+trong cửa sổ 1.000 ms, ghi receipt/last-good rồi nhả source hold tại registry
+revision 21. Cold boot đọc lại đúng release receipt. So sánh offline xác
+nhận B8 index, context/selection, identity và credential giữ nguyên. SQLite
+đạt integrity check, còn bốn mẫu IEC104, cursor 1, sequence 591. Hash hai raw
+slot và vùng NOR bảo vệ khớp trong chuỗi.
+
+[Chốt CP3](docs/development/b8-ota-branch-abandonment-cp3-plan.md#chốt-b8-cp3-trên-ubuntu-vmware-ngày-14122026) ·
+[Quota Manager](build/evidence/review-b8-cp3-20261213/b8-manager-quota-verified.json) ·
+[A4 ký](build/evidence/review-b8-cp3-20261213/b8-release-quota-a4-activation.json) ·
+[Fallback và cold](build/evidence/review-b8-cp3-20261213/b8-signed-fallback-cold-verified.json) ·
+[Hậu kiểm từ disk](build/evidence/review-b8-cp3-20261213/b8-offline-post-fallback-cold-verified.json).
+
+Dùng watchdog host LAB 1.500 giây cho hai ca có hai lượt reserve/prepare.
+Cửa sổ effect Root giữ 1.000 ms. Lưu kết quả native theo các nhóm đã chạy,
+không chạy lại full matrix cho chỉnh sửa fixture/tài liệu. Board thật,
+HIL, quyền phát hành production và giới hạn index LAB 32 dấu hủy ghi riêng
+trong báo cáo. Không có commit hoặc CI mới.
+
+Đã kết thúc session QEMU và đối chiếu SHA-256 của bốn báo cáo chính. Dọn thêm
+675.635.200 byte bản sao trùng raw slot và staging của ca cold, sau khi
+lưu báo cáo và serial. Giữ ảnh ký, preimage A4, state/NOR cuối, payload và
+các bản ghi bằng chứng có thể đọc lại.
+
+## Horus Web OTA compact · CP1 ngày 15/12/2026
+
+Phạm vi đã duyệt gồm OTA ký số qua HTTPS trên LAN Horus, build/kiểm VMware
+và chỉ xuất ảnh factory khi các ca đạt. Đã nối giao diện và auth Manager
+Web với staging p9, xác minh Root, prepare Manager và maintenance của
+Runtime trước ghi inactive slot. Có ca HTTPS và ca B8 tách bản sao GPT.
+[Vận hành Web OTA](docs/boards/sbk-edge-horus/web-ota.md).
+
+Đã build Root, Web và Runtime với SDK Horus GCC 12.4. Cảnh báo
+`maybe-uninitialized` sẵn có của `site_policy_owner.cpp` được hạ từ lỗi
+xuống cảnh báo cho đúng tệp này trong cấu hình build VMware. Kiểm cú pháp
+Python và `git diff --check` đã chạy. Ảnh ứng viên đo 238.225.994 byte,
+rootfs nén 32.051.200 byte mỗi slot, GPT model 256.000.000 byte. B1 và A2
+cùng cohort thử đo 50.059.640 byte mỗi bundle. Ảnh ứng viên đang kiểm trong
+VMware, chưa xuất lên thư mục bàn giao. Source snapshot lấy từ workspace
+trên HEAD `15190ae`. Chưa tạo commit hoặc CI.
+
+Lượt tích hợp đã kiểm các ca âm HTTPS và xác minh B1 trên p9. Fixture
+gắn WAN/LAN theo MAC ảo. Cổng Web chỉ được nftables mở trên LAN.
+Root đo lại boot sau xác minh bundle và đợi đúng định danh Web qua
+Supervisor. Lượt trước đã nhận quiesce Runtime nhưng từ chối ghi khi
+bằng chứng Manager hết hạn. Bản tiếp theo giữ kiểm Manager trong lúc
+Runtime còn chạy, sau đó yêu cầu maintenance tại ranh giới ghi eMMC.
+Đang chạy lại VMware trên ảnh có thay đổi này.
+
+## Horus Web OTA compact · CP2 đã hoàn tất ngày 15/12/2026
+
+Đã xuất bộ `horus-r1-ota-compact-256-20261215-r19` từ ảnh đúng hash đã
+chạy VMware. `update.img` đo 238.225.994 byte, layout cùng GPT dự phòng
+đo 253.772.288 byte, rootfs nén mỗi slot 32.051.200 byte. Guest QEMU ARM64
+giới hạn 256 MiB có `MemAvailable` thấp nhất 76.496 KiB, swap 0 và không
+có OOM. SHA-256 của ảnh, B1/A2 và các file kèm theo đều khớp sau khi
+chuyển sang workspace Windows.
+
+VMware đạt các ca từ chối Web, upload B1 lặp cùng job, Runtime quiesce
+trước ghi, readback và công bố installed reference. Công bố lần đầu
+gặp timeout Manager, đã phục hồi từ receipt. Lượt B đầu từ chối confirm
+do `startup_mismatch`; lượt B thứ hai confirm và Web đọc `confirmed`
+sau boot lạnh B generation 2. Nhánh rollback dùng snapshot của cùng
+job đã arm, ngắt NTP ở hai lượt B và Web đọc `rolled_back` trên A
+generation 1. Đóng B8 A2 rồi replay lạnh sau Web giữ nguyên hash p3–p7
+và registry sau lần đóng, revision 8 → 9 đúng một lần.
+
+Chưa nạp hay kiểm Web OTA r19 trên Horus thật. Cần provision TLS và
+tài khoản Web qua LAN lần đầu sau khi nạp ảnh. Source snapshot từ
+workspace trên HEAD `15190ae`. Chưa tạo commit hoặc CI.
+[Hướng dẫn vận hành](docs/boards/sbk-edge-horus/web-ota.md) ·
+[Checkpoint và bộ ký](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r19/checkpoint.json).
+
+Kiểm duyệt tự động chặn thao tác lưu lâu dài khóa ký LAB và dọn các
+fixture cuối trên máy build VMware vì thiếu ủy quyền riêng cho thao
+tác đó. Khóa và fixture vẫn ở chỗ tạo ban đầu. Bộ bàn giao Windows
+chỉ có chứng chỉ CA công khai, ảnh, bundle và bằng chứng.
+
+## Horus Web OTA HTTPS 443 · CP1 ngày 15/12/2026
+
+Đã duyệt đổi riêng cổng Web Horus từ 8443 sang cổng HTTPS chuẩn 443.
+URL cấu hình và test dùng `https://<IP-LAN>`, firewall recipe lấy tên
+interface LAN từ hardware profile. Ảnh factory r20 cần cấp lại TLS
+và tài khoản Web khi nạp lần đầu. Bản LAB r20 chuẩn bị với CA ký riêng.
+
+Build ARM64 incremental trong VMware chỉ biên dịch và liên kết lại
+`sbk-edge-horus-web`. Kiểm cú pháp Python, giá trị schema và
+`git diff --check` đã đạt. Source trên HEAD `15190ae`, chưa có
+commit hoặc CI mới. CP2 kiểm LAN 443, WAN, cổng cũ, B1 và B8
+trên đúng ảnh trước khi xuất. [Vận hành Web OTA](docs/boards/sbk-edge-horus/web-ota.md).
+
+## Horus Web OTA HTTPS 443 · CP2 ngày 15/12/2026
+
+Đã xuất bộ LAB r20 đã kiểm trên VMware và xác nhận SHA-256 tại Windows.
+Recipe đọc lại ảnh factory và GPT. `update.img` đo 238.225.994 byte, layout
+kèm GPT dự phòng đo 253.772.288 byte. Guest QEMU ARM64 chạy ở 256 MiB,
+`MemAvailable` thấp nhất 86.220 KiB, swap 0, không có OOM. Đối chiếu
+inventory r19 xác nhận đúng ba tệp khác nhau gồm binary Web, provision
+Web và firewall. Bản ký r20 dùng CA LAB mới. B1/A2 và retained evidence
+được xác minh bằng reader ARM64.
+
+HTTPS 443 LAN dùng Origin không ghi cổng, WAN 443 và LAN 8443 bị chặn.
+Lượt confirm đầu chưa qua `startup_mismatch` trong cả hai trial rồi về A.
+Thử lại từ cùng snapshot đã arm, B1 confirm ở trial đầu và Web đọc
+`confirmed` ở B generation 2. Nhánh rollback tại cùng snapshot dùng đủ
+hai trial khi thiếu NTP và Web đọc `rolled_back` tại A. Đóng B8 A2 từ
+nhánh B đã confirm, revision registry 8 → 9. Replay lạnh giữ nguyên
+hash p3–p7 và registry.
+
+Đã dọn bản sao đóng gói trùng và thư mục xuất dở của r20. Giữ source,
+cache build, ảnh, log cả ca đầu và ca chạy lại. Cần nạp factory và cấp
+lại cấu hình TLS/quản trị để kiểm trên Horus thật. Chưa tạo commit/CI.
+[Kết quả r20](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261215-r20/checkpoint.json).
+
+## Horus r20 · mở Web OTA trên board ngày 16/12/2026
+
+COM9 xác nhận ảnh factory r20 và IP LAN eth1 `192.168.3.104`. Unit Web
+bị skip vì factory chưa có `/data/horus-web/settings.json`. Đã khôi phục
+nguồn NTP bench, Chrony báo `Leap status: Normal`. Đã provision TLS
+tự ký với IP SAN `192.168.3.104` và tài khoản `admin` qua script trên
+board. Web và update-agent đều active, Web nghe `192.168.3.104:443`.
+
+Client Windows xác minh chứng chỉ riêng của board và nhận HTTP 200
+ở trang Web cùng endpoint đăng nhập quản trị. Kho tin cậy mặc định
+của Windows báo `UntrustedRoot`. Mật khẩu nằm trong kho DPAPI của tài
+khoản Windows hiện tại, ngoài repo. Bằng chứng trong repo chỉ có
+chứng chỉ công khai. Đây là kiểm Web và đăng nhập trên board r20.
+[Chứng chỉ TLS công khai](build/evidence/horus-r20-board-tls-20261216/horus-192.168.3.104.cer).
+
+## Horus Web OTA chuyển hướng HTTP · CP1 ngày 16/12/2026
+
+Đã duyệt thêm chuyển hướng HTTP 80 sang HTTPS 443 trên LAN. Port 80
+trả `302` cho GET/HEAD không có body, với URL đích lấy từ cấu hình
+LAN đã xác thực. Các write route tiếp tục dùng HTTPS. Recipe mở 80 và
+443 theo interface LAN trong hardware profile. Schema cấu hình Web
+giữ nguyên. Nạp ảnh factory r21 cần cấp lại cấu hình Web theo bộ
+chứng chỉ và tài khoản của thiết bị.
+
+Build ARM64 incremental trên VMware biên dịch và liên kết lại Web.
+Root và Runtime khớp SHA-256 với r20. Đã kiểm cú pháp hai script
+Python thay đổi. Snapshot build dựa trên workspace r20 ở HEAD
+`15190ae` với ba tệp nguồn cập nhật cho r21. CP2 đang đóng gói, chạy
+kiểm redirect, WAN, B1 confirm/rollback và B8 replay với trần 256 MB
+flash, 256 MiB RAM. [Tài liệu Web OTA](docs/boards/sbk-edge-horus/web-ota.md).
+
+## Horus Web OTA chuyển hướng HTTP · CP2 ngày 16/12/2026
+
+Đã xuất `update.img` factory LAB r21 và B1/A2 ký cùng đợt. Ảnh và
+bộ ký đã đối chiếu SHA-256 tại Windows. Recipe xác minh lại payloads,
+quyền keyring ở hai slot, archive factory và GPT. Inventory r20/r21
+đổi đúng binary Web và firewall. Kết quả kiểm chữ ký bao gồm bundle,
+retained evidence, CA cũ và CMS bị sửa.
+
+QEMU ARM64 trong VMware xác nhận HTTP LAN trả `302`, giữ đích cố định
+và chuyển sang HTTPS đã xác minh. GET có body và POST bị từ chối trên
+HTTP. WAN 80/443 và LAN 8443 bị chặn. Các ca phiên, Origin, hash,
+upload ngắt, chữ ký và layout đạt. Supervisor thử lại prepare và
+công bố installed reference. Root confirm B1 ở trial đầu tại B
+generation 2. Từ cùng snapshot đã arm, nhánh ngắt NTP tiêu đủ hai lượt
+trial rồi rollback về A generation 1. A2 đóng B8 từ nhánh đã confirm,
+registry tăng 8 → 9. Replay sau reboot giữ hash p3–p7 và registry.
+
+Ảnh 238.225.994 byte, layout kèm GPT dự phòng 253.772.288 byte, mô hình
+eMMC 256.000.000 byte. Guest 256 MiB có `MemAvailable` thấp nhất 82.092
+KiB, swap 0, không ghi nhận OOM. Đã dọn dữ liệu đóng gói dư và các
+bản sao disk rollback/replay sau khi lưu log. Giữ image model, snapshot
+đã arm và disk đã confirm để tái hiện. Chưa kiểm r21 trên Horus thật.
+Chưa tạo commit hoặc CI. [Báo cáo CP2 và bộ ảnh r21](build/boards/sbk-edge-horus/artifacts/horus-r1-ota-compact-256-20261216-r21/checkpoint.json).
+
+## Horus r21 · chuyển hướng và đăng nhập Web trên board ngày 16/12/2026
+
+COM9 xác nhận factory r21, SHA-256 binary Web khớp bộ bàn giao và
+LAN eth1 có IP `192.168.3.104`. Đã khôi phục nguồn NTP bench và
+Chrony báo `Normal`. Cấp TLS tự ký có IP SAN đúng địa chỉ LAN, tạo
+lại tài khoản `admin` bằng mật khẩu r20 đã lưu DPAPI. Web và chủ OTA
+đều active. Cổng 80 và 443 nghe trên IP LAN, tệp khóa TLS có mode 0600.
+
+Client Windows nhận `302` từ HTTP, theo đích HTTPS 443 đã xác minh
+bằng chứng chỉ board và nhận HTTP 200 ở trang Web và đăng nhập.
+HTTP POST đăng nhập trả `405`. Phiên kiểm thử đã kết thúc. Kho tin
+cậy mặc định vẫn báo chứng chỉ tự ký. Đã dọn vùng cấp TLS tạm và
+nhả COM9. Lượt board này đã kiểm Web, chưa chạy B1 hoặc B8 trên r21.
+[Kết quả Windows](build/evidence/horus-r21-board-web-20261216/windows-web-check.json) ·
+[Chứng chỉ công khai](build/evidence/horus-r21-board-web-20261216/horus-192.168.3.104.cer).
+
+## Horus r21 · cài và confirm B1 qua Web trên board ngày 16/12/2026
+
+Kiểm SHA-256 của `B1.raucb` đúng cohort r21. Cổng LAN eth1 mất link
+và chập chờn trước khi người dùng cắm lại dây. Sau khi link ổn định,
+người dùng tải gói lên Web và bấm cài. Job
+`45ebb3ae0646b5a61d8557f8df923b0f` vào `verified`, sau đó `installing`
+từ A sang B. COM9 ghi `SBK_TRIAL slot=B` lúc 10:05:22 và
+`SBK_STABLE slot=B` lúc 10:05:59, giờ địa phương. Web trả `confirmed`
+cho đúng job sau boot ổn định. SSH đã ghim host key xác nhận firmware
+B1, `sbk.slot=B`, `sbk.trial=0`, NTP `Normal` và 0 unit failed.
+
+Đã kết thúc phiên Web dùng để kiểm và nhả COM9. Lượt này kiểm confirm
+B1 trên board r21. [Job qua Web](build/evidence/horus-r21-board-b1-20261216/web-job-status.log) ·
+[Boot COM9](build/evidence/horus-r21-board-b1-20261216/live-job-and-boot.log) ·
+[Trạng thái B1 sau reboot](build/evidence/horus-r21-board-b1-20261216/ssh-slot-b-stable.txt).
+
+## Horus r21 · đóng và replay B8 với A2 trên board ngày 16/12/2026
+
+Từ B1 đã confirm qua Web, dùng A2 của bộ r21. Gói trên USB cũ khác
+SHA-256, nên đã chuyển đúng A2 từ workspace qua SSH ghim host key vào
+tmpfs, đối chiếu tại board và sau khi chép vào p9. Chuẩn bị A2 nhắm A
+rồi hủy trước ghi. Operation `994a588a66d742189607d72b3f5ff882` tăng
+registry một lần từ revision 8 lên 9. Đã sửa bộ đo đọc trường `cancelled`
+theo schema từ log hiện có. Giữ nguyên kết quả close và hai lượt replay.
+
+Replay cùng boot và sau reboot trả `outcome:0` cho đúng operation.
+Đối chiếu độc lập tại Windows xác nhận hash p3–p7 khớp ở cả bảy mốc.
+Registry sau đóng giữ revision 9 và SHA-256
+`b53a9f4ecd0e335ab575a95e0b3031609ecf3beb950115a7aeffb57bc195004d`
+qua reboot và replay. Boot ID đổi, p10 giữ `179:10` và PARTUUID
+`614e0000-0000-4b53-8000-1d28000054ae`. Reserve và prepare lại bị từ chối.
+
+Board kết thúc ở B ổn định generation 2, 0 vé, NTP `Normal`, ba dịch
+vụ `healthy`, 0 unit failed. Web và chủ OTA active. Có ghi nhận link
+eth1 chập chờn trong lượt đo. Đã dọn USB mount, tệp và bundle tạm rồi
+nhả COM9. Lượt này kiểm board và cập nhật tài liệu.
+[Checkpoint B8 r21](build/evidence/horus-r21-board-b8-20261216/checkpoint-b8.json).
+
+## Horus r21 · rà soát chốt Web OTA bench ngày 16/12/2026
+
+Đối chiếu đủ SHA-256 của bộ bàn giao. VMware r21 đạt chuyển hướng LAN,
+cô lập WAN, xác minh và cài B1, confirm B ở trial đầu, rollback đủ hai
+trial về A và Web trả `rolled_back` cùng job. B8 A2 qua reboot đạt.
+Horus thật r21 đạt chuyển hướng, đăng nhập, cài B1 qua Web, confirm B
+và đóng/replay B8 với hash p3–p7 và registry đã đối chiếu. Báo cáo
+trong bộ firmware ghi checkpoint VMware lúc xuất ảnh.
+
+Chốt Web OTA r21 trong phạm vi bench đã kiểm. Nghiệm thu luồng lỗi qua
+Web trên Horus r21 còn ca rollback B1. Kết quả rollback trên Horus r18
+thuộc đường công cụ bench. Ca r21 cần ảnh factory sạch ở A, Web cài B1,
+COM9 thấy hai lượt B rồi A generation 1, và Web đọc `rolled_back` của
+cùng job sau khi khôi phục mạng. Rà soát và cập nhật tài liệu trong
+lượt này. [Phạm vi chốt Web OTA r21](docs/boards/sbk-edge-horus/web-ota.md#phạm-vi-chốt-bench-r21).
+
+## Horus r21 · chuẩn bị rollback B1 qua Web ngày 17/12/2026
+
+Người dùng đã nạp lại factory r21 và giao COM9 để chuẩn bị Web OTA.
+Root báo slot A ổn định, generation 1, 0 vé. Hai link có carrier lúc
+kiểm. Khôi phục nguồn NTP bench, Chrony báo `Normal`. Đã cấp TLS tự ký
+với IP SAN `192.168.3.104` và tài khoản `admin` bằng mật khẩu đã lưu.
+Windows nhận `302` sang HTTPS 443, xác minh chứng chỉ vừa cấp, nhận
+HTTP 200 ở trang Web và đăng nhập. Đã đóng phiên kiểm và nhả COM9.
+Chờ người dùng cài B1 qua Web để kiểm hai trial và `rolled_back`.
+[Kết quả Web trước rollback](build/evidence/horus-r21-board-rollback-20261217/windows-web-ready.json) ·
+[Trạng thái board](build/evidence/horus-r21-board-rollback-20261217/board-web-ready.txt).
+
+## Horus r21 · chuẩn bị mất nguồn NTP từ boot kế tiếp ngày 23/12/2026
+
+Người dùng nạp lại factory r21 sau lượt B1 confirm ngày 17/12. COM9
+xác nhận boot `ecc41c48-16ed-4b1d-bd4c-97a8a6e71c12`, slot A ổn định,
+generation 1, 0 vé trial và cả hai link lên. Cấp TLS tự ký mới, dùng
+lại mật khẩu `admin` đã lưu. Windows theo HTTP `302` tới HTTPS và
+đăng nhập HTTP `200` bằng chứng chỉ xác minh qua COM9.
+
+Đã lưu nguồn NTP tại `/data/os/chrony/sources.conf.pre-r21-web-rollback`
+và để `sources.conf` trống cho lần boot kế tiếp. Đã kiểm cấu hình Chrony
+trên đĩa không có upstream, PID hiện tại giữ nguyên, Chrony vẫn có
+nguồn chọn và báo `Normal`. Manager, Runtime và Connector đều healthy.
+Đã nhả COM9. Người dùng sẽ cài B1 qua Web và giữ hai dây mạng. Sau hai
+lượt B rồi A ổn định mới phục hồi nguồn NTP và đối chiếu `rolled_back`.
+[Kiểm Web](build/evidence/horus-r21-board-web-rollback-nextboot-20261223-ecc41c48/windows-web-ready.json) ·
+[Kiểm chuyển cấu hình NTP](build/evidence/horus-r21-board-web-rollback-nextboot-20261223-ecc41c48/ntp-nextboot.txt).
+
+## Horus r21 · rollback B1 qua Web đạt trên board ngày 23/12/2026
+
+Người dùng cài B1 từ Web, giữ cả hai dây Ethernet. Đọc trực tiếp COM9
+khi bản log người dùng chưa cập nhật. Root ở boot B cuối
+`dbefa763-18f5-4089-be40-47a6622f35c3` báo trial, 0 vé, generation 1
+và Chrony chưa đồng bộ. COM9 ghi U-Boot chọn `SBK_STABLE slot=A`
+sau reboot tự động. Boot A `bd2ee884-c36f-4d8a-8d4b-af5e7b462761`
+ổn định generation 1, còn 0 vé. Nhả source hold thành công cho cùng
+receipt arm, luồng này kiểm đủ hai vé đã tiêu trong journal eMMC.
+
+Đã phục hồi nguồn NTP đúng SHA-256, Chrony báo `Normal`. Web qua TLS
+đã xác minh trả HTTP 200 `rolled_back` cho job
+`6336432842edde4b0c9af328aae6e9a3`. Manager, Runtime và Connector
+đều healthy, systemd có 0 unit lỗi. Đã đóng phiên Web dùng để kiểm
+và nhả COM9. Hoàn tất ca rollback còn lại của Web OTA r21 trên Horus
+bench. Bằng chứng confirm B1 và B8 thuộc lượt factory trước.
+[Checkpoint rollback Web r21](build/evidence/horus-r21-board-web-rollback-nextboot-20261223-ecc41c48/checkpoint-web-rollback.json).
+
+## Horus r21 · chốt nghiệm thu Web OTA bench
+
+Chốt bộ `horus-r1-ota-compact-256-20261216-r21` ký bằng CA LAB. Đã
+đối chiếu lại SHA-256 đủ bảy tệp bàn giao và kết quả trước/sau reboot.
+CP2 VMware và các lượt Horus thật đạt phạm vi Web OTA bench, gồm
+chuyển hướng và đăng nhập, confirm và rollback B1 qua Web, đóng và
+replay B8 với A2. Bộ ảnh 238.225.994 byte, layout 253.772.288 byte.
+Guest VMware 256 MiB có `MemAvailable` thấp nhất 82.092 KiB, swap 0,
+không có OOM. Bằng chứng r21 và giới hạn của từng môi trường được
+ghi tại [phạm vi chốt Web OTA](docs/boards/sbk-edge-horus/web-ota.md#phạm-vi-chốt-bench-r21).

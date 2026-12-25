@@ -8,9 +8,13 @@ namespace {
 namespace mc = ipc::manager_config;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-mc::ClientOptions options(mc::ClientOptions value) {
+mc::ClientOptions options(mc::ClientOptions value, config::PollingFormat format) {
     value.offer_polling = true;
     value.required_features.emplace_back(mc::polling_v1);
+    if (format == config::PollingFormat::v2_lab) {
+        value.offer_polling_v2 = true;
+        value.required_features.emplace_back(mc::polling_v2);
+    }
     return value;
 }
 bool matches(const ipc::ProfileHash& hash, const domain::HardwareProfile& hardware) {
@@ -26,7 +30,9 @@ public:
     domain::RuntimeEpoch epoch;
     std::shared_ptr<const config::PollingProfileCatalog> catalog;
     std::vector<config::PollingPortBinding> bindings;
+    const config::PollingFormat format;
     mc::Client client;
+    DevicePolling::SnapshotSink snapshot_sink;
     std::unique_ptr<DevicePolling> polling;
     std::optional<mc::Version> active;
     std::optional<mc::Version> desired;
@@ -40,15 +46,18 @@ public:
 
     Impl(std::shared_ptr<const domain::HardwareProfile> hw, domain::RuntimeEpoch instance,
         std::shared_ptr<const config::PollingProfileCatalog> profiles, std::vector<config::PollingPortBinding> ports,
-        mc::ClientOptions connection)
-        : hardware(std::move(hw)), epoch(instance), catalog(std::move(profiles)), bindings(std::move(ports)), client(options(std::move(connection))) {}
+        mc::ClientOptions connection, config::PollingFormat selected, DevicePolling::SnapshotSink sink)
+        : hardware(std::move(hw)), epoch(instance), catalog(std::move(profiles)), bindings(std::move(ports)),
+          format(selected), client(options(std::move(connection), selected)), snapshot_sink(std::move(sink)) {}
 
     void open(const mc::PollingConfig& config, EvnTelemetrySlot& slot) {
-        if (!matches(config.hardware, *hardware)) { throw std::runtime_error("polling_hardware_mismatch"); }
-        const auto resolved = config::resolve_polling_document(config.document, *hardware, *catalog, bindings, config.key.version.revision);
+        if (!matches(config.hardware, *hardware) || config.key.version.binding != config::polling_binding(format)) {
+            throw std::runtime_error("polling_hardware_or_binding_mismatch");
+        }
+        const auto resolved = config::resolve_polling_document(config.document, *hardware, *catalog, bindings, config.key.version.revision, format);
         slot.clear();
         polling.reset();
-        polling = std::make_unique<DevicePolling>(*hardware, epoch, std::string_view(resolved), *catalog);
+        polling = std::make_unique<DevicePolling>(*hardware, epoch, std::string_view(resolved), *catalog, format, snapshot_sink);
         active = config.key.version;
         state.active_revision = active->revision;
         state.config_epoch = active->epoch;
@@ -110,7 +119,7 @@ public:
         if (!result.value) { return; }
         last_response = Clock::now();
         const auto* config = std::get_if<mc::PollingConfig>(&result.value->payload);
-        if (!config) { return; }
+        if (!config || config->key.version.binding != config::polling_binding(format)) { return; }
         desired = config->key.version; last_config = Clock::now(); authority_current = true;
         state.desired_revision = config->key.version.revision;
         if (handled && *handled == config->key) { return; }
@@ -133,10 +142,14 @@ public:
 };
 PollingApply::PollingApply(std::shared_ptr<const domain::HardwareProfile> hardware, domain::RuntimeEpoch epoch,
     std::shared_ptr<const config::PollingProfileCatalog> catalog, std::vector<config::PollingPortBinding> bindings,
-    mc::ClientOptions options)
-    : impl_(std::make_unique<Impl>(std::move(hardware), epoch, std::move(catalog), std::move(bindings), std::move(options))) {}
+    mc::ClientOptions options, config::PollingFormat format, DevicePolling::SnapshotSink sink)
+    : impl_(std::make_unique<Impl>(std::move(hardware), epoch, std::move(catalog), std::move(bindings), std::move(options),
+        format, std::move(sink))) {}
 PollingApply::~PollingApply() = default;
 void PollingApply::tick(EvnTelemetrySlot& slot) { impl_->tick(slot); }
 void PollingApply::stop(EvnTelemetrySlot& slot) noexcept { slot.clear(); impl_->polling.reset(); impl_->client.stop(); }
 PollingApply::Report PollingApply::report() const noexcept { return impl_->report(); }
+std::vector<DevicePolling::Observation> PollingApply::lab_observations() const {
+    return impl_->polling ? impl_->polling->lab_observations() : std::vector<DevicePolling::Observation>{};
+}
 }  // namespace sbk::edge::runtime

@@ -54,6 +54,86 @@ Root có thể release A từ B bằng registry-only operation; không mở A da
 Global reset còn bị registry hold chặn dù active Owner là B. Đây chưa là global
 retained-branch reset/GC implementation.
 
+### Release source hold sau health của slot đích
+
+Root trial W dùng policy `sbk.edge.rauc-config-branch-writer` version 1
+với `scope.operation = release_source`. Lệnh có operation ID và trace ID
+riêng. Registry scope giữ actor, canonical plan, reset lineage, revision
+đang quan sát và version đang chạy của branch đích. Signed trust ở phase
+này trỏ `current` về slot đích và `fallback` về slot nguồn còn giữ.
+
+Root lấy global journal lock và đo toàn bộ hai image trước khi báo readiness
+để Manager bắt đầu bootstrap. Khi Manager đã nhả khóa metadata, Root mở
+lại đúng ledger và session Profile3. Release cần metadata đã commit và
+install/activation readback đã bind với đúng job, generation, bundle và
+slot. Last-good phải cùng boot mới và slot đích đang chạy, cùng install
+intent, activation intent và đúng NOR sector có marker trial/health.
+Bằng chứng health trước reboot, proof từ slot fallback, candidate ghi dở
+và fallback pending đều bị chặn.
+
+Root phát proof riêng giữ binding của ba đối tượng đang mở gồm metadata
+reservation, Profile3 session và native boot. Broker xác minh proof trước
+khi cấp writer lease. Root đọc lại journal và NOR ngay trước khi gửi lệnh
+release cho Manager. Manager vẫn kiểm CAS theo active version và registry
+fence. Mode hold, prepare và recover giữ phạm vi đã có. Release qua lệnh
+Root native này chỉ áp dụng cho target đã confirm. Đường này giữ nguyên
+format registry và wire protocol.
+
+Root đọc lại maintenance trước khi gửi lệnh. Nếu Manager đã lưu release
+cùng operation/trace và scope, Root trả observation đã commit. Registry
+khác lineage vẫn bị chặn. [Supervisor sau reboot](ota-supervisor-process.md#supervisor-cow-sau-reboot)
+gọi cổng này sau khi health của slot đích xác nhận và các tiến trình phase
+health đã dừng.
+
+### Release source hold sau rollback về slot nguồn
+
+Root trial W `--release-config-fallback` nhận policy
+`sbk.edge.rauc-config-fallback-release` version 1. Các trường cấu hình có
+cùng cấu trúc với policy release cho slot đích. `installed_trust` trỏ
+`current` về slot nguồn và `fallback` về ảnh của slot đích cũ. Scope
+`release_source` pin `active_branch_id` và toàn bộ `active_version` của
+source trong canonical fork plan. Supervisor thêm `broker` và `confirmation`
+gồm `boot`, `generation`, `operation` từ health owner vừa dừng.
+
+Root kiểm signed pair, metadata commit, journal Profile3 và hai image dưới
+owner lock. Last-good phải của chính boot fallback vừa xác nhận. Health
+operation và generation phải khớp handoff. NOR phải còn ở trạng thái đã
+confirm slot nguồn và slot đích đã hết lượt. Bằng chứng fallback dựa trên
+trial đã hết lượt hoặc fallback observation đã bind với last-good của slot
+đích. Root giữ cùng descriptor journal và kiểm lại proof ngay trước khi gửi
+IPC. Broker chỉ chấp nhận proof tương ứng với slot và branch trong lease.
+
+Manager dùng lại operation release, kiểm active version, registry revision
+và reset lineage trước khi ghi terminal vào registry. Dữ liệu của branch
+đích được bảo toàn. Nếu dùng cả hai policy cho một job, dùng chung ID
+và trace của lần release để lần chạy sau đọc được exact release đã lưu.
+Nếu ID, actor, trace hoặc active version thay đổi, kết quả cũ không được
+coi là release của scope mới. Khi đã boot lại về slot nguồn, Root có thể
+đọc trạng thái `source_verified` trước lệnh release đầu tiên.
+Lượt đọc đó phải khớp plan, actor, branch, version và reset lineage. Nếu
+chưa có receipt, Root tiếp tục gửi lệnh qua writer lease đã cấp theo bằng
+chứng boot fallback. Chỉ trả kết quả đã commit khi Manager đọc lại receipt
+khớp operation và trace. Xem
+[Supervisor fallback](ota-supervisor-process.md#supervisor-cow-sau-rollback-về-slot-nguồn).
+
+### Đối chiếu registry Manager trước rollover
+
+`--inspect-config-retention` nhận `manager_startup` tùy chọn. Đó là đường dẫn
+đến cấu hình `run-config-cow` Root đã provision cho deployment hiện tại. Root
+pin cấu hình, đối chiếu cùng context/selection root và dùng `registry_root`
+cùng UID dịch vụ đã khai báo. Trong maintenance, Root lấy `owner.lock` hiện
+có bằng exclusive nonblocking lock. Khi Manager còn giữ khóa, trạng thái
+`manager_registry_busy` yêu cầu giữ nguyên hàng rào thu hồi.
+
+Root đọc `registry.json` bằng codec hiện hành và giữ khóa tới cuối lần đo.
+Nó đối chiếu owner, inode, tên và SHA-256 của nội dung trước khi trả kết quả.
+Registry ID, reset epoch/generation và branch phải khớp selection của slot
+đang boot đã xác minh. Báo cáo vẫn giữ dấu vết fence khi phát hiện lineage
+lệch. Source hold đang active ràng buộc job, plan và metadata reservation.
+Reset barrier giữ lý do theo branch và epoch. File staging ghi dở tạo thêm
+blocker khi tính khả năng rollover. Luồng này đọc evidence đã có trong
+registry, giữ format Manager và không cấp quyền thu hồi inode.
+
 ## Kiểm chứng và giới hạn
 
 CP1 ngày04/12/2026 đạt **197/197 native**: registry24/Owner149/publisher14/

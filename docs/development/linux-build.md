@@ -1,8 +1,25 @@
 # Build và kiểm thử Linux
 
+Để cross-build bốn binary LAB cho Horus R1, dùng preset
+`horus-r1-lab-release` với SDK Buildroot và rootfs R1 cùng manifest. Lệnh
+build, biến môi trường và phạm vi artifact được ghi trong
+[hướng dẫn toolchain Horus R1](../../cmake/toolchains/README.md#horus-r1-arm64-lab).
+
 ## Môi trường
 
-Môi trường đã chuẩn bị là Ubuntu 24.04 LTS trên WSL2. Source giữ trong repo Windows; các lệnh build dùng đường dẫn Linux tương ứng. CMake host MSYS/Windows không phải môi trường build được hỗ trợ trong đợt này.
+Môi trường hiện tại là Ubuntu 22.04 VMware dùng Noble rootfs qua bwrap
+để giữ compiler/dependency hiện có; xem [checkpoint chuyển VM](ubuntu-vm-migration.md)
+cho địa chỉ, đường dẫn và kết quả kiểm thực tế. Source chính ở workspace Windows,
+build mirror Linux tại `/home/fancy/work/sbk_linux`; build không chạy trực tiếp
+trên HGFS/NTFS. Môi trường Ubuntu 24.04 LTS WSL2 bên dưới là cấu hình cũ dùng
+ở G0.1. CMake host MSYS/Windows không phải môi trường build được hỗ trợ.
+
+Cache Debug VMware hiện có bật RTU/TCP LAB và trỏ dependency đã khóa tới
+`/var/tmp/qemu/native-gateway-deps/root`. Recipe bwrap phải bind prefix
+`/home/fancy/work/sbk-qemu-arm64` chỉ đọc tại `/var/tmp/qemu` khi configure/
+regenerate hoặc chạy các service test. Tên thư mục cache này không có nghĩa
+là đang chạy emulator. Thiếu mount làm CMake dừng ở kiểm header libmodbus;
+không sửa dependency root hoặc tải bản mới để vượt kiểm này.
 
 Toolchain của lần triển khai G0.1: GCC/G++ 13.3.0, CMake 3.28.3, Ninja 1.11.1, Python 3.12.3, Linux x86_64. Phiên bản toolchain cụ thể phải được ghi lại khi chạy ở máy/CI khác.
 
@@ -51,6 +68,28 @@ ctest --preset linux-tsan
 Preset đặt SBK_EDGE_ENABLE_THREAD_SANITIZER=ON, ASan/UBSan OFF, compiler clang++-19 theo PATH. Project targets nhận -fsanitize=thread khi compile/link, -g và frame pointer; không gộp với ASan. Clang TSan tạo PIE theo yêu cầu runtime. CTest chọn label concurrency trên registry/status/store/epoch, core, worker/lab-runtime và query IPC. G0.3.3 kiểm inventory để bảo đảm đủ cả hai label query; TSAN_OPTIONS=halt_on_error=1, không suppression hoặc skip lỗi runtime. Những process/signal/CLI tests vẫn chạy ở ma trận native thông thường. Production từ chối cả hai loại sanitizer; bật đồng thời trả SBK_EDGE_SANITIZER_CONFLICT trước fetch dependency.
 
 TSan cần kiểm tương thích compiler/runtime/kernel. Smoke GCC 13 ở WSL hiện tại lỗi unexpected memory mapping trước main; Clang 19.1.1 đã chạy sạch cùng smoke 3/3 lần. Đây là chọn toolchain cho test, không đổi compiler/dependency nghiệp vụ của Release. Không sửa ASLR/kernel để làm test pass; kết quả subset thực được ghi riêng trong nghiệm thu T1–T8.
+
+Trong lab VMware OP02, Clang 19.1.1 cũng được chạy trong tool root riêng với
+Noble userspace, không cài vào host hoặc thay root build dùng chung. Cần cả
+compiler C/C++, resource headers và compiler-rt TSan cùng version, giữ PIE
+mặc định và instrument ABI dependencies theo option repo. Kiểm clean-threaded
+smoke và intentional-race control trước khi build nhóm test thật. Có thể dùng
+`external_symbolizer_path=/usr/bin/addr2line:allow_addr2line=1` để in file/line
+với binutils có sẵn; đây là chọn symbolizer, không bỏ qua finding.
+
+Linux FIEMAP UAPI có phần tử đuôi kích thước0. Với Clang strict, dùng default
+declaration rồi `std::memset` cho header trước cùng phép gán length/count,
+thay cho aggregate `{}` bị `-Wzero-length-array`. Size/alignment, byte zero,
+giới hạn extent, ioctl và xử lý lỗi không đổi. Xem
+[kế hoạch và evidence OP02](op02-manager-observability-plan.md) để phân biệt
+runtime smoke, component/process TSan và kết quả Release/ASan/QEMU.
+
+Nghiệm thu OP02 ngày 08/12/2026: Clang19 runtime smoke3/3 và control bắt race
+đạt; 15/15 ca Manager theo hai nhóm11 +4 không có finding. Process fixtures
+được kiểm thêm bằng `log_path` ngoài scratch để giữ báo cáo từ child qua
+teardown. Durable-files đạt58/58 trên Clang TSan và58/58 GCC13 Release sau
+hunk initializer FIEMAP. [Summary có hash và cleanup](../../build/evidence/op02-tsan-20261208-r1/summary.json)
+ghi riêng kết quả được dùng lại; không suy ra toàn repo đã chạy TSan.
 
 Mỗi build preset dùng hai job để giới hạn tài nguyên. Điều chỉnh ở build command khi cần; không thay đổi source để đổi số cổng. Build ngoài source module tại `build/<preset>/`, đã được ignore.
 

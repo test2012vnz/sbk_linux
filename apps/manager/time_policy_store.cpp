@@ -148,15 +148,22 @@ public:
         catch (...) { return failure(StoreOutcome::invalid_input); }
     }
     TimePolicyStoreResult save(std::string_view bytes, const storage::ConfigVersion& expected, std::string_view operation_id,
-        const storage::ChangeContext& context, storage::FileOperation operation) noexcept {
+        const storage::ChangeContext& context, storage::FileOperation operation, const storage::ConfigVersion* applied) noexcept {
         try {
             if (!admitted(operation)) { return failure(StoreOutcome::cancelled); }
             if (state != State::ready) { return failure(unavailable()); }
             if (!version(expected) || !identity(operation_id) || !storage::valid_change_context(context)) { return failure(StoreOutcome::invalid_input); }
             const auto parsed = parse(bytes);
             if (!parsed.valid()) { return failure(parser_outcome(parsed.error), parsed.error); }
-            auto input = candidate(*parsed.document); auto change = context; auto id = std::string(operation_id);
-            return execute([&] { return store.commit_audited(std::move(input), expected, std::move(id), std::move(change), operation); }, operation, true);
+            const auto input = candidate(*parsed.document);
+            const auto id = std::string(operation_id);
+            return execute([&] {
+                auto result = store.commit_audited(input, expected, id, context, operation);
+                if (result.outcome != StoreOutcome::capacity || store.state() != StoreState::ready) { return result; }
+                auto collected = store.collect_unreferenced_generations(expected, applied, operation);
+                if (collected.outcome != StoreOutcome::saved) { return collected; }
+                return store.commit_audited(input, expected, id, context, operation);
+            }, operation, true);
         } catch (const std::bad_alloc&) { return failure(StoreOutcome::capacity, TimePolicyError::capacity); }
         catch (...) { return failure(StoreOutcome::invalid_input); }
     }
@@ -173,7 +180,9 @@ TimePolicyStoreResult TimePolicyStore::enroll(std::string_view bytes, const Time
     return impl_->enroll(bytes, enrollment, operation);
 }
 TimePolicyStoreResult TimePolicyStore::save(std::string_view bytes, const storage::ConfigVersion& expected, std::string_view operation_id,
-    const storage::ChangeContext& context, storage::FileOperation operation) noexcept { return impl_->save(bytes, expected, operation_id, context, operation); }
+    const storage::ChangeContext& context, storage::FileOperation operation, const storage::ConfigVersion* applied) noexcept {
+    return impl_->save(bytes, expected, operation_id, context, operation, applied);
+}
 std::shared_ptr<const StoredTimePolicy> TimePolicyStore::current() const noexcept { return impl_->view; }
 storage::ConfigInventoryResult TimePolicyStore::inspect_storage(const storage::ConfigVersion& expected, storage::FileOperation operation) noexcept {
     try {

@@ -2,6 +2,7 @@
 
 #include "rauc_install_journal.hpp"
 #include "rauc_health_plan_record.hpp"
+#include <sbk_edge/platform/linux/durable_files.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,21 @@ public:
     public:
         const std::string& operation() const {return operation_;}
         std::size_t index() const {return index_;}
+        bool logical_storage() const noexcept override {return static_cast<bool>(bank_.owner_.publication_owner_);}
+        bool health_window_storage() const noexcept override {
+            return logical_storage()&&bank_.owner_.publication_owner_->health_window_storage();
+        }
+        publication::Records logical_records() const override {
+            if(!logical_storage()){return {};}
+            return bank_.owner_.publication_owner_->logical_records();
+        }
+        std::optional<publication::CheckpointView> committed_checkpoint() const override {
+            if(!logical_storage()){return {};}
+            return bank_.owner_.publication_owner_->committed_checkpoint();
+        }
+        std::optional<publication::HealthCheckpointView> committed_health_checkpoint() const override {
+            return logical_storage()?bank_.owner_.publication_owner_->committed_health_checkpoint():std::nullopt;
+        }
         void check_owner(int directory,int lease,unsigned uid,unsigned gid) const override {
             bank_.check();need(uid==bank_.owner_.uid_&&gid==bank_.owner_.gid_&&
                 files::same(files::stat(directory),files::stat(bank_.owner_.directory_.get()))&&
@@ -46,7 +62,7 @@ public:
                 const auto& file=bank_.slots_[index_][position(role)];
                 need(!bank_.absent(bank_.directory_.get(),file.source),"health completion resource consumed/missing");
                 bank_.check_file(bank_.directory_.get(),file.source,file);
-                need(files::stat(file.fd.get()).st_size==0&&extent(files::stat(file.fd.get()),file.capacity),"health completion extent unavailable");
+                need(files::stat(file.fd.get()).st_size==0&&extent(file),"health completion extent unavailable");
             }
         }
         bool publish(const std::string& target,const std::string& bytes,const publication::CanReplace& replace,const publication::Cut& cut) override {
@@ -99,7 +115,7 @@ public:
             bank->owner_.check_owned_file(directory,file.source,file.fd.get(),file.capacity);need(files::stat(file.fd.get()).st_size==0,"health capacity nonempty uncommitted source");
             file.identity=files::stat(file.fd.get());point(cut,publication::Step::created);
             need(!::fallocate(file.fd.get(),FALLOC_FL_KEEP_SIZE,0,static_cast<off_t>(file.capacity)),"health capacity allocation");
-            need(!::fsync(file.fd.get())&&extent(files::stat(file.fd.get()),file.capacity),"health capacity file sync/extent");
+            need(!::fsync(file.fd.get())&&extent(file),"health capacity file sync/extent");
         }}
         need(!::fsync(lease)&&!::fsync(bank->owner_.lease_.get())&&!::fsync(directory),"health capacity owner/directory sync");
         bank->manifest_=bank->manifest();point(cut,publication::Step::written);
@@ -116,6 +132,16 @@ public:
 
     // Storage only: called by the native installer after candidate validation,
     // before disarm. The later installed receipt is still independently required.
+    static std::unique_ptr<Bank> preallocate_named(const journal::Journal& owner,int state,int directory,int lease,
+        const rauc_install_record::Intent& request,std::size_t sessions) {
+        const auto name=directory_name(request.generation);
+        check_named_bank(state,name,directory,owner.uid_,owner.gid_);
+        auto bank=preallocate(owner,directory,lease,request,sessions);
+        bank->pin_state(state,name);
+        bank->check_pending();
+        return bank;
+    }
+
     static std::unique_ptr<Bank> preallocate(const journal::Journal& owner,int directory,int lease,
         const rauc_install_record::Intent& request,std::size_t sessions,publication::Cut cut={}) {
         const auto history=owner.snapshot();
@@ -130,6 +156,7 @@ public:
             auto bank=reopen_preallocated(owner,directory,lease);need(*bank->planned_==request&&bank->slots_.size()==sessions,"health preallocation request conflict");return bank;
         }
         auto bank=std::unique_ptr<Bank>(new Bank(owner,directory,lease));bank->planned_=request;bank->slots_.resize(sessions);bank->scan();
+        bank->check_journal_capacity();
         need(absent(directory,"manifest.json"),"health preallocation already sealed");
         const bool pending=!absent(directory,"preallocation.next");
         for(std::size_t index=0;index<sessions;++index){for(std::size_t n=0;n<role_count;++n){
@@ -176,14 +203,17 @@ public:
         need(expected==history.latest->intent,"health preallocation installed request changed");
         scope_=scope(planned_->generation);manifest_=manifest();const auto old=read(directory_.get(),"manifest.next",manifest_limit);
         need(manifest_.starts_with(old),"health preallocation seal conflict");point(cut,publication::Step::created);
-        if(old!=manifest_){need(extent(files::stat(seal_.fd.get()),manifest_limit),"health preallocation manifest extent lost");write(seal_.fd.get(),manifest_);}
+        if(old!=manifest_){need(extent(seal_),"health preallocation manifest extent lost");write(seal_.fd.get(),manifest_);}
         point(cut,publication::Step::written);need(!::fsync(seal_.fd.get()),"health preallocation sealed file sync");point(cut,publication::Step::file_synced);
         check_preallocated();check_file(directory_.get(),"manifest.next",seal_);need(read(directory_.get(),"manifest.next",manifest_limit)==manifest_,"health preallocation sealed bytes changed");
         need(!::syscall(SYS_renameat2,directory_.get(),"manifest.next",directory_.get(),"manifest.json",RENAME_NOREPLACE),"health preallocation sealed no-replace");
         point(cut,publication::Step::renamed);need(!::fsync(directory_.get()),"health preallocation sealed parent sync");point(cut,publication::Step::directory_synced);check();
     }
 
-    void check_pending() const {check_preallocated();need(files::stat(seal_.fd.get()).st_size==0&&extent(files::stat(seal_.fd.get()),manifest_limit),"health preallocation pending manifest extent");}
+    void check_pending() const {
+        check_preallocated();
+        need(files::stat(seal_.fd.get()).st_size==0&&extent(seal_),"health preallocation pending manifest extent");
+    }
 
     static std::unique_ptr<Bank> reopen(const journal::Journal& owner,int directory,int lease) {
         auto bank=std::unique_ptr<Bank>(new Bank(owner,directory,lease));
@@ -205,7 +235,7 @@ public:
                 bank->owner_.check_owned_file(location.directory,location.name,file.fd.get(),file.capacity);file.identity=files::stat(file.fd.get());
                 need(node(file.identity)==rows[index][n],"health capacity original inode changed");
                 if(role==Role::binding&&!absent(directory,binding_name(index))){const auto binding=bank->decode_binding(index,bank->read(directory,binding_name(index),binding_capacity));operation=binding.at("operation").get<std::string>();need(operations.insert(operation).second,"health capacity duplicate operation");}
-                if(files::stat(file.fd.get()).st_size==0){need(extent(files::stat(file.fd.get()),file.capacity),"health capacity pending extent missing");}
+                if(files::stat(file.fd.get()).st_size==0){need(extent(file),"health capacity pending extent missing");}
             }
         }
         need(bank->manifest()==bank->manifest_,"health capacity canonical manifest changed");bank->check();return bank;
@@ -221,8 +251,7 @@ public:
         Fd lease(::openat(directory.get(),"owner.lock",O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
         need(lease.get()>=0,"health capacity preinstalled lock missing");auto bank=reopen(owner,directory.get(),lease.get());
         need(!bank->preallocation_.empty()&&bank->generation()==generation,"health capacity preinstalled scope required");
-        struct stat named{};need(!::fstatat(state,name.c_str(),&named,AT_SYMLINK_NOFOLLOW)&&files::same(named,files::stat(directory.get())),"health capacity named bank changed");
-        bank->state_=Fd(::fcntl(state,F_DUPFD_CLOEXEC,3));need(bank->state_.get()>=0,"health capacity state duplicate");bank->state_name_=name;
+        bank->pin_state(state,name);
         bank->revalidate_resources();return bank;
     }
 
@@ -231,11 +260,12 @@ public:
             if(!absent(directory_.get(),binding_name(index))){operation=decode_binding(index,read(directory_.get(),binding_name(index),binding_capacity)).at("operation").get<std::string>();}
             for(std::size_t n=0;n<role_count;++n){const auto& file=slots_[index][n];const auto place=location(index,static_cast<Role>(n),operation);
                 check_file(place.directory,place.name,file);const auto current=files::stat(file.fd.get());
-                if(current.st_size==0){need(extent(current,file.capacity),"health capacity unused resource extent missing");}}
+                if(current.st_size==0){need(extent(file),"health capacity unused resource extent missing");}}
         }
     }
 
     std::unique_ptr<Session> bind(const Json& intent,publication::Cut cut={}) {
+        require_writer();
         check();const auto history=owner_.snapshot();need(history.latest&&history.latest->intent.generation==generation()&&history.latest_activation&&
             history.latest_activation->intent.generation==generation()&&history.latest_activation->receipt&&history.latest_activation->receipt->outcome==rauc_activation_record::Readback::activated,
             "health capacity binding requires activated current install");
@@ -252,13 +282,14 @@ public:
         for(std::size_t index=0;index<slots_.size();++index){if(!absent(directory_.get(),binding_name(index))){continue;}
             const auto bytes=binding(index,operation,raw),old=read(directory_.get(),source_name(index,Role::binding),binding_capacity);
             if(!bytes.starts_with(old)){continue;}
-            for(std::size_t n=1;n<role_count;++n){const auto& file=slots_[index][n];check_file(directory_.get(),file.source,file);need(files::stat(file.fd.get()).st_size==0&&extent(files::stat(file.fd.get()),file.capacity),"health capacity unbound role used");}
+            for(std::size_t n=1;n<role_count;++n){const auto& file=slots_[index][n];check_file(directory_.get(),file.source,file);need(files::stat(file.fd.get()).st_size==0&&extent(file),"health capacity unbound role used");}
             (void)publish(index,Role::binding,binding_name(index),bytes,[&](std::string_view partial){return bytes.starts_with(partial);},cut,true);
             return session(index,bytes);
         }
         need(false,"health capacity session quota or pending binding");return {};
     }
     std::unique_ptr<Session> find(std::string_view operation) {
+        require_writer();
         check();need(record::hex(operation,32),"health capacity operation");std::unique_ptr<Session> found;
         for(std::size_t index=0;index<slots_.size();++index){if(!absent(directory_.get(),binding_name(index))){const auto bytes=read(directory_.get(),binding_name(index),binding_capacity);
             const auto value=decode_binding(index,bytes);if(value.at("operation")==operation){need(!found,"health capacity duplicate binding");found=session(index,bytes);}
@@ -272,11 +303,24 @@ public:
 private:
     struct File {Fd fd;struct stat identity{};std::string source;std::size_t capacity{};};
     struct Location {int directory;std::string name;};
+    static std::shared_ptr<publication::Publisher> retain_journal_view(const journal::Journal& owner){
+        if(!owner.publication_||!owner.publication_->logical_storage()){return {};}
+        need(!owner.publication_->fixed_health_storage(),"fixed health journal owns its health slots");
+        need(owner.publication_owner_&&owner.publication_owner_.get()==owner.publication_,"health capacity requires an owned mapped journal");
+        return owner.publication_owner_;
+    }
+    void require_writer() const {
+        need(!owner_.publication_owner_||owner_.publication_owner_->supports_health_placement(),
+            "health capacity mapped journal needs a composed writer");
+    }
     Bank(const journal::Journal& owner,int directory,int lease)
-        :owner_(owner.directory_.get(),owner.lease_.get(),owner.disarm_,owner.uid_,owner.gid_,{},owner.fallback_),
+        :owner_(owner.directory_.get(),owner.lease_.get(),owner.disarm_,owner.uid_,owner.gid_,{},owner.fallback_,retain_journal_view(owner)),
          directory_(::fcntl(directory,F_DUPFD_CLOEXEC,3)),lease_(::fcntl(lease,F_DUPFD_CLOEXEC,3)) {
         check_leases();const auto bank=files::stat(directory_.get()),global=files::stat(owner_.directory_.get());
         need(bank.st_dev==global.st_dev&&bank.st_ino!=global.st_ino,"health capacity distinct same-filesystem directory");
+        if(owner_.publication_owner_){
+            need(files::same_mount(directory_.get(),owner_.directory_.get()),"mapped health capacity requires same mount");
+        }
     }
     static std::size_t position(Role role){return static_cast<std::size_t>(role);}
     static std::size_t capacity(Role role){return role==Role::binding?binding_capacity:rauc_install_record::max_record_bytes;}
@@ -285,7 +329,7 @@ private:
     static std::string binding_name(std::size_t index){return "s"+std::to_string(index)+"-binding.json";}
     static bool absent(int directory,const std::string& name){return journal::Journal::dispatch_absent(directory,name);}
     static Json node(const struct stat& value){return Json::array({static_cast<std::uint64_t>(value.st_dev),static_cast<std::uint64_t>(value.st_ino)});}
-    static bool extent(const struct stat& value,std::size_t bytes){return value.st_blocks>=0&&static_cast<std::uint64_t>(value.st_blocks)>=(bytes+511U)/512U;}
+    static bool extent(const File& file){return platform::linux::LinuxFileIo{}.verify_allocation(file.fd.get(),file.capacity).ok();}
     static void point(const publication::Cut& cut,publication::Step step){if(cut){cut(step);}}
     static void write(int descriptor,std::string_view bytes){need(::lseek(descriptor,0,SEEK_SET)==0,"health capacity seek");journal::Journal::dispatch_write(descriptor,bytes);}
     static std::string preinstall_request(rauc_install_record::Intent request){
@@ -303,7 +347,7 @@ private:
     }
     void open_existing(File& file){file.fd=Fd(::openat(directory_.get(),file.source.c_str(),O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
         owner_.check_owned_file(directory_.get(),file.source,file.fd.get(),file.capacity);file.identity=files::stat(file.fd.get());}
-    void open_empty(File& file){open_existing(file);need(file.identity.st_size==0&&extent(file.identity,file.capacity),"health preallocation empty extent missing");}
+    void open_empty(File& file){open_existing(file);need(file.identity.st_size==0&&extent(file),"health preallocation empty extent missing");}
     void allocate_empty(File& file,bool pending,const publication::Cut& cut){
         file.fd=Fd(::openat(directory_.get(),file.source.c_str(),O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|(pending?0:(O_CREAT|O_EXCL)),0600));
         const bool fresh=!pending&&file.fd.get()>=0;
@@ -311,7 +355,7 @@ private:
         if(fresh){need(!::fchmod(file.fd.get(),0600),"health preallocation source mode");}
         owner_.check_owned_file(directory_.get(),file.source,file.fd.get(),file.capacity);file.identity=files::stat(file.fd.get());
         need(file.identity.st_size==0,"health preallocation source used");point(cut,publication::Step::created);
-        need(!::fallocate(file.fd.get(),FALLOC_FL_KEEP_SIZE,0,static_cast<off_t>(file.capacity))&&!::fsync(file.fd.get())&&extent(files::stat(file.fd.get()),file.capacity),"health preallocation extent sync");
+        need(!::fallocate(file.fd.get(),FALLOC_FL_KEEP_SIZE,0,static_cast<off_t>(file.capacity))&&!::fsync(file.fd.get())&&extent(file),"health preallocation extent sync");
     }
     Json preallocation_value() const {
         need(planned_.has_value(),"health preallocation absent");auto value=manifest_value();value.erase("scope");value.erase("preallocation_sha256");
@@ -324,7 +368,15 @@ private:
         check_file(directory_.get(),"manifest.next",seal_);
         for(std::size_t index=0;index<slots_.size();++index){need(absent(directory_.get(),binding_name(index)),"health preallocation already bound");}
         for(const auto& row:slots_){for(const auto& file:row){check_file(directory_.get(),file.source,file);
-            need(files::stat(file.fd.get()).st_size==0&&extent(files::stat(file.fd.get()),file.capacity),"health preallocation source consumed/extent lost");}}
+            need(files::stat(file.fd.get()).st_size==0&&extent(file),"health preallocation source consumed/extent lost");}}
+        check_journal_capacity();
+    }
+    void check_journal_capacity() const {
+        if(owner_.publication_owner_){
+            // The binding stays in the bank. Receipt and no-effect outcome are exclusive.
+            constexpr std::size_t journal_records_per_session=4;
+            owner_.publication_owner_->check_install_capacity(*planned_,owner_.fallback_,slots_.size()*journal_records_per_session);
+        }
     }
     static Json parse(std::string_view bytes,std::size_t limit){
         need(!bytes.empty()&&bytes.size()<=limit,"health capacity JSON bound");std::vector<std::set<std::string>> keys;unsigned events{};
@@ -342,10 +394,18 @@ private:
         need(files::same(before,files::stat(file.get())),"health capacity content changed");owner_.check_owned_file(directory,name,file.get(),limit);
         need(!::close(file.release()),"health capacity checked close");return bytes;
     }
+    static void check_named_bank(int state,const std::string& name,int directory,unsigned uid,unsigned gid){
+        const auto parent=files::stat(state);struct stat named{};
+        need(S_ISDIR(parent.st_mode)&&parent.st_uid==uid&&parent.st_gid==gid&&!(parent.st_mode&0022)&&
+            !::fstatat(state,name.c_str(),&named,AT_SYMLINK_NOFOLLOW)&&files::same(named,files::stat(directory)),
+            "health capacity named state bank changed");
+    }
+    void pin_state(int state,const std::string& name){
+        state_=Fd(::fcntl(state,F_DUPFD_CLOEXEC,3));need(state_.get()>=0,"health capacity state duplicate");state_name_=name;
+        check_named_bank(state_.get(),state_name_,directory_.get(),owner_.uid_,owner_.gid_);
+    }
     void check_leases() const {owner_.check_lease();owner_.check_directory_lease(directory_.get(),lease_.get(),owner_.uid_,owner_.gid_);
-        if(state_.get()>=0){const auto parent=files::stat(state_.get());struct stat named{};
-            need(S_ISDIR(parent.st_mode)&&parent.st_uid==owner_.uid_&&parent.st_gid==owner_.gid_&&!(parent.st_mode&0022)&&
-                !::fstatat(state_.get(),state_name_.c_str(),&named,AT_SYMLINK_NOFOLLOW)&&files::same(named,files::stat(directory_.get())),"health capacity named state bank changed");}}
+        if(state_.get()>=0){check_named_bank(state_.get(),state_name_,directory_.get(),owner_.uid_,owner_.gid_);}}
     Json scope(std::uint32_t generation) const {
         const auto installed=owner_.read(journal::Leaf{generation,journal::Kind::intent}.name()),receipt=owner_.read(journal::Leaf{generation,journal::Kind::receipt}.name());
         const auto value=rauc_install_record::decode_intent(installed);const auto done=rauc_install_record::decode_receipt(receipt);
@@ -395,6 +455,7 @@ private:
         const auto final=target(index,role,operation);const int destination=role==Role::binding?directory_.get():owner_.directory_.get();
         const auto stage=final.substr(0,final.size()-5)+".next";
         const bool completed=!absent(destination,final),staged=role!=Role::binding&&!absent(destination,stage);
+        need(!staged||!owner_.publication_owner_,"mapped health capacity cannot adopt a named stage");
         need(static_cast<unsigned>(original)+static_cast<unsigned>(completed)+static_cast<unsigned>(staged)==1,"health capacity missing/duplicate role");
         return original?Location{directory_.get(),source}:Location{destination,completed?final:stage};
     }
@@ -406,15 +467,23 @@ private:
         check();need(!bytes.empty()&&bytes.size()<=capacity(role),"health capacity record bound");auto& file=slots_[index][position(role)];
         const int destination=local?directory_.get():owner_.directory_.get();const auto stage=final.substr(0,final.size()-5)+".next";
         const bool source=!absent(directory_.get(),file.source),completed=!absent(destination,final),staged=!local&&!absent(destination,stage);
+        const bool mapped=!local&&static_cast<bool>(owner_.publication_owner_);
+        need(!staged||!mapped,"mapped health capacity cannot adopt a named stage");
         need(static_cast<unsigned>(source)+static_cast<unsigned>(completed)+static_cast<unsigned>(staged)==1,"health capacity publication namespace");
         auto location=source?Location{directory_.get(),file.source}:Location{destination,completed?final:stage};check_file(location.directory,location.name,file);
         const auto old=read(location.directory,location.name,file.capacity);
-        if(completed){need(old==bytes,"health capacity committed bytes conflict");need(!::fsync(file.fd.get())&&!::fsync(destination),"health capacity committed sync");return false;}
+        if(completed){need(old==bytes,"health capacity committed bytes conflict");
+            need(!::fsync(file.fd.get())&&!::fsync(destination)&&(!mapped||!::fsync(directory_.get())),"health capacity committed sync");return false;}
         need(old==bytes||replace(old),"health capacity partial payload conflict");point(cut,publication::Step::created);
-        if(old!=bytes){need(extent(files::stat(file.fd.get()),file.capacity),"health capacity remaining extent missing");write(file.fd.get(),bytes);
+        if(old!=bytes){need(extent(file),"health capacity remaining extent missing");write(file.fd.get(),bytes);
             if(files::stat(file.fd.get()).st_size>static_cast<off_t>(bytes.size())){need(!::ftruncate(file.fd.get(),static_cast<off_t>(bytes.size())),"health capacity final size");}}
         point(cut,publication::Step::written);need(!::fsync(file.fd.get()),"health capacity payload sync");point(cut,publication::Step::file_synced);check_leases();
         check_file(location.directory,location.name,file);need(read(location.directory,location.name,file.capacity)==bytes,"health capacity payload changed");
+        if(mapped){
+            owner_.publication_owner_->place_health_record({directory_.get(),lease_.get(),file.fd.get(),file.source,final,bytes,generation()},cut);
+            check();
+            check_file(destination,final,file);need(read(destination,final,file.capacity)==bytes,"health capacity published readback");return true;
+        }
         if(source&&!local){need(!::syscall(SYS_renameat2,directory_.get(),file.source.c_str(),destination,stage.c_str(),RENAME_NOREPLACE),"health capacity inode move");
             need(!::fsync(destination)&&!::fsync(directory_.get()),"health capacity source/destination sync");location={destination,stage};}
         check_file(location.directory,location.name,file);

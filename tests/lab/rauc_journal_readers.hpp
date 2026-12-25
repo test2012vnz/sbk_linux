@@ -1,5 +1,6 @@
 #pragma once
 #include "boot_effect_record.hpp"
+#include <sbk_edge/platform/linux/elf_notes.hpp>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -18,7 +19,15 @@ inline constexpr std::uint32_t note_type = 0x53424b52;
 inline constexpr std::uint32_t install_note_type = 0x53424b47;
 inline constexpr std::uint32_t dispatch_capacity_note_type = 0x53424b44;
 inline constexpr char dispatch_capacity_text[] = "sbk.edge.qemu.dispatch-capacity:1";
-inline constexpr std::size_t max_declaration_bytes = 4096, max_program_headers = 128, max_note_bytes = 65536;
+inline constexpr std::uint32_t fixed_health_note_type = 0x53424b48;
+inline constexpr char fixed_health_text[] = "sbk.edge.qemu.fixed-health:3";
+inline constexpr std::uint32_t lineage_checkpoint_note_type = 0x53424b4c;
+inline constexpr char lineage_checkpoint_v1_text[] = "sbk.edge.qemu.lineage-checkpoint:1";
+inline constexpr char lineage_checkpoint_text[] = "sbk.edge.qemu.lineage-checkpoint:2";
+inline constexpr char lineage_checkpoint_v3_text[] = "sbk.edge.qemu.lineage-checkpoint:3";
+inline constexpr std::uint32_t health_window_note_type = 0x53424b57;
+inline constexpr char health_window_text[] = "sbk.edge.native-health-window:1;sbk.edge.qemu.health-checkpoint:1";
+inline constexpr std::size_t max_declaration_bytes = 4096, max_note_bytes = platform::linux::elf64_max_note_bytes;
 inline constexpr std::array<std::string_view, 6> formats{
     "sbk.edge.native-health-admission", "sbk.edge.nor-guard-lab-intent", "sbk.edge.nor-guard-lab-receipt",
     "sbk.edge.native-health-gc", "sbk.edge.nor-guard-lab-no-effect", "uboot_signed_install"};
@@ -237,54 +246,31 @@ inline Assessment assess(const std::array<std::optional<Support>,3>& readers, st
 // Bounded ELF64 little-endian PT_NOTE parser. This inspects bytes, never executes
 // a candidate. File/image/hash/ABI provenance must be supplied by its assembler.
 struct ElfNotes {
-    std::optional<std::string> base, install, dispatch_capacity;
+    std::optional<std::string> base, install, dispatch_capacity, fixed_health, lineage_checkpoint, health_window;
 };
 
 template<class ReadAt>
 inline std::optional<ElfNotes> elf_notes_read(std::uint64_t file_bytes, ReadAt&& read_at, bool include_install = true) noexcept {
     try {
-        const auto need = [](bool good) { boot_effect_record::require(good); };
-        const auto read = [&](std::uint64_t at, std::size_t size) {
-            need(at <= file_bytes && size <= file_bytes-at);
-            std::vector<unsigned char> bytes(size); need(read_at(at,std::span<unsigned char>(bytes))); return bytes;
-        };
-        const auto u32 = [&](std::span<const unsigned char> bytes, std::size_t at) {
-            need(at <= bytes.size() && bytes.size()-at >= 4); std::uint32_t value{};
-            for (unsigned i=0;i<4;++i) { value |= static_cast<std::uint32_t>(bytes[at+i]) << (8U*i); } return value;
-        };
-        const auto u64 = [&](std::span<const unsigned char> bytes, std::size_t at) { return static_cast<std::uint64_t>(u32(bytes,at)) | (static_cast<std::uint64_t>(u32(bytes,at+4)) << 32U); };
-        const auto bytes = read(0,64);
-        need(bytes[0]==0x7f && bytes[1]=='E' && bytes[2]=='L' && bytes[3]=='F' && bytes[4]==2 && bytes[5]==1 && bytes[6]==1);
-        const auto kind = static_cast<unsigned>(bytes[16]) | (static_cast<unsigned>(bytes[17]) << 8U);
-        const auto machine = static_cast<unsigned>(bytes[18]) | (static_cast<unsigned>(bytes[19]) << 8U);
-        need((kind==2 || kind==3) && (machine==62 || machine==183) && u32(bytes,20)==1 && bytes[52]==64 && bytes[53]==0 && bytes[54]==56 && bytes[55]==0);
-        const std::size_t count = static_cast<std::size_t>(bytes[56]) | (static_cast<std::size_t>(bytes[57]) << 8U);
-        const auto offset = u64(bytes,32); need(count >= 1 && count <= max_program_headers && offset >= 64 && offset%8 == 0);
-        const auto headers = read(offset,count*56);
-        ElfNotes found; std::size_t total{};
-        for (std::size_t i=0;i<count;++i) {
-            const auto header = i*56; if (u32(headers,header)!=4) { continue; }
-            const auto start = u64(headers,header+8), length = u64(headers,header+32);
-            need(length <= max_note_bytes-total && start%4 == 0);
-            total += static_cast<std::size_t>(length);
-            const auto segment = read(start,static_cast<std::size_t>(length));
-            std::size_t at{}; const auto end = segment.size();
-            while (at < end) {
-                need(end-at >= 12); const auto name_bytes = u32(segment,at), body_bytes = u32(segment,at+4), type = u32(segment,at+8);
-                const std::uint64_t padded_name = (static_cast<std::uint64_t>(name_bytes)+3)&~UINT64_C(3);
-                const std::uint64_t padded_body = (static_cast<std::uint64_t>(body_bytes)+3)&~UINT64_C(3);
-                need(padded_name+padded_body <= end-at-12); const auto name = at+12, body = name+static_cast<std::size_t>(padded_name);
-                if (name_bytes==8 && (type==note_type || (include_install && (type==install_note_type||type==dispatch_capacity_note_type))) &&
-                    std::string_view(reinterpret_cast<const char*>(segment.data()+name),8)==std::string_view("SBKEDGE\0",8)) {
-                    auto& destination = type==note_type ? found.base : type==install_note_type ? found.install : found.dispatch_capacity;
-                    need(!destination && body_bytes>0 && body_bytes<=max_declaration_bytes);
-                    destination = std::string(reinterpret_cast<const char*>(segment.data()+body),body_bytes);
-                    if(type!=dispatch_capacity_note_type){need(type==note_type ? parse(*destination).has_value() : recognizes_install(*destination));}
-                }
-                at = body+static_cast<std::size_t>(padded_body);
-            }
+        ElfNotes found;
+        const bool valid = platform::linux::visit_elf64_notes(file_bytes, std::forward<ReadAt>(read_at),
+            [&](std::uint32_t type, std::string_view name, std::string_view body) {
+                const bool relevant = type == note_type || (include_install &&
+                    (type == install_note_type || type == dispatch_capacity_note_type || type == fixed_health_note_type ||
+                        type == lineage_checkpoint_note_type || type == health_window_note_type));
+                if (!relevant || name != std::string_view("SBKEDGE\0", 8)) { return true; }
+                auto& destination = type == note_type ? found.base : type == install_note_type ? found.install :
+                    type == dispatch_capacity_note_type ? found.dispatch_capacity : type == fixed_health_note_type ?
+                        found.fixed_health : type == lineage_checkpoint_note_type ? found.lineage_checkpoint : found.health_window;
+                if (destination || body.empty() || body.size() > max_declaration_bytes) { return false; }
+                destination = body;
+                if (type == note_type) { return parse(*destination).has_value(); }
+                if (type == install_note_type) { return recognizes_install(*destination); }
+                return true;
+            });
+        if (!valid || !found.base) {
+            return {};
         }
-        need(found.base.has_value());
         return found;
     } catch (...) { return {}; }
 }

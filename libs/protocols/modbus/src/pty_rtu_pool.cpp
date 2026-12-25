@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <limits>
 #include <map>
@@ -15,6 +16,7 @@
 #include <system_error>
 #include <fcntl.h>
 #include <linux/magic.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -27,6 +29,12 @@ namespace {
 using namespace std::chrono_literals;
 
 static_assert(LIBMODBUS_VERSION_MAJOR == 3 && LIBMODBUS_VERSION_MINOR == 1 && LIBMODBUS_VERSION_MICRO == 10);
+constexpr int baud_rate = 9600;
+constexpr int frame_bits_per_byte = 10; // 8N1
+constexpr int read_request_bytes = 8;
+constexpr int read_response_overhead_bytes = 5;
+constexpr int frame_spacing_chars = 7; // Two intervals of 3.5 characters.
+constexpr auto reconnect_delay = 500ms;
 
 bool valid_pty_path(std::string_view path) {
     constexpr std::string_view prefix = "/dev/pts/";
@@ -50,22 +58,25 @@ struct FileDescriptor {
     }
 };
 
-struct Bus {
+struct Session {
     FileDescriptor fd;
     std::unique_ptr<modbus_t, decltype(&modbus_free)> context{nullptr, modbus_free};
-    std::mutex transaction;
-    bool quarantined{};
+    struct stat device{};
 
-    explicit Bus(const std::filesystem::path& endpoint) {
+    explicit Session(const std::filesystem::path& endpoint, const struct stat* expected = nullptr) {
         fd.value = ::open(endpoint.c_str(), O_RDWR | O_NOCTTY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         require_io(fd.value, "open lab PTY");
         if (fd.value >= FD_SETSIZE) { throw std::invalid_argument("lab PTY descriptor exceeds libmodbus select capacity"); }
-        struct stat device{};
         struct statfs filesystem{};
         require_io(::fstat(fd.value, &device), "identify lab PTY");
         require_io(::fstatfs(fd.value, &filesystem), "identify devpts");
         if (!S_ISCHR(device.st_mode) || filesystem.f_type != DEVPTS_SUPER_MAGIC) {
             throw std::invalid_argument("lab endpoint is not a devpts terminal");
+        }
+        if (expected && (device.st_dev != expected->st_dev || device.st_rdev != expected->st_rdev ||
+                device.st_uid != expected->st_uid || device.st_gid != expected->st_gid ||
+                device.st_mode != expected->st_mode)) {
+            throw std::invalid_argument("replacement lab PTY does not match the configured endpoint");
         }
         require_io(::flock(fd.value, LOCK_EX | LOCK_NB), "own lab PTY");
         termios settings{};
@@ -77,12 +88,29 @@ struct Bus {
         require_io(::cfsetispeed(&settings, B9600), "set lab baud rate");
         require_io(::cfsetospeed(&settings, B9600), "set lab baud rate");
         require_io(::tcsetattr(fd.value, TCSAFLUSH, &settings), "configure lab tty");
-        context.reset(modbus_new_rtu(endpoint.c_str(), 9600, 'N', 8, 1));
+        context.reset(modbus_new_rtu(endpoint.c_str(), baud_rate, 'N', 8, 1));
         if (!context) { throw std::runtime_error("allocate lab RTU context"); }
         require_io(modbus_set_socket(context.get(), fd.value), "attach lab RTU descriptor");
         require_io(modbus_set_byte_timeout(context.get(), 0, 0), "disable RTU byte timeout");
         require_io(modbus_set_error_recovery(context.get(), MODBUS_ERROR_RECOVERY_NONE), "disable RTU retry");
     }
+
+    [[nodiscard]] bool disconnected() const noexcept {
+        pollfd status{fd.value, 0, 0};
+        return ::poll(&status, 1, 0) == 1 && (status.revents & POLLHUP) != 0;
+    }
+};
+
+struct Bus {
+    const std::filesystem::path endpoint;
+    std::unique_ptr<Session> session;
+    const struct stat identity;
+    std::mutex transaction;
+    std::atomic_bool quarantined{};
+    platform::MonotonicClock::TimePoint recover_after{};
+
+    explicit Bus(const std::filesystem::path& path)
+        : endpoint(path), session(std::make_unique<Session>(path)), identity(session->device) {}
 };
 
 ReadStatus interruption(const platform::ResourceOperation& operation) {
@@ -121,6 +149,44 @@ PtyRtuPool::PtyRtuPool(const domain::HardwareProfile& profile, std::span<const P
 
 PtyRtuPool::~PtyRtuPool() = default;
 
+std::chrono::microseconds PtyRtuPool::minimum_read_time(std::size_t words) noexcept {
+    const auto bounded_words = static_cast<int>(std::min(words, std::size_t{MODBUS_MAX_READ_REGISTERS}));
+    const auto bytes = read_request_bytes + read_response_overhead_bytes + 2 * bounded_words + frame_spacing_chars;
+    const auto bits = static_cast<std::int64_t>(bytes * frame_bits_per_byte);
+    return std::chrono::microseconds{(bits * 1'000'000 + baud_rate - 1) / baud_rate};
+}
+
+bool PtyRtuPool::quarantined(std::string_view port_id) const noexcept {
+    const auto found = impl_->buses.find(port_id);
+    return found != impl_->buses.end() && found->second->quarantined.load();
+}
+
+bool PtyRtuPool::try_recover(std::string_view port_id, const platform::ResourceOperation& operation) {
+    const auto found = impl_->buses.find(port_id);
+    if (found == impl_->buses.end()) { return false; }
+    auto& bus = *found->second;
+    const std::unique_lock lock(bus.transaction, std::try_to_lock);
+    if (!lock || interruption(operation) != ReadStatus::ok) { return false; }
+    if (!bus.quarantined) { return true; }
+    const auto now = operation.clock.now();
+    if (now < bus.recover_after) { return false; }
+    bus.recover_after = now + reconnect_delay;
+    // A flushed stream can still receive another late frame while its master lives.
+    if (bus.session && !bus.session->disconnected()) { return false; }
+    bus.session.reset();
+    try {
+        auto replacement = std::make_unique<Session>(bus.endpoint, &bus.identity);
+        if (replacement->disconnected() || interruption(operation) != ReadStatus::ok) { return false; }
+        bus.session = std::move(replacement);
+        bus.quarantined = false;
+        return true;
+    } catch (const std::system_error&) {
+        return false;
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+}
+
 ReadStatus PtyRtuPool::read_holding(std::string_view port_id, std::uint8_t unit, std::uint16_t first,
     std::span<std::uint16_t> output, const platform::ResourceOperation& operation) {
     return read_registers(false, port_id, unit, first, output, operation);
@@ -149,17 +215,18 @@ ReadStatus PtyRtuPool::read_registers(bool input, std::string_view port_id, std:
     if (operation.cancellation.stop_requested()) { return ReadStatus::cancelled; }
     if (now >= operation.deadline) { return ReadStatus::timeout; }
     const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(operation.deadline - now);
-    if (remaining < 1us) { return ReadStatus::timeout; }
+    if (remaining < minimum_read_time(output.size())) { return ReadStatus::timeout; }
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(remaining);
     if (seconds.count() > std::numeric_limits<std::uint32_t>::max()) { return ReadStatus::invalid_request; }
-    if (modbus_set_slave(bus.context.get(), unit) < 0 || modbus_set_response_timeout(bus.context.get(),
+    auto* const context = bus.session->context.get();
+    if (modbus_set_slave(context, unit) < 0 || modbus_set_response_timeout(context,
         static_cast<std::uint32_t>(seconds.count()), static_cast<std::uint32_t>((remaining - seconds).count())) < 0) {
         return ReadStatus::io_error;
     }
 
     std::array<std::uint16_t, MODBUS_MAX_READ_REGISTERS> response{};
     const auto read = input ? modbus_read_input_registers : modbus_read_registers;
-    const auto count = read(bus.context.get(), first, static_cast<int>(output.size()), response.data());
+    const auto count = read(context, first, static_cast<int>(output.size()), response.data());
     const int error = errno;
     const bool complete = count == static_cast<int>(output.size());
     const bool exception = count == -1 && error >= EMBXILFUN && error <= EMBXGTAR;

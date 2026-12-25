@@ -6,25 +6,25 @@ Ngày 25/11/2026. **PL06.3A và B đã được duyệt/triển khai, hoàn thà
 
 Manager là writer của cấu hình công trình. `libs/config` tạo DTO đã validate; `libs/storage` lưu generation; consumer nhận projection immutable theo version. Hardware profile, device-profile package, update-platform và secret store có owner riêng. Không sao chép inventory hoặc credential vào site config.
 
-PL06.3A hỗ trợ đúng hai document trong mỗi bundle: `site.json` và `network.json`. Sáu tên còn lại của catalog (`devices.json`, `vpn.json`, `schedules.json`, `time.json`, `storage.json`, `access.json`) chưa có schema nghiệp vụ được đăng ký, trả `unsupported`. Việc backend PL06.2 lưu được bounded JSON không cấp quyền cho owner nhận nhóm chưa hỗ trợ.
+Bundle yêu cầu `site.json` và `network.json`. OP01.1 thêm `storage.json` v1 tùy chọn, cùng revision và manifest. Năm tên còn lại của catalog (`devices.json`, `vpn.json`, `schedules.json`, `time.json`, `access.json`) trả `unsupported` trong bundle này. [Chính sách volume và tương thích](../development/op01-history-storage.md).
 
 Thêm nhóm về sau phải bổ sung schema/version, semantic validator, typed DTO/projection, required participant, compatibility và regression. Không thêm một JSON map tùy ý để vượt admission; không suy absent thành default có khả năng điều khiển.
 
 ## 2 Interface validator A
 
-Đầu vào gồm danh sách `{name, bytes}` và `shared_ptr<const domain::HardwareProfile>` từ trusted composition. Bundle phải có đủ hai tên duy nhất, không có path hoặc file bổ sung. Caller không gửi schema label, digest hardware hoặc cờ `validated=true` để tự xác nhận.
+Đầu vào gồm danh sách `{name, bytes}` và `shared_ptr<const domain::HardwareProfile>` từ trusted composition. Bundle có hai tên bắt buộc và tối đa một `storage.json` theo mục 1. Loader từ chối tên trùng, đường dẫn và tên ngoài catalog hỗ trợ. Caller không gửi schema label, digest hardware hoặc cờ `validated=true` để tự xác nhận.
 
-`SiteConfigLoader` trong namespace `sbk::edge::config` trả `SiteConfigLoadResult`: outcome (`valid`, `invalid`, `unsupported`, `capacity`, `internal_error`), diagnostics bounded và `shared_ptr<const ValidatedSiteBundle>` khi hợp lệ. Constructor của bundle được giữ private cho loader; dữ liệu chỉ đọc gồm typed site/network DTO, normalized documents và hardware-profile digest lấy từ profile đã kiểm. DTO public không lộ JSON library, Linux descriptor hoặc storage internals.
+`SiteConfigLoader` trong namespace `sbk::edge::config` trả `SiteConfigLoadResult` gồm outcome (`valid`, `invalid`, `unsupported`, `capacity`, `internal_error`), diagnostics bounded và `shared_ptr<const ValidatedSiteBundle>` khi hợp lệ. Constructor của bundle được giữ private cho loader. Dữ liệu chỉ đọc gồm typed site/network/storage DTO, normalized documents và hardware-profile digest lấy từ profile đã kiểm. DTO public không lộ JSON library, Linux descriptor hoặc storage internals.
 
 Loader không đọc filesystem, commit, kiểm quyền hay áp dụng mạng. Validation không chứng minh port đã hiện diện ngoài đời; resource resolution/admission trước apply vẫn bắt buộc. Chỉ declared inventory có trong HardwareProfile được dùng để kiểm tham chiếu. Schema được nhúng khi build, không tải `$ref` từ mạng hoặc đường dẫn do caller cung cấp.
 
-Hai `$id` là `urn:sbk-edge:config:site:1` và `urn:sbk-edge:config:network:1`. Metadata do loader sinh tương ứng `schema_id=sbk.config.site`/`sbk.config.network`, `schema_version="1"`; payload cũng bắt buộc `schema_version: 1`. Adapter Manager về sau chuyển các document sang storage candidate. Khi reopen, owner phải đối chiếu cả label, payload version và hardware digest, không chỉ parse JSON thành công.
+Các `$id` v1 là `urn:sbk-edge:config:site:1`, `urn:sbk-edge:config:network:1` và `urn:sbk-edge:config:storage:1`. Metadata do loader sinh tương ứng `sbk.config.site`, `sbk.config.network` và `sbk.config.storage` với `schema_version="1"`. Payload v1 bắt buộc có `schema_version: 1`. Manager chuyển các document sang storage candidate. Khi reopen, owner đối chiếu label, payload version và hardware digest.
 
 ## 3 Giới hạn và normalization v1
 
-| Đối tượng | Trần đã triển khai trong A |
+| Đối tượng | Trần hiện tại |
 | --- | --- |
-| Document/bundle | Đúng 2 tên; `site.json` 4 KiB, `network.json` 64 KiB, tổng 68 KiB |
+| Document/bundle | `site.json` 4 KiB, `network.json` 64 KiB, `storage.json` tùy chọn 4 KiB, tổng tối đa 72 KiB |
 | Parser riêng cho site config | Depth 16; 16384 event/bundle; decoded string tối đa 512 byte |
 | Diagnostics | 32 mục; mỗi message 160 byte, location 128 byte |
 | Ethernet | Tối đa 64 entry theo hard ceiling hardware schema; số thật lấy từ inventory |
@@ -159,6 +159,13 @@ Save thành công chỉ publish desired và pending. Apply là transaction riên
 Receipt phải bind manager instance, apply ID, đầy đủ ConfigVersion, participant ID/epoch, sequence và kết quả. Duplicate/stale/wrong-session không nâng health. Partial failure giữ per-owner reason và maintenance gate; không biến enqueue/sent thành physical applied. Khi đang apply, chặn save có thể xung đột trong baseline đầu.
 
 Sau owner restart, applied là unknown tới fresh receipts; confirmed persisted chỉ là lịch sử. Chỉ mark confirmed sau đủ required receipts và health/confirmation policy. Network probation/rollback thực, IPC distribution và control readiness vẫn là scope sau. Dispatcher là bounded nonblocking mailbox, không transport I/O trong owner worker. Control intent luôn qua Runtime arbitration.
+
+OP02 thêm `OwnerOptions::completion_observer` tùy chọn, mặc định null. Sau khi
+`OwnerResult` có `store_state`, Owner gọi observer ngoài state lock trước khi
+hoàn tất job. Adapter opt-in chỉ chuyển `confirm` đã lưu bền vững thành DTO
+revision/UTC vào mailbox hữu hạn; SQLite do worker riêng ghi. Event journal là
+projection chẩn đoán, không thay POSIX config journal hoặc trạng thái applied
+hiện tại. Xem [contract OP02 Manager](../../apps/manager/observability/README.md).
 
 ### 6.4 Metadata và retention đã mở rộng ở B
 

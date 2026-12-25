@@ -3,11 +3,15 @@
 #include <sbk_edge/net_agent/network_apply.hpp>
 #include <sbk_edge/platform/linux/netlink_ipv4.hpp>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <filesystem>
 #include <functional>
 #include <string_view>
 
 namespace sbk::edge::net_agent {
+
+namespace production { class PhysicalEthernet; }
 
 enum class LabLinkMode { veth, qemu_virtio };
 
@@ -15,6 +19,7 @@ struct LabNamespace {
     platform::linux_net::NamespaceId target, supervisor;
     std::string tag;
     LabLinkMode link_mode{LabLinkMode::veth};
+    std::shared_ptr<const production::PhysicalEthernet> physical{};
 };
 
 struct LinuxLabHooks {
@@ -50,6 +55,10 @@ struct IpsecLabConfig {
     std::function<void(std::string_view)> fault{};
     // Fixture fault points. The default path checks the real kernel and daemon.
     std::function<bool(IpsecLabCheck)> allow_check{};
+    int managed_daemon_pid{}, managed_daemon_pidfd{-1};
+    // Owner transition after the replacement closed policy has been read back.
+    std::function<bool(const OperationWindow&)> hand_over_boot_guard{};
+    std::function<bool(nlohmann::json)> verify_boot_guard{};
 };
 
 class LinuxNetworkBackend final : public NetworkBackend {
@@ -62,6 +71,9 @@ public:
     bool verify(const NetworkChanges&, const OperationWindow&) override;
     [[nodiscard]] IpsecLifecycle* ipsec_lifecycle() noexcept override;
     void maintain(const OperationWindow&) override;
+    [[nodiscard]] bool observes_ipv4() const noexcept override { return true; }
+    ipc::manager_config::NetworkObservation observe_ipv4(const OperationWindow&) override;
+    std::optional<bool> observe_policy(const ipc::manager_config::Version&, const OperationWindow&) override;
     [[nodiscard]] Clock::time_point maintenance_deadline() const noexcept override;
     bool shutdown(const OperationWindow&) override;
     [[nodiscard]] std::chrono::milliseconds shutdown_budget() const noexcept override;

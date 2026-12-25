@@ -77,7 +77,9 @@ RuntimeFailure resolution_failure(const ResolutionReport& report) {
 class RuntimeCore::Impl {
 public:
     Impl(RuntimePolicy policy, RuntimeCoreDependencies dependencies)
-        : policy_(policy), dependencies_(std::move(dependencies)) {}
+        : policy_(policy), dependencies_(std::move(dependencies)) {
+        state_.simulated = dependencies_.environment == Environment::lab;
+    }
     ~Impl() {
         (void)stop();
         join_coordinator();
@@ -140,7 +142,7 @@ public:
                 }
                 return abort_start({RuntimeError::epoch_failed, {}, {}});
             }
-            auto built = build_registry(loaded.profile, report, {*epoch.epoch, 1});
+            auto built = build_registry(loaded.profile, report, {*epoch.epoch, 1}, dependencies_.environment);
             if (!built.successful()) { return abort_start({RuntimeError::registry_failed, {}, {}}); }
             registry_ = std::move(built.registry);
             const auto resolved_count = std::count_if(registry_->entries().begin(), registry_->entries().end(),
@@ -344,11 +346,13 @@ private:
             if (failed != failures_.end()) {
                 resource.health = ResourceHealth::failed;
                 resource.reason = failed->second.reason;
+                resource.ethernet.reset();
                 if (failed->second.heartbeat) { resource.availability = Availability::unknown; }
                 resource.observed_at = now;
             }
             if (stopped && resource.health != ResourceHealth::not_applicable) {
                 resource.health = ResourceHealth::stopped;
+                resource.ethernet.reset();
                 resource.observed_at = now;
             }
         }

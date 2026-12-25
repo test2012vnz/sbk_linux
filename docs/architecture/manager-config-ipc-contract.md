@@ -56,6 +56,64 @@ Registration tồn tại tới sau CLOSED của mọi listener/monitor của dom
 
 Manager peer policy ánh xạ CURVE key→principal→closed role set `status_reader`, `site_reader`, `network_owner`. Runtime observer dùng status_reader/site_reader. network_owner chỉ mở/nhận/receipt slot network; không được chọn site hoặc tự nhận actor/source. Unknown key/domain bị ZAP deny; known principal thiếu operation role nhận FORBIDDEN sau authenticated User-Id/correlation check. Quyền Runtime read/status trước đây không tự cho Manager access.
 
+Web Mạng dùng role `network_reader` (4096). Role này cấp
+`GetDesired(network)` theo feature đọc đã thương lượng và
+`GetNetworkObservation` khi bật feature observation bên dưới.
+Không cấp `GetOwnerStatus`, site, mở/đóng phiên
+participant, lấy delivery hoặc gửi receipt. ConfigOwner cấp role
+qua allowlist CURVE theo key riêng. Wire và capability đã phát hành
+giữ nguyên. [Adapter Web](../development/web-ui-v14-foundation-api.md#mạng).
+
+### Quan sát IPv4 từ net-agent
+
+Feature opt-in `manager.network.observed.v1` thêm payload 26–29
+(`PublishNetworkObservation`, ACK sequence, `GetNetworkObservation`,
+view) trên cùng endpoint Manager Config IPC. Quyền publish thuộc
+`network_owner` với CURVE principal, transport session và participant
+còn hiệu lực. Manager chỉ nhận version đã có receipt applied của
+chính phiên đó, cùng hardware hash và port ID trong cấu hình đã pin.
+Quyền đọc thuộc `network_reader`; yêu cầu phải chỉ rõ ConfigVersion
+đã lấy từ `GetDesired`. Publisher không gia hạn lease participant qua
+snapshot và ACK snapshot không đổi trạng thái apply.
+
+Manager giữ một snapshot RAM mỗi phiên, nhận sequence mới và
+timestamp tăng. Replay chính xác nhận lại ACK. Publish và view tối đa
+8 KiB để mang đủ 64 port ID theo profile chuẩn. DNS tối đa 4 server.
+Các request hiện hữu giữ cap đã thương lượng. Cache mất hiệu lực khi phiên đóng,
+owner/version đổi hoặc mẫu quá 3 giây. View stale chỉ giữ thời điểm lấy
+mẫu. Giá trị có lease quá hạn theo BOOTTIME bị bỏ khỏi view cùng DNS
+gắn với cổng đó. Peer cũ chỉ dùng feature đã thương lượng; bốn tag mới
+không đổi kiểu/tag của payload hiện hữu.
+[HTTP Mạng v2](../development/web-ui-v14-foundation-api.md#mạng-v2-và-dữ-liệu-đang-chạy).
+
+### Thao tác cấu hình WAN
+
+`manager.network.wan-operation.v1` là feature opt-in với hai tag 30
+và 31. Role CURVE `wan_writer` (8192) có quyền đọc
+`GetDesired(network)` và gửi `WanOperationRequest`. Request chứa
+operation ID và tài khoản đã xác thực tại Web. Nhánh ghi thêm ETag
+32 byte và đúng một cổng Ethernet WAN theo DTO typed. Reply lặp lại
+operation ID và mang phase cùng revision ứng viên/phục hồi nếu có.
+Role `network_reader` tiếp tục đọc projection/observation. Role WAN
+dùng key riêng và đi qua ConfigOwner để CAS, apply và rollback.
+Peer chưa có feature này vẫn dùng các request/tag cũ như trước.
+[Vòng đời WAN và cấu hình key](../development/network-wan-write.md).
+
+Đường ghi WAN schema 2 cần `manager.network.policy-proof.v1`, tags
+20–21. Chỉ peer `network_owner` đã thương lượng apply schema 2 và
+quan sát mạng mới gửi được proof. Proof dùng version/hardware/sequence
+của quan sát hiện có cùng apply ID và trạng thái tunnel đã kiểm. Adapter
+kiểm cả phiên IPC, participant epoch, receipt, apply ID hiện hành và
+chế độ IPsec của chính sách được lưu. Net-agent gửi sau ACK terminal,
+commit backend và đọc lại firewall/XFRM. Peer cũ tiếp tục gửi observation
+v1 riêng. Đường đọc trả biểu diễn observation cũ.
+
+Manager Config client dùng một completion có mutex và condition variable
+cho mỗi call đang chờ. Worker trả kết quả qua completion khi nhận reply,
+khi quá hạn hoặc khi dừng transport. Caller trả về khi hết deadline và
+worker giữ ownership của completion nếu cần xử lý nốt. Giới hạn credit
+và deadline của RPC giữ theo policy hiện tại.
+
 Bridge tạo AuthContext local có scope cho principal đã xác thực qua trusted composition. OwnerAuthority vẫn kiểm backend; adapter không dùng allow-all để vượt quyền bị revoke. Actor/secret/context persistent không đi vào desired projection. Không gửi key/private path/login/session token hoặc exception text qua wire/metrics.
 
 ## 4 Operations và projection

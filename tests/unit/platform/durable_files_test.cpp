@@ -291,6 +291,41 @@ TEST(DurableFilesReservation, ReservesRealFilesBeforeAnyPayloadAndEnforcesBounda
     EXPECT_EQ(get(root.path/"stage/a"),payload); EXPECT_EQ(get(root.path/"stage/b"),"abc");
     EXPECT_EQ(reserved.files->discard().error,FileError::exists);
 }
+TEST(DurableFilesReservation, RewritesLargeAllocatedChildWithoutCreatingOrAllocating) {
+    TempRoot root;
+    auto io = std::make_shared<AllocationIo>();
+    auto opened = open_durable_files(root.path, io);
+    ASSERT_TRUE(opened.ok());
+    constexpr std::size_t capacity = 2 * reserved_chunk_bytes;
+    const std::array wanted{FileAllocation{"future", capacity}};
+    auto reserved = opened.files->reserve_new_files(wanted, 0);
+    ASSERT_TRUE(reserved.ok());
+    ASSERT_TRUE(reserved.files);
+    const std::string initial(reserved_chunk_bytes, '\0');
+    ASSERT_TRUE(reserved.files->append("future", initial).ok());
+    ASSERT_TRUE(reserved.files->append("future", initial).ok());
+    ASSERT_TRUE(reserved.files->finish().ok());
+    ASSERT_TRUE(opened.files->sync_directory("").ok());
+    reserved.files.reset();
+    const auto entries = opened.files->list("", 2);
+    ASSERT_TRUE(entries.ok());
+    const auto found = std::ranges::find(entries.entries, "future", &FileEntry::name);
+    ASSERT_NE(found, entries.entries.end());
+    EXPECT_TRUE(opened.files->verify_allocated_file(*found).ok());
+    const auto allocations = io->allocations;
+    io->fail_at = allocations;
+    io->create_error = io->allocation_error = ENOSPC;
+    const std::string payload(reserved_chunk_bytes + 123, 'y');
+    ASSERT_TRUE(opened.files->write_allocated_file(*found, payload).ok());
+    EXPECT_EQ(io->allocations, allocations);
+    EXPECT_EQ(get(root.path / "future"), payload);
+    const FileEntry consumed{"future", false, payload.size(), found->identity};
+    const auto published = opened.files->list("", 2);
+    ASSERT_TRUE(published.ok());
+    EXPECT_NE(std::ranges::find(published.entries, consumed), published.entries.end());
+    EXPECT_TRUE(opened.files->write_allocated_file(consumed, payload).ok());
+    EXPECT_EQ(io->allocations, allocations);
+}
 TEST(DurableFilesReservation, OwnsRootLeaseAfterOriginalAdapterIsDestroyed) {
     TempRoot root; auto fs=files(root.path);
     const std::array<FileAllocation,1> allocation{{{"data",1}}};
@@ -422,13 +457,19 @@ class RecordIo final : public LinuxFileIo {
 public:
     unsigned allocations{},reads{},writes{},truncates{},syncs{};
     unsigned fail_sync{},truncate_interrupts{};int truncate_error{};bool fail_close{},read_eof{};
+    std::size_t max_read_bytes{};
     std::vector<FileNodeId> synced;
     FileError mapping_error{FileError::none};
-    std::function<void()> before_write,before_truncate;
+    std::function<void()> before_write,before_truncate,after_read;
     std::function<void(unsigned)> after_sync;
     int allocate(int fd,std::uint64_t bytes) override {++allocations;return LinuxFileIo::allocate(fd,bytes);}
     std::ptrdiff_t read(int fd,char* bytes,std::size_t count) override {
-        ++reads;if(read_eof){return 0;}return LinuxFileIo::read(fd,bytes,count);
+        ++reads;
+        if(read_eof){return 0;}
+        const auto result=LinuxFileIo::read(fd,bytes,max_read_bytes?std::min(count,max_read_bytes):count);
+        auto callback=std::move(after_read);
+        if(callback){callback();}
+        return result;
     }
     std::ptrdiff_t write(int fd,const char* bytes,std::size_t count) override {
         ++writes;auto callback=std::move(before_write);if(callback){callback();}return LinuxFileIo::write(fd,bytes,count);
@@ -730,5 +771,117 @@ TEST(DurableRecordReservation, StrictMappingReadAndCloseFailuresRefuseWithoutRep
     io->fail_close=true;EXPECT_EQ(opened.files->verify_unused_records(inventory).error,FileError::io);io->fail_close=false;
     EXPECT_EQ(io->allocations,allocations);EXPECT_EQ(io->syncs,syncs);EXPECT_EQ(io->writes,0U);
     EXPECT_TRUE(opened.files->verify_unused_records(inventory).ok());
+}
+
+TEST(DurableRecordReservation, StrictCapacityChecksEveryReturnedByteOfShortReads) {
+    TempRoot root;
+    auto io=std::make_shared<RecordIo>();
+    auto opened=open_durable_files(root.path,io);
+    ASSERT_TRUE(opened.ok());
+    constexpr unsigned chunk_bytes=4096;
+    const std::array<FileAllocation,1> rows{{{"future",2*chunk_bytes+3}}};
+    auto reserved=opened.files->reserve_records(rows,0);
+    ASSERT_TRUE(reserved.ok());
+    const auto inventory=reserved.files->inventory();
+    reserved.files.reset();
+    io->max_read_bytes=chunk_bytes;
+    const auto initial_reads=io->reads;
+    ASSERT_TRUE(opened.files->verify_unused_records(inventory).ok());
+    EXPECT_EQ(io->reads-initial_reads,3U);
+
+    for(const off_t offset:std::array<off_t,3>{0,chunk_bytes-1,2*chunk_bytes+2}){
+        const int fd=::open((root.path/"future").c_str(),O_WRONLY|O_CLOEXEC);
+        ASSERT_GE(fd,0);
+        const char nonzero='x',zero='\0';
+        const auto written=::pwrite(fd,&nonzero,1,offset);
+        const auto rejected=opened.files->verify_unused_records(inventory);
+        const auto restored=::pwrite(fd,&zero,1,offset);
+        const auto closed=::close(fd);
+        ASSERT_EQ(written,1);
+        ASSERT_EQ(restored,1);
+        ASSERT_EQ(closed,0);
+        EXPECT_EQ(rejected.error,FileError::unsafe) << offset;
+        EXPECT_TRUE(opened.files->verify_unused_records(inventory).ok());
+    }
+    struct ReadLimit {
+        const RecordIo& io;
+        unsigned first_read;
+    } limit{*io,io->reads+1};
+    const FileWork stop_after_read{[](const void* context) noexcept {
+        const auto& value=*static_cast<const ReadLimit*>(context);
+        return value.io.reads<value.first_read;
+    },&limit};
+    EXPECT_EQ(opened.files->verify_unused_records(inventory,stop_after_read).error,FileError::cancelled);
+    EXPECT_TRUE(opened.files->verify_unused_records(inventory).ok());
+}
+
+TEST(DurableRecordReservation, StrictCapacityRejectsSameBytesInodeReplacementAfterRead) {
+    TempRoot root;
+    auto io=std::make_shared<RecordIo>();
+    auto opened=open_durable_files(root.path,io);
+    ASSERT_TRUE(opened.ok());
+    const std::array<FileAllocation,1> rows{{{"future",4096}}};
+    auto reserved=opened.files->reserve_records(rows,0);
+    ASSERT_TRUE(reserved.ok());
+    const auto inventory=reserved.files->inventory();
+    reserved.files.reset();
+    const auto path=root.path/"future";
+    const auto old=root.path/"old";
+    io->after_read=[&] {
+        std::filesystem::rename(path,old);
+        put(path,std::string(4096,'\0'));
+        ASSERT_EQ(::chmod(path.c_str(),0600),0);
+    };
+    EXPECT_EQ(opened.files->verify_unused_records(inventory).error,FileError::unsafe);
+    EXPECT_EQ(observed_node(old),inventory.records.front().file);
+    EXPECT_NE(observed_node(path),inventory.records.front().file);
+}
+std::array<FileEntry,2> exchange_files_fixture(DurableFiles& fs){
+    const std::array<FileAllocation,2> wanted{{{"left",4096},{"right",4096}}};
+    auto reserved=fs.reserve_new_files(wanted,0);
+    if(!reserved.ok()||!reserved.files){throw std::runtime_error("exchange fixture reserve");}
+    const std::string left(4096,'a'),right(4096,'b');
+    if(!reserved.files->append("left",std::span(left)).ok()||!reserved.files->append("right",std::span(right)).ok()||
+       !reserved.files->finish().ok()||!fs.sync_directory("").ok()){throw std::runtime_error("exchange fixture sync");}
+    const auto all=fs.list("",3);if(!all.ok()){throw std::runtime_error("exchange fixture list");}
+    std::array<FileEntry,2> out;
+    for(const auto& row:all.entries){if(row.name=="left"){out[0]=row;}if(row.name=="right"){out[1]=row;}}
+    return out;
+}
+TEST(DurableAllocatedExchange, AtomicExchangeKeepsBothOriginalInodesAndTheirCapacity){
+    TempRoot root;auto fs=files(root.path);auto entries=exchange_files_fixture(*fs);
+    const auto original_left=entries[0].identity,original_right=entries[1].identity;
+    for(unsigned i=0;i<6;++i){
+        ASSERT_TRUE(fs->exchange_allocated_files(entries[0],entries[1]).ok());ASSERT_TRUE(fs->sync_directory("").ok());
+        EXPECT_EQ(fs->read("left",4096).bytes,std::string(4096,i%2==0?'b':'a'));
+        const auto listing=fs->list("",3);ASSERT_TRUE(listing.ok());EXPECT_EQ(listing.entries.size(),3U);
+        for(const auto& row:listing.entries){if(row.name=="left"){entries[0]=row;}if(row.name=="right"){entries[1]=row;}}
+        EXPECT_EQ(entries[0].identity,i%2==0?original_right:original_left);
+        EXPECT_EQ(entries[1].identity,i%2==0?original_left:original_right);
+        EXPECT_TRUE(fs->verify_allocated_file(entries[0]).ok());EXPECT_TRUE(fs->verify_allocated_file(entries[1]).ok());
+    }
+}
+TEST(DurableAllocatedExchange, StaleIdentityOrMissingExtentCannotExchangeNames){
+    TempRoot root;auto fs=files(root.path);const auto entries=exchange_files_fixture(*fs);
+    auto stale=entries[0];++stale.identity.inode;
+    EXPECT_FALSE(fs->exchange_allocated_files(stale,entries[1]).ok());
+    EXPECT_EQ(fs->read("right",4096).bytes,std::string(4096,'b'));
+    const int fd=::open((root.path/"left").c_str(),O_RDWR|O_CLOEXEC);ASSERT_GE(fd,0);
+    ASSERT_EQ(::fallocate(fd,FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE,0,4096),0);ASSERT_EQ(::close(fd),0);
+    EXPECT_FALSE(fs->exchange_allocated_files(entries[0],entries[1]).ok());
+    EXPECT_EQ(fs->read("right",4096).bytes,std::string(4096,'b'));
+}
+TEST(DurableAllocatedExchange, CancellationAfterExchangeReportsAmbiguousCompletionWithoutUndo){
+    TempRoot root;auto fs=files(root.path);const auto entries=exchange_files_fixture(*fs);
+    const FileWork cancelled{[](const void*) noexcept{return false;},nullptr};
+    EXPECT_EQ(fs->exchange_allocated_files(entries[0],entries[1],cancelled).error,FileError::cancelled);
+    struct State {std::filesystem::path left;FileNodeId next;};const State state{root.path/"left",entries[1].identity};
+    const FileWork until_exchange{[](const void* context) noexcept{
+        const auto& value=*static_cast<const State*>(context);struct stat info{};
+        return ::stat(value.left.c_str(),&info)==0&&static_cast<std::uint64_t>(info.st_ino)!=value.next.inode;
+    },&state};
+    EXPECT_EQ(fs->exchange_allocated_files(entries[0],entries[1],until_exchange).error,FileError::cancelled);
+    EXPECT_EQ(fs->read("left",4096).bytes,std::string(4096,'b'));
+    EXPECT_EQ(fs->read("right",4096).bytes,std::string(4096,'a'));
 }
 }  // namespace

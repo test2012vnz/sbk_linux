@@ -338,7 +338,9 @@ ArchiveError EvnArchiveStore::adopt_lineage(const ArchiveLineageAdoption& reques
     return live() ? result : ArchiveError::expired;
 }
 
-ArchiveError EvnArchiveStore::append(std::span<const EvnArchiveSample> samples, std::uint64_t cutoff) {
+ArchiveError EvnArchiveStore::append(std::span<const EvnArchiveSample> samples, std::uint64_t cutoff,
+                                    bool* record_limit_reached) {
+    if (record_limit_reached) { *record_limit_reached = false; }
     if (!db_ || samples.size() > max_batch || cutoff > max_sequence) { return ArchiveError::invalid; }
     for (const auto& sample : samples) {
         if (!valid_evn_archive_sample(sample, station_) || sample.utc_milliseconds < cutoff) { return ArchiveError::invalid; }
@@ -353,8 +355,11 @@ ArchiveError EvnArchiveStore::append(std::span<const EvnArchiveSample> samples, 
     result = prune(db, cutoff, removed);
     if (result != ArchiveError::none) { return result; }
     if (samples.empty() && !removed) { return ArchiveError::none; }
-    if (!samples.empty() && (current.records - removed + samples.size() > limits_.max_records ||
-        max_sequence - current.last_sequence < samples.size())) { return ArchiveError::quota; }
+    if (max_sequence - current.last_sequence < samples.size()) { return ArchiveError::quota; }
+    if (!samples.empty() && current.records - removed + samples.size() > limits_.max_records) {
+        if (record_limit_reached) { *record_limit_reached = true; }
+        return ArchiveError::quota;
+    }
 
     Statement insert{db, "INSERT INTO sample(seq,utc_ms,offset_min,valid,payload) VALUES(?1,?2,?3,?4,?5)"};
     if (insert.status != SQLITE_OK) { return sqlite_error(insert.status); }

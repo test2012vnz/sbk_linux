@@ -25,8 +25,11 @@ install, **không là actual post-disarm intent**. Actual before được lưu r
 seal đối chiếu với actual durable disarm.before, actual installed request và
 installed receipt thành công/non-recovered. Không suy authority từ template.
 
-`check_pending` đọc/check original IDs +EOF0/extents của source và manifest,
-installer gọi trước disarm và ngay trước install dispatch. `reopen_preallocated`
+`check_pending` đối chiếu inode gốc và EOF0 của các file chưa ghi. FIEMAP phải
+xác nhận extent phủ đúng dải bytes đã reserve. Các block ngoài dải này không
+bù được phần thiếu hụt. Native installer giữ descriptor của `/state` và kiểm
+lại tên `health-capacity-<generation>` cùng journal/owner lock trước disarm,
+sát cấp quyền ghi NOR và ngay trước install dispatch. `reopen_preallocated`
 chỉ open/check existing namespace, bounded canonical ledger/root/lock/file IDs;
 không create/fallocate hoặc sửa missing/foreign/partial evidence.
 
@@ -37,6 +40,53 @@ no-replace rename và parent sync. Không cấp lại inode/extent sau install. 
 so original manifest ID và actual installed scope. Health binding/publication
 và wire records giữ B2b.2. Version1 cũ vẫn đọc, nhưng không được coi đã reserve
 trước install. Legacy `reserve` từ chối namespace preallocated để tránh fallback.
+
+Trong fixture native, Bank có thể reserve trước disarm, seal và mở lại với
+journal fixed-slot. Bank giữ cùng publisher bằng shared ownership để kiểm
+install/receipt. Mapped publisher mượn qua raw pointer không đủ lifetime để
+mở Bank. Khi store dừng, Bank từ chối kiểm lại tài nguyên.
+Trước khi tạo Bank, mapped publisher xác minh cùng install plan, đủ fixed
+slots cho disarm/install/activation và original extent của các slot chưa dùng.
+Kiểm lại với số record còn thiếu khi chốt, mở lại hoặc kiểm pending Bank.
+Journal bật fallback giữ thêm tám generic slots trước khi tạo Bank, để đủ ba
+quan sát theo giới hạn boot và giữ biên dung lượng cho lần ghi cuối.
+Mapped preflight cũng tính quota 123 tên của fallback từ journal hiện có,
+các record install còn thiếu và các role sẽ công bố. Mỗi health session tối
+đa bốn tên ở journal: intent, plan, một terminal và tối đa một last-good.
+Binding nằm trong Bank. Admission do foreground giữ cần ngân sách riêng.
+Thiếu slot hoặc mất extent làm lượt gọi bị từ chối; các tệp đã reserve và
+ledger đã publish được giữ để phục hồi.
+
+Mapped health session đọc install/activation qua fixed-slot publisher và viết
+payload vào inode Bank đã dự trữ. Sau `fsync` inode, chính publisher thực hiện
+một lần chuyển `no-replace` từ Bank vào tên đích trong journal. Publisher kiểm
+owner lock, inode nguồn, nội dung và phạm vi generation, rồi đối chiếu toàn bộ
+inode và bytes của tệp trong journal trước và sau khi chuyển. Chỉ chấp nhận
+đúng một inode mới tại tên đích sau khi sync cả hai thư mục. Một lượt bị gián
+đoạn sau rename làm view hiện tại từ chối phục vụ. Reopen kiểm lại manifest
+và inode gốc trước khi xác nhận durability của tệp đã chuyển. Không nhận stage
+`.next` từ layout named-file khi dùng writer mapped này.
+Bank với mapped journal yêu cầu mount ID của hai directory FD trùng nhau
+ngay khi mở Bank và trước rename. `statx(STATX_MNT_ID)` phân biệt các bind
+mount có cùng `st_dev`. Mount khác hoặc thiếu thông tin mount làm đường mapped
+từ chối. Yêu cầu này áp dụng cho mapped writer; mode5 dùng layout hiện tại.
+VMware đã kiểm hai bind mount của cùng inode trả `EXDEV` khi rename. Source
+hiện tại đạt 110/110 ca focused, 2/2 actor contracts và 381/381 ca full journal
+với quyền đọc giới hạn. Báo cáo tại `build/evidence/mapped-health-mount/attempt2/`.
+
+Kiểm dung lượng thư mục trên Ubuntu VMware dùng hai file ảnh ext4 16 MiB,
+block 1 KiB, journal ban đầu dài 1 KiB và Bank có inode đã ghi 4 KiB. Khi ảnh
+hết block và còn 4.061 inode trống, `debugfs` báo thiếu block lúc thêm tên
+receipt dài dù payload dài 0 byte. Tên mới vắng mặt và inode Bank vẫn giữ
+nguyên. Ảnh đối chứng nhận cùng tên và journal tăng từ 1 KiB lên 2 KiB. Báo
+cáo tại `build/evidence/mapped-health-directory-space/attempt4/`. Đây là thử
+nghiệm trên file ảnh qua `debugfs`; bài nghiệm thu `renameat2` của actor khi
+filesystem đang mount còn mở.
+
+Cách ghép này giữ nguyên format record và chỉ được gọi qua publisher đã nối
+trong fixture native. Việc rename vẫn có thể cần directory metadata, nên chưa
+chứng minh khả năng tiếp tục khi filesystem đã đầy. Generation installer và
+mode5 mặc định vẫn dùng layout hiện có.
 
 Native generation install thêm event field `health_capacity_sessions`; mode/
 CLI cũ giữ nguyên, chưa advertise health/whole-job capability trên ELF. Bank

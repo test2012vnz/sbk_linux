@@ -11,6 +11,9 @@ inline constexpr std::string_view snapshot_full = "snapshot.full";
 inline constexpr std::string_view service_status_read = "service_status.read";
 inline constexpr std::string_view status_subscribe = "status.subscribe";
 inline constexpr std::string_view telemetry_evn_read = "telemetry.evn.read";
+inline constexpr std::string_view linux_ports_read = "linux.ports.read";
+inline constexpr std::string_view production_ports_read = "production.ports.read";
+inline constexpr std::string_view production_uart_read = "production.uart.read";
 }
 struct Feature { std::string_view id; std::uint32_t minimum_minor{}; };
 struct NegotiationPolicy {

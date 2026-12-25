@@ -10,6 +10,8 @@
 namespace sbk::edge::net_agent {
 
 enum class FirewallCheck { ok, unavailable, mismatch };
+inline constexpr std::string_view wan_boot_guard_table = "sbk_wan_boot_guard";
+using VerifyBootGuard = std::function<bool(nlohmann::json)>;
 
 struct FirewallGateTiming {
     std::chrono::seconds ttl;
@@ -23,7 +25,8 @@ class NftablesLab final {
 public:
     NftablesLab(const LabNamespace&, const FirewallLabConfig&);
     NftablesLab(const LabNamespace&, const std::filesystem::path& executable,
-                const std::filesystem::path& library_directory, std::string_view xfrm_link = {});
+                const std::filesystem::path& library_directory, std::string_view xfrm_link = {},
+                VerifyBootGuard = {});
     ~NftablesLab();
 
     const FirewallPolicy& policy() const noexcept;

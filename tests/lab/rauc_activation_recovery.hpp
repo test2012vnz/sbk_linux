@@ -55,4 +55,10 @@ inline bool reader_floor(const std::optional<readers::InstallSupport>& current,c
     required.present[5]=readers::Range{1,1};
     return readers::declares_generation_writer(candidate)&&readers::generation_readers_compatible(current,candidate,required);
 }
+inline bool mapped_terminal(activation::Readback outcome,bool metadata_committed,bool dispatch_published){
+    boot_effect_lab::need(outcome==activation::Readback::unchanged||
+        (outcome==activation::Readback::activated&&metadata_committed&&dispatch_published),
+        "COW activated readback requires committed metadata and a durable dispatch witness");
+    return dispatch_published;
+}
 } // namespace sbk::edge::rauc_activation_recovery

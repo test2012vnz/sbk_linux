@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-09",
+  "host": "192.168.17.129",
+  "disk_before": {
+    "total": 262553440256,
+    "used": 245965512704,
+    "free": 3176431616
+  },
+  "removed": [
+    {
+      "path": "/var/tmp/sbk",
+      "status": "removed-in-initial-phase"
+    },
+    {
+      "path": "/home/fancy/sbk-ok3562-build",
+      "status": "removed",
+      "seconds_native_phase": 57.29
+    },
+    {
+      "path": "/home/fancy/sbk-ok3562-jammy",
+      "status": "removed",
+      "seconds_native_phase": 2.46
+    },
+    {
+      "path": "/home/fancy/.buildroot-ccache",
+      "status": "removed",
+      "seconds_native_phase": 0
+    }
+  ],
+  "preserved": [
+    "Ubuntu 22.04 and installed build tools",
+    "SSH keys, SSH service, open-vm-tools",
+    "/home/fancy/work",
+    "other application/QEMU build trees",
+    "Windows repository, source, configuration, scripts and original BSP"
+  ],
+  "provenance": "BSP SHA256 e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805 verified before first removal; mounts and active references checked before each cleanup phase",
+  "disk_after": {
+    "total": 262553440256,
+    "used": 110058360832,
+    "free": 139083583488
+  },
+  "reclaimed_bytes": 135907151872,
+  "status": "complete",
+  "verification": {
+    "checks": {
+      "old_image_build_paths_absent": true,
+      "ubuntu_2204": true,
+      "ssh_active": true,
+      "open_vm_tools_active": true,
+      "build_tools_present": true,
+      "windows_repo_visible": true,
+      "original_bsp_share_visible": true,
+      "windows_artifacts_share_visible": true,
+      "other_work_preserved": true
+    },
+    "all_passed": true,
+    "disk_verification": {
+      "total": 262553440256,
+      "used": 110060945408,
+      "free": 139080998912
+    }
+  },
+  "shell_config_verification": [
+    {
+      "shell_config": "/home/fancy/.bashrc",
+      "old_bsp_reference_lines": []
+    },
+    {
+      "shell_config": "/home/fancy/.profile",
+      "old_bsp_reference_lines": []
+    }
+  ],
+  "request_scope": "Clean old OK3562-C image-build mirrors and cache on VM to prepare for Linux 6.1 SDK; keep canonical Windows source/config/scripts and artifacts.",
+  "windows_evidence": {
+    "archive": "2026-12-09-image-build-evidence.zip",
+    "bytes": 35649824,
+    "sha256": "980765a9d090a24ced52dc6465b2527daf7c2d25544f9ef3abb9f0de86022c32",
+    "contents": "text logs/reports/configuration and provenance snapshots; excludes images and binary SDK"
+  }
+}

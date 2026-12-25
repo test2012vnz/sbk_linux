@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import selectors
 import shutil
 import signal
@@ -86,37 +87,93 @@ def boot_prefix(cold, cold_index, generation):
     return prefix
 
 
-def exercise(output, prepared, trial=None, cold=False, cold_index=None, *, generation=False):
+def exercise(output, prepared, trial=None, cold=False, cold_index=None, *, generation=False, job5_install=False):
+    if job5_install and not (generation and cold and trial is None and cold_index is None):
+        raise ValueError('B5 host watchdog requires a single cold generation install boot')
+    generation_budget = 1500 if job5_install else 900
     prefix = boot_prefix(cold, cold_index, generation)
-    args = [prepared['qemu'], '-machine', 'virt', '-accel', 'tcg,thread=single', '-cpu', 'cortex-a53', '-smp', '2', '-m', '256', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
+    fault = None
+    ingress_reset = prepared.get('rl10_ingress_reset')
+    marker = prepared.get('rl10_ingress_factory_marker')
+    reporting = prepared.get('reporting_lab')
+    cloud = prepared.get('rl10_cloud_lab')
+    mode = prepared.get('reporting_mode')
+    report_boot = reporting is not None and (mode != 'fallback' or cold_index == 5)
+    if reporting is not None:
+        if not (cold and generation and trial is None and not job5_install) or prepared.get('rl10_wan_fault'):
+            raise ValueError('reporting requires its own isolated cold generation boot')
+        if report_boot:
+            from rl10_ota_fault import ReportingFault
+            fault = ReportingFault(output, prefix, prepared['disks'], 'outage' if mode == 'fallback' else mode)
+    if cloud is not None:
+        if not (cold and generation and trial is None and cold_index is None and not job5_install) or \
+                reporting is not None or ingress_reset is not None or prepared.get('rl10_wan_fault'):
+            raise ValueError('RL10 Cloud fault requires its own isolated B1 trial')
+        from rl10_ota_fault import CloudFault
+        fault = CloudFault(output, prefix, cloud)
+    if prepared.get('rl10_wan_fault'):
+        if not generation or trial is not None or job5_install:
+            raise ValueError('RL10 WAN cut requires the isolated signed B1 generation lab')
+        from rl10_ota_fault import WanFault
+        fault = WanFault(output, prefix, prepared['rl10_wan_fault'], prepared['disks'], cold_index)
+    if ingress_reset is not None:
+        if fault or reporting is not None or not (generation and trial is None and cold_index is None):
+            raise ValueError('T04 reset requires an isolated signed source boot')
+        if (not cold and (not isinstance(marker, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', marker))) or (cold and marker is not None):
+            raise ValueError('T04 factory boot requires an explicit LAB-only marker')
+        from rl10_ota_fault import IngressReset
+        fault = IngressReset(output, prefix, prepared['disks'], ingress_reset)
+    web_ingress = ingress_reset == 'web' or prepared.get('rl10_staged_apply_route') == 'web'
+    acceleration = 'tcg,thread=multi' if web_ingress and prepared.get('gateway_clock_model') == 'wall' else 'tcg,thread=single'
+    args = [prepared['qemu'], '-machine', 'virt', '-accel', acceleration, '-cpu', 'cortex-a53', '-smp', '2', '-m', '256', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
         '-bios', prepared['firmware'], '-drive', 'if=pflash,format=raw,index=1,file=' + prepared['envstore'], '-device', 'virtio-rng-pci,addr=0x7']
-    if prepared.get('gateway_clock_model') == 'instruction': args += ['-icount', 'shift=0,sleep=off']
+    if prepared.get('gateway_clock_model') == 'instruction':
+        sleep = 'on' if prepared.get('gateway_clock_sleep', False) else 'off'
+        args += ['-icount', 'shift=0,sleep='+sleep]
     if prepared.get('legacy_recovery'): args += ['-rtc', 'base=' + prepared['legacy_rtc']]
     for index, disk in enumerate(prepared['disks']):
         readonly = 'on' if disk.get('readonly', True) else 'off'; address = 4 + index if index < 3 else 5 + index
         args += ['-drive', f"file={disk['file']},format=raw,if=none,id=disk{index},readonly={readonly}", '-device', f"virtio-blk-pci,drive=disk{index},addr={hex(address)},serial={disk['serial']}"]
     for index, mac in enumerate(MACS):
-        args += ['-netdev', f'user,id=net{index},restrict=on,net=' + ('192.0.2.0/24' if index == 0 else '198.51.100.0/24'), '-device', f'virtio-net-device,netdev=net{index},mac={mac}']
+        nic = f'virtio-net-device,netdev=net{index},mac={mac}'
+        network = ('192.0.2.0/24' if index == 0 else '198.51.100.0/24')
+        endpoint = reporting if report_boot else cloud
+        forwarding = endpoint.netdev_option() if endpoint is not None and index == 0 else ''
+        args += ['-netdev', f'user,id=net{index},restrict=on,net=' + network + forwarding,
+                 '-device', nic + (',id=rl10-wan' if fault and index == 0 else '')]
+    if fault and cloud is None:
+        args += ['-qmp', f'unix:{fault.path},server=on,wait=off']
     (output / (prefix + '-command.json')).write_text(json.dumps(args, indent=2) + '\n')
     commands = [b'setenv kernel_addr_r 0x40200000', b'setenv scriptaddr 0x4b000000', b'setenv BOOT_ORDER A B', b'setenv BOOT_A_LEFT 3', b'setenv BOOT_B_LEFT 0',
         b"setenv bootcmd 'virtio scan; load virtio 0:0 ${scriptaddr} /boot.scr; source ${scriptaddr}'", b'run bootcmd']
+    if marker is not None:
+        if (cold or not generation or not isinstance(marker, str) or
+                not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', marker)):
+            raise ValueError('explicit LAB marker requires an isolated factory generation boot')
+        commands.insert(-1, ('setenv SBK_LAB_MARKER ' + marker).encode('ascii'))
     if prepared.get('legacy_recovery'): commands.insert(2, b'setenv ramdisk_addr_r 0x48000000')
     child = subprocess.Popen(args, env=prepared['environment'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, start_new_session=True)
     selector = selectors.DefaultSelector(); selector.register(child.stdout, selectors.EVENT_READ); started = time.monotonic(); pending = bytearray(); total = 0; interrupted = False; index = 0; events = []; selections = []; kernels = []
     boot_started = started; native_boots = set()
     max_boots = 1 if cold or not trial else 2 if trial == 'confirm' else 3
+    if ingress_reset is not None:
+        max_boots = 2
     try:
         if not cold: child.stdin.write(b' ' * 32); child.stdin.flush()
         with (output / (prefix + '-serial.log')).open('xb') as log:
             while True:
-                budget = 900 if generation or (prepared.get('candidate_reader_gate') and not cold and len(native_boots) <= 1) else 300 if prepared.get('gateway_boot') else 180
+                if fault:
+                    fault.poll()
+                budget = generation_budget if generation or (prepared.get('candidate_reader_gate') and not cold and len(native_boots) <= 1) else 300 if prepared.get('gateway_boot') else 180
                 if time.monotonic() - (boot_started if prepared.get('gateway_boot') else started) > budget: raise TimeoutError('signed install guest deadline')
                 if not selector.select(0.1): continue
                 chunk = os.read(child.stdout.fileno(), 4096)
                 if not chunk: break
                 log.write(chunk); log.flush(); pending.extend(chunk); total += len(chunk)
                 if total > 4 * MIB: raise ValueError('bounded signed install console')
+                if b'Kernel panic -' in pending: raise ValueError('guest kernel panic; inspect serial log')
                 if b'"event":"uboot_signed_install_failure"' in pending: raise ValueError('guest signed install failed; inspect install-serial.log')
+                if b'"event":"uboot_rauc_failure"' in pending: raise ValueError('guest COW/RAUC check failed; inspect serial log')
                 if b'"event":"uboot_installed_trial_failure"' in pending: raise ValueError('guest installed trial failed; inspect serial log')
                 if b'"event":"uboot_gateway_startup_failure"' in pending: raise ValueError('guest gateway startup failed; inspect serial log')
                 if not cold and not interrupted and b'Hit any key to stop autoboot' in pending:
@@ -129,6 +186,8 @@ def exercise(output, prepared, trial=None, cold=False, cold_index=None, *, gener
                     if line.startswith(b'SBK_BOOT_KERNEL '): kernels.append(line.strip().decode())
                     if line.startswith(b'{'):
                         item = json.loads(line.decode()); events.append(item)
+                        if fault:
+                            fault.event(item)
                         if prepared.get('gateway_boot') and item.get('event') == 'uboot_native_source':
                             boot = item.get('boot', '')
                             if not isinstance(boot, str) or len(boot) != 32 or any(c not in '0123456789abcdef' for c in boot) or boot in native_boots or len(native_boots) >= max_boots or len(selections) != len(native_boots) + 1:
@@ -136,12 +195,17 @@ def exercise(output, prepared, trial=None, cold=False, cold_index=None, *, gener
                             native_boots.add(boot); boot_started = time.monotonic()
                 if len(pending) > 32768: raise ValueError('console line limit')
         if child.wait(timeout=3): raise ValueError('QEMU install exit')
+        if fault:
+            fault.require_result()
     finally:
         if child.poll() is None: os.killpg(child.pid, signal.SIGKILL)
         child.wait(timeout=3); selector.close(); child.stdin.close(); child.stdout.close()
+        if fault:
+            fault.close()
     if generation:
-        if len(selections) != 1 or len(kernels) != 1:
-            raise ValueError('one actual boot per generation VM process required')
+        expected_boots = 2 if ingress_reset is not None else 1
+        if len(selections) != expected_boots or len(kernels) != expected_boots:
+            raise ValueError('unexpected number of actual generation boots')
         return {'events': events, 'selections': selections, 'kernels': kernels}
     if trial:
         expected = (['SBK_BOOT_SELECTION slot=B A=3 B=2'] if cold and trial == 'confirm' else

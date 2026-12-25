@@ -34,7 +34,9 @@ std::span<const Feature> baseline_features() noexcept {
 }
 std::span<const Feature> runtime_read_features() noexcept {
     static constexpr std::array catalog{Feature{feature_id::snapshot_full, 0}, Feature{feature_id::service_status_read, 0},
-        Feature{feature_id::status_subscribe, 0}, Feature{feature_id::telemetry_evn_read, 1}};
+        Feature{feature_id::status_subscribe, 0}, Feature{feature_id::telemetry_evn_read, 1},
+        Feature{feature_id::linux_ports_read, 2}, Feature{feature_id::production_ports_read, 3},
+        Feature{feature_id::production_uart_read, 4}};
     return catalog;
 }
 std::optional<CodecError> validate_offer(const HelloRequest& offer) noexcept {

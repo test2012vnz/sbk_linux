@@ -74,8 +74,11 @@ int check_gate_horizon(char** argv) {
 
 int run_ipc(const domain::HardwareProfile& hw, na::LinuxNetworkBackend& backend, const std::filesystem::path& commands,
             const std::filesystem::path& ipc_directory, const std::filesystem::path& keys) {
-    mc::Client client({ipc_directory, keys / "network.secret", keys / "network.public", keys / "server.public",
-                      {}, {std::string(mc::apply_network_v2)}, true});
+    mc::ClientOptions options{ipc_directory, keys / "network.secret", keys / "network.public", keys / "server.public",
+        {}, {std::string(mc::apply_network_v2)}, true};
+    options.offer_network_observation = true;
+    options.offer_network_policy_proof = true;
+    mc::Client client(std::move(options));
     std::stop_source stop;
     bool requested{};
     const bool trace_ipc = std::filesystem::exists(commands / "trace-ipc");

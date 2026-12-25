@@ -47,6 +47,7 @@ public:
     TrialHealthGate& operator=(const TrialHealthGate&) = delete;
     [[nodiscard]] TrialAssessment observe(const TrialHealthProof&, ClockPair now) noexcept;
     [[nodiscard]] TrialAssessment evaluate(ClockPair now) noexcept;
+    [[nodiscard]] const TrialBinding& binding() const noexcept { return binding_; }
 private:
     bool advance(ClockPair) noexcept;
     void clear(TrialReason) noexcept;

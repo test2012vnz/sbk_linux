@@ -34,7 +34,7 @@ Trước start/entropy failure có thể chưa có view với instance hợp l�
 
 Rejected submission có outcome và không giữ handle. Accepted trả OperationHandle; wait_until hữu hạn và result() trả borrowed immutable pointer sau complete, cần giữ handle khi đọc. Result có action/outcome/store-outcome/file-error/version/store-state/readiness, không giữ payload snapshot. Query chỉ trả ChangeContext cho actor/source gốc hoặc audit administrator. Unknown operation khác uninitialized; recovery-required không trả cache như disk đã verify.
 
-Save/provision dùng đủ site.json/network.json. Provision chỉ explicit authority source provisioner +reader-floor admission, root uninitialized và defaults site_id=null. Save chỉ cho association null→site ID; đổi/xóa non-null conflict. Reset association qua [factory_reset PL06.4](factory-reset.md) riêng, không qua save/rebind âm thầm. CAS toàn ConfigVersion kiểm lại trước commit, backend là CAS cuối.
+Save/provision yêu cầu `site.json` và `network.json`. Có thể kèm `storage.json` tùy chọn theo [OP01.1](op01-history-storage.md). Save mới phải giữ file này khi generation active đã có. Provision chỉ explicit authority source provisioner +reader-floor admission, root uninitialized và defaults site_id=null. Save chỉ cho association null→site ID, đổi/xóa non-null trả conflict. Reset association qua [factory_reset PL06.4](factory-reset.md) riêng. CAS toàn ConfigVersion kiểm lại trước commit, backend là CAS cuối.
 
 Known operation qua backend digest check trước fresh transition/CAS. Historical saved result mang version cũ nhưng owner current vẫn mới, không republish/reapply body cũ. Audited provision retry cũng kiểm body/context và giữ current. Không replay legacy thành attribution mới; dedup vẫn 64 record, không exactly-once vô hạn.
 
@@ -80,7 +80,7 @@ PL06.4 thêm factory reset trên cùng worker, gồm API `factory_reset` và `qu
 
 ### Payload network v2 của VP02.2
 
-Định dạng manifest storage, hai file trong bundle và schema `site.json` giữ version hiện hành. `OwnerOptions::allow_network_v2_lab` cấp đường mở/save/provision network schema 2 cho composition lab. Mọi lần ghi v2 cần `Authorization::network_v2_compatible` cùng lease admission còn hiệu lực đến ranh giới ghi. V1 mở v2 báo unsupported, v2 đọc lại kiểm label của manifest khớp payload và công bố projection từ snapshot validated, áp runtime trở về unknown sau restart.
+Định dạng manifest và schema `site.json` giữ version hiện hành. `OwnerOptions::allow_network_v2_lab` cấp đường mở/save/provision network schema 2 cho composition lab. Mọi lần ghi v2 cần `Authorization::network_v2_compatible` cùng lease admission còn hiệu lực đến ranh giới ghi. V1 mở v2 báo unsupported, v2 đọc lại kiểm label của manifest khớp payload và công bố projection từ snapshot validated, áp runtime trở về unknown sau restart.
 
 Sau khi v2 active, save thường từ chối hạ v1 và thu hẹp các prefix protected. Mỗi prefix cũ phải được bao phủ bởi một prefix mới. Chuyển tiếp sang nhiều prefix con và reset cấu hình v2 cần đường maintenance/recovery riêng. `start_apply` giữ hai slot hiện có, kiểm capability trong lifetime network trước khi tạo dispatch. V2 chỉ có evidence thử cùng fake participant ở VP02.2. [Kế hoạch VP02](vp02-ipsec-integration-plan.md).
 
@@ -92,6 +92,45 @@ Targets sbk-edge-config-owner-tests/probe, label config_owner; C++ cases có con
 
 `OwnerAction::recover_network` là thao tác nội bộ dành cho lab. Caller truyền đúng `expected` (phiên bản active) và `recovery_source` (phiên bản confirmed). Owner chỉ nhận khi cấp quyền `network_recovery_allowed` riêng cùng điều kiện tương thích network v2. Thao tác đi qua hàng đợi ghi hiện có và bị chặn khi đang apply hoặc factory reset. Quyền, deadline và reset fence được kiểm lại trước ranh giới ghi.
 
-File store chỉ đọc generation trùng con trỏ confirmed của binding hiện tại, với giới hạn đọc và xác minh control, manifest và hash tệp như lúc mở store. Owner ghép `network.json` v2 từ generation đó với `site.json` active, kiểm cùng hardware profile, validate lại bundle và kiểm phạm vi protected của bản phục hồi bao phủ bản active. Thao tác bị chặn nếu hai phiên bản đã đổi, thiếu confirmed, khác profile/schema hoặc làm yếu vùng protected. Khi generation confirmed hỏng, Owner rút trạng thái authoritative và yêu cầu recovery storage.
+File store chỉ đọc generation trùng con trỏ confirmed của binding hiện tại, với giới hạn đọc và xác minh control, manifest và hash tệp như lúc mở store. Owner ghép `network.json` v2 từ generation đó với `site.json` và `storage.json` nếu có ở generation active. Owner kiểm cùng hardware profile, validate lại bundle và kiểm phạm vi protected của bản phục hồi bao phủ bản active. Thao tác bị chặn nếu hai phiên bản đã đổi, thiếu confirmed, khác profile/schema hoặc làm yếu vùng protected. Khi generation confirmed hỏng, Owner rút trạng thái authoritative và yêu cầu recovery storage.
 
 Một lần lưu thành công đi qua commit audited có CAS và tạo revision `pending`. Con trỏ confirmed giữ ở generation cũ cho tới khi revision mới có apply receipt và confirm. Nếu nội dung đã giống active, store trả `no_change`. Khi kết quả ghi chưa rõ hoặc caller gửi stale CAS, caller có thể dùng `query_operation` với operation ID ban đầu để đối chiếu. Mốc này dùng API in-process, giữ wire và định dạng file hiện có.
+
+## Sao lưu và phục hồi cấu hình OP03 trên VMware
+
+`ConfigBackupRestore` là adapter trong tiến trình Manager. Composition cung cấp
+`ConfigOwner`, cùng authority, hardware profile và ID board đã provision. Fixture
+VMware cấp ID riêng cho từng board ảo. Lượt này chưa nối nguồn định danh
+production hay endpoint HTTPS. Caller phải xác thực quản trị trước khi dùng
+adapter. Adapter kiểm quyền `save` và quyền đọc cùng binding qua ConfigOwner.
+
+`export_confirmed` ghim snapshot khi active và confirmed trùng generation. Gói
+[backup v1](../../schemas/config-backup-v1.schema.json) chứa phiên bản nguồn, board,
+profile và tối đa ba tài liệu `site.json`, `network.json`, `storage.json`. Giới
+hạn byte ngoài bao gồm overhead JSON escape. Giới hạn riêng từng tài liệu vẫn áp
+dụng trước khi validate bằng `SiteConfigLoader`. SHA-256 đối chiếu byte tài liệu.
+Quyền quản trị và danh tính đích đến từ composition. Export chỉ đọc ba tài liệu
+cấu hình. Firmware, kho dữ liệu, credential và registry COW nằm ngoài gói.
+
+`preview` kiểm board, profile, store, binding, epoch, schema và hash. Kết quả cho
+biết version đích và nhóm thay đổi. Thiếu storage đang có, đổi site association
+hoặc khác cấu hình mạng sau normalize thì chặn toàn bộ. Preview không gọi writer.
+Ticket giữ payload bất biến, operation/trace ID và version đích. Ticket gắn với
+phiên quản trị và instance Manager, hết hạn sau hai phút. Caller phải giới hạn
+số ticket giữ đồng thời. Sau restart, tra kết quả theo operation ID qua
+`query_operation`. Nếu không có commit, preview lại và tạo operation ID mới.
+
+`restore` đi qua `save` audited với CAS đầy đủ. Worker kiểm byte và metadata
+`network.json` trùng snapshot đang ghi. V2 tiếp tục yêu cầu reader compatibility
+và lease COW của ConfigOwner. Nếu kho hoặc admission đổi trước ranh giới ghi,
+ConfigOwner xử lý theo contract hiện hành. `saved` là đã lưu generation mới,
+confirmed giữ bản cũ và việc apply vẫn dùng các gate hiện có. Đổi policy storage
+có thể cần restart consumer theo cấu hình triển khai. Thao tác không di chuyển
+database giữa các volume. Payload trùng toàn bộ trả `no_change`.
+
+Test `op03-config-backup-process` chạy probe dùng worker ConfigOwner và
+FileConfigStore thật. Dùng `TMPDIR` trên ext4 của Ubuntu VMware. Các mốc SIGKILL
+gồm ghi document, công bố generation, thay binding, đồng bộ binding và ghi
+journal terminal. Test kiểm query sau restart, retry cùng ticket, sai board/schema,
+payload quá giới hạn, thiếu quyền, CAS stale, mạng không khớp và lỗi ENOSPC tại
+ranh giới ghi. Các log của lượt nghiệm thu nằm trong `build/evidence/op03-vmware/`.

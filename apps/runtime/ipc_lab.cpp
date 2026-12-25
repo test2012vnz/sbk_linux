@@ -187,11 +187,16 @@ int main(int argc, char** argv) {
             }
             client.stop(); auto final = consumer_stats(client); final["event"] = "consumer_stopped"; emit(std::move(final)); return 0;
         }
-        if (argc == 8 && std::string_view(argv[1]) == "query") {
+        const std::string_view query_mode = argc == 8 ? argv[1] : "";
+        if (query_mode == "query" || query_mode == "query-linux" || query_mode == "query-production" ||
+            query_mode == "query-production-uart") {
             const std::filesystem::path keys(argv[3]); const std::string name(argv[4]);
             if (name != "allowed" && name != "denied" && name != "unknown") { throw std::runtime_error("lab_key_name"); }
             const std::string pin(argv[7]); if (pin != "server" && pin != "wrong-server") { throw std::runtime_error("lab_pin_name"); }
             ipc::QueryClientOptions options{argv[2], keys / (name + ".secret"), keys / (name + ".public"), keys / (pin + ".public"), {}};
+            options.require_linux_ports = query_mode == "query-linux";
+            options.require_production_uart = query_mode == "query-production-uart";
+            options.require_production_ports = options.require_production_uart || query_mode == "query-production";
             ipc::QueryClient client(std::move(options));
             const auto timeout = std::stoi(argv[6]); if (timeout < 1 || timeout > 5000) { throw std::runtime_error("lab_timeout"); }
             const auto query = std::string_view(argv[5]) == "snapshot" ? ipc::Query::snapshot : ipc::Query::service_status;
@@ -204,6 +209,10 @@ int main(int argc, char** argv) {
                     out["kind"] = "snapshot"; out["resources"] = snapshot->resources.size(); out["sequence"] = answer.message->header.sequence;
                     out["status_revision"] = snapshot->status_revision; out["simulated"] = snapshot->provenance.simulated;
                     out["ready_for_control"] = snapshot->provenance.ready_for_control;
+                    if (query_mode != "query") {
+                        out["minor"] = answer.message->header.minor;
+                        out["production_ports"] = snapshot->production_ports;
+                    }
                 } else { out["kind"] = "service_status"; }
             }
             emit(std::move(out)); return answer.successful() ? 0 : 2;

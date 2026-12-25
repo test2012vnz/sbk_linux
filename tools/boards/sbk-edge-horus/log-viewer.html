@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log build SBK Edge Horus</title>
+<style>
+  :root { color-scheme: dark; font-family: "Segoe UI", system-ui, sans-serif; background: #13191f; color: #edf2f7; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; }
+  main { max-width: 1480px; margin: auto; height: calc(100dvh - 48px); display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 620; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; padding: 12px; background: #1d2731; border: 1px solid #354555; border-radius: 8px; }
+  label { display: inline-flex; gap: 8px; align-items: center; }
+  select { font: inherit; padding: 6px 9px; border: 1px solid #526478; border-radius: 5px; background: #15202a; color: inherit; }
+  :focus-visible { outline: 2px solid #8ed9ff; outline-offset: 3px; }
+  .status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; min-height: 24px; color: #bfccd7; }
+  #state { color: #9edbff; font-weight: 650; }
+  #state[data-status="failed"] { color: #ffb0ae; }
+  #state[data-status="complete"] { color: #9de4b8; }
+  #activity { font-family: Consolas, monospace; overflow-wrap: anywhere; }
+  pre { margin: 0; flex: 1; min-height: 0; overflow: auto; padding: 14px; border: 1px solid #354555; border-radius: 8px; background: #0d141b; color: #dbe7ef; font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 600px) { body { padding: 14px; } main { height: calc(100dvh - 28px); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Log build SBK Edge Horus</h1>
+  <div class="controls">
+    <label>Lượt build <select id="run"><option value="">Lượt mới nhất</option></select></label>
+    <label>Loại log <select id="kind"><option value="build">Log tổng</option><option value="detail">Buildroot / Ninja</option></select></label>
+    <label><input id="follow" type="checkbox" checked> Cuộn theo log</label>
+  </div>
+  <div class="status">
+    <span id="state" role="status">Đang tải</span>
+    <span id="updated"></span>
+    <span id="activity"></span>
+  </div>
+  <pre id="log" tabindex="0" aria-label="Nội dung log build"></pre>
+</main>
+<script>
+  const runSelect = document.querySelector("#run");
+  const kindSelect = document.querySelector("#kind");
+  const follow = document.querySelector("#follow");
+  const state = document.querySelector("#state");
+  const updated = document.querySelector("#updated");
+  const activity = document.querySelector("#activity");
+  const log = document.querySelector("#log");
+  const labels = { running: "Đã khởi động · chờ kết quả", complete: "Hoàn tất", failed: "Lỗi", unknown: "Chưa có trạng thái" };
+  let runIds = "";
+  let selection = "";
+  let offset = null;
+  let identity = "";
+  let busy = false;
+
+  async function json(path) {
+    const response = await fetch(path, { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.json();
+  }
+
+  function showRuns(runs) {
+    const ids = runs.map(run => run.id).join("\n");
+    if (ids === runIds) return;
+    const selected = runSelect.value;
+    runSelect.replaceChildren(new Option("Lượt mới nhất", ""), ...runs.map(run => new Option(run.id, run.id)));
+    if (runs.some(run => run.id === selected)) runSelect.value = selected;
+    runIds = ids;
+  }
+
+  function appendLog(result) {
+    const previousScroll = log.scrollTop;
+    const newText = result.text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+    if (follow.checked && !atBottom()) follow.checked = false;
+    if (!follow.checked && offset !== null) return;
+    if (result.reset || newText) {
+      const previousText = result.reset ? "" : log.textContent;
+      log.textContent = (previousText + newText).slice(-160000);
+      const stages = newText.match(/\[\d+\/\d+\]|>>> [^\n]+/g);
+      if (stages) activity.textContent = stages.at(-1);
+      log.scrollTop = follow.checked ? log.scrollHeight : previousScroll;
+    }
+    offset = result.offset;
+    identity = result.identity;
+  }
+
+  function atBottom() {
+    return log.scrollHeight - log.clientHeight - log.scrollTop <= 12;
+  }
+
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+      const runs = await json("/api/runs");
+      showRuns(runs);
+      const run = runs.find(entry => entry.id === runSelect.value) || runs[0];
+      const kind = kindSelect.value;
+      const key = run ? run.id + ":" + kind : "";
+      if (selection !== key) {
+        selection = key;
+        offset = null;
+        identity = "";
+        log.textContent = "";
+        activity.textContent = "";
+      }
+      if (!run) {
+        state.textContent = "Chưa có lượt build";
+        state.dataset.status = "";
+        updated.textContent = "";
+        return;
+      }
+      state.textContent = labels[run.status] + (run.status === "failed" ? " · mã " + run.exit_code : "");
+      state.dataset.status = run.status;
+      const timestamp = run.logs[kind];
+      updated.textContent = run.id + (timestamp ? " · " + new Date(timestamp * 1000).toLocaleString("vi-VN") : "");
+      if (!timestamp) {
+        log.textContent = "Lượt này chưa có log " + kindSelect.selectedOptions[0].text + ".";
+        return;
+      }
+      if (!follow.checked && offset !== null) return;
+      const params = new URLSearchParams({ run: run.id, kind, identity });
+      if (offset !== null) params.set("offset", offset);
+      const result = await json("/api/log?" + params);
+      if (kindSelect.value === kind && (!runSelect.value || runSelect.value === run.id)) appendLog(result);
+    } catch (error) {
+      state.textContent = "Đang thử đọc lại log · " + error.message;
+      state.dataset.status = "unknown";
+    } finally {
+      busy = false;
+    }
+  }
+
+  runSelect.addEventListener("change", refresh);
+  kindSelect.addEventListener("change", refresh);
+  log.addEventListener("scroll", () => {
+    if (!atBottom()) follow.checked = false;
+  });
+  follow.addEventListener("change", () => {
+    if (follow.checked) {
+      log.scrollTop = log.scrollHeight;
+      refresh();
+    }
+  });
+  refresh();
+  setInterval(refresh, 1500);
+</script>
+</body>
+</html>

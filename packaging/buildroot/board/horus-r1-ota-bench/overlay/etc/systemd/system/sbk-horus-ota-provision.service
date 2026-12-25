@@ -1,0 +1,13 @@
+[Unit]
+Description=SBK Edge Horus OTA bench credential enrollment
+Requires=sbk-data.service
+After=sbk-data.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=horus/ota
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-horus-ota-provision.py
+TimeoutStartSec=20s

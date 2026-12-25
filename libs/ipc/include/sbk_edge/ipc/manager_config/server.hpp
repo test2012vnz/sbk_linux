@@ -8,7 +8,7 @@
 #include <memory>
 
 namespace sbk::edge::ipc::manager_config {
-enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16, time_reader = 32, catalog_reader = 64, archive_publisher = 128, branch_operator = 256, source_maintenance_operator = 512 };
+enum class Role : unsigned { status_reader = 1, site_reader = 2, network_owner = 4, credential_consumer = 8, runtime_owner = 16, time_reader = 32, catalog_reader = 64, archive_publisher = 128, branch_operator = 256, source_maintenance_operator = 512, alarm_reader = 1024, alarm_acknowledger = 2048, network_reader = 4096, wan_writer = 8192 };
 struct Peer { std::filesystem::path public_key; std::string principal; unsigned roles{}; };
 struct RequestContext {
     std::string_view principal;
@@ -57,6 +57,11 @@ struct ServerOptions {
     bool enable_storage_inventory{};
     bool enable_config_branches{};
     bool enable_source_maintenance{};
+    bool require_polling_v2{};
+    bool enable_mx05_alarms{};
+    bool enable_network_observation{};
+    bool enable_wan_operation{};
+    bool enable_network_policy_proof{};
 };
 class Server final {
 public:

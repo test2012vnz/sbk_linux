@@ -36,7 +36,7 @@ struct RegistryBuildResult {
 };
 
 [[nodiscard]] RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profile,
-    const ResolutionReport& report, RegistryVersion version);
+    const ResolutionReport& report, RegistryVersion version, Environment environment = Environment::lab);
 
 class HardwareRegistry final {
 public:
@@ -55,7 +55,7 @@ private:
     const RegistryVersion version_;
     const std::vector<ResourceResolution> entries_;
     friend RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile>,
-        const ResolutionReport&, RegistryVersion);
+        const ResolutionReport&, RegistryVersion, Environment);
 };
 
 }  // namespace sbk::edge::domain

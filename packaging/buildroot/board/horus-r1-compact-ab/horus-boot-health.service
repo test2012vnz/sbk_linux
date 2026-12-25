@@ -1,0 +1,18 @@
+[Unit]
+Description=Confirm a healthy Horus A/B trial
+After=sbk-data.service NetworkManager.service
+Wants=sbk-data.service NetworkManager.service
+JobTimeoutSec=90s
+JobTimeoutAction=reboot-force
+ConditionKernelCommandLine=sbk.trial=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sbk-edge/horus-boot-health
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=20s
+FailureAction=reboot-force
+
+[Install]
+WantedBy=multi-user.target

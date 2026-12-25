@@ -41,6 +41,13 @@ struct OwnerResult {
     std::optional<storage::ConfigVersion> branch_active_version{};
     bool branch_source_verified{};
 };
+// Optional projection hook. Called on the Owner worker after the final store
+// result is known, outside its state lock. Implementations must be nonblocking.
+class OwnerCompletionObserver {
+public:
+    virtual ~OwnerCompletionObserver() = default;
+    virtual void observe(const OwnerResult&) noexcept = 0;
+};
 struct OwnerStatus {
     OwnerId instance{};
     std::uint64_t revision{};
@@ -55,6 +62,7 @@ struct OwnerStatus {
     bool worker_exited{};
     FactoryResetStatus reset;
     bool source_maintenance{};
+    std::string held_source_plan_sha256;
 };
 class OwnerView final {
 public:
@@ -65,6 +73,10 @@ public:
     [[nodiscard]] const storage::ConfigVersion* confirmed_version() const noexcept { return retention_ && retention_->confirmed ? &*retention_->confirmed : nullptr; }
     [[nodiscard]] const config::SiteConfig* site() const noexcept { return bundle_ ? &bundle_->site() : nullptr; }
     [[nodiscard]] const config::NetworkConfig* network() const noexcept { return bundle_ ? &bundle_->network() : nullptr; }
+    [[nodiscard]] const config::StorageConfig* storage() const noexcept { return bundle_ ? &bundle_->storage() : nullptr; }
+    [[nodiscard]] std::span<const config::SiteConfigDocument> documents() const noexcept {
+        return bundle_ ? std::span<const config::SiteConfigDocument>{bundle_->documents()} : std::span<const config::SiteConfigDocument>{};
+    }
     [[nodiscard]] unsigned metadata_format() const noexcept { return retention_ ? retention_->metadata_format : 0; }
     [[nodiscard]] bool authoritative() const noexcept { return retention_ && snapshot_ && bundle_; }
 private:
@@ -147,12 +159,21 @@ struct OwnerRequest {
     bool storage_inventory{}; // inspect_storage only; read actual files on owner worker.
     const storage::ConfigBranchForkPlan* branch_plan{}; // Borrowed during submit only.
     std::uint64_t branch_registry_revision{}; // New hold CAS; exact retry may use original revision.
+    bool restore_site_storage{}; // In-process OP03 save. Network bytes must match the durable active generation.
+};
+// In-process handoff. The Root issuer must verify confirmed boot and tie lease
+// validity to that boot and registry fence. Every write still uses full CAS.
+struct CowWanWriteAdmission {
+    std::string branch_id, store_id, binding_id, config_epoch;
+    std::shared_ptr<const AdmissionLease> lease;
 };
 struct OwnerOptions {
     std::string binding_id{"local"};
     std::shared_ptr<const ResetEnvironment> reset_environment;
     bool allow_network_v2_lab{};
     std::shared_ptr<ConfigBranchPrepare> branches{};
+    std::shared_ptr<OwnerCompletionObserver> completion_observer{};
+    std::optional<CowWanWriteAdmission> cow_wan_write{};
 };
 class ConfigOwner final {
 public:

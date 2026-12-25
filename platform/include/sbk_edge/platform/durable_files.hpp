@@ -17,13 +17,19 @@ struct FileResult {
 };
 struct FileBytes : FileResult { std::string bytes; };
 struct FileRead : FileResult { std::size_t bytes{}; };
-struct FileEntry { std::string name; bool directory{}; std::uint64_t bytes{}; };
-struct FileEntries : FileResult { std::vector<FileEntry> entries; };
-struct FileSpace : FileResult { std::uint64_t available_bytes{}; };
 struct FileNodeId {
     std::uint64_t device{}, inode{};
     bool operator==(const FileNodeId&) const = default;
 };
+struct FileEntry {
+    std::string name;
+    bool directory{};
+    std::uint64_t bytes{};
+    FileNodeId identity{};
+    bool operator==(const FileEntry&) const = default;
+};
+struct FileEntries : FileResult { std::vector<FileEntry> entries; };
+struct FileSpace : FileResult { std::uint64_t available_bytes{}; };
 struct FileRootIdentity : FileResult { FileNodeId identity; };
 struct FileAllocation { std::string path; std::uint64_t bytes{}; };
 struct FileWork {
@@ -91,6 +97,13 @@ public:
     // No create/truncate/payload write; returned group cannot discard old files.
     [[nodiscard]] virtual FileReservation confirm_existing_files(std::span<const FileAllocation>,std::uint64_t,
                                                                 FileWork = {}) { return {{FileError::unsupported}, {}}; }
+    // Checks physical capacity on a pinned regular child of the locked root.
+    [[nodiscard]] virtual FileResult verify_allocated_file(const FileEntry&, FileWork = {}) { return {FileError::unsupported}; }
+    // Rewrites an unselected, fully allocated inode and shrinks it to the
+    // payload length before syncing. No create, allocation, rename or unlink.
+    [[nodiscard]] virtual FileResult write_allocated_file(const FileEntry&, std::string_view, FileWork = {}) {
+        return {FileError::unsupported};
+    }
     [[nodiscard]] virtual FileResult create_directory(std::string_view path) = 0;
     // Exclusive regular-file create, full write, file sync and checked close.
     [[nodiscard]] virtual FileResult write_new(std::string_view path, std::string_view bytes) = 0;
@@ -104,6 +117,12 @@ public:
     [[nodiscard]] virtual FileResult publish_directory(std::string_view from, std::string_view to) = 0;
     // Atomic name replacement only: caller must sync the containing directory.
     [[nodiscard]] virtual FileResult replace_file(std::string_view from, std::string_view to) = 0;
+    // Atomic exchange of two allocated regular children, preserving both
+    // original inodes/extents. No create/unlink/fallback sequence. Caller syncs
+    // the directory. An error after exchange requires reopening the state.
+    [[nodiscard]] virtual FileResult exchange_allocated_files(const FileEntry&, const FileEntry&, FileWork = {}) {
+        return {FileError::unsupported};
+    }
     [[nodiscard]] virtual FileResult remove_file(std::string_view path) = 0;
     [[nodiscard]] virtual FileResult remove_directory(std::string_view path) = 0;
     [[nodiscard]] virtual FileEntries list(std::string_view path, std::size_t max_entries) = 0;

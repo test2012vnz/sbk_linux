@@ -52,7 +52,8 @@ struct SupervisorCapture {
     std::shared_ptr<const SupervisorStartupView> view;
 };
 [[nodiscard]] SupervisorCapture capture_supervised_startup(const StartupFilePaths&,
-    std::shared_ptr<const platform::linux::ObservedLinuxSystem>, const UpdateWindow&) noexcept;
+    std::shared_ptr<const platform::linux::ObservedLinuxSystem>, const UpdateWindow&,
+    std::optional<Digest> fallback_source_plan = {}) noexcept;
 // Protected root publisher + actual kernel PID births/liveness. This is not
 // installed/current-image/boot proof until matched with the signed current tree.
 class SupervisorStartupView final {
@@ -73,7 +74,7 @@ public:
     [[nodiscard]] platform::linux::ReleaseFilesError match_current(const platform::linux::VerifiedReleaseFiles&, const UpdateWindow&) const noexcept;
 private:
     friend SupervisorCapture capture_supervised_startup(const StartupFilePaths&,
-        std::shared_ptr<const platform::linux::ObservedLinuxSystem>, const UpdateWindow&) noexcept;
+        std::shared_ptr<const platform::linux::ObservedLinuxSystem>, const UpdateWindow&, std::optional<Digest>) noexcept;
     struct Impl;
     explicit SupervisorStartupView(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;

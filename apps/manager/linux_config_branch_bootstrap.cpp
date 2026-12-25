@@ -1,7 +1,11 @@
 #include <sbk_edge/manager/linux/config_branch_bootstrap.hpp>
 #include <sbk_edge/platform/linux/durable_files.hpp>
 #include <algorithm>
+#include <grp.h>
+#include <linux/capability.h>
 #include <new>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace sbk::edge::manager::linux {
@@ -14,6 +18,9 @@ bool hex(std::string_view s,std::size_t n){return s.size()==n&&s.find_first_not_
 template<class Bytes> std::string hex_bytes(const Bytes& bytes){
     constexpr char digits[]="0123456789abcdef";std::string out(bytes.size()*2,'0');
     for(std::size_t i=0;i<bytes.size();++i){out[2*i]=digits[bytes[i]>>4U];out[2*i+1]=digits[bytes[i]&15U];}return out;
+}
+bool matches_id(const std::optional<update::Identity>& reference,const std::optional<std::string>& context){
+    return reference ? context && hex_bytes(*reference)==*context : !context;
 }
 void policy(const native::ProtectedFileLocation& location,std::string_view name){
     need(::geteuid()==0&&location.authority_uid==0,Error::unsafe);
@@ -79,8 +86,9 @@ ConfigBranchNativeBootResult capture_config_branch_native_boot(const ConfigBranc
         need(boot&&release,Error::process_unavailable);checked(boot->check(window));checked(release->check(window));
         const auto system=native::capture_linux_system(window);checked(system.error);need(bool(system.system),Error::process_unavailable);
         const auto& facts=boot->facts();const auto& reference=release->reference().reference();
-        need(facts.boot==system.system->facts().boot&&reference.slot==facts.current_slot&&reference.role==update::InstallationRole::current,Error::installation_pair);
+        need(facts.boot==system.system->facts().boot&&reference.slot==facts.current_slot&&release->role()==update::InstallationRole::current,Error::installation_pair);
         checked(release->match_executable("manager",system.system->facts().executable,window));
+        checked(release->check_config_branch_reader(window));
         const auto context=capture_root_install_context(paths.install_context,window);checked(context.error);need(bool(context.context),Error::io);
         auto selection_lock=native::open_existing_durable_files(paths.selection.root);need(selection_lock.ok(),Error::unsafe);
         const auto pinned=native::read_pinned_configuration(paths.selection,window);checked(pinned.error);need(bool(pinned.configuration),Error::io);
@@ -90,6 +98,14 @@ ConfigBranchNativeBootResult capture_config_branch_native_boot(const ConfigBranc
         need(installed!=context.context->slots().end(),Error::installation_pair);
         const auto digest=hex_bytes(reference.manifest);
         need(installed->release_sha256==digest,Error::manifest_mismatch);
+        if(reference.installed_slot){
+            const auto& lineage=reference.installed_slot->lineage;
+            need(lineage.generation==installed->generation&&matches_id(lineage.install_operation,installed->operation_id)&&
+                matches_id(lineage.job,installed->job_id),Error::installation_pair);
+            const auto reader=release->config_branch_slot_reader(window);
+            checked(reader.error);need(reader.device.has_value(),Error::installation_pair);
+            checked(boot->check_slot_device(reference.slot,*reader.device,window));
+        }
         const auto& slots=selection.document->selections().slots;
         const auto row=std::find_if(slots.begin(),slots.end(),[&](const auto& s){return s.slot==facts.current_slot;});
         need(row!=slots.end()&&row->release_sha256==digest&&row->install_generation==installed->generation&&
@@ -104,5 +120,24 @@ ConfigBranchNativeBootResult capture_config_branch_native_boot(const ConfigBranc
             pinned.configuration,std::move(boot),system.system,std::move(release));
         need(authority->valid(),Error::window_closed);return {Error::none,std::move(authority),std::move(selection.document)};
     } catch(const Failure& e){return {e.error};}catch(const std::bad_alloc&){return {Error::capacity};}catch(...){return {Error::invalid_document};}
+}
+
+bool drop_config_branch_privileges(uid_t uid,gid_t gid) noexcept {
+    if(!uid||!gid||uid==static_cast<uid_t>(-1)||gid==static_cast<gid_t>(-1)||::getuid()||::geteuid()){
+        return false;
+    }
+    if(::prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)||::prctl(PR_SET_KEEPCAPS,0,0,0,0)||
+        ::prctl(PR_CAP_AMBIENT,PR_CAP_AMBIENT_CLEAR_ALL,0,0,0)||
+        ::setgroups(0,nullptr)||::setresgid(gid,gid,gid)||::setresuid(uid,uid,uid)){
+        return false;
+    }
+    __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3,0};
+    const __user_cap_data_struct empty[_LINUX_CAPABILITY_U32S_3]{};
+    if(::syscall(SYS_capset,&header,empty)){return false;}
+    uid_t real_uid{},effective_uid{},saved_uid{};
+    gid_t real_gid{},effective_gid{},saved_gid{};
+    return !::getresuid(&real_uid,&effective_uid,&saved_uid)&&real_uid==uid&&effective_uid==uid&&saved_uid==uid&&
+        !::getresgid(&real_gid,&effective_gid,&saved_gid)&&real_gid==gid&&effective_gid==gid&&saved_gid==gid&&
+        ::getgroups(0,nullptr)==0;
 }
 } // namespace sbk::edge::manager::linux

@@ -99,6 +99,9 @@ TEST_F(SiteConfigTest, GoldenBytesLabelsAndTypedView) {
         "network.json", "sbk.config.network", "1", fixture("network-2eth.normalized.json")}));
     EXPECT_EQ(bundle.documents()[1], (SiteConfigDocument{
         "site.json", "sbk.config.site", "1", fixture("site.normalized.json")}));
+    EXPECT_EQ(bundle.storage().history, StorageVolume::sd_data);
+    EXPECT_EQ(bundle.storage().outbox, StorageVolume::sd_data);
+    EXPECT_EQ(bundle.storage().journal, StorageVolume::emmc_userdata);
     static_assert(!std::is_default_constructible_v<ValidatedSiteBundle>);
     static_assert(std::is_const_v<std::remove_reference_t<decltype(bundle.site())>>);
 }
@@ -165,7 +168,7 @@ TEST_F(SiteConfigTest, MissingDuplicateUnknownGroupsAndNoProfileFailClosed) {
     expect_failure(loader.load(missing, hardware), Outcome::invalid);
     const std::array duplicate{SiteConfigInput{"site.json", bytes}, SiteConfigInput{"site.json", bytes}};
     expect_failure(loader.load(duplicate, hardware), Outcome::invalid);
-    for (const auto name : {"devices.json", "vpn.json", "schedules.json", "time.json", "storage.json", "access.json",
+    for (const auto name : {"devices.json", "vpn.json", "schedules.json", "time.json", "access.json",
                             "../private-key", "/tmp/network.json", "SITE.JSON"}) {
         const std::array inputs{SiteConfigInput{"site.json", bytes}, SiteConfigInput{"network.json", net}, SiteConfigInput{name, "{}"}};
         const auto result = loader.load(inputs, hardware);
@@ -176,6 +179,37 @@ TEST_F(SiteConfigTest, MissingDuplicateUnknownGroupsAndNoProfileFailClosed) {
     expect_failure(loader.load(inputs, nullptr), Outcome::invalid);
     const std::array<SiteConfigInput, 9> too_many{};
     expect_failure(loader.load(too_many, hardware), Outcome::capacity);
+}
+TEST_F(SiteConfigTest, StoragePolicyOverridesInheritDefaultsAndRejectPaths) {
+    const auto site_bytes = site.dump();
+    const auto network_bytes = network.dump();
+    const auto load_storage = [&](std::string_view bytes) {
+        const std::array inputs{SiteConfigInput{"storage.json", bytes}, SiteConfigInput{"site.json", site_bytes},
+            SiteConfigInput{"network.json", network_bytes}};
+        return loader.load(inputs, hardware);
+    };
+    const auto valid = load_storage(R"({"schema_version":1,"stores":{"history":{"volume":"emmc_userdata"}}})");
+    ASSERT_TRUE(valid.valid());
+    EXPECT_EQ(valid.bundle->storage().history, StorageVolume::emmc_userdata);
+    EXPECT_EQ(valid.bundle->storage().outbox, StorageVolume::sd_data);
+    EXPECT_EQ(valid.bundle->storage().journal, StorageVolume::emmc_userdata);
+    ASSERT_EQ(valid.bundle->documents().size(), 3U);
+    EXPECT_EQ(valid.bundle->documents().back().schema_id, "sbk.config.storage");
+    const auto repeated = load_storage(valid.bundle->documents().back().bytes);
+    ASSERT_TRUE(repeated.valid());
+    EXPECT_EQ(repeated.bundle->documents(), valid.bundle->documents());
+    for (const auto bytes : {
+        R"({"schema_version":1,"stores":{"outbox":{"volume":"/mnt/sd"}}})",
+        R"({"schema_version":1,"stores":{"outbox":{"volume":"sd_data","path":"/data"}}})",
+        R"({"schema_version":1,"stores":{"mqtt":{"volume":"sd_data"}}})",
+        R"({"schema_version":1,"stores":{"history":{}}})",
+        R"({"schema_version":1,"stores":{},"stores":{}})",
+        R"({"schema_version":1.0,"stores":{}})",
+        ""}) {
+        expect_failure(load_storage(bytes), Outcome::invalid);
+    }
+    expect_failure(load_storage(R"({"schema_version":2,"stores":{}})"), Outcome::unsupported);
+    expect_failure(load_storage(std::string(storage_document_max_bytes + 1, ' ')), Outcome::capacity);
 }
 TEST_F(SiteConfigTest, BothPayloadVersionsAreEnforced) {
     for (const bool change_site : {false, true}) {

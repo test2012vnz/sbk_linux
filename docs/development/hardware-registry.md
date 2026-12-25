@@ -12,9 +12,16 @@ Registry giữ topology cố định của một phiên lab; status giữ quan s
 | RuntimeEpoch, RegistryVersion, RegistryError | [runtime_identity.hpp](../../libs/domain/include/sbk_edge/domain/runtime_identity.hpp): version và lỗi của registry/status/store |
 | StatusUpdate, ResourceStatusSnapshot | [resource_status.hpp](../../libs/domain/include/sbk_edge/domain/resource_status.hpp): availability/health/lifecycle, timestamp và freshness |
 | HardwareRegistryStore, HardwareViewEnvelope | [hardware_registry_store.hpp](../../platform/include/sbk_edge/platform/hardware_registry_store.hpp): publish/query trong process và optimistic revision |
+
 | Loader profile và ProfileHasher | [hardware_loader.hpp](../../libs/config/include/sbk_edge/config/hardware_loader.hpp): validate/hash cùng buffer, giữ API validation cũ |
 | RuntimeEpochProvider, EpochResult | [platform/runtime_identity.hpp](../../platform/include/sbk_edge/platform/runtime_identity.hpp): boundary tạo epoch |
 | LinuxRuntimeEpochProvider, EntropySource | [linux/runtime_identity.hpp](../../platform/linux/include/sbk_edge/platform/linux/runtime_identity.hpp): OS entropy và seam kiểm lỗi/partial read |
+
+Header `HardwareRegistryStore` include trực tiếp `<memory>` cho
+`std::atomic<std::shared_ptr<...>>`; đây là sửa dependency compile, không đổi
+contract/runtime behavior. Build process native cần libstdc++ có specialization
+C++20; trên Ubuntu 22.04 đã kiểm GCC 11.4 thất bại ở minimal repro và GCC 12.3
+đạt với cùng `-std=c++20 -pthread`.
 
 Target `sbk::edge::domain` và `sbk::edge::platform` hiện là STATIC, giữ alias/include C++20. Target `sbk::edge::platform_linux` thêm provider Linux; `sbk::edge::platform_mock` giữ backend bước 3. Domain chỉ dùng standard library. OpenSSL chỉ nằm trong config, header/syscall Linux chỉ nằm trong Linux adapter.
 

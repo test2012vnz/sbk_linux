@@ -24,6 +24,7 @@ struct CatalogRequirements {
 struct CatalogReadResult {
     std::optional<ManagerConfigCatalog> catalog;
     CatalogReadFailure failure{CatalogReadFailure::unavailable};
+    std::string_view source{};
 };
 // One updater-owner thread, one capture at a time; no published cache. Uses one
 // connection for every required source and never renews the original deadline.

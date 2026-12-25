@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:sbk-edge:config:backup:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "board_id", "hardware_sha256", "source", "documents"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "board_id": {"$ref": "#/definitions/id"},
+    "hardware_sha256": {"$ref": "#/definitions/sha256"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_id", "binding_id", "config_epoch", "revision", "generation_id"],
+      "properties": {
+        "store_id": {"$ref": "#/definitions/id"},
+        "binding_id": {"type": "string", "minLength": 1},
+        "config_epoch": {"$ref": "#/definitions/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "generation_id": {"$ref": "#/definitions/id"}
+      }
+    },
+    "documents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["site.json", "network.json"],
+      "properties": {
+        "site.json": {"$ref": "#/definitions/document"},
+        "network.json": {"$ref": "#/definitions/document"},
+        "storage.json": {"$ref": "#/definitions/document"}
+      }
+    }
+  },
+  "definitions": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_id", "schema_version", "sha256", "bytes"],
+      "properties": {
+        "schema_id": {"type": "string"},
+        "schema_version": {"type": "string"},
+        "sha256": {"$ref": "#/definitions/sha256"},
+        "bytes": {"type": "string", "description": "UTF-8 JSON document to validate with its own schema"}
+      }
+    }
+  }
+}

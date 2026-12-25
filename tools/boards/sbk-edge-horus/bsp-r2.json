@@ -1,0 +1,47 @@
+{
+  "board": "sbk-edge-horus",
+  "hardware_base": "forlinx-ok3562-c",
+  "release": "Linux 5.10.198 R2",
+  "reference_sdk_commit": "6d1d3f7b057a4d87e0059adfbe22420034ecacc1",
+  "reference_kernel_commit": "2047b9b1a3184754bb494cb727e2f5686235fa27",
+  "reference_uboot_commit": "ed3f93ac9ed0d481a9e171399d4738a3f2f04e91",
+  "source_directory": "OK3562-linux-source",
+  "defconfig": "forlinx_ok3562_linux_defconfig",
+  "source_parts": [
+    {
+      "path": "OS image and source code/Source code/OK3562-linux-source.tar.bz2.00",
+      "bytes": 2097152000,
+      "sha256": "2a97909e03629a922f23f920d173d62cd436bc22bc2e1ef1265e5a0f580e93dc"
+    },
+    {
+      "path": "OS image and source code/Source code/OK3562-linux-source.tar.bz2.01",
+      "bytes": 2097152000,
+      "sha256": "c6a7509b0298f7ea1ab06ff09f1949aac125416809aa957a4ad0ddd509f8295a"
+    },
+    {
+      "path": "OS image and source code/Source code/OK3562-linux-source.tar.bz2.02",
+      "bytes": 2097152000,
+      "sha256": "53ba60283910f2aa25e969a9bf717af298f4e3d18a61967e07cc73609893420c"
+    },
+    {
+      "path": "OS image and source code/Source code/OK3562-linux-source.tar.bz2.03",
+      "bytes": 2097152000,
+      "sha256": "13dbd7eabdfebf7f7ec7635f02a2a3e6ba95bd142457df02dc50e14a7e5a6079"
+    },
+    {
+      "path": "OS image and source code/Source code/OK3562-linux-source.tar.bz2.04",
+      "bytes": 390563905,
+      "sha256": "d5732764c822adcafa9fa56b32e895064946fff30343a272a778cd2883ac0f6b"
+    }
+  ],
+  "reference_image_archive": {
+    "path": "OS image and source code/OS image/OK3562-linux-image.tar.bz2",
+    "bytes": 1087420514,
+    "sha256": "17dbeb04993b2c3ad7fb0985ae851d1a80b79a1d1048152bc8d4674e9ecc02b6"
+  },
+  "application_sdk_archive": {
+    "path": "Tools/aarch64-buildroot-linux-gnu_sdk-buildroot.tar.gz",
+    "bytes": 580537499,
+    "sha256": "76c436170f4939ac66821e2789ca8959cf04a9f87f9622ab03be86bafd3de0bc"
+  }
+}

@@ -86,6 +86,34 @@ Server instance khác RuntimeEpoch: IPC reset có thể đổi instance mà core
 
 Snapshot chứa RuntimeEpoch 16 byte, generation ≥1, profile SHA-256 raw 32 byte, profile ID/revision/schema_version, status_revision ≥1, view lifecycle, snapshot_age_ns và một collection ResourceRecord. Mỗi record ghép declaration/status theo cùng ResourceKey: kind/ID, required, resolution outcome/reason, availability, health/status reason, observation_age_ns, optional last_progress_age_ns và optional simulated_link. Collection đầy đủ, không key trùng/thừa/thiếu; encode sort theo logical kind/ID, thứ tự không là identity.
 
+P3 có composition query-only thương lượng `linux.ports.read` và
+`snapshot.full` ở minor 2. Snapshot Linux dùng tag 14
+`linux_observer`. ResourceRecord dùng tag 11 `admin_up`, 12
+`observed_carrier` và 13 `node_present`. Nguồn Linux luôn giữ
+`ready_for_control=false`, không gửi health/progress điều khiển.
+Tuyến status và telemetry tiếp tục dùng contract cũ. Xem
+[contract quan sát Linux](../development/p3-linux-ports-vmware.md).
+
+P3 production công bố `production.ports.read` cùng `snapshot.full` ở
+minor 3, với tag Snapshot 15 `production_ports`. Hai marker
+`linux_observer` và `production_ports` loại trừ nhau. Snapshot production
+chỉ gồm Ethernet và RS485 theo ID logic. Ethernet dùng tag 11/12 cho admin
+up/carrier, RS485 optional chưa có backend giữ reason và bỏ trống dữ liệu
+live. Source query-only không cấp service status, feed hay telemetry.
+Runtime thu hồi quyền xuất snapshot khi lifecycle rời Running/Degraded,
+startup config đổi hoặc shutdown. [Bootstrap IPC và vòng đời](../development/runtime-core-variants.md#6-ipc-trạng-thái-cổng-production).
+
+Horus dùng IPC minor 4 với `snapshot.full`, `production.ports.read` và
+`production.uart.read` bắt buộc. Giữ descriptor Protobuf. Tag 13 trong
+bản chụp production chỉ được dùng từ minor 4, trên hàng RS485.
+`true` đi cùng binding UART khỏe và timestamp progress. `false` chỉ
+ứng với `resource_not_found`. Trường vắng mặt khi nguồn không xác minh
+được. Ethernet giữ cặp admin/carrier và không mang tag 13. Endpoint
+Horus từ chối thương lượng với client minor 3. Endpoint config v1 giữ
+hành vi minor 3. Khi chuẩn bị reply UART và trước gửi, broker giữ bản
+chụp bất biến và đối chiếu epoch, resolution/health admission qua view
+hiện tại. Binding đổi làm reply đang chờ trở thành unavailable.
+
 Không xuất raw `hardware.json`, selector/device path/MAC, backend context ID, physical handle hoặc credential trong v1. Profile metadata và reason dùng tên/enum đã chốt; không xuất exception text. `simulated=true`, `resources_verified=false`, `ready_for_control=false` bắt buộc trong G0.3 lab. G0.3 không có Point telemetry; một resource health view đọc được không tự trở thành Point GOOD hoặc control permission.
 
 Core hiện chỉ có monotonic observation/progress. V1 không tự sinh UTC observation timestamp từ lúc nhận IPC; UTC/quality của Point hoặc protocol ở đợt sau cần contract riêng. Revision/generation/hash từ view được giữ nguyên, không thay bằng thời gian local của consumer.

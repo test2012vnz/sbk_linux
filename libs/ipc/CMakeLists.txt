@@ -80,3 +80,14 @@ target_include_directories(sbk_edge_manager_config SYSTEM PRIVATE "${protobuf_SO
 target_link_libraries(sbk_edge_manager_config PUBLIC sbk::edge::domain sbk::edge::config sbk::edge::northbound sbk::edge::time PRIVATE sbk_edge_build_options
   sbk_edge_manager_config_wire nlohmann_json::nlohmann_json OpenSSL::Crypto)
 add_subdirectory(transport)
+
+if(SBK_EDGE_BUILD_VARIANT STREQUAL "production")
+  foreach(dep IN ITEMS protobuf abseil)
+    install(FILES "${${dep}_SOURCE_DIR}/LICENSE"
+      DESTINATION "share/licenses/sbk-edge-linux/${dep}" COMPONENT Runtime)
+  endforeach()
+  foreach(dep IN ITEMS libzmq libsodium cppzmq)
+    install(FILES "${transport_${dep}_SOURCE_DIR}/LICENSE"
+      DESTINATION "share/licenses/sbk-edge-linux/${dep}" COMPONENT Runtime)
+  endforeach()
+endif()

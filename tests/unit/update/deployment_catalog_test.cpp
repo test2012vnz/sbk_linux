@@ -72,6 +72,43 @@ TEST_F(DeploymentCatalog, InstalledRoleAndDistinctMappingAreExact) {
     installed = original; installed["components"][0]["sha256"] = std::string(64, '1'); EXPECT_FALSE(installed_valid());
     installed = original; installed["role"] = "fallback"; EXPECT_TRUE(installed_valid());
 }
+TEST_F(DeploymentCatalog, InstalledSlotV2HasNoRoleAndRequiresExactInstallLineage) {
+    installed = Json::parse(read("tests/fixtures/update/installed-reference-v2.json"));
+    const nlohmann::json_schema::json_validator schema(Json::parse(read("schemas/installed-release-v2.schema.json")));
+    EXPECT_NO_THROW(schema.validate(installed));
+    const auto result = parse_installed_reference(installed.dump());
+    ASSERT_TRUE(result.document);
+    const auto& ref = result.document->reference();
+    EXPECT_FALSE(ref.role);
+    ASSERT_TRUE(ref.installed_slot);
+    EXPECT_EQ(ref.installed_slot->lineage.generation, 1U);
+    EXPECT_EQ(ref.installed_slot->bundle_bytes, 65536U);
+
+    const auto update = installed;
+    installed["role"] = "current";
+    EXPECT_FALSE(installed_valid());
+    EXPECT_THROW(schema.validate(installed), std::exception);
+    installed = update;
+    installed["install_generation"] = "0";
+    EXPECT_FALSE(installed_valid());
+    EXPECT_THROW(schema.validate(installed), std::exception);
+    installed["install_operation_id"] = nullptr;
+    installed["job_id"] = nullptr;
+    EXPECT_TRUE(installed_valid());
+    EXPECT_NO_THROW(schema.validate(installed));
+    installed["install_generation"] = "2";
+    EXPECT_FALSE(installed_valid());
+    EXPECT_THROW(schema.validate(installed), std::exception);
+    installed = update;
+    installed["archive_job"] = std::string(32, '0');
+    EXPECT_FALSE(installed_valid());
+    installed = update;
+    installed["install_generation"] = "00";
+    EXPECT_FALSE(installed_valid());
+    installed = update;
+    installed["bundle_bytes"] = "18446744073709551616";
+    EXPECT_FALSE(installed_valid());
+}
 TEST_F(DeploymentCatalog, MappingPathsCannotEscapeOrAliasAnInstalledRoot) {
     for (auto path : {"/bin/app", "../app", "bin/../app", "./app", "bin//app", "bin/app/", "bin/./app", "C:\\app", "bin/a b", "bin/.."}) {
         installed["components"][0]["path"] = path; EXPECT_FALSE(installed_valid()) << path; EXPECT_FALSE(deployment_relative_path(path));

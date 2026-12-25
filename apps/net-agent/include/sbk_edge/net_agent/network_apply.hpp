@@ -77,6 +77,11 @@ public:
     [[nodiscard]] virtual IpsecLifecycle* ipsec_lifecycle() noexcept { return nullptr; }
     // Mutable callbacks run on the same executor as prepare/write/restore.
     virtual void maintain(const OperationWindow&) {}
+    // Bounded readback on the apply executor. The coordinator attaches the acknowledged version and sequence.
+    [[nodiscard]] virtual bool observes_ipv4() const noexcept { return false; }
+    virtual ipc::manager_config::NetworkObservation observe_ipv4(const OperationWindow&) { return {}; }
+    // True for a verified open tunnel, false for a verified disabled tunnel.
+    virtual std::optional<bool> observe_policy(const ipc::manager_config::Version&, const OperationWindow&) { return {}; }
     [[nodiscard]] virtual Clock::time_point maintenance_deadline() const noexcept { return Clock::time_point::max(); }
     virtual bool shutdown(const OperationWindow&) { return true; }
     [[nodiscard]] virtual std::chrono::milliseconds shutdown_budget() const noexcept { return std::chrono::seconds(1); }

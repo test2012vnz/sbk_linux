@@ -20,6 +20,7 @@ FIXTURES = SCRIPT.parents[1] / "fixtures/config/net-agent"
 IP = shutil.which("ip")
 UNSHARE = shutil.which("unshare")
 WAN, PEER, LAN, LAN_PEER = "labeth0", "peerwan", "labeth1", "peerlan"
+LAN_RELAY, LAN_CLIENT = "lanrelay", "lanclient"
 
 
 def namespace(path="/proc/thread-self/ns/net"):
@@ -87,10 +88,14 @@ def upstream(root, base, tag, supervisor, dut):
         try:
             for command in sys.stdin:
                 command = command.strip()
-                if command in ("start", "start-long") and server is None:
+                if command in ("start", "start-long", "start-alt-dns") and server is None:
                     guard(here, *forbidden)
                     duration = "4m" if command == "start-long" else "2m"
-                    server = subprocess.Popen([*argv, range_option + duration], env=env,
+                    server_args = argv if command != "start-alt-dns" else [
+                        "--dhcp-option=6,192.0.2.1,192.0.2.54" if arg == "--dhcp-option=6,192.0.2.1" else arg
+                        for arg in argv
+                    ]
+                    server = subprocess.Popen([*server_args, range_option + duration], env=env,
                                               stdin=subprocess.DEVNULL, stdout=log, stderr=log)
                     deadline = time.monotonic() + 4
                     while time.monotonic() < deadline:
@@ -110,6 +115,12 @@ def upstream(root, base, tag, supervisor, dut):
                 elif command == "duplicate":
                     ip_write(here, forbidden, "addr", "add", "192.0.2.20/24", "dev", PEER)
                     print("duplicate", flush=True)
+                elif command == "setup-lan-client":
+                    if ip_json("link", "show", "dev", LAN_CLIENT)[0]["ifalias"] != f"sbk-net-agent:{tag}:{LAN_CLIENT}":
+                        raise RuntimeError("LAN peer identity mismatch")
+                    ip_write(here, forbidden, "addr", "add", "198.51.100.1/24", "dev", LAN_CLIENT)
+                    ip_write(here, forbidden, "link", "set", "dev", LAN_CLIENT, "up")
+                    print("lan-client-ready", flush=True)
                 else:
                     raise RuntimeError(f"unexpected upstream command {command}")
         finally:
@@ -199,7 +210,9 @@ class Lab:
         for name in (WAN, LAN):
             self.ip("link", "set", "dev", name, "up")
             self.ip("link", "set", "dev", name, "down")
-        shutil.copyfile(FIXTURES / "dhcp_event.py", self.hook)
+        # BusyBox execs the hook. A Windows checkout can add CR to its shebang.
+        hook_source = (FIXTURES / "dhcp_event.py").read_bytes()
+        self.hook.write_bytes(hook_source.replace(b"\r\n", b"\n"))
         self.hook.chmod(0o500)
         print(f"pinned DUT {self.dut}, upstream {upstream_id}, nsid {peer_nsid}", flush=True)
 
@@ -208,7 +221,7 @@ class Lab:
             # The upstream namespace still pins the peer while we remove the pair.
             for item in ip_json("link", "show"):
                 name = item["ifname"]
-                if name in (WAN, LAN) and item.get("ifalias") == f"sbk-net-agent:{self.tag}:{name}":
+                if name in (WAN, LAN, LAN_RELAY) and item.get("ifalias") == f"sbk-net-agent:{self.tag}:{name}":
                     self.ip("link", "del", "dev", name)
         finally:
             try:
@@ -307,10 +320,11 @@ def gate(lab):
     print("N3.0 bound, renew, deconfig, ARP conflict and child teardown verified", flush=True)
 
 
-def dns_lookup(path):
-    [resolver] = [line.removeprefix("nameserver ") for line in path.read_text().splitlines()]
-    if resolver != "192.0.2.1":
+def dns_lookup(path, expected=("192.0.2.1",)):
+    servers = tuple(line.removeprefix("nameserver ") for line in path.read_text().splitlines())
+    if servers != expected or not servers or servers[0] != "192.0.2.1":
         raise RuntimeError("refusing to query a resolver outside the fixture")
+    resolver = servers[0]
     identifier = secrets.randbelow(65536)
     question = struct.pack("!HHHHHH", identifier, 0x100, 1, 0, 0, 0) + b"\x02n3\x04test\x00\x00\x01\x00\x01"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns:
@@ -412,6 +426,194 @@ def run_integration(root, supervisor, tag, arguments):
             self.network.write_text(json.dumps(config))
             self.assertTrue(self.command(manager, "save-fixture", "save")["saved"])
 
+        def test_wan_write_https(self):
+            from concurrent.futures import ThreadPoolExecutor
+            import ctypes
+
+            source = SCRIPT.parents[2]
+            sys.path.insert(0, str(source / "tests/pl10"))
+            from https_test import Gateway
+
+            self.lab.ip("link", "set", "dev", "lo", "up")
+            # Keep the managed LAN veth identity intact. Relay frames at layer 2
+            # into a separate namespace without enslaving the managed veth.
+            self.lab.ip("link", "add", LAN_RELAY, "type", "veth", "peer", "name", LAN_CLIENT)
+            for name in (LAN_RELAY, LAN_CLIENT):
+                setup_veth(self.lab.dut, (self.lab.supervisor,), name, self.lab.tag)
+            self.lab.ip("link", "set", "dev", LAN_CLIENT, "netns", str(self.lab.peer.pid))
+            self.lab.ip("link", "set", "dev", LAN_RELAY, "up")
+            for source_link, destination_link in ((LAN_PEER, LAN_RELAY), (LAN_RELAY, LAN_PEER)):
+                guard(self.lab.dut, self.lab.supervisor)
+                subprocess.run(["tc", "qdisc", "add", "dev", source_link, "clsact"], check=True, timeout=4)
+                subprocess.run(["tc", "filter", "add", "dev", source_link, "ingress", "matchall", "action",
+                                "mirred", "egress", "redirect", "dev", destination_link], check=True, timeout=4)
+            self.lab.peer_command("setup-lan-client", "lan-client-ready")
+            journal = self.base / "wan-journal"
+            journal.mkdir(mode=0o700)
+            for command in ("network-reader-key", "wan-writer-key"):
+                subprocess.run([MANAGER, command, self.keys], check=True, timeout=5)
+
+            def start_manager():
+                owner = self.start(MANAGER, "serve-wan", self.endpoint, self.keys, self.store,
+                                   self.keys / "network-web.public", self.keys / "wan-web.public",
+                                   journal, self.network)
+                self.event(owner, "listening")
+                return owner
+
+            manager = start_manager()
+            subprocess.run([MANAGER, "probe-network-reader", self.endpoint, self.keys], check=True, timeout=12)
+            agent = self.agent()
+            self.apply(manager)
+            self.applied(manager, agent, 1)
+            self.assert_lease()
+
+            def enter_peer():
+                # setns only affects the client thread. Python 3.10 has no os.setns.
+                if ctypes.CDLL(None, use_errno=True).setns(self.lab.peer_fd, 0) != 0:
+                    raise OSError(ctypes.get_errno(), "LAN client setns")
+                if namespace() != namespace(f"/proc/{self.lab.peer.pid}/ns/net"):
+                    raise RuntimeError("LAN client started outside its peer namespace")
+
+            client = ThreadPoolExecutor(max_workers=1, initializer=enter_peer)
+            self.addCleanup(client.shutdown)
+
+            class LanGateway(Gateway):
+                def request(self, *args, **kwargs):
+                    return client.submit(super().request, *args, **kwargs).result(timeout=5)
+
+            web_root = self.base / "wan-web"
+            web_root.mkdir(mode=0o700)
+
+            def keys(name):
+                return {"endpoint_directory": str(self.endpoint), "secret_key_file": str(self.keys / f"{name}.secret"),
+                        "public_key_file": str(self.keys / f"{name}.public"), "server_key_file": str(self.keys / "server.public")}
+
+            gateway = LanGateway(web_root, Path(os.environ["PL10_OBSERVED_WEB"]), Path(os.environ["PL10_OBSERVED_IPC"]),
+                                 source, "", ttl=120, idle=90, start_runtime=False, host="198.51.100.2",
+                                 lan_interface=LAN, wan_endpoint=keys("wan-web"), network_endpoint=keys("network-web"))
+            self.addCleanup(gateway.close)
+            path = "/api/v2/network/wan"
+            reader, admin = gateway.login(), gateway.login("admin")
+            static = {"port_id": "eth_wan", "ipv4": {"mode": "static", "address": "192.0.2.2", "prefix": 24,
+                                                    "gateway": "192.0.2.1", "dns": ["192.0.2.1"]}}
+            dhcp = {"port_id": "eth_wan", "ipv4": {"mode": "dhcp"}}
+
+            def call(method="GET", cookie=None, body=None, headers=None, route=path):
+                deadline = time.monotonic() + 5
+                while True:
+                    status, received, document = gateway.request(route, method, cookie, body, headers)
+                    self.assertEqual(received["cache-control"], "no-store")
+                    if status != 429:
+                        return status, received, document
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.5)
+
+            def get(revision, config, reconnect=False):
+                deadline = time.monotonic() + 8
+                while True:
+                    status, headers, body = call(cookie=reader)
+                    if not reconnect or status not in (503, 504) or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.5)
+                self.assertEqual((status, body), (200, {**config, "revision": str(revision)}))
+                return headers["etag"]
+
+            def submit(tag, body, key, cookie=None, **headers):
+                return call("POST", cookie or admin, body, {"If-Match": tag, "Idempotency-Key": key, **headers})
+
+            def final(key, expected, candidate, restored=None, reconnect=False):
+                route = f"{path}/operations/{key}"
+                deadline = time.monotonic() + 26
+                while True:
+                    code, _, row = call(cookie=admin, route=route)
+                    if reconnect and code in (503, 504):
+                        self.assertLess(time.monotonic(), deadline, row)
+                        time.sleep(0.55)
+                        continue
+                    self.assertEqual(code, 200, row)
+                    if row["state"] == expected:
+                        self.assertEqual(row, {"operation_id": key, "state": expected, "candidate_revision": candidate,
+                                               "restored_revision": restored})
+                        return
+                    self.assertIn(row["state"], ("pending", "saved", "applying", "verifying", "rolling_back"))
+                    self.assertLess(time.monotonic(), deadline, row)
+                    time.sleep(0.55)
+
+            tag1 = get(1, dhcp)
+            first, failed, last, no_change = (secrets.token_hex(16) for _ in range(4))
+            self.assertEqual(submit(tag1, static, first, cookie=reader)[0], 403)
+            self.assertEqual(submit(tag1, static, first, Origin="https://invalid.test")[0], 403)
+            self.assertEqual(call("POST", admin, static, {"Idempotency-Key": first})[0], 428)
+            self.assertEqual(submit('"' + "1" * 64 + '"', static, first)[0], 412)
+            invalid = {**static, "ipv4": {**static["ipv4"], "gateway": "203.0.113.1"}}
+            self.assertEqual(submit(tag1, invalid, first)[0], 422)
+            self.assertEqual(submit(tag1, dhcp, no_change)[2]["state"], "no_change")
+            self.assertEqual(get(1, dhcp), tag1)
+            code, headers, body = submit(tag1, static, first)
+            self.assertIn(code, (200, 202), body)
+            self.assertEqual(headers["location"], f"{path}/operations/{first}")
+            self.assertEqual(call(cookie=reader, route=headers["location"])[0], 403)
+            final(first, "confirmed", "2")
+            self.assertIn("192.0.2.2", self.addresses(WAN))
+            self.assertEqual(dns_lookup(self.resolver), "192.0.2.53")
+            tag2 = get(2, static)
+            self.assertNotEqual(tag1, tag2)
+            self.assertEqual(submit(tag1, dhcp, last)[0], 412)
+            self.assertEqual(submit(tag1, static, first)[2]["state"], "confirmed")
+            self.assertEqual(submit(tag1, dhcp, first)[0], 409)
+
+            self.lab.peer_command("stop", "stopped")
+            self.assertIn(submit(tag2, dhcp, failed)[0], (200, 202))
+            final(failed, "rolled_back", "3", "4")
+            tag4 = get(4, static)
+            self.assertIn("192.0.2.2", self.addresses(WAN))
+            [route] = ip_json("-4", "route", "show", "default")
+            self.assertEqual((route["dev"], route["gateway"]), (WAN, "192.0.2.1"))
+            self.assertEqual(self.resolver.read_text().strip(), "nameserver 192.0.2.1")
+            self.lab.peer_command("start", "started")
+            self.assertEqual(dns_lookup(self.resolver), "192.0.2.53")
+            self.assertIn(submit(tag4, dhcp, last)[0], (200, 202))
+            final(last, "confirmed", "5")
+            self.assert_lease()
+            tag5 = get(5, dhcp)
+            self.finish(manager)
+            manager = start_manager()
+            self.assertEqual(get(5, dhcp, reconnect=True), tag5)
+            final(failed, "rolled_back", "3", "4")
+            final(last, "confirmed", "5")
+
+            self.event(agent, "registered")
+            self.apply(manager)
+            self.event(agent, "applied")
+            self.assert_lease()
+            to_static, interrupted, contender = (secrets.token_hex(16) for _ in range(3))
+            self.assertIn(submit(tag5, static, to_static)[0], (200, 202))
+            final(to_static, "confirmed", "6")
+            tag6 = get(6, static)
+            self.lab.peer_command("stop", "stopped")
+            self.assertIn(submit(tag6, dhcp, interrupted)[0], (200, 202))
+            self.assertGreater(self.event(agent, "discovering")["pid"], 0)
+            self.assertEqual(submit(tag6, dhcp, contender)[0], 409)
+            manager.kill()
+            manager.wait(timeout=5)
+            manager = start_manager()
+            final(interrupted, "rolled_back", "7", "8", reconnect=True)
+            get(8, static)
+            self.assertIn("192.0.2.2", self.addresses(WAN))
+            self.lab.peer_command("start", "started")
+            self.assertEqual(dns_lookup(self.resolver), "192.0.2.53")
+            print("verified LAN HTTPS, DHCP-static-DHCP, CAS/replay, and rollback including interrupted apply", flush=True)
+            self.finish(agent)
+            self.finish(manager)
+
+        def test_wan_schema2_firewall(self):
+            from network_wan_v2_scenario import exercise
+            exercise(self, MANAGER, HARDWARE, tunnel=False)
+
+        def test_wan_schema2_ipsec(self):
+            from network_wan_v2_scenario import exercise
+            exercise(self, MANAGER, HARDWARE, tunnel=True)
+
         def test_dhcp_dns_renew_idempotence_static_and_disable(self):
             manager, agent = self.manager(), self.agent()
             self.apply(manager)
@@ -446,6 +648,151 @@ def run_integration(root, supervisor, tag, arguments):
                     self.assertNotIn("UP", ip_json("link", "show", "dev", WAN)[0]["flags"])
             self.finish(agent)
             self.finish(manager)
+
+        def test_network_observed_https(self):
+            source = SCRIPT.parents[2]
+            sys.path.insert(0, str(source / "tests/pl10"))
+            from https_test import Gateway
+
+            self.lab.ip("link", "set", "dev", "lo", "up")
+            subprocess.run([str(MANAGER), "network-reader-key", str(self.keys)], check=True, timeout=5)
+
+            def start_manager():
+                owner = self.start(MANAGER, "serve-network-read", self.endpoint, self.keys, self.store,
+                                   self.keys / "network-web.public", HARDWARE.parent, self.network)
+                self.event(owner, "listening")
+                return owner
+
+            manager = start_manager()
+            subprocess.run([str(MANAGER), "probe-network-reader", str(self.endpoint), str(self.keys)], check=True, timeout=12)
+            web_root = self.base / "web"
+            web_root.mkdir(mode=0o700)
+            gateway = Gateway(web_root, Path(os.environ["PL10_OBSERVED_WEB"]), Path(os.environ["PL10_OBSERVED_IPC"]),
+                              source, "", ttl=120, idle=90, start_runtime=False,
+                              network_endpoint={"endpoint_directory": str(self.endpoint),
+                                                "secret_key_file": str(self.keys / "network-web.secret"),
+                                                "public_key_file": str(self.keys / "network-web.public"),
+                                                "server_key_file": str(self.keys / "server.public")})
+            self.addCleanup(gateway.close)
+            route = "/api/v2/network"
+            self.assertEqual(gateway.request(route)[0], 401)
+            denied = gateway.login("denied")
+            self.assertEqual(gateway.request(route, cookie=denied)[0], 403)
+            reader = gateway.login()
+
+            def wait_for(predicate, timeout=8):
+                deadline = time.monotonic() + timeout
+                while True:
+                    code, headers, body = gateway.request(route, cookie=reader)
+                    self.assertEqual(headers["cache-control"], "no-store")
+                    self.assertEqual(body["schema_version"], 2)
+                    if code == 200 and predicate(body["snapshot"]):
+                        return body["snapshot"]
+                    self.assertIn(code, (200, 429, 503, 504), body)
+                    self.assertLess(time.monotonic(), deadline, (code, body))
+                    time.sleep(0.5)
+
+            def observed_port(view, port_id):
+                return next(row for row in view["observed_ipv4"]["ports"] if row["id"] == port_id)
+
+            initial = wait_for(lambda view: view["observed_ipv4"]["state"] == "unavailable")
+            self.assertIsNone(observed_port(initial, "eth_wan")["address"])
+            agent = self.agent()
+            self.apply(manager)
+            pid = self.event(agent, "discovering")["pid"]
+            self.applied(manager, agent, 1)
+            self.assert_lease()
+            dhcp = wait_for(lambda view: observed_port(view, "eth_wan")["address"] == "192.0.2.20")
+            self.assertEqual(observed_port(dhcp, "eth_wan"), {
+                "id": "eth_wan", "state": "current", "address": "192.0.2.20", "prefix": 24, "gateway": "192.0.2.1"
+            })
+            self.assertEqual(observed_port(dhcp, "eth_lan")["address"], "198.51.100.2")
+            self.assertEqual(dhcp["observed_ipv4"]["dns"]["servers"], ["192.0.2.1"])
+            self.assertLess(int(dhcp["observed_ipv4"]["age_ns"]), 3_000_000_000)
+            self.assertEqual(dhcp["observed_ipv4"]["dns"]["source_port_id"], "eth_wan")
+
+            self.signal_client(agent, pid, signal.SIGUSR1)
+            self.event(agent, "lease_renewed")
+            self.lab.peer_command("stop", "stopped")
+            self.lab.peer_command("start-alt-dns", "started")
+            self.signal_client(agent, pid, signal.SIGUSR1)
+            # NT02 withdraws a changed lease in the plain DHCP backend. A new
+            # apply verifies the new resolver before the API can expose it.
+            self.event(agent, "lease_lost")
+            self.assert_wan_lost()
+            transition = wait_for(lambda view: observed_port(view, "eth_wan")["address"] is None)
+            self.assertIsNone(observed_port(transition, "eth_wan")["gateway"])
+            self.apply(manager)
+            pid = self.event(agent, "discovering")["pid"]
+            self.applied(manager, agent, 1)
+            renewed = wait_for(lambda view: view["observed_ipv4"]["dns"]["servers"] == ["192.0.2.1", "192.0.2.54"])
+            self.assertEqual(renewed["generation"], dhcp["generation"])
+            self.assertEqual(dns_lookup(self.resolver, ("192.0.2.1", "192.0.2.54")), "192.0.2.53")
+
+            self.signal_client(agent, pid, signal.SIGKILL)
+            self.event(agent, "lease_lost")
+            self.assert_wan_lost()
+            lost = wait_for(lambda view: observed_port(view, "eth_wan")["address"] is None)
+            self.assertIsNone(observed_port(lost, "eth_wan")["gateway"])
+            self.assertNotIn("192.0.2.54", lost["observed_ipv4"]["dns"]["servers"] or [])
+
+            static = json.loads((FIXTURES / "static-2eth.json").read_text())
+            static["ethernet"][0]["ipv4"]["dns"] = ["192.0.2.1"]
+            self.save(manager, static)
+            pending = wait_for(lambda view: view["revision"] != dhcp["revision"])
+            self.assertEqual(pending["observed_ipv4"]["state"], "unavailable")
+            self.apply(manager)
+            self.applied(manager, agent, 2)
+            current = wait_for(lambda view: observed_port(view, "eth_wan")["address"] == "192.0.2.2")
+            self.assertEqual(observed_port(current, "eth_wan")["gateway"], "192.0.2.1")
+            self.lab.ip("-4", "route", "del", "default", "dev", WAN)
+            drift = wait_for(lambda view: observed_port(view, "eth_wan")["state"] == "unavailable")
+            self.assertIsNone(observed_port(drift, "eth_wan")["gateway"])
+            self.assertIsNone(drift["observed_ipv4"]["dns"]["servers"])
+            self.lab.ip("-4", "route", "add", "default", "via", "192.0.2.1", "dev", WAN, "proto", "static")
+            wait_for(lambda view: observed_port(view, "eth_wan")["gateway"] == "192.0.2.1")
+
+            gateway.close()
+            gateway.start_web()
+            reader = gateway.login()
+            after_web_restart = wait_for(lambda view: observed_port(view, "eth_wan")["address"] == "192.0.2.2")
+            self.assertEqual(after_web_restart["generation"], current["generation"])
+            agent.send_signal(signal.SIGSTOP)
+            try:
+                stopped = wait_for(lambda view: view["observed_ipv4"]["state"] in ("stale", "unavailable"), timeout=7)
+                self.assertEqual(stopped["revision"], current["revision"])
+                self.assertIsNone(observed_port(stopped, "eth_wan")["address"])
+            finally:
+                agent.send_signal(signal.SIGCONT)
+            self.finish(agent)
+            paused = wait_for(lambda view: view["observed_ipv4"]["state"] == "unavailable")
+            self.assertEqual(paused["generation"], current["generation"])
+            self.finish(manager)
+            time.sleep(0.55)
+            self.assertIn(gateway.request(route, cookie=reader)[0], (503, 504))
+            manager = start_manager()
+            different_inventory = self.base / "hardware-mismatch.json"
+            inventory = json.loads(HARDWARE.read_text())
+            inventory["profile_revision"] += 1
+            different_inventory.write_text(json.dumps(inventory))
+            different = self.agent(hardware=different_inventory)
+            self.apply(manager)
+            self.event(different, "failed")
+            no_match = wait_for(lambda view: view["apply_phase"] == "failed")
+            self.assertEqual(no_match["observed_ipv4"]["state"], "unavailable")
+            self.finish(different)
+            agent = self.agent()
+            self.apply(manager)
+            self.applied(manager, agent, 2)
+            recovered = wait_for(lambda view: observed_port(view, "eth_wan")["address"] == "192.0.2.2")
+            self.assertEqual(recovered["generation"], current["generation"])
+            time.sleep(0.55)
+            code, _, legacy = gateway.request("/api/v1/network", cookie=reader)
+            self.assertEqual(code, 200)
+            self.assertEqual(legacy["snapshot"]["observed_ipv4"], {"state": "unavailable", "age_ns": None})
+            self.finish(agent)
+            self.finish(manager)
+            print("Network v2 HTTPS: DHCP, DNS renew, lease loss, static, freshness, owner restart and v1 compatibility", flush=True)
 
         def test_wrong_peer_index_blocks_before_any_write(self):
             baseline = snapshot()
@@ -817,7 +1164,8 @@ def run_integration(root, supervisor, tag, arguments):
             self.finish(manager)
 
     selected = sys.argv[1:] or [name for name in unittest.defaultTestLoader.getTestCaseNames(NetworkDhcpProcess)
-                               if name != "test_real_lease_expiry"]
+                               if name not in ("test_real_lease_expiry", "test_network_observed_https", "test_wan_write_https",
+                                               "test_wan_schema2_firewall", "test_wan_schema2_ipsec")]
     suite = unittest.TestSuite(NetworkDhcpProcess(name) for name in selected)
     return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
@@ -845,11 +1193,18 @@ def main():
     root = Path(args[0]).resolve()
     if not all(binary.is_file() for binary in tools(root)):
         return 77
+    wan_schema2 = any(argument.startswith("test_wan_schema2_") for argument in args[1:])
+    if wan_schema2:
+        os.environ.setdefault("WAN2_CHARON", "/usr/lib/ipsec/charon")
+        os.environ.setdefault("WAN2_SWANCTL", "/usr/sbin/swanctl")
+        if not all(shutil.which(name) for name in ("nsenter", "tc", "nft", "ping")) or not all(
+                Path(os.environ.get(name, "")).is_file() for name in ("WAN2_CHARON", "WAN2_SWANCTL", "WAN2_AGENT")):
+            return 77
     supervisor = namespace()
     before, resolver = snapshot(), Path("/etc/resolv.conf").read_bytes()
     tag = secrets.token_hex(16)
     try:
-        timeout = 170 if "test_real_lease_expiry" in args else (100 if args[1:] else 30)
+        timeout = 170 if wan_schema2 or "test_real_lease_expiry" in args else (100 if args[1:] else 30)
         return subprocess.run([UNSHARE, "--net", "--", sys.executable, "-B", SCRIPT, "--dut",
                                root, tag, *map(str, supervisor), *args[1:]], timeout=timeout).returncode
     finally:

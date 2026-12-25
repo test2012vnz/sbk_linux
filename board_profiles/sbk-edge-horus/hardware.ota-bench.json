@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "profile_id": "horus-r1-ota-bench",
+  "profile_revision": 1,
+  "environment": "lab",
+  "board": {"model": "sbk-edge-horus", "revision": "r1", "update_platform_id": "horus-r1-ota-bench"},
+  "rs485_ports": [
+    {"id": "rs485_1", "device": "/dev/ttyS2", "adapter": "linux_termios", "required": false,
+     "direction": {"backend": "kernel_rs485", "rts_active_high": true}},
+    {"id": "rs485_2", "device": "/dev/ttyS9", "adapter": "linux_termios", "required": false,
+     "direction": {"backend": "kernel_rs485", "rts_active_high": true}}
+  ],
+  "ethernet_ports": [
+    {"id": "eth_wan", "match": {"name": "eth0"}, "required": true},
+    {"id": "eth_lan", "match": {"name": "eth1"}, "required": true}
+  ],
+  "wifi": {"present": false}, "bluetooth": {"present": false}, "cellular": {"present": false},
+  "rtc": {"present": false}, "watchdog": {"present": false},
+  "digital_inputs": [], "digital_outputs": [], "analog_inputs": [], "can_ports": [],
+  "resource_limits": {"max_configured_devices": 32, "max_tcp_connections": 16, "max_pending_control_requests": 32}
+}

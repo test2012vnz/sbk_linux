@@ -3,6 +3,7 @@
 #include "boot-effect-lab-wire.h"
 #include "boot-commit-lab-wire.h"
 #include "boot_effect_record.hpp"
+#include "rauc_record_publication.hpp"
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <algorithm>
@@ -69,6 +70,22 @@ inline std::string environment() {
         if (count < 0 && errno == EINTR) { continue; } need(count > 0, "NOR read"); offset += static_cast<std::size_t>(count); }
     return out;
 }
+// Expensive archive/image hashing must not carry a stale 500 ms boot view
+// into admission. Reobserve the same boot/devices and the complete NOR sector.
+inline std::shared_ptr<const native::ObservedLinuxBoot> reobserve_boot(const native::NorBootPolicy& policy,
+        const native::ObservedLinuxBoot& previous, std::string_view sector, const update::UpdateWindow& window) {
+    auto observed = native::capture_linux_nor_boot(policy, window);
+    need(observed.boot != nullptr, "fresh Root boot capture");
+    const auto& before = previous.facts();
+    const auto& after = observed.boot->facts();
+    need(before.boot == after.boot && before.current_slot == after.current_slot &&
+         before.current_bootname == after.current_bootname && before.root_major == after.root_major &&
+         before.root_minor == after.root_minor && before.mtd_major == after.mtd_major &&
+         before.mtd_minor == after.mtd_minor && before.order == after.order && before.attempts == after.attempts &&
+         environment() == sector && observed.boot->check(window) == native::ReleaseFilesError::none,
+         "Root boot or NOR changed during verification");
+    return std::move(observed.boot);
+}
 inline Map variables(std::string_view bytes) {
     bytes = bytes.substr(0, SBK_LAB_ENV_BYTES);
     const std::array<std::string, 2> slots{"A", "B"};
@@ -86,8 +103,28 @@ inline void save(int directory, const std::string& name, const Json& value) {
     Fd fd(::openat(directory, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)); need(fd.get() >= 0, "journal create");
     write_all(fd.get(), text); need(!::fsync(fd.get()) && !::fsync(directory), "journal durability");
 }
-inline std::string read_record_bytes(int directory, const std::string& name) {
+inline bool record_exists(int directory, const std::string& name,
+                          const rauc_record_publication::Publisher* publisher = nullptr) {
+    if (rauc_record_publication::logical_read(publisher, directory, name)) { return true; }
+    struct stat stamp{};
+    if (!::fstatat(directory, name.c_str(), &stamp, AT_SYMLINK_NOFOLLOW)) { return true; }
+    need(errno == ENOENT, "journal lookup");
+    return false;
+}
+inline std::vector<std::string> journal_names(int directory, std::size_t maximum,
+                                              const rauc_record_publication::Publisher* publisher = nullptr) {
+    std::vector<std::string> names;
+    const auto path = "/proc/self/fd/" + std::to_string(directory);
+    for (const auto& item : std::filesystem::directory_iterator(path)) {
+        need(names.size() < maximum, "journal scan quota");
+        names.push_back(item.path().filename().string());
+    }
+    return rauc_record_publication::merge_names(std::move(names), publisher, maximum);
+}
+inline std::string read_record_bytes(int directory, const std::string& name,
+                                     const rauc_record_publication::Publisher* publisher = nullptr) {
     need(!name.empty() && name.size() <= 128 && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-.") == name.npos && name.ends_with(".json"), "record leaf");
+    if (auto bytes = rauc_record_publication::logical_read(publisher, directory, name)) { return std::move(*bytes); }
     Fd fd(::openat(directory, name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)); struct stat before{}, after{};
     need(fd.get() >= 0 && !::fstat(fd.get(), &before) && S_ISREG(before.st_mode) && before.st_uid == 0 && !(before.st_mode & 077) && before.st_nlink == 1 && before.st_size > 0 && before.st_size <= 4096, "protected journal file");
     std::string bytes(static_cast<std::size_t>(before.st_size), '\0'); std::size_t offset{};
@@ -98,8 +135,9 @@ inline std::string read_record_bytes(int directory, const std::string& name) {
         before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec && before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec, "record changed");
     return bytes;
 }
-inline Json load_record(int directory, const std::string& name, boot_effect_record::Kind kind) {
-    auto value = boot_effect_record::parse(read_record_bytes(directory, name), kind); need(value.has_value(), "record schema"); return std::move(*value);
+inline Json load_record(int directory, const std::string& name, boot_effect_record::Kind kind,
+                        const rauc_record_publication::Publisher* publisher = nullptr) {
+    auto value = boot_effect_record::parse(read_record_bytes(directory, name, publisher), kind); need(value.has_value(), "record schema"); return std::move(*value);
 }
 struct Child {
     pid_t pid{-1};
@@ -112,8 +150,8 @@ struct Child {
             while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
         }
     }
-    int join() {
-        const auto end = std::chrono::steady_clock::now() + 6s; int status{};
+    int join(std::chrono::steady_clock::time_point end=std::chrono::steady_clock::now()+6s) {
+        int status{};
         for (;;) { const auto result = ::waitpid(pid, &status, WNOHANG); if (result == pid) { pid = -1; need(WIFEXITED(status), "child signal"); return WEXITSTATUS(status); }
             need(result == 0 || (result < 0 && errno == EINTR), "wait child"); need(std::chrono::steady_clock::now() < end, "child timeout"); std::this_thread::sleep_for(5ms); }
     }
@@ -144,9 +182,40 @@ inline void request_from(int channel, pid_t child, sbk_lab_guard_request& reques
     const auto* credential = CMSG_FIRSTHDR(&message); need(credential && credential->cmsg_level == SOL_SOCKET && credential->cmsg_type == SCM_CREDENTIALS && credential->cmsg_len == CMSG_LEN(sizeof(ucred)), "kernel credentials");
     ucred peer{}; std::memcpy(&peer, CMSG_DATA(credential), sizeof(peer)); need(peer.pid == child && peer.uid == 0 && peer.gid == 0, "child identity");
 }
+struct RollingNorReadback {
+    std::string operation, boot, action, before_sha256, after_sha256;
+};
+
+class RollingGrant final {
+public:
+    void latch_attempt() {
+        need(!attempted_, "rolling health grant already attempted");
+        attempted_ = true;
+    }
+    void record_quiescent_readback(RollingNorReadback observed) {
+        need(attempted_ && !readback_, "rolling health readback is not from the one grant attempt");
+        readback_ = std::move(observed);
+    }
+    bool attempted() const noexcept { return attempted_; }
+    const std::optional<RollingNorReadback>& readback() const noexcept { return readback_; }
+private:
+    bool attempted_{};
+    std::optional<RollingNorReadback> readback_;
+};
+
+// A rolling grant ends at the quiescent NOR readback. Journal completion
+// belongs to the authenticated storage-only inspector, even if the original
+// grant still has time left. Other callers keep their synchronous receipt.
+inline void complete_health_readback(RollingGrant* rolling, RollingNorReadback readback,
+        const std::function<void()>& persist_legacy) {
+    if (rolling) { rolling->record_quiescent_readback(std::move(readback)); }
+    else { persist_legacy(); }
+}
+
 struct LabBinding {
     using Prepare = std::function<void(const Json&, std::string_view, std::string_view)>;
     using Persist = std::function<void(const Json&)>;
+    using Timing = std::function<void(const char*)>;
     std::array<unsigned char, 16> operation{};
     update::ClockPair issued{};
     std::int64_t deadline_ms{};
@@ -158,7 +227,23 @@ struct LabBinding {
     std::function<void(const update::UpdateWindow&)> before_grant;
     Prepare prepare_health;
     Persist persist_health;
+    Timing grant_timing;
+    std::stop_token grant_stop;
+    RollingGrant* rolling_grant{};
+    const rauc_record_publication::Publisher* health_records{};
 };
+inline update::UpdateWindow confirmation_source_window(Clock& clock,const LabBinding* binding) {
+    if(binding&&binding->context){return {clock,binding->issued,binding->deadline_ms,5,{}};}
+    return window(clock);
+}
+inline bool same_confirmation_boot(const platform::linux::LinuxBootFacts& before,const platform::linux::LinuxBootFacts& after) {
+    return after.sampled_ms>=before.sampled_ms&&before.boot==after.boot&&before.current_slot==after.current_slot&&
+        before.current_bootname==after.current_bootname&&before.root_serial==after.root_serial&&before.mtd_name==after.mtd_name&&
+        before.root_major==after.root_major&&before.root_minor==after.root_minor&&before.mtd_major==after.mtd_major&&
+        before.mtd_minor==after.mtd_minor&&before.mtd_bytes==after.mtd_bytes&&before.erase_bytes==after.erase_bytes&&
+        before.environment_bytes==after.environment_bytes&&before.environment_offset==after.environment_offset&&
+        before.order==after.order&&before.attempts==after.attempts;
+}
 inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edge::platform::linux::NorBootPolicy& policy, std::string_view boot, const std::string& scenario, const LabBinding* binding = nullptr) {
     if (binding && binding->journal_version >= 4) {
         need(binding->context.has_value() && static_cast<bool>(binding->before_grant) && binding->cancellation >= 0, "native scoped grant required");
@@ -167,6 +252,7 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
         need(static_cast<bool>(binding->prepare_health) && static_cast<bool>(binding->persist_health), "planned health journal required");
     }
     const auto initial = environment(); const auto before_hash = hash(initial.data(), initial.size()); auto expected = variables(initial);
+    const auto grant_stamp = [&](const char* phase) { if (binding && binding->grant_timing) { binding->grant_timing(phase); } };
     std::array<unsigned char, 16> operation{};
     if (binding) { operation = binding->operation; } else { need(::RAND_bytes(operation.data(), static_cast<int>(operation.size())) == 1, "operation entropy"); }
     const auto op = hs(operation); need(boot_effect_record::hex(op, 32), "operation identity");
@@ -183,7 +269,9 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
     need(!::setsockopt(server.get(), SOL_SOCKET, SO_PASSCRED, &yes, sizeof(yes)), "credentials option");
     const auto log_file = "/run/guard-" + prefix + scenario + ".log"; auto log = high(::open(log_file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
     auto now = clock.now(); need(now.has_value(), "clock"); if (binding) { now = binding->issued; }
-    const auto source_window = window(clock); const auto source = sbk::edge::platform::linux::capture_linux_nor_boot(policy, source_window); need(source.boot != nullptr, "native context");
+    const auto source_window = confirmation_source_window(clock,binding);
+    auto source = sbk::edge::platform::linux::capture_linux_nor_boot(policy, source_window); need(source.boot != nullptr, "native context");
+    const auto original_boot=source.boot->facts();
     Child requester;
     if (scenario == "requester-exited") { requester.pid = ::fork(); need(requester.pid >= 0, "requester fork"); if (!requester.pid) { for (;;) { (void)::pause(); } } }
     const auto reference_pid = requester.pid > 0 ? requester.pid : ::getpid();
@@ -232,15 +320,30 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
                 else { save(journal, prefix + "intent.json", intent); }
                 if (binding && binding->prepare_health) { binding->prepare_health(intent, initial, proposed_sector); }
             }
+            if(binding&&binding->context){
+                // Journal I/O can outlive a native observation's freshness.
+                // Re-observe within the same original request, without moving
+                // its issued time/deadline or accepting a changed preimage.
+                auto fresh=sbk::edge::platform::linux::capture_linux_nor_boot(policy,source_window);
+                need(fresh.boot&&same_confirmation_boot(original_boot,fresh.boot->facts())&&environment()==initial,
+                     "scoped native context changed during journal I/O");
+                source=std::move(fresh);
+            }
             need(source.boot->check(source_window) == sbk::edge::platform::linux::ReleaseFilesError::none, "native context expired during journal I/O");
             if (binding && binding->before_grant) {
-                const update::UpdateWindow original{clock, binding->issued, binding->deadline_ms, 5, {}};
+                const update::UpdateWindow original{clock, binding->issued, binding->deadline_ms, 5, binding->grant_stop};
                 need(original.live(), "original confirmation window expired");
                 binding->before_grant(original);
                 need(original.live() && source.boot->check(source_window) == sbk::edge::platform::linux::ReleaseFilesError::none, "confirmation context expired before grant");
+                if (binding->rolling_grant) {
+                    need(environment() == initial && original.live(), "rolling health NOR preimage or deadline changed before grant");
+                }
             }
+            grant_stamp("preimage_ready");
+            if (binding && binding->rolling_grant) { binding->rolling_grant->latch_attempt(); }
             child.permit_sent = true; // Conservative even if send reports an ambiguous failure.
             need(::send(server.get(), &reply, sizeof(reply), MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(sizeof(reply)), "grant reply");
+            grant_stamp("sent");
             if (before_commit_cut) {
                 pollfd wait{barrier.get(), POLLIN, 0}; need(::poll(&wait, 1, 3000) > 0 && (wait.revents & POLLIN), "precommit event deadline");
                 sbk_lab_commit_event event{}; alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(ucred))> ancillary{};
@@ -285,15 +388,23 @@ inline std::string exercise(int journal, int lease, Clock& clock, const sbk::edg
         // Treat the completion ACK as lost: only exact readback resolves success.
         const auto proposed_sector = std::string(reinterpret_cast<const char*>(request.proposed), sizeof(request.proposed)) + initial.substr(SBK_LAB_ENV_BYTES);
         need(variables(after) == expected && after == proposed_sector, "positive readback/tail");
+        const auto after_sha = hs(hash(after.data(), after.size()));
+        grant_stamp("nor_readback");
         if (binding && binding->crash_after_readback) { ::_exit(86); }
-        Json receipt{{"format", "sbk.edge.nor-guard-lab-receipt"}, {"version", binding ? binding->journal_version : 2}, {"action", action}, {"operation", op}, {"boot", boot}, {"after", hs(hash(after.data(), after.size()))},
-            {"resolved_by_readback", true}, {"child_quiesced", true}, {"completion_ack_used", false}, {"effect_dispatches", 1}, {"observed_exit", code}, {"reconciled", false}, {"install_authority", false}};
-        if (binding && binding->context) { receipt["context"] = *binding->context; }
-        if (binding && binding->journal_version == 5) {
-            receipt = boot_effect_record::recovery_receipt(load_record(journal, prefix + "intent.json", boot_effect_record::Kind::intent));
-        }
-        if (binding && binding->persist_health) { binding->persist_health(receipt); }
-        else { save(journal, prefix + "receipt.json", receipt); }
+        complete_health_readback(binding ? binding->rolling_grant : nullptr,
+                {op, std::string(boot), action, hs(before_hash), after_sha}, [&] {
+            Json receipt{{"format", "sbk.edge.nor-guard-lab-receipt"}, {"version", binding ? binding->journal_version : 2},
+                {"action", action}, {"operation", op}, {"boot", boot}, {"after", after_sha},
+                {"resolved_by_readback", true}, {"child_quiesced", true}, {"completion_ack_used", false},
+                {"effect_dispatches", 1}, {"observed_exit", code}, {"reconciled", false}, {"install_authority", false}};
+            if (binding && binding->context) { receipt["context"] = *binding->context; }
+            if (binding && binding->journal_version == 5) {
+                receipt = boot_effect_record::recovery_receipt(load_record(journal, prefix + "intent.json",
+                    boot_effect_record::Kind::intent, binding->health_records));
+            }
+            if (binding && binding->persist_health) { binding->persist_health(receipt); }
+            else { save(journal, prefix + "receipt.json", receipt); }
+        });
     } else {
         need(code != 0 && initial == after, "denied operation changed NOR");
         const auto diagnostic = read_file(log_file.c_str(), 8192); need(diagnostic.find("SBK guarded NOR: denied before first erase") != diagnostic.npos, "specific guard denial");

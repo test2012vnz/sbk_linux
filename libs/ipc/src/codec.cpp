@@ -52,6 +52,9 @@ void write_record(const ResourceRecord& in, wr::ResourceRecord& out) {
     out.set_observation_age_ns(static_cast<std::uint64_t>(in.observation_age_ns));
     if (in.last_progress_age_ns) { out.set_last_progress_age_ns(static_cast<std::uint64_t>(*in.last_progress_age_ns)); }
     if (in.simulated_link) { out.set_simulated_link(static_cast<wr::LinkState>(*detail::to_wire(*in.simulated_link))); }
+    if (in.admin_up) { out.set_admin_up(*in.admin_up); }
+    if (in.observed_carrier) { out.set_observed_carrier(static_cast<wr::LinkState>(*detail::to_wire(*in.observed_carrier))); }
+    if (in.node_present) { out.set_node_present(*in.node_present); }
 }
 ResourceRecord read_record(const wr::ResourceRecord& in) {
     need(in.has_key() && in.has_required() && in.has_resolution() && in.has_availability() && in.has_health() && in.has_observation_age_ns());
@@ -63,6 +66,9 @@ ResourceRecord read_record(const wr::ResourceRecord& in) {
     out.observation_age_ns = time_value(in.observation_age_ns());
     if (in.has_last_progress_age_ns()) { out.last_progress_age_ns = time_value(in.last_progress_age_ns()); }
     if (in.has_simulated_link()) { out.simulated_link = domain_enum<domain::LinkState>(in.simulated_link()); }
+    if (in.has_admin_up()) { out.admin_up = in.admin_up(); }
+    if (in.has_observed_carrier()) { out.observed_carrier = domain_enum<domain::LinkState>(in.observed_carrier()); }
+    if (in.has_node_present()) { out.node_present = in.node_present(); }
     return out;
 }
 void write_snapshot(const Snapshot& in, wr::Snapshot& out) {
@@ -82,6 +88,8 @@ void write_snapshot(const Snapshot& in, wr::Snapshot& out) {
     for (auto it = sorted.begin(); it != end; ++it) { write_record(**it, *out.add_resources()); }
     out.set_simulated(in.provenance.simulated); out.set_resources_verified(in.provenance.resources_verified);
     out.set_ready_for_control(in.provenance.ready_for_control);
+    if (in.linux_observer) { out.set_linux_observer(true); }
+    if (in.production_ports) { out.set_production_ports(true); }
 }
 Snapshot read_snapshot(const wr::Snapshot& in) {
     need(in.has_view() && in.has_profile_id() && in.has_profile_revision() && in.has_profile_schema_version() &&
@@ -93,6 +101,10 @@ Snapshot read_snapshot(const wr::Snapshot& in) {
     out.lifecycle = domain_enum<domain::RuntimeLifecycle>(in.lifecycle()); out.snapshot_age_ns = time_value(in.snapshot_age_ns());
     out.snapshot_max_age_ns = time_value(in.snapshot_max_age_ns()); out.resource_max_age_ns = time_value(in.resource_max_age_ns());
     out.provenance = {in.simulated(), in.resources_verified(), in.ready_for_control()};
+    need(!in.has_linux_observer() || in.linux_observer());
+    out.linux_observer = in.linux_observer();
+    need(!in.has_production_ports() || in.production_ports());
+    out.production_ports = in.production_ports();
     out.resources.reserve(static_cast<std::size_t>(in.resources_size()));
     for (const auto& resource : in.resources()) { out.resources.push_back(read_record(resource)); }
     return out;

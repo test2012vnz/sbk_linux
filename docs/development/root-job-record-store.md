@@ -5,10 +5,67 @@ platform strict extent đã đạt ngày04/12/2026. Chưa nối native foregroun
 capability hoặc activation lease; không dùng CP1 thay whole-job authority.
 
 RootJobRecordStore nhận container DurableFiles đã private/locked; mỗi job mở
-child `job-<reservation_id>` với lock riêng. Một active session, default4/hard32
+child `job-<reservation_id>` với lock riêng. Một session ghi, default4/hard32
 retained/partial jobs; không implicit cleanup/GC. Session outlives store được
 invalidate/đóng resources khi stop; scope và inventory immutable vẫn có lifetime
 theo handle, valid() chỉ atomic, không cấp grant. I/O/stop dùng serial owner.
+
+`open_retained(current_reservation)` mở các reservation còn lại dưới cùng
+container lock. Mỗi handle kiểm canonical manifest với ID của thư mục, root,
+owner lock và inode gốc. Consumer gọi `capture` để kiểm bytes/extent của
+từng hồ sơ theo ngân sách. Handle lịch sử chỉ đọc, bỏ floor dành cho thao
+tác ghi và từ chối cả exact retry qua `put`. Phải nhả các handle lịch sử
+trước `create`. `stop` thu hồi cả handle ghi và đọc. Manifest và envelope
+vẫn dùng version 1.
+
+`inspect_inventory` kiểm kê container khi các session đã nhả. Mỗi thư mục
+chiếm một chỗ quota. Nếu manifest, scope, inode, envelope và extent chưa ghi
+đều kiểm được, báo cáo có scope và tổng dung lượng đã khai báo khi reserve.
+Khi kiểm không đủ, chỉ giữ reservation ID và vẫn tính quota. Kết quả đọc
+có giới hạn, dùng từng record một và dựa trên cùng owner lock. `open_retained`
+với ID rỗng mở toàn bộ lịch sử khi vắng writer. Lệnh
+[kiểm kê COW](native-journal-fixed-slots.md#kiểm-kê-reservation-trước-rollover)
+dùng hai API để ghép dung lượng và lineage.
+
+`check` và strict `capture(..., verify_unused_extents)` gom các record còn zero vào một
+batch kiểm chứng read-only dưới owner lease. Chỉ trả snapshot sau khi mọi
+inode/parent/lock, byte zero và extent trong batch được kiểm đủ; lỗi ở một
+record trả lỗi và không có partial view. Không cần đọc lại cùng byte zero
+qua cả verifier nội dung và verifier unused. Capture thường và `read` vẫn
+kiểm inode/byte, không tuyên bố đã kiểm extent. Không cấp thêm dung lượng hoặc sync,
+không đổi manifest/envelope v1 hoặc quyền ghi/recovery.
+
+`RootJobRecordSession::inspect_retention_binding` đo trực tiếp trên session
+dưới khóa kho và reservation. Kết quả gồm identity của kho, khóa, thư mục
+reservation, manifest, SHA manifest và SHA của chuỗi record theo thứ tự
+manifest. Phép đo dùng cùng verifier với inventory, kiểm namespace trước
+và sau khi đọc. Mapped journal dùng binding này để đối chiếu reservation
+còn hiện diện trong tập thu hồi đã commit của checkpoint v2.
+
+#### Vòng đời thu hồi record reservation
+
+`reclaim_retired` là API dành cho Root maintenance đã có checkpoint v2
+commit. Nó đối chiếu đầy đủ identity và SHA record khi reservation còn ở
+tên gốc, sau đó chuyển nguyên thư mục sang `job-<id>.retiring` bằng rename
+không ghi đè. Parent được sync trước khi xóa bất kỳ tệp con nào.
+
+Khi mở lại, Root đối chiếu inode của kho, khóa và reservation, xác minh
+manifest rồi kiểm mọi tệp còn lại theo identity trong manifest. Nó xóa
+record trước, sync thư mục, rồi xóa manifest và khóa theo thứ tự. Root
+sync lại parent sau khi bỏ tên thư mục. Lần chạy lại sau khi tên đã vắng
+mặt vẫn sync parent. Thư mục còn ở tên `.retiring` tiếp tục tính quota và
+chặn cấp reservation mới. Journal dùng danh sách từ bank v2 để đối chiếu
+chính xác tên và inode trước khi bỏ qua thư mục đang thu hồi.
+
+Policy và lệnh maintenance thu hồi cả ledger, record, reference và archive
+thuộc phần tích hợp Root. Manifest, envelope và tên reservation thông
+thường vẫn dùng định dạng hiện hành.
+
+`probe_reservation` chỉ đọc các tên trong container để kiểm số chỗ trước
+khi một kho khác cấp tài nguyên. `conflict` nghĩa là ID đã tồn tại. Luồng
+reserve mở lại ID đó bằng toàn bộ request và kiểm record/extent ở trạng
+thái chưa sử dụng trước khi cấp metadata. Kết quả probe đo quota thư mục
+tại chỗ, còn việc ghi mới vẫn phải kiểm floor và allocation thật.
 
 Manifest JSON format `sbk.edge.root-job-records` v1<=64KiB bind full resource
 scope/specs/container/root/lock/parent/file IDs. Scope chỉ DTO, Root native owner

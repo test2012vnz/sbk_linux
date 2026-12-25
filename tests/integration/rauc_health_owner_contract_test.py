@@ -35,7 +35,13 @@ class NativeOwnerContract(unittest.TestCase):
         cls.temporary.cleanup()
 
     def test_host_rejects_every_role_before_native_device_or_state_access(self):
-        for arguments in ([], ['--serve', '/nonexistent.json'], ['--updater', 'a' * 32, '2', 'enroll'], ['--device=/dev/anything'],
+        for arguments in ([], ['--serve', '/nonexistent.json'], ['--serve-config-generation', '/nonexistent.json'],
+                          ['--serve-config-target', '/nonexistent.json'], ['--serve-config-fallback', '/nonexistent.json'],
+                          ['--inspect-config-window', '/nonexistent.json'],
+                          ['--bootstrap-config-window', '/nonexistent.json'],
+                          ['--serve-config-window-target', '/nonexistent.json'],
+                          ['--serve-config-window-fallback', '/nonexistent.json'],
+                          ['--updater', 'a' * 32, '2', 'enroll'], ['--device=/dev/anything'],
                           ['--reader-support', '--serve', '/nonexistent.json'], ['--reader-support', '--reader-support'],
                           ['--reader-support=/nonexistent.json']):
             result = subprocess.run([str(BINARY), *arguments], capture_output=True, timeout=3)
@@ -66,6 +72,21 @@ class NativeOwnerContract(unittest.TestCase):
         self.assertIn('NOTE', headers)
         self.assertIn('.note.sbk.edge.root-readers', headers)
         self.assertIn('SBKEDGE', notes)
+        window_section = '.note.sbk.edge.health-window'
+        lineage_section = '.note.sbk.edge.lineage-checkpoint'
+        if BINARY.name.endswith('-window-lab'):
+            self.assertIn(window_section, headers)
+            declaration = subprocess.check_output(['readelf', '-p', window_section, str(self.stripped)], text=True, timeout=3)
+            self.assertIn('sbk.edge.native-health-window:1;sbk.edge.qemu.health-checkpoint:1', declaration)
+        else:
+            self.assertNotIn(window_section, headers)
+        if BINARY.name.endswith(('-window-lab', '-dispatch-v2-lab')):
+            self.assertIn(lineage_section, headers)
+            declaration = subprocess.check_output(['readelf', '-p', lineage_section, str(self.stripped)], text=True, timeout=3)
+            version = 3 if BINARY.name.endswith('-window-lab') else 2
+            self.assertIn(f'sbk.edge.qemu.lineage-checkpoint:{version}', declaration)
+        else:
+            self.assertNotIn(lineage_section, headers)
 
     def test_generation_declaration_matches_the_owner_capability_after_strip(self):
         with self.stripped.open('rb') as file:

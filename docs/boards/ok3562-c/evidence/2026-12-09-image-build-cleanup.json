@@ -1,0 +1,3666 @@
+{
+  "requested": "User: dọn dẹp tất cả các file build image",
+  "date": "2026-12-09",
+  "status": "evidence-archived-and-verified",
+  "artifact_root": "E:\\NamNN\\sbk_linux\\build\\boards\\ok3562-c\\artifacts",
+  "before_files": 779,
+  "before_bytes": 5156894784.0,
+  "archive": "E:\\NamNN\\sbk_linux\\docs\\boards\\ok3562-c\\evidence\\2026-12-09-image-build-evidence.zip",
+  "archive_bytes": 35649824,
+  "archive_sha256": "980765a9d090a24ced52dc6465b2527daf7c2d25544f9ef3abb9f0de86022c32",
+  "archived_entries": [
+    {
+      "path": "b1-factory-layout-check.log",
+      "bytes": 1143,
+      "sha256": "df4d2824923375d571db6a50e6f1477d994a4d5d9abbc318005a2e0961f89d01"
+    },
+    {
+      "path": "b1-jammy-01-launch.log",
+      "bytes": 322,
+      "sha256": "f39842ecf65ff9b5e59ea563a30afba7e55888c0310385cf02554dff8419bca6"
+    },
+    {
+      "path": "b1-jammy-01-packages.tsv",
+      "bytes": 53097,
+      "sha256": "10e26408035501e058b143cfe434f9aff764281227edfdbdd328f1a4a8c30ce1"
+    },
+    {
+      "path": "b1-jammy-02-launch.log",
+      "bytes": 322,
+      "sha256": "cfb3abe91218ab5676f136a9e9533ff43ee868374421e7351d68d96a11077718"
+    },
+    {
+      "path": "b1-jammy-02-packages.tsv",
+      "bytes": 53097,
+      "sha256": "10e26408035501e058b143cfe434f9aff764281227edfdbdd328f1a4a8c30ce1"
+    },
+    {
+      "path": "b1-jammy-03-launch.log",
+      "bytes": 321,
+      "sha256": "36fdf9cf0b38e7ba4452936e0dcb8937175c1a61dde903c2e5974716b3728ab7"
+    },
+    {
+      "path": "b1-jammy-03-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b1-jammy-04-launch.log",
+      "bytes": 295,
+      "sha256": "c825809c3827979acc5fd841f92823844a621d0c324e1bbeac27872cad765b95"
+    },
+    {
+      "path": "b1-jammy-04-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b1-jammy-05-launch.log",
+      "bytes": 326,
+      "sha256": "6afa17879e82f044dbf3cea59e3033efd85fda05ccbf4fce6e6e2688d2c64fc7"
+    },
+    {
+      "path": "b1-jammy-05-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b1-jammy-prepare.log",
+      "bytes": 1048,
+      "sha256": "d60af612f3bddfaccf120f52473a1ccee56ddb33a18b05eae885251053e5f5cc"
+    },
+    {
+      "path": "b1-jammy-rootless.log",
+      "bytes": 146857,
+      "sha256": "0c846b480563dc59b0fd06b31178b56faa17087d8b88a261db82d1d286792f5d"
+    },
+    {
+      "path": "b1-verifier-stock-smoke.log",
+      "bytes": 3395,
+      "sha256": "28a3ed6dc69ebcfb87ee09cb5d130847e2d4677f780cfc5cc1ab2b0515c217e9"
+    },
+    {
+      "path": "b2-kernel-clean.log",
+      "bytes": 1204,
+      "sha256": "060203f20669cc22db0bca697079b6aa2928d7db3ff4bf0fcf74b0cf34accfb5"
+    },
+    {
+      "path": "b2-orphan-cleanup.json",
+      "bytes": 982,
+      "sha256": "abc29d62dddfb6ee48988bf994ffc8d0c3342e957ee33ef598857bbd7ef17abc"
+    },
+    {
+      "path": "b2-preflight-cleanup.json",
+      "bytes": 147,
+      "sha256": "37ec6a5bc071c55209fc9bca4679078c81a83ed969824d79e9d34a3effc7df5d"
+    },
+    {
+      "path": "b2-prepare-03.log",
+      "bytes": 1016,
+      "sha256": "85620f5e5bf5abfb3886d6a81d5b21b1f25b38267738803b9d54003f962e08db"
+    },
+    {
+      "path": "b2-prepare-07.log",
+      "bytes": 1016,
+      "sha256": "3183790f364c6dd06dc91bf7d8d5a19288957828e179ec47d470892642c5b249"
+    },
+    {
+      "path": "b2-prepare.log",
+      "bytes": 1016,
+      "sha256": "21bbc1715024056c090cea84b6040a2db5bfbfdf86e63da6cc33765422b597e0"
+    },
+    {
+      "path": "b2-sbk-01-launch.log",
+      "bytes": 67,
+      "sha256": "dec29fbd6e20e27d2e5babfb5d6f520c2431801f188383d927b15841562fdb89"
+    },
+    {
+      "path": "b2-sbk-01-packages.tsv",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-02-config-snapshot.tar.gz",
+      "bytes": 11970,
+      "sha256": "76a625720c4341e9e792a7e3f8e9891f116809ac0e08de1706d3d4c36d31ab82"
+    },
+    {
+      "path": "b2-sbk-02-launch.log",
+      "bytes": 413,
+      "sha256": "7259610689f89f880cc19df03929c1fb84f98b978f1c405212f6f7c19c201543"
+    },
+    {
+      "path": "b2-sbk-02-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-03-launch.log",
+      "bytes": 903,
+      "sha256": "07a9c6706c8a02d0487065f06916a194f3455113b64975726fa1aba6d74b3383"
+    },
+    {
+      "path": "b2-sbk-03-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-04-launch.log",
+      "bytes": 389,
+      "sha256": "fdc86079dba2c046e418d8829e42fb54a25ced40b09ffde1e8babf27a5a5fa20"
+    },
+    {
+      "path": "b2-sbk-04-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-05-launch.log",
+      "bytes": 477,
+      "sha256": "32fbf52c4bb5be397be56b0f7d9e8d62978f448b0304ecf1cbd6beb07faa162d"
+    },
+    {
+      "path": "b2-sbk-05-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-06-launch.log",
+      "bytes": 477,
+      "sha256": "48bd719f4bf7b80a82648b17f94c07918b04e91d30aa87a595fecd6c6e40553d"
+    },
+    {
+      "path": "b2-sbk-06-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-07-launch.log",
+      "bytes": 477,
+      "sha256": "24b67cff7dbb5633267532bbf5e4bfd19f3c6d07abc64f62310c64da06397d00"
+    },
+    {
+      "path": "b2-sbk-07-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-08-launch.log",
+      "bytes": 477,
+      "sha256": "eee1d5888796dbfdf64a6cee402aefad054f25502cf10ebd12b743e83e2dfe18"
+    },
+    {
+      "path": "b2-sbk-08-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-09-launch.log",
+      "bytes": 477,
+      "sha256": "ca6f95b38630a767981891d484ef557466c28c0ffa5b9a73574d0c9e8a9335f4"
+    },
+    {
+      "path": "b2-sbk-09-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-10-launch.log",
+      "bytes": 802,
+      "sha256": "b1164adff1a84dd06376ea21ea0756273545d8e70daee06d3b008921b819c781"
+    },
+    {
+      "path": "b2-sbk-10-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-11-launch.log",
+      "bytes": 811,
+      "sha256": "a43727732850e529a87dd3361c504e3996c15efe67690ca65ff53bee0801a966"
+    },
+    {
+      "path": "b2-sbk-11-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-full-01-launch.log",
+      "bytes": 821,
+      "sha256": "0f0d3f6b8e11957135ab3c180416c15c9eb311ff2c18d7cea0c99e0bce7dcbf7"
+    },
+    {
+      "path": "b2-sbk-full-01-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-full-01-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-sbk-lab-01-launch.log",
+      "bytes": 812,
+      "sha256": "080e7bf22b3c7449ebccdad5846c1ef683c350bc97876c0e8a1b7d0aa610ebca"
+    },
+    {
+      "path": "b2-sbk-lab-01-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-lab-02-launch.log",
+      "bytes": 812,
+      "sha256": "20898f6b12dd446177a8f4719f736a44f1269b8dc7d8b45745dbf0c729a44ea9"
+    },
+    {
+      "path": "b2-sbk-lab-02-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-lab-02-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-sbk-lab-03-launch.log",
+      "bytes": 812,
+      "sha256": "df1042c70ae183710bccf5f4d449eed926e682d92214a1aecf7132b9987cc79f"
+    },
+    {
+      "path": "b2-sbk-lab-03-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-lab-03-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-sbk-lab-04-launch.log",
+      "bytes": 812,
+      "sha256": "912431eb5b237e1ce7adfa578bf25f17d34aa0db972e59fcad5aed9858fdac58"
+    },
+    {
+      "path": "b2-sbk-lab-04-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-lab-04-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-sbk-net-01-dhcp-extended-launch-02.log",
+      "bytes": 262,
+      "sha256": "99805d39385be4b1aa629564a890c1bbfe0694432d3d09a34b9d60743f4f2b1f"
+    },
+    {
+      "path": "b2-sbk-net-01-dhcp-extended-launch.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01-dhcp-launch.log",
+      "bytes": 262,
+      "sha256": "081b57cc52d728cba18d57d1b09fad873c266c12388eb85d7a3c43e16666e244"
+    },
+    {
+      "path": "b2-sbk-net-01-launch.log",
+      "bytes": 812,
+      "sha256": "fc311714fa49dee2cd84fedb0242cadedb1d54645c1c0f415476ce294fc1e8bc"
+    },
+    {
+      "path": "b2-sbk-net-01-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-net-01-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-sbk-net-02-dhcp-launch-02.log",
+      "bytes": 262,
+      "sha256": "1a43bc48e0a612b1ca88ccacf1b47dba67fd0e64a1363bb7894a08e8c6f8c718"
+    },
+    {
+      "path": "b2-sbk-net-02-dhcp-launch.log",
+      "bytes": 358,
+      "sha256": "92c34197cc86cd7b36bfeacc18cf32eb00aa55421f1869239dc1d1f9e61df2b5"
+    },
+    {
+      "path": "b2-sbk-net-02-launch.log",
+      "bytes": 997,
+      "sha256": "bab46011e1e487e5e603c8973cea2f9efe909e332aa84dff71d266356cbeebbd"
+    },
+    {
+      "path": "b2-sbk-net-02-packages.tsv",
+      "bytes": 11860,
+      "sha256": "0f0bcab9ad35c752aaa0d01c52583b82b5b5e7c392006696140238c89125b1b0"
+    },
+    {
+      "path": "b2-sbk-net-02-verify-launch.log",
+      "bytes": 73,
+      "sha256": "716ca144def541b5b52e7109a279b05adb286841adeb8f97be9287b6d7fba82b"
+    },
+    {
+      "path": "b2-tainted-output-cleanup.json",
+      "bytes": 648,
+      "sha256": "0b4e2c95f6044fe4f5bd789d94bc430105ca979432b8cbd321cb48b433b291c6"
+    },
+    {
+      "path": "factory-r2-parameter.txt",
+      "bytes": 519,
+      "sha256": "c5fb3cf142b4c6904c8fd55c2e077c7520476ff856e2b0db863e619f2f25819e"
+    },
+    {
+      "path": "b1-jammy-01/build.log",
+      "bytes": 8289,
+      "sha256": "6446a15c36ad50734cce4d3f4e017e76ace11e29a8467843fe8abe47efb28611"
+    },
+    {
+      "path": "b1-jammy-01/extract.log",
+      "bytes": 59,
+      "sha256": "c7565461250523220d16a36b78e3b728ef0b07cb56d28c5f9a198167348158da"
+    },
+    {
+      "path": "b1-jammy-02/build.log",
+      "bytes": 7501,
+      "sha256": "169c00d803a7ed8a2a720a851a5cb8ec8c4dcf920756c8cd36539dc0ef36f011"
+    },
+    {
+      "path": "b1-jammy-02/extract.log",
+      "bytes": 59,
+      "sha256": "c7565461250523220d16a36b78e3b728ef0b07cb56d28c5f9a198167348158da"
+    },
+    {
+      "path": "b1-jammy-03/build.log",
+      "bytes": 313285,
+      "sha256": "a231189777c14a0d0dcbd0021e7ba45768e128f2e24ea1bf598dd01f2d43c0dd"
+    },
+    {
+      "path": "b1-jammy-03/extract.log",
+      "bytes": 59,
+      "sha256": "c7565461250523220d16a36b78e3b728ef0b07cb56d28c5f9a198167348158da"
+    },
+    {
+      "path": "b1-jammy-03/fit-prepack.txt",
+      "bytes": 1806,
+      "sha256": "b4f29be7f41b2ffed94159c181cd001f8ecdd8ee2c4de12842ee2ac37cc75b9f"
+    },
+    {
+      "path": "b1-jammy-04/build.log",
+      "bytes": 255657,
+      "sha256": "e465f578925fbf47f9b1d97432701511c09d4afa5a3b3da01e46e480bd04f238"
+    },
+    {
+      "path": "b1-jammy-04/buildroot-live.log",
+      "bytes": 3046119,
+      "sha256": "6f533ee5e9c576c09a236070fe2e7883236fadacffb85a603b7ea134a1698dde"
+    },
+    {
+      "path": "b1-jammy-04/extract.log",
+      "bytes": 59,
+      "sha256": "c7565461250523220d16a36b78e3b728ef0b07cb56d28c5f9a198167348158da"
+    },
+    {
+      "path": "b1-jammy-05/build-manifest.json",
+      "bytes": 3860,
+      "sha256": "4eec460a24b0533446666e1913a4399d0da81e7c09200929d538018c53d9dcae"
+    },
+    {
+      "path": "b1-jammy-05/build.log",
+      "bytes": 390649,
+      "sha256": "23e8cf38345c79e6b13176feea5e15b7acdae5c1ebfab99827eba22205a06d84"
+    },
+    {
+      "path": "b1-jammy-05/buildroot-live.log",
+      "bytes": 52073714,
+      "sha256": "dd475b3ca7f4ea1668ef436c3550e1e8131bb5d2c1c1d5c888811e4c008632b5"
+    },
+    {
+      "path": "b1-jammy-05/cleanup.log",
+      "bytes": 291,
+      "sha256": "feff776991876880b4ee34139284570cbd0e97d6aed36fc205513c45b06e3b6a"
+    },
+    {
+      "path": "b1-jammy-05/extract.log",
+      "bytes": 59,
+      "sha256": "c7565461250523220d16a36b78e3b728ef0b07cb56d28c5f9a198167348158da"
+    },
+    {
+      "path": "b1-jammy-05/fit-payload-check.log",
+      "bytes": 2132,
+      "sha256": "3b0cb7e64b0e8eb6e279623e5cc92919e786e90ce8d51a5e1d96803b0d5f5040"
+    },
+    {
+      "path": "b1-jammy-05/recovery-fit-check.log",
+      "bytes": 2464,
+      "sha256": "6b59e5c940c509eb230b6e1e397f7052abb242025791879ee8484093c1274ab7"
+    },
+    {
+      "path": "b1-jammy-05/rootfs-payload-check.log",
+      "bytes": 339,
+      "sha256": "e099c9b443f91ce995d7ab22ad9e4155462b12b6643aa12841875bb4804f37be"
+    },
+    {
+      "path": "b1-jammy-05/rootfs-prepack-check.log",
+      "bytes": 1606,
+      "sha256": "d4ed20b893b6d471184bde797dab09d1ac55a5950e0c5ff37c0d5189485020d9"
+    },
+    {
+      "path": "b1-jammy-05/SHA256SUMS",
+      "bytes": 77,
+      "sha256": "35e590b086965d336cd563af44f36a09d11bdf24bcc73753b331959c4d0064e0"
+    },
+    {
+      "path": "b1-jammy-05/verification.log",
+      "bytes": 3362,
+      "sha256": "d59c69a6af02fe704e7e465a44a58c641ac5c5cd8b40d5e6d534d8eed2991e4d"
+    },
+    {
+      "path": "b1-jammy-05/windows-verification.json",
+      "bytes": 472,
+      "sha256": "541662cde37fabfa4406064d802248217034200f12ffbb13be1c704d509dfb79"
+    },
+    {
+      "path": "b2-configure/ca-real-equivalence.json",
+      "bytes": 235,
+      "sha256": "e9c8f2703d097a743c46b51c84c5d74b2b31e548e30333b59efe8bcd80745145"
+    },
+    {
+      "path": "b2-configure/ca-real-sbk.log",
+      "bytes": 4187,
+      "sha256": "b02f0466c609a1cce1ac02a3ddedcdbb8bac1597b377f40516d6698b5beded18"
+    },
+    {
+      "path": "b2-configure/ca-real-vendor.log",
+      "bytes": 4187,
+      "sha256": "b02f0466c609a1cce1ac02a3ddedcdbb8bac1597b377f40516d6698b5beded18"
+    },
+    {
+      "path": "b2-configure/ca-tests.log",
+      "bytes": 421,
+      "sha256": "5058d10e698c3e01a40e6787f7e86e2d9fbfcc23022aba122fd6b8eea0c0c5f6"
+    },
+    {
+      "path": "b2-configure/cp1-source-manifest.json",
+      "bytes": 1244,
+      "sha256": "bebe13e957cec8256587422204cacf3ef641b75985a15d8c1839f4449f19e938"
+    },
+    {
+      "path": "b2-configure/graph-empty.log",
+      "bytes": 64,
+      "sha256": "2433c50503c88caadae1a2b4b5ef9f07bab3b69f9d4d445ff1814d7f3e5129e6"
+    },
+    {
+      "path": "b2-configure/graph-no_zlib.log",
+      "bytes": 64,
+      "sha256": "2433c50503c88caadae1a2b4b5ef9f07bab3b69f9d4d445ff1814d7f3e5129e6"
+    },
+    {
+      "path": "b2-configure/ikev2-guard.json",
+      "bytes": 110,
+      "sha256": "ca0280b484b4377c6e62191094245da45ed6b9c141e22b226ab4b2ead121c080"
+    },
+    {
+      "path": "b2-configure/kconfig-package-audit.json",
+      "bytes": 975,
+      "sha256": "338de9646ddea91f4633f4bcf402262b18c524618776e108ba3bd11b2ef2dfa4"
+    },
+    {
+      "path": "b2-configure/kconfig.log",
+      "bytes": 3705,
+      "sha256": "a07f9e20fb26d424bd80919647f4e18d22b2ff99b33bb42e9224c3bb4af4a9d6"
+    },
+    {
+      "path": "b2-configure/live-lock-check.log",
+      "bytes": 53,
+      "sha256": "c08d39443c12763a817cafe72f8de8eaa567f2e434484debb388d410c3fee824"
+    },
+    {
+      "path": "b2-configure/make-backtrace-direct.log",
+      "bytes": 5000,
+      "sha256": "62ffbc83ad31d921126283229906afb0bc652bd409b797eb3ceb4a1cb1196ec2"
+    },
+    {
+      "path": "b2-configure/make-backtrace.log",
+      "bytes": 565,
+      "sha256": "31e17152d51a8132e9270bee4c7d462aa25c31b7f7c69cc3a4755a296e55e55d"
+    },
+    {
+      "path": "b2-configure/make-debug.log",
+      "bytes": 279713,
+      "sha256": "599226c6f737f7d54bbad0e87be174aea189ddc10d4d37fac48c3cb3c69b4bcb"
+    },
+    {
+      "path": "b2-configure/make-process.trace",
+      "bytes": 2008512,
+      "sha256": "46aba41c74d7802af4db47c784102a53a44c48f43bb1023664afc00a519203c6"
+    },
+    {
+      "path": "b2-configure/make-trace.log",
+      "bytes": 64,
+      "sha256": "2433c50503c88caadae1a2b4b5ef9f07bab3b69f9d4d445ff1814d7f3e5129e6"
+    },
+    {
+      "path": "b2-configure/package-preflight.json",
+      "bytes": 85464,
+      "sha256": "7a8bef097e7448e4473b9cfa9188029df9cbc7799e6bc9c4fbefb585bd9d1c80"
+    },
+    {
+      "path": "b2-configure/profile-inputs.json",
+      "bytes": 5668,
+      "sha256": "26756a8c97aa68b1122defdae3a649de17e8b0e32a135f786fb2515c27d55284"
+    },
+    {
+      "path": "b2-configure/profile-tests-final.log",
+      "bytes": 1601,
+      "sha256": "9b7615786457b1647d17ff0bc7ffc4825624ae8e2d6cb845eb196f8049f54344"
+    },
+    {
+      "path": "b2-configure/profile-tests-tz.log",
+      "bytes": 1859,
+      "sha256": "c9f315f9f14f1c6605ee2929245f4d32958dbe9fb8a1f516d52922b7974ed697"
+    },
+    {
+      "path": "b2-configure/profile-tests.log",
+      "bytes": 1505,
+      "sha256": "572e578e68402f2d05adcc4212b369ec9a5a6a4aec51ac025b37efc7adc10f12"
+    },
+    {
+      "path": "b2-configure/static-final.json",
+      "bytes": 109,
+      "sha256": "47bce148dec97d4f41046a9a26368372c969e846cfa74524b97c13ff44bed10c"
+    },
+    {
+      "path": "b2-configure/tls-fixture.json",
+      "bytes": 242,
+      "sha256": "7d08ffda1cf4612283d1d1e53f7842049d5cbcd6ec91662f6b335f282d912f2a"
+    },
+    {
+      "path": "b2-configure/tls-fixture.log",
+      "bytes": 330,
+      "sha256": "3504d2eda357ec724c2ec188060b62ee046e71a8de53aa600d1359d5ce7620b8"
+    },
+    {
+      "path": "b2-configure/verify-help.txt",
+      "bytes": 445,
+      "sha256": "8a245021caafa759a7072b6b75bd82d36b74cf1bd3bc3438c0a2f42d5405bf6f"
+    },
+    {
+      "path": "b2-console-fix/profile-tests-final.log",
+      "bytes": 125,
+      "sha256": "2529608ace7f7fdb9539d8f13ccc428c2a21e3b2616716f15478b7ad0ce1b271"
+    },
+    {
+      "path": "b2-console-fix/profile-tests.log",
+      "bytes": 1859,
+      "sha256": "fb9ce5282fb45e4b2195428d7f1106df8097483450afc3012719b72a35e2dd8d"
+    },
+    {
+      "path": "b2-flash-audit-01/app-build-summary.json",
+      "bytes": 2519,
+      "sha256": "a35df69864e9ae7947e0958c2866b7aff42063cc444066e61d4b451e0632f7ea"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02-launch.log",
+      "bytes": 2159,
+      "sha256": "75386769d8470417495e41c8563a27a59a3943e8efba23f157227302f8a2a3f1"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03-launch.log",
+      "bytes": 2379,
+      "sha256": "1c334acc8289ab96095643fbc139834900513f118e53cfbd72a8d58a8f1a876c"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04-launch.log",
+      "bytes": 280,
+      "sha256": "54077eaff7d7a36728a3cbde714ee835c037115f91fd8358edb15d1262f27e37"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-launch.log",
+      "bytes": 337,
+      "sha256": "8e9be5c049cb3018b47888eabe481a046fdeddd65318117de74291a2043be528"
+    },
+    {
+      "path": "b2-flash-audit-01/audit-summary.json",
+      "bytes": 4969,
+      "sha256": "9c347f7505458c588dfef2b187c132fb8bb4189ba4c51083af22b5709e554fd3"
+    },
+    {
+      "path": "b2-flash-audit-01/bsp-api-preflight.json",
+      "bytes": 730,
+      "sha256": "55f995f746be96fdedbf0527e29946f4f468bb03138d46def3f423f1888b4467"
+    },
+    {
+      "path": "b2-flash-audit-01/budget-scenarios.csv",
+      "bytes": 8976,
+      "sha256": "a0beb4b356754abcac51313031ddbe38a46b8dbfdea61425cf7a32d776dc1106"
+    },
+    {
+      "path": "b2-flash-audit-01/cleanup-first-failed-app.json",
+      "bytes": 85,
+      "sha256": "8b4adcbbdb08ee6b83a5f5d2c11733c620a46a76c47c55eb166fc614d62a491f"
+    },
+    {
+      "path": "b2-flash-audit-01/cleanup-superseded-candidates.json",
+      "bytes": 8527,
+      "sha256": "f1539acd9142c74889949d2fb58649430977f3e49cbec853da3b41d59f11f272"
+    },
+    {
+      "path": "b2-flash-audit-01/evidence-manifest.json",
+      "bytes": 6289,
+      "sha256": "241eaa7a215502011ab970c5384bdc2f862ce893c24fea57a0f31ed44bd6dee0"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02-launch.log",
+      "bytes": 1692,
+      "sha256": "db7ff6093fcce90176e682907fb0dfa1ffcdf60da7164856257b14616cc2c074"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03-launch.log",
+      "bytes": 1692,
+      "sha256": "a0e0728a543a96227aeb69949d2f1fa1cec69647eb88d50bbe13e6b9cad91d02"
+    },
+    {
+      "path": "b2-flash-audit-01/final-launch.log",
+      "bytes": 1692,
+      "sha256": "db7ff6093fcce90176e682907fb0dfa1ffcdf60da7164856257b14616cc2c074"
+    },
+    {
+      "path": "b2-flash-audit-01/model-tests.log",
+      "bytes": 854,
+      "sha256": "3162fe924464a00128df2c31eda97c029139e8c0bc4936e4e9a89288c26eb9fa"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02-launch.log",
+      "bytes": 994,
+      "sha256": "2e3391a880fd13f28103aa0f42e49c1c1c7549bd09abd4e6228689735e350220"
+    },
+    {
+      "path": "b2-flash-audit-01/os-launch.log",
+      "bytes": 632,
+      "sha256": "6c0d430f5074a967514b59bff3d28a6bbf7194da2d810605fdcc56854bb0efe2"
+    },
+    {
+      "path": "b2-flash-audit-01/README.txt",
+      "bytes": 366,
+      "sha256": "6418305d611d550e592d967158d494f1fd11f8247b95d73bfd15398894385618"
+    },
+    {
+      "path": "b2-flash-audit-01/SHA256SUMS",
+      "bytes": 4196,
+      "sha256": "3185a343892300c9e5eb44980039a8ff59c5c670127e762863bf79672293c339"
+    },
+    {
+      "path": "b2-flash-audit-01/windows-checksums.json",
+      "bytes": 216,
+      "sha256": "ebb25bfea5d5c700b7946d369bad0321632091fba9d9321ae46cb45fdf03b282"
+    },
+    {
+      "path": "b2-flash-audit-01/windows-verification.json",
+      "bytes": 1052,
+      "sha256": "d03843bbc616221f4399642597ea49fc951b70da7b9f9a26583bc932b87c8174"
+    },
+    {
+      "path": "b2-flash-audit-01/apps/app-measurements.json",
+      "bytes": 389,
+      "sha256": "e183b2d62cf96b1b63b75bfea428473b4672e401383a74a6c6eb338c3fe9c593"
+    },
+    {
+      "path": "b2-flash-audit-01/apps/build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-flash-audit-01/apps/source-inputs.json",
+      "bytes": 158294,
+      "sha256": "b7416da066ecfd91c289a7389aa9850f45fd4055841d9de25d941fbd03ebf45d"
+    },
+    {
+      "path": "b2-flash-audit-01/apps/source-snapshot.tar.gz",
+      "bytes": 3073961,
+      "sha256": "ebf86afd6a5fc1aff25b9ea5e4611249e21ba567293b62c44551c0731ca2a8b3"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02/app-measurements.json",
+      "bytes": 2777,
+      "sha256": "044613397a1cdc8ab7a8f37581106352b6a36e10bb97773244e8b1709207051a"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02/build.log",
+      "bytes": 18506,
+      "sha256": "967dd20b4ddf21939190c9b19de8c9620988d5dafa26958fb57f9b0d6056e187"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02/dependency-inputs.json",
+      "bytes": 2977,
+      "sha256": "c4a030ad6096e8e8ec58ca03d45277cb2a95b9e4a012ee5f8395dde39675c2a9"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02/source-inputs.json",
+      "bytes": 158450,
+      "sha256": "2218efefced02efde9cab56ed352b582aa1ae5db239403313e31b815dfcc43b0"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-02/source-snapshot.tar.gz",
+      "bytes": 3082012,
+      "sha256": "251688038b99287ec7875facc2f059773c2544e6dc437c0ae9f65fbcefd9e2e6"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03/app-measurements.json",
+      "bytes": 3085,
+      "sha256": "ca013fecbf333f28242bb94b6d4f42d473025d7b8eab3607e8932d89eba2fa8d"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03/build.log",
+      "bytes": 22589,
+      "sha256": "bf92b3dcbec1e746e1c20fb8177c984370e808e4cb65254731c9787b4426725d"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03/dependency-inputs.json",
+      "bytes": 2977,
+      "sha256": "c4a030ad6096e8e8ec58ca03d45277cb2a95b9e4a012ee5f8395dde39675c2a9"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03/source-inputs.json",
+      "bytes": 158450,
+      "sha256": "2218efefced02efde9cab56ed352b582aa1ae5db239403313e31b815dfcc43b0"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-03/source-snapshot.tar.gz",
+      "bytes": 3082012,
+      "sha256": "edf0b607a59566f618f1000c2b1de4430c7b57475b95f8aade8edda88657ca8d"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/app-measurements.json",
+      "bytes": 3521,
+      "sha256": "0bc0f8ae3cd62874d6fdbcef5753fc12c898b98105b53c2b778a0b4ed4965086"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/build.log",
+      "bytes": 212385,
+      "sha256": "39381e761081cb9fc23c908253c9bb73d91a15b4dded6d848d70613a38b45435"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/CMakeCache.txt",
+      "bytes": 54977,
+      "sha256": "78be7612727d321f820245e67c66f45762f47ae23d468a39f3d869fd5c73fa27"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/compile_commands.json",
+      "bytes": 1427625,
+      "sha256": "93c4217e913f8d61c585dc2dfe30a5849c2113f3aee77dbba6ee7fb7f1b21059"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/dependency-inputs.json",
+      "bytes": 2977,
+      "sha256": "c4a030ad6096e8e8ec58ca03d45277cb2a95b9e4a012ee5f8395dde39675c2a9"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/sbk-edge-ota-reader-sandbox.dynamic.txt",
+      "bytes": 1775,
+      "sha256": "02ee4a349084f1cd60d2c803d9e51b08978857b2b94fc753c3ee7a2ebd7dff3d"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/source-inputs.json",
+      "bytes": 158450,
+      "sha256": "2218efefced02efde9cab56ed352b582aa1ae5db239403313e31b815dfcc43b0"
+    },
+    {
+      "path": "b2-flash-audit-01/apps-04/source-snapshot.tar.gz",
+      "bytes": 3082012,
+      "sha256": "71bdc9b2297d52d41e352ba5f383458862763dc4ad7e9bf8a67c48522b1f54ab"
+    },
+    {
+      "path": "b2-flash-audit-01/final/app-elf-closure.json",
+      "bytes": 1153,
+      "sha256": "d844c135ad4c424a20e8dc1bf08b4e7a4c0fdb0cad69a23f2b88c63a20495438"
+    },
+    {
+      "path": "b2-flash-audit-01/final/footprint_model.py",
+      "bytes": 7644,
+      "sha256": "915040caffd7c2d8c6c936a7c832ea3d0e9fe6a5488eacfacd6a7f03c0bf95ac"
+    },
+    {
+      "path": "b2-flash-audit-01/final/footprint.json",
+      "bytes": 150424,
+      "sha256": "980e02754474b6b2c9ce1d98f760f939b6ae094884605661eb6407342b62f965"
+    },
+    {
+      "path": "b2-flash-audit-01/final/measure_apps.py",
+      "bytes": 16259,
+      "sha256": "a436561d929fce66b1adb8713b8c6e7d8060762c2fe43028e223926a6ebcd5f5"
+    },
+    {
+      "path": "b2-flash-audit-01/final/measure_footprint.py",
+      "bytes": 21901,
+      "sha256": "eead8f1ec2a2f7603745613fd88722352c5395e83e02872497b88ab906dde7fb"
+    },
+    {
+      "path": "b2-flash-audit-01/final/measurement.log",
+      "bytes": 223085,
+      "sha256": "2ac2630394202a5481dd0bccb5e983bd9bbcd7b3dcca28950a0b066e324be1ca"
+    },
+    {
+      "path": "b2-flash-audit-01/final/ok3562-audit.cmake",
+      "bytes": 998,
+      "sha256": "62615bd81349cc4f6d396e98fe3ee736bb4571076051804392622c36ebae4029"
+    },
+    {
+      "path": "b2-flash-audit-01/final/os-elf-closure.json",
+      "bytes": 5497,
+      "sha256": "cec1d479a6555fea467c23df6cde0fe8e209add6688f9158acf67072bd866cb8"
+    },
+    {
+      "path": "b2-flash-audit-01/final/os-files.json",
+      "bytes": 477235,
+      "sha256": "087a484f409cdfbb03e23b003cdcc41d9617a90346d5065ffb51ae0606d46f09"
+    },
+    {
+      "path": "b2-flash-audit-01/final/packages-file-list.txt",
+      "bytes": 222215,
+      "sha256": "3fb665da631fd8b23c0f8353e503efb5017b074d5dcebe24841707f0d0d38d9a"
+    },
+    {
+      "path": "b2-flash-audit-01/final/packages.csv",
+      "bytes": 1007,
+      "sha256": "a960653ca8eecf0af74a7123e56fe78ed20ef31e0b64ecb49854bcd4afaf4f6e"
+    },
+    {
+      "path": "b2-flash-audit-01/final/sbk-edge-ota-reader-sandbox.loader.log",
+      "bytes": 298,
+      "sha256": "3dd65e6d573f8f963d5c3d397f416b43fe31d5af9ff900c4c2e99871cc7965f3"
+    },
+    {
+      "path": "b2-flash-audit-01/final/STATUS.txt",
+      "bytes": 166,
+      "sha256": "372d8c602951edae38ddaf29342a944db2dc97d51dfb27f5b9840074e685e4f2"
+    },
+    {
+      "path": "b2-flash-audit-01/final/test_footprint_model.py",
+      "bytes": 3933,
+      "sha256": "b76df480ff624b67e636e89288d92e06ba19f9c773f777bf79c1d3c1cf9fb050"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/app-elf-closure.json",
+      "bytes": 1153,
+      "sha256": "d844c135ad4c424a20e8dc1bf08b4e7a4c0fdb0cad69a23f2b88c63a20495438"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/footprint_model.py",
+      "bytes": 7646,
+      "sha256": "88ecd5811fa5b34d1ddeb6005a6836b4264d3cd8ee9cebe010a1795b6185683c"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/footprint.json",
+      "bytes": 150688,
+      "sha256": "ff6562f650a417c55dcd82d06c3b93ad653b98ac8639c3a01ab20b17702d1b32"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/measure_apps.py",
+      "bytes": 16259,
+      "sha256": "a436561d929fce66b1adb8713b8c6e7d8060762c2fe43028e223926a6ebcd5f5"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/measure_footprint.py",
+      "bytes": 22001,
+      "sha256": "233ce9b5d2d01294a1143669b338bf3f673ca7f6f72733b1a09ff7d1a70be993"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/measurement.log",
+      "bytes": 223166,
+      "sha256": "ce1a8bc7830d8dde295ae5fbe0b82cd38facbe1f5aab4e8555578ec56f700f8f"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/ok3562-audit.cmake",
+      "bytes": 998,
+      "sha256": "62615bd81349cc4f6d396e98fe3ee736bb4571076051804392622c36ebae4029"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/os-elf-closure.json",
+      "bytes": 5497,
+      "sha256": "cec1d479a6555fea467c23df6cde0fe8e209add6688f9158acf67072bd866cb8"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/os-files.json",
+      "bytes": 477235,
+      "sha256": "087a484f409cdfbb03e23b003cdcc41d9617a90346d5065ffb51ae0606d46f09"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/packages-file-list.txt",
+      "bytes": 222215,
+      "sha256": "3fb665da631fd8b23c0f8353e503efb5017b074d5dcebe24841707f0d0d38d9a"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/packages.csv",
+      "bytes": 1007,
+      "sha256": "a960653ca8eecf0af74a7123e56fe78ed20ef31e0b64ecb49854bcd4afaf4f6e"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/sbk-edge-ota-reader-sandbox.loader.log",
+      "bytes": 298,
+      "sha256": "3dd65e6d573f8f963d5c3d397f416b43fe31d5af9ff900c4c2e99871cc7965f3"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/STATUS.txt",
+      "bytes": 166,
+      "sha256": "372d8c602951edae38ddaf29342a944db2dc97d51dfb27f5b9840074e685e4f2"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/test_footprint_model.py",
+      "bytes": 3933,
+      "sha256": "90681850123147693fc4b11ac1ddc78892f06475e61b9fecb8df194383c730df"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/tools-inputs.json",
+      "bytes": 916,
+      "sha256": "cc0b72ebe9a1d6a7e9127401e69165086ef079435da7556d9935f5ffc8a12895"
+    },
+    {
+      "path": "b2-flash-audit-01/final-02/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/app-elf-closure.json",
+      "bytes": 1153,
+      "sha256": "d844c135ad4c424a20e8dc1bf08b4e7a4c0fdb0cad69a23f2b88c63a20495438"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/footprint_model.py",
+      "bytes": 7646,
+      "sha256": "88ecd5811fa5b34d1ddeb6005a6836b4264d3cd8ee9cebe010a1795b6185683c"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/footprint.json",
+      "bytes": 150688,
+      "sha256": "a16e22cfe941cf8ae82e7d8a95416e02ecad846aaaffec7e1b5b5c7ed6c15936"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/measure_apps.py",
+      "bytes": 16259,
+      "sha256": "a436561d929fce66b1adb8713b8c6e7d8060762c2fe43028e223926a6ebcd5f5"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/measure_footprint.py",
+      "bytes": 22677,
+      "sha256": "0927a2703d44e0a16435f9032011ce5b3a18c6eec6b779d3931f929c1770cc19"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/measurement.log",
+      "bytes": 2477972,
+      "sha256": "5c8484d0698f5a6ad1fdd500156973c59fb64404ad480a9dd48adfbc049401a6"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/ok3562-audit.cmake",
+      "bytes": 998,
+      "sha256": "62615bd81349cc4f6d396e98fe3ee736bb4571076051804392622c36ebae4029"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/os-elf-closure.json",
+      "bytes": 5497,
+      "sha256": "cec1d479a6555fea467c23df6cde0fe8e209add6688f9158acf67072bd866cb8"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/os-files.json",
+      "bytes": 477235,
+      "sha256": "087a484f409cdfbb03e23b003cdcc41d9617a90346d5065ffb51ae0606d46f09"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/packages-file-list.txt",
+      "bytes": 222215,
+      "sha256": "3fb665da631fd8b23c0f8353e503efb5017b074d5dcebe24841707f0d0d38d9a"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/packages.csv",
+      "bytes": 1007,
+      "sha256": "a960653ca8eecf0af74a7123e56fe78ed20ef31e0b64ecb49854bcd4afaf4f6e"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/sbk-edge-ota-reader-sandbox.loader.log",
+      "bytes": 298,
+      "sha256": "3dd65e6d573f8f963d5c3d397f416b43fe31d5af9ff900c4c2e99871cc7965f3"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/test_footprint_model.py",
+      "bytes": 3933,
+      "sha256": "90681850123147693fc4b11ac1ddc78892f06475e61b9fecb8df194383c730df"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/tools-inputs.json",
+      "bytes": 916,
+      "sha256": "b2489037cba43850a5b33ab15320311ab767d26a87da3bbb148af092e03c5d55"
+    },
+    {
+      "path": "b2-flash-audit-01/final-03/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/footprint_model.py",
+      "bytes": 7643,
+      "sha256": "7d8844fed35fca2f1997fc14d23266ea88833e659a7073a25e7701695e94d0af"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/footprint.json",
+      "bytes": 57643,
+      "sha256": "f5ba0abff717328dcd33a620506ae1f94f2bfb347c019cb4815f69704c105d8a"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/measure_apps.py",
+      "bytes": 16012,
+      "sha256": "0faad49324f7780543c1ca5050d2c2c3b9d5fd8c0765aaead69acc9c80a3a84c"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/measure_footprint.py",
+      "bytes": 18458,
+      "sha256": "c9faa66605f7e214f29f010c299fac5f30ede63ab6d8f3483936f1db8b0d14c8"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/measurement.log",
+      "bytes": 212187,
+      "sha256": "20cf23c4a075eb0f08ead1873589c9fa2ca9faaac249ba72fee11e0c9b0599fa"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/ok3562-audit.cmake",
+      "bytes": 998,
+      "sha256": "62615bd81349cc4f6d396e98fe3ee736bb4571076051804392622c36ebae4029"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/os-elf-closure.json",
+      "bytes": 4706,
+      "sha256": "309709aacf8b48a5bb8cca51efae33e43fb7a7fe86d1edd94a125534a4f2f727"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/os-files.json",
+      "bytes": 477235,
+      "sha256": "087a484f409cdfbb03e23b003cdcc41d9617a90346d5065ffb51ae0606d46f09"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/packages-file-list.txt",
+      "bytes": 222215,
+      "sha256": "3fb665da631fd8b23c0f8353e503efb5017b074d5dcebe24841707f0d0d38d9a"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/packages.csv",
+      "bytes": 1007,
+      "sha256": "a960653ca8eecf0af74a7123e56fe78ed20ef31e0b64ecb49854bcd4afaf4f6e"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/STATUS.txt",
+      "bytes": 166,
+      "sha256": "372d8c602951edae38ddaf29342a944db2dc97d51dfb27f5b9840074e685e4f2"
+    },
+    {
+      "path": "b2-flash-audit-01/os-02/test_footprint_model.py",
+      "bytes": 3933,
+      "sha256": "49e8ebe4a43bca8168af8952a485d113ea90895ac5fefbeaa2b304c7bd8b6873"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/footprint_model.py",
+      "bytes": 7402,
+      "sha256": "61d060979e0f4764f2ad831f7de407b2d4b8d4fbde01fb36bbdb23b46e08e1c5"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/measure_apps.py",
+      "bytes": 14209,
+      "sha256": "cd5a89a13cb952e3fdda34e4bcee08ddff0c570e07a91cd72617408af1d7becd"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/measure_footprint.py",
+      "bytes": 18105,
+      "sha256": "027b2b0394c4b862b7230a2f33c35dfbf6efb271cbdf712091995300bd928fa8"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/measurement.log",
+      "bytes": 207483,
+      "sha256": "10f255af71b5d325182c7e2dff2949d6f751537e318650d786cd62f728cbe2ed"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/ok3562-audit.cmake",
+      "bytes": 998,
+      "sha256": "62615bd81349cc4f6d396e98fe3ee736bb4571076051804392622c36ebae4029"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/os-elf-closure.json",
+      "bytes": 4706,
+      "sha256": "309709aacf8b48a5bb8cca51efae33e43fb7a7fe86d1edd94a125534a4f2f727"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/os-files.json",
+      "bytes": 477235,
+      "sha256": "087a484f409cdfbb03e23b003cdcc41d9617a90346d5065ffb51ae0606d46f09"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/packages-file-list.txt",
+      "bytes": 222215,
+      "sha256": "3fb665da631fd8b23c0f8353e503efb5017b074d5dcebe24841707f0d0d38d9a"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/packages.csv",
+      "bytes": 1007,
+      "sha256": "a960653ca8eecf0af74a7123e56fe78ed20ef31e0b64ecb49854bcd4afaf4f6e"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/STATUS.txt",
+      "bytes": 166,
+      "sha256": "372d8c602951edae38ddaf29342a944db2dc97d51dfb27f5b9840074e685e4f2"
+    },
+    {
+      "path": "b2-flash-audit-01/os-baseline/test_footprint_model.py",
+      "bytes": 3558,
+      "sha256": "32b1047b434403991cbd40a96794e694cd878bb430128cb345b8866f95bed662"
+    },
+    {
+      "path": "b2-network-checkpoint/renderer-tests.log",
+      "bytes": 704,
+      "sha256": "6bb1a75e75fd1855cb38fc0ffad0b288a1406c61d3fabbc7340505b46706b886"
+    },
+    {
+      "path": "b2-network-checkpoint/runner-tests.log",
+      "bytes": 2284,
+      "sha256": "ede825634241871696e5e3cf7af8d15f36ac06266b69a97d689c0f449bb067d6"
+    },
+    {
+      "path": "b2-network-checkpoint/interrupted-packet-fixture/dnsmasq.log",
+      "bytes": 9738,
+      "sha256": "911f5adeb04f5023523f8b97269e952513fed8fcea4db5468279c8adccaa94a1"
+    },
+    {
+      "path": "b2-network-checkpoint/interrupted-packet-fixture/NetworkManager.log",
+      "bytes": 77009,
+      "sha256": "b51a319232031089ffb313d686d1de6f14aeb0a8de460331c579a04cb698e5d6"
+    },
+    {
+      "path": "b2-network-checkpoint/interrupted-packet-fixture/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-network-checkpoint/interrupted-packet-fixture/sshd.log",
+      "bytes": 515,
+      "sha256": "05b23ba6492a1714715881672b925d7ad0bcd3347da7706b9b93ee1ab1e95c5e"
+    },
+    {
+      "path": "b2-network-checkpoint/interrupted-packet-fixture/status.txt",
+      "bytes": 64,
+      "sha256": "a9fa3720c8e74ee89e0307686cae06a2fed1ed4de6295393e42577814c02a40c"
+    },
+    {
+      "path": "b2-sbk-02/build.log",
+      "bytes": 210466,
+      "sha256": "7db1b889a6f480a65142e088b6f6e35f955071b9fe2ad05b9fdc85583839e8ba"
+    },
+    {
+      "path": "b2-sbk-02/buildroot-live.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-02/extract.log",
+      "bytes": 59,
+      "sha256": "6d58dacb738373edaac06d70514d81545ebcc2e10258bcd63b41363650922728"
+    },
+    {
+      "path": "b2-sbk-02/profile-inputs.json",
+      "bytes": 5668,
+      "sha256": "26756a8c97aa68b1122defdae3a649de17e8b0e32a135f786fb2515c27d55284"
+    },
+    {
+      "path": "b2-sbk-03/build.log",
+      "bytes": 5038,
+      "sha256": "9c6ebfdcf23818d56cb194d67c8b46f6b2666474a7206e72f4ebd14b9a05d0bd"
+    },
+    {
+      "path": "b2-sbk-03/buildroot-live.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-03/extract.log",
+      "bytes": 59,
+      "sha256": "c72a531f131d147919bbb560e9f596146fb6c2b021fc56b02381b68647740485"
+    },
+    {
+      "path": "b2-sbk-03/profile-inputs.json",
+      "bytes": 5980,
+      "sha256": "e9f413aa557807cfab50dec07bb3dfda7b48b2122b84060ebc5a7d23d4e42585"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/build_bsp.py",
+      "bytes": 12856,
+      "sha256": "bd8dcb0939417f66bfc909d784a8e53f425b747c22c6f8c62ab23c4655600a16"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/build_sbk.py",
+      "bytes": 10506,
+      "sha256": "c037324b5637aec21a7653f70ea4a805f3f3228a7b6eb0c88438b0cef09b6160"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/run-sbk-build.sh",
+      "bytes": 1876,
+      "sha256": "7c0e1edc6ff4757cb26d8ef2f8801e306880ece364696e11300a4584257da069"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/sbk-image.json",
+      "bytes": 4453,
+      "sha256": "6a02ca7ce3ab283775743895c9bdcc68b662b921a13ebba64b68f14cccadb5a1"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-03/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-04/build.log",
+      "bytes": 218579,
+      "sha256": "c30a32cc82a47c1ad51b9298d6fa6164dabb4e388a66ce9625178e6f27a67233"
+    },
+    {
+      "path": "b2-sbk-04/buildroot-live.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-04/extract.log",
+      "bytes": 59,
+      "sha256": "c72a531f131d147919bbb560e9f596146fb6c2b021fc56b02381b68647740485"
+    },
+    {
+      "path": "b2-sbk-04/packages-preflight.json",
+      "bytes": 85464,
+      "sha256": "7a8bef097e7448e4473b9cfa9188029df9cbc7799e6bc9c4fbefb585bd9d1c80"
+    },
+    {
+      "path": "b2-sbk-04/profile-inputs.json",
+      "bytes": 5980,
+      "sha256": "e85fa4dd7dae8191ff89fe5a925d190709b97aa9b26bacec01c3f1521d66e6ea"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/build_bsp.py",
+      "bytes": 12891,
+      "sha256": "a218f5d01d2bb0702ab1d6dac36e71c46a094c55611611b5d2bdf7ddcd4ae5f8"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/build_sbk.py",
+      "bytes": 10986,
+      "sha256": "e4bee510d7ca43ead373359da27588370fff02265c07df49d56c7bb4f55fd233"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/run-sbk-build.sh",
+      "bytes": 1876,
+      "sha256": "7c0e1edc6ff4757cb26d8ef2f8801e306880ece364696e11300a4584257da069"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/sbk-image.json",
+      "bytes": 4453,
+      "sha256": "6a02ca7ce3ab283775743895c9bdcc68b662b921a13ebba64b68f14cccadb5a1"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-04/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-05/build.log",
+      "bytes": 19249,
+      "sha256": "8be93d4138897dd72b39634b8fd6194f77b3bc1d61a6ba22d881ba51035d7c19"
+    },
+    {
+      "path": "b2-sbk-05/buildroot-live.log",
+      "bytes": 360971,
+      "sha256": "3cd961a89a408b9b3d2e78370d8c90b2e934c57fe7d15514804ccb6199da8606"
+    },
+    {
+      "path": "b2-sbk-05/extract.log",
+      "bytes": 59,
+      "sha256": "c72a531f131d147919bbb560e9f596146fb6c2b021fc56b02381b68647740485"
+    },
+    {
+      "path": "b2-sbk-05/packages-preflight.json",
+      "bytes": 85261,
+      "sha256": "0d447c05b7f22086f21776d7a729301b2be3d8699503ee842fd3b73bcc71adb4"
+    },
+    {
+      "path": "b2-sbk-05/profile-inputs.json",
+      "bytes": 6126,
+      "sha256": "dfe789574a8af7c07259d82d4e14d8d4752cd6de41ba538c02b5e22a44f97a0f"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/build_bsp.py",
+      "bytes": 13446,
+      "sha256": "762b66ac2118b5f3f0a68d90d4113ed69cf7fe66aa622f3cf3c5f8a54985d5f9"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/build_sbk.py",
+      "bytes": 13466,
+      "sha256": "31dfd128fa2df7e5a350adc37f1e03881f678a61c0a2476b553931deb1a15521"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/run-sbk-build.sh",
+      "bytes": 1876,
+      "sha256": "7c0e1edc6ff4757cb26d8ef2f8801e306880ece364696e11300a4584257da069"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/sbk-image.json",
+      "bytes": 4453,
+      "sha256": "6a02ca7ce3ab283775743895c9bdcc68b662b921a13ebba64b68f14cccadb5a1"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-05/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-06/build.log",
+      "bytes": 260300,
+      "sha256": "e9fe5253a5cc6436b6de184c62fe2697f1cbcf2c1144c1609181441753beabf5"
+    },
+    {
+      "path": "b2-sbk-06/buildroot-live.log",
+      "bytes": 42355178,
+      "sha256": "86ab6bc60b53c271f142d9fe7e83644e29b8e48be8110844952b73aa4ee2b36b"
+    },
+    {
+      "path": "b2-sbk-06/cleanup.json",
+      "bytes": 333,
+      "sha256": "e86e7646e9a7cff1e203be34c140edfebe7b303ce2aa5adf569ad09ed3d86335"
+    },
+    {
+      "path": "b2-sbk-06/extract.log",
+      "bytes": 59,
+      "sha256": "c72a531f131d147919bbb560e9f596146fb6c2b021fc56b02381b68647740485"
+    },
+    {
+      "path": "b2-sbk-06/packages-preflight.json",
+      "bytes": 85261,
+      "sha256": "0d447c05b7f22086f21776d7a729301b2be3d8699503ee842fd3b73bcc71adb4"
+    },
+    {
+      "path": "b2-sbk-06/profile-inputs.json",
+      "bytes": 6126,
+      "sha256": "2283d686e85f21fae0b1aef213a60bf17f4072c1f4ac61fc4c37d2d819bb2025"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/build_bsp.py",
+      "bytes": 16410,
+      "sha256": "7da9f43ba8d566294c6a9b132e8ad1bf5f7e77dd67b87a01cac003e4e0ee3def"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/build_sbk.py",
+      "bytes": 13512,
+      "sha256": "e0116b99389b1f9f33faf2d0787bb768d9567b4f991bb007d33f4c567abfe461"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/sbk-image.json",
+      "bytes": 4453,
+      "sha256": "6a02ca7ce3ab283775743895c9bdcc68b662b921a13ebba64b68f14cccadb5a1"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-06/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-07/build.log",
+      "bytes": 276825,
+      "sha256": "eade15ab5fd3fd1891d51f58ec1173ded9814bcefcc0e489d06a3f2bfcb8c667"
+    },
+    {
+      "path": "b2-sbk-07/buildroot-live.log",
+      "bytes": 88349316,
+      "sha256": "55fd767bfc06596c730727a50b8c097a6b89d63a26e75e417528e39063f41514"
+    },
+    {
+      "path": "b2-sbk-07/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-07/packages-preflight.json",
+      "bytes": 82439,
+      "sha256": "442d01ad67ce3442a9198a226acd6836ba9fceeb373b31ab1964f16913c9d28c"
+    },
+    {
+      "path": "b2-sbk-07/profile-inputs.json",
+      "bytes": 6622,
+      "sha256": "e9d3aeeca4ab506a02b13d73a3e8e4c774a6b15f894105635af826be70a8a06d"
+    },
+    {
+      "path": "b2-sbk-07/strongswan-cleanup.json",
+      "bytes": 1537,
+      "sha256": "4a9e86eab126c365d26f4f1259ac030784d16f35ee90e84026c8d6e675a52714"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/build_sbk.py",
+      "bytes": 15543,
+      "sha256": "7a4ee29c03a1a9eb2f92788b178044f450c221de65b367b4a1816bee714ad38e"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/verify_sbk.py",
+      "bytes": 13493,
+      "sha256": "a6c672a093caab553cbd34dc9e0fae58d41bbdc341ce3a5a6ed0150da05acdd6"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/verify-image.sh",
+      "bytes": 1661,
+      "sha256": "a8a685306ed1cd88e5547b893b8391160dbb876b48b70a1c3023b81450021f8a"
+    },
+    {
+      "path": "b2-sbk-07/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-08/build.log",
+      "bytes": 35815,
+      "sha256": "ad57aa19f1d118c2f485a57e2e8073f022ebf29b5dea2fa9461a2434a5473a32"
+    },
+    {
+      "path": "b2-sbk-08/buildroot-live.log",
+      "bytes": 1336126,
+      "sha256": "aab2d121e0875da13ce57ee6ae878ef77835926758a69522a7c8ffd83177fbf1"
+    },
+    {
+      "path": "b2-sbk-08/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-08/packages-preflight.json",
+      "bytes": 82439,
+      "sha256": "442d01ad67ce3442a9198a226acd6836ba9fceeb373b31ab1964f16913c9d28c"
+    },
+    {
+      "path": "b2-sbk-08/profile-inputs.json",
+      "bytes": 6622,
+      "sha256": "6f205a1f720d593be384c1598b0431e31603044308a720db5311590be7102e4e"
+    },
+    {
+      "path": "b2-sbk-08/strongswan-cleanup.json",
+      "bytes": 1532,
+      "sha256": "866c4e95bc47869725cb203242eeaf74ba8b95f0bd8997116a6634a23bb758ae"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/build_sbk.py",
+      "bytes": 15543,
+      "sha256": "7a4ee29c03a1a9eb2f92788b178044f450c221de65b367b4a1816bee714ad38e"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/verify_sbk.py",
+      "bytes": 13568,
+      "sha256": "4a3b7c71ca2e6efab075b35aca4b509b9918c2921e644d116e6ffc3ec3d7da52"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-08/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-09/build.log",
+      "bytes": 35651,
+      "sha256": "c13c746f69b246360838ce92c102a8e1e903e83917587130f56e1a85f4ceb615"
+    },
+    {
+      "path": "b2-sbk-09/buildroot-live.log",
+      "bytes": 1977276,
+      "sha256": "99e03941c4d271fb46873d5287673aa359551043cc025d271e9beca9d118188e"
+    },
+    {
+      "path": "b2-sbk-09/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-09/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-09/profile-inputs.json",
+      "bytes": 6622,
+      "sha256": "2722d9327cf918b3267f42c200d38c6876ac531632495e0673ab46a391a34b2a"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/build_sbk.py",
+      "bytes": 15543,
+      "sha256": "7a4ee29c03a1a9eb2f92788b178044f450c221de65b367b4a1816bee714ad38e"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/verify_sbk.py",
+      "bytes": 13568,
+      "sha256": "4a3b7c71ca2e6efab075b35aca4b509b9918c2921e644d116e6ffc3ec3d7da52"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-09/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-10/build.log",
+      "bytes": 143302,
+      "sha256": "ff8e261748f8383bbee490d716b163e7cda398ae3e956a3e0b678792561079ca"
+    },
+    {
+      "path": "b2-sbk-10/buildroot-live.log",
+      "bytes": 80217080,
+      "sha256": "712508d9fd56b1870be931b362c8e1905cff618cc5954be1f5298738360a82ff"
+    },
+    {
+      "path": "b2-sbk-10/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-10/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-10/profile-inputs.json",
+      "bytes": 6622,
+      "sha256": "71261655e6d0e5df01d1454f2845bd62d9b3106dcda30cdc577fc2cf46cdf998"
+    },
+    {
+      "path": "b2-sbk-10/rootfs-reset.json",
+      "bytes": 686,
+      "sha256": "dcd04281e7fadb48ba7764b3ec160bf8684ac32adf7e08e2cf8a02e8f3341b55"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/build_sbk.py",
+      "bytes": 16977,
+      "sha256": "27dac440ece1b8b95353d851d5573ca98f626c5e1e94078e94102ffeba8b8e1d"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/verify_sbk.py",
+      "bytes": 13568,
+      "sha256": "4a3b7c71ca2e6efab075b35aca4b509b9918c2921e644d116e6ffc3ec3d7da52"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-10/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-11/build-manifest.json",
+      "bytes": 11986,
+      "sha256": "f07e6fb1bce62f5082d5026499589d8f2d0c4af786962b7adde709fcb278ccf8"
+    },
+    {
+      "path": "b2-sbk-11/build.log",
+      "bytes": 150543,
+      "sha256": "f593534b66114ab8577f806d5c6766cefc902c88dd303bec150348dc4b511469"
+    },
+    {
+      "path": "b2-sbk-11/buildroot-live.log",
+      "bytes": 89914272,
+      "sha256": "f139bb403874486ab469b968d119e7400ae008e64ebff0cd211ae37e9ecb0016"
+    },
+    {
+      "path": "b2-sbk-11/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-11/checkpoint-audit.json",
+      "bytes": 478,
+      "sha256": "2782f02f279ef4dc1816d07878d8b80e4943cbffb367766a2576a11c942977ba"
+    },
+    {
+      "path": "b2-sbk-11/configuration.tar.gz",
+      "bytes": 106210,
+      "sha256": "6dfeeab3d33557fe3d926d6f4f07fd0ae5537e3b79a46878b459201f9ba7379d"
+    },
+    {
+      "path": "b2-sbk-11/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-11/handoff-check.json",
+      "bytes": 150,
+      "sha256": "b14c881f47124573db538115d630fd7d170e984db8818534cb3b8894485149f0"
+    },
+    {
+      "path": "b2-sbk-11/image-release.json",
+      "bytes": 420,
+      "sha256": "8024e618bebdfb9cf6b73e1c35f00223c5417932c3580355df7856262b392566"
+    },
+    {
+      "path": "b2-sbk-11/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-11/legal-info.tar.gz",
+      "bytes": 681831,
+      "sha256": "b05dc7462503fa1d88e81bc9ef6d019e9245a09f663e7d6245d71f8623c71db2"
+    },
+    {
+      "path": "b2-sbk-11/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-11/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-11/profile-inputs.json",
+      "bytes": 6623,
+      "sha256": "b3d799764080cac0e2759c26351a8b12634de1803ee5a62ff67aedcf21582754"
+    },
+    {
+      "path": "b2-sbk-11/sbk-profile.json",
+      "bytes": 12401,
+      "sha256": "4a9a5a9666e16fa6d926cf675d7b0bd9e62e026b4ca0f73d778005f6c88efb5a"
+    },
+    {
+      "path": "b2-sbk-11/sbk-verification.json",
+      "bytes": 1472,
+      "sha256": "63aa6048277151c1dd21eb7e8cb31e380874033e9c776cac98b1932d9c17c5be"
+    },
+    {
+      "path": "b2-sbk-11/SHA256SUMS",
+      "bytes": 337,
+      "sha256": "1a7544c728feb25ce617c6a1d3bde3b52bbc1ef72a3a6611818b40bf185859a1"
+    },
+    {
+      "path": "b2-sbk-11/windows-verification.json",
+      "bytes": 939,
+      "sha256": "3ded4fd66d43a7a62807fd08da03069f585c6b868d195b91e399c81913bf31e1"
+    },
+    {
+      "path": "b2-sbk-11/checks/sbk-lyfxe_ux/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-11/checks/sbk-lyfxe_ux/report.json",
+      "bytes": 1472,
+      "sha256": "63aa6048277151c1dd21eb7e8cb31e380874033e9c776cac98b1932d9c17c5be"
+    },
+    {
+      "path": "b2-sbk-11/checks/sbk-lyfxe_ux/verification.log",
+      "bytes": 229720,
+      "sha256": "9d4bde0d29c777418f69c96fbdc1cf9089d855397e765e82af776cab2dc35464"
+    },
+    {
+      "path": "b2-sbk-11/checks/sbk-lyfxe_ux/verify_sbk.py",
+      "bytes": 17176,
+      "sha256": "2b017d89c4048a2594501637f7242178fe43216f1120cd0b20ef4f92959f4774"
+    },
+    {
+      "path": "b2-sbk-11/checks/sbk-lyfxe_ux/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/build_bsp.py",
+      "bytes": 17359,
+      "sha256": "64fb88105df65a533eb090d3b2bc66e2db65d78d8cc35b457fc712996d5c2b00"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/build_sbk.py",
+      "bytes": 16977,
+      "sha256": "27dac440ece1b8b95353d851d5573ca98f626c5e1e94078e94102ffeba8b8e1d"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/run-sbk-build.sh",
+      "bytes": 1894,
+      "sha256": "4ec5958f0ad427219110e42a42f4bae7bf988705aaa07553f269edb5cac90020"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/verify_sbk.py",
+      "bytes": 14410,
+      "sha256": "8c34be8d1f42c97cc4685b431e969df9847cd712c0bb799c6e55cf9d2c610a9a"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-11/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-full-01/build-manifest.json",
+      "bytes": 13145,
+      "sha256": "dd9b2cc0020388c94c015561465c545ff5e1452bbb088a8edda23792b2d73577"
+    },
+    {
+      "path": "b2-sbk-full-01/build.log",
+      "bytes": 102657,
+      "sha256": "a7c8c882bb28ea4e72dd3e0d2d2bc1bf0b69cfb8269b91faa354028358f6da2a"
+    },
+    {
+      "path": "b2-sbk-full-01/buildroot-live.log",
+      "bytes": 543464,
+      "sha256": "c6ada4c81c33cfa187a5aaced934fc19aa61078be676d733d6827b130b65004c"
+    },
+    {
+      "path": "b2-sbk-full-01/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-full-01/configuration.tar.gz",
+      "bytes": 119366,
+      "sha256": "d1e91cf2755644064f0d3de584887ed6b83620ed05c36ca4006ee14acf5ed7f8"
+    },
+    {
+      "path": "b2-sbk-full-01/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-full-01/image-release.json",
+      "bytes": 482,
+      "sha256": "e485cddf6db965d7a629a983ca5123c4bb91342cea29d8064f056254c157e20f"
+    },
+    {
+      "path": "b2-sbk-full-01/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-full-01/legal-info.tar.gz",
+      "bytes": 681823,
+      "sha256": "57e8ff0b6e96021efb1c7c352063cd8076153dadde48f8ce4fe584216af3f04d"
+    },
+    {
+      "path": "b2-sbk-full-01/metadata-cleanup-check.log",
+      "bytes": 2500,
+      "sha256": "49c1ab49dfb32e21e5c887ab92e3effeb9ea016904cede37bc252e5889c468da"
+    },
+    {
+      "path": "b2-sbk-full-01/package-components.json",
+      "bytes": 1725,
+      "sha256": "e426d7c313ace81a2b4c9d6c8d86c05e6a9562194c6b0ee1a2257a53507e19f5"
+    },
+    {
+      "path": "b2-sbk-full-01/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-full-01/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-full-01/profile-inputs.json",
+      "bytes": 7734,
+      "sha256": "806786c45a3059a817cfcd151de9c14f41d3428bd227ac6e5d2e7f226a777216"
+    },
+    {
+      "path": "b2-sbk-full-01/sbk-profile.json",
+      "bytes": 13560,
+      "sha256": "8cb8af9c89bb84ee795658d98465eb3b2fab53b8311fb5eb3e2b39c1873596ea"
+    },
+    {
+      "path": "b2-sbk-full-01/sbk-verification.json",
+      "bytes": 1709,
+      "sha256": "804378d57e37c01d3e92024c9e4d3ac1707c5e21660f6fd8b13c44482872a6fb"
+    },
+    {
+      "path": "b2-sbk-full-01/SHA256SUMS",
+      "bytes": 337,
+      "sha256": "746449ede45b381a77a348c2306db3dde9a379a4835b48b3b25c17f9a14e292f"
+    },
+    {
+      "path": "b2-sbk-full-01/windows-verification.json",
+      "bytes": 1155,
+      "sha256": "1c05a9b1c7eb1edddd386307adc45c2898ab8c86432b675a30d8349fd902e73f"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/report.json",
+      "bytes": 1709,
+      "sha256": "804378d57e37c01d3e92024c9e4d3ac1707c5e21660f6fd8b13c44482872a6fb"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/verification.log",
+      "bytes": 235314,
+      "sha256": "230664cbe76eb5ba37f986277731818f1554a8936137f8551a6e527cca052395"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/verify_sbk.py",
+      "bytes": 20546,
+      "sha256": "acdc45d9c710eade1eb234418a9edab4640e0b082b275aa661936840ff784ddc"
+    },
+    {
+      "path": "b2-sbk-full-01/checks/sbk-hjmxp4_y/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/bsp-r2.json",
+      "bytes": 1869,
+      "sha256": "e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/build_sbk.py",
+      "bytes": 17348,
+      "sha256": "71b4001e2389f871d7f0c62c5a40dbd0f5439c20f57b271abfbc8507ab2ed45b"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/run-sbk-build.sh",
+      "bytes": 2165,
+      "sha256": "22110ad3ea674a6f786bdf5053a69ba047334611519841aaac1c7ac08334074b"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/test_build_sbk.py",
+      "bytes": 17643,
+      "sha256": "44c7d75ed36b5aa16a073fb36e36ec113d5e210ab5142bdc8e0b34fe4f19dde0"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/verify_sbk.py",
+      "bytes": 20546,
+      "sha256": "acdc45d9c710eade1eb234418a9edab4640e0b082b275aa661936840ff784ddc"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-full-01/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-lab-01/build-manifest.json",
+      "bytes": 13674,
+      "sha256": "dd82f39df4ec9f64146a609c61c96a42803cf1af3fc83f143ad7598244d6683d"
+    },
+    {
+      "path": "b2-sbk-lab-01/build.log",
+      "bytes": 176287,
+      "sha256": "33e28f7da4f370431ba29f4ac0bc092bec33953d5b155a297ef8557a97157d77"
+    },
+    {
+      "path": "b2-sbk-lab-01/buildroot-live.log",
+      "bytes": 90444,
+      "sha256": "ede85540d64ec533daa8f0ccf8c31816bbd58cf9d4c10be0b28c3c6085b1af70"
+    },
+    {
+      "path": "b2-sbk-lab-01/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-lab-01/configuration.tar.gz",
+      "bytes": 110856,
+      "sha256": "4b4fd6561e6eec8044c025209dfb8ccba3cf8384d31d99395ef6b97f535987e6"
+    },
+    {
+      "path": "b2-sbk-lab-01/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-lab-01/image-release.json",
+      "bytes": 481,
+      "sha256": "e6a6e70da100c171696ab419d1c7c9b0fbe24c3ea72a76b409a3ca27c27b76bf"
+    },
+    {
+      "path": "b2-sbk-lab-01/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-lab-01/legal-info.tar.gz",
+      "bytes": 681923,
+      "sha256": "8b55ec0bd27bdeef05673da44599dddbbd812a0ccd1a2f080380da93a3bbb71a"
+    },
+    {
+      "path": "b2-sbk-lab-01/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-01/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-01/profile-inputs.json",
+      "bytes": 7734,
+      "sha256": "f21a920cd75e8eca6b42b0f631b2a60ab257b2c99c6c498ff5443a2fc66f33e9"
+    },
+    {
+      "path": "b2-sbk-lab-01/rootfs-flash.json",
+      "bytes": 622,
+      "sha256": "09c3324abce4e67988d726d7c847d98653deedd2b85bee0243a025cd22cc11fb"
+    },
+    {
+      "path": "b2-sbk-lab-01/sbk-profile.json",
+      "bytes": 13560,
+      "sha256": "a7431ccef1afe3f76cbc1b77c4d4ed11c786bec3b12d49685d873b6160862447"
+    },
+    {
+      "path": "b2-sbk-lab-01/sbk-verification.json",
+      "bytes": 1609,
+      "sha256": "4687a5ddc3dff0b894db19cb6ac6c506613a5b47d513b050b4fc39e3dc8a5611"
+    },
+    {
+      "path": "b2-sbk-lab-01/SHA256SUMS",
+      "bytes": 332,
+      "sha256": "fefd077ce9167fd2f7fb84998c900161e5ca822987dccd4fc288e527da7979bf"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/build_bsp.py",
+      "bytes": 20975,
+      "sha256": "3e3ecacd2ec32b7762e7d0cefa67b9bc499dbef8fbd55d98ad57494187863236"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/report.json",
+      "bytes": 1609,
+      "sha256": "4687a5ddc3dff0b894db19cb6ac6c506613a5b47d513b050b4fc39e3dc8a5611"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/runtime_checks.py",
+      "bytes": 8088,
+      "sha256": "9a6945d35c2c46d7f904d6fba520b2ae5463f1cf72750bc64f25efdd19df7c62"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/verification.log",
+      "bytes": 226837,
+      "sha256": "ab290a1f143bceecd42d7ccc276485e257693755c3658361d0bd13e65c6d34bd"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/verify_sbk.py",
+      "bytes": 19411,
+      "sha256": "b8e2a32bc7745b87fd05a7e7e29a209f0c75d56c3769dc9766b4750c1a61710f"
+    },
+    {
+      "path": "b2-sbk-lab-01/checks/sbk-7jd8zp4g/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/build_bsp.py",
+      "bytes": 20975,
+      "sha256": "3e3ecacd2ec32b7762e7d0cefa67b9bc499dbef8fbd55d98ad57494187863236"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/build_sbk.py",
+      "bytes": 17348,
+      "sha256": "71b4001e2389f871d7f0c62c5a40dbd0f5439c20f57b271abfbc8507ab2ed45b"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/run-sbk-build.sh",
+      "bytes": 2165,
+      "sha256": "22110ad3ea674a6f786bdf5053a69ba047334611519841aaac1c7ac08334074b"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/verify_sbk.py",
+      "bytes": 17176,
+      "sha256": "2b017d89c4048a2594501637f7242178fe43216f1120cd0b20ef4f92959f4774"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-01/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-lab-02/build-manifest.json",
+      "bytes": 13674,
+      "sha256": "5b701c2255791d54daae7dd7e42cde8eb572a129f041e74db2748a6b173ea4ba"
+    },
+    {
+      "path": "b2-sbk-lab-02/build.log",
+      "bytes": 176150,
+      "sha256": "00d60c9aeebc700188f41dd7c7316c35c5aa1ee4f533d45f153ae2d8bc4b3163"
+    },
+    {
+      "path": "b2-sbk-lab-02/buildroot-live.log",
+      "bytes": 90444,
+      "sha256": "900498c55e6e45584697add3fdb7d3c8e6fa5bff7dbdd725dd52ea53a38f3dce"
+    },
+    {
+      "path": "b2-sbk-lab-02/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-lab-02/configuration.tar.gz",
+      "bytes": 117931,
+      "sha256": "3259ea965fb54d738782ce8ab4c47bc8aac6c69c862c0558fe285f20f74f15f7"
+    },
+    {
+      "path": "b2-sbk-lab-02/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-lab-02/image-release.json",
+      "bytes": 481,
+      "sha256": "64aaacff9781a4e92dad705d90dc50ca307884e9f1a3cc2c9c6282054760f4a7"
+    },
+    {
+      "path": "b2-sbk-lab-02/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-lab-02/legal-info.tar.gz",
+      "bytes": 681886,
+      "sha256": "094b09c7eec567f773b419bf96e3084dc90847fd70d088f1b16d442426c65dcd"
+    },
+    {
+      "path": "b2-sbk-lab-02/metadata-cleanup-check.log",
+      "bytes": 3694,
+      "sha256": "ad53fbba04a53c1ee6161f0068212c6b9d57b169733ebebd6c38b0859f2d87ce"
+    },
+    {
+      "path": "b2-sbk-lab-02/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-02/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-02/profile-inputs.json",
+      "bytes": 7734,
+      "sha256": "806786c45a3059a817cfcd151de9c14f41d3428bd227ac6e5d2e7f226a777216"
+    },
+    {
+      "path": "b2-sbk-lab-02/rootfs-flash.json",
+      "bytes": 622,
+      "sha256": "09c3324abce4e67988d726d7c847d98653deedd2b85bee0243a025cd22cc11fb"
+    },
+    {
+      "path": "b2-sbk-lab-02/sbk-profile.json",
+      "bytes": 13560,
+      "sha256": "8cb8af9c89bb84ee795658d98465eb3b2fab53b8311fb5eb3e2b39c1873596ea"
+    },
+    {
+      "path": "b2-sbk-lab-02/sbk-verification.json",
+      "bytes": 1767,
+      "sha256": "4d1d1153f6b3d735e9dc7ed039ae2ac7918e06d450743a8ea0ebfd890e2a7df2"
+    },
+    {
+      "path": "b2-sbk-lab-02/SHA256SUMS",
+      "bytes": 332,
+      "sha256": "ac10f8adb101671185f4aa19c07205c263734183770207d625a37bc47b02d3cf"
+    },
+    {
+      "path": "b2-sbk-lab-02/windows-verification.json",
+      "bytes": 1549,
+      "sha256": "f378f6d5940a2cc32a3a2b7eb790a8f8036d1f495f6130f1a69d52c024adefc9"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/build_bsp.py",
+      "bytes": 21116,
+      "sha256": "235854acb5eea7e6c39a562bb8cb283ccdf443f53af73d1fa5cb1f6bf6e48136"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/report.json",
+      "bytes": 1767,
+      "sha256": "4d1d1153f6b3d735e9dc7ed039ae2ac7918e06d450743a8ea0ebfd890e2a7df2"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/verification.log",
+      "bytes": 227392,
+      "sha256": "9d6a868daaf6605fab2db3bad993258069494414f12f0624eddd96d7ad47f8bd"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/verify_sbk.py",
+      "bytes": 19767,
+      "sha256": "36b48611b84573f6ca12ac1bc2ba97c464cbe31006db59b428870492ddd89be4"
+    },
+    {
+      "path": "b2-sbk-lab-02/checks/sbk-srjl1bwn/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/build_bsp.py",
+      "bytes": 21116,
+      "sha256": "235854acb5eea7e6c39a562bb8cb283ccdf443f53af73d1fa5cb1f6bf6e48136"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/build_sbk.py",
+      "bytes": 17348,
+      "sha256": "71b4001e2389f871d7f0c62c5a40dbd0f5439c20f57b271abfbc8507ab2ed45b"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/run-sbk-build.sh",
+      "bytes": 2165,
+      "sha256": "22110ad3ea674a6f786bdf5053a69ba047334611519841aaac1c7ac08334074b"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/test_build_sbk.py",
+      "bytes": 17080,
+      "sha256": "db32cd92103ab526983fff6b4a93bb99067a56d34bf7f7655f286febda3de508"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/verify_sbk.py",
+      "bytes": 19767,
+      "sha256": "36b48611b84573f6ca12ac1bc2ba97c464cbe31006db59b428870492ddd89be4"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-02/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-lab-03/build-manifest.json",
+      "bytes": 15026,
+      "sha256": "9299c10bee7bb335cc15ca7e52e4ea559c7d14c59bc1e516b6f13a27840687ae"
+    },
+    {
+      "path": "b2-sbk-lab-03/build.log",
+      "bytes": 176150,
+      "sha256": "99da5f7973817c545c271fb66665afa09bc73cf2c51bce6d70bb1e9fe23e0c5d"
+    },
+    {
+      "path": "b2-sbk-lab-03/buildroot-live.log",
+      "bytes": 90444,
+      "sha256": "9b05791b7f478f3451efaa5a6c72400b6a527b906319032af76eb6c62d6295dc"
+    },
+    {
+      "path": "b2-sbk-lab-03/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-lab-03/configuration.tar.gz",
+      "bytes": 119340,
+      "sha256": "ca91e9ca95a5660ea47522f4367b33d0b314b6c6e9acdd76552171a6c4631b8c"
+    },
+    {
+      "path": "b2-sbk-lab-03/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-lab-03/image-release.json",
+      "bytes": 481,
+      "sha256": "2c91cf81076162443ab0b04862603caeb78bc07c7ae03184114e6d7b5743ff77"
+    },
+    {
+      "path": "b2-sbk-lab-03/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-lab-03/legal-info.tar.gz",
+      "bytes": 681825,
+      "sha256": "4430fb44d694a4acc785cb56dd87e2b37e16c4841b3631a383030cb7a7fadfb3"
+    },
+    {
+      "path": "b2-sbk-lab-03/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-03/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-03/profile-inputs.json",
+      "bytes": 7734,
+      "sha256": "806786c45a3059a817cfcd151de9c14f41d3428bd227ac6e5d2e7f226a777216"
+    },
+    {
+      "path": "b2-sbk-lab-03/rootfs-flash.json",
+      "bytes": 645,
+      "sha256": "f417c7997edb4b54585f1b0a6d455c80332542f0004e36a16d8c4bf6c2c24171"
+    },
+    {
+      "path": "b2-sbk-lab-03/sbk-profile.json",
+      "bytes": 13560,
+      "sha256": "8cb8af9c89bb84ee795658d98465eb3b2fab53b8311fb5eb3e2b39c1873596ea"
+    },
+    {
+      "path": "b2-sbk-lab-03/sbk-verification.json",
+      "bytes": 1767,
+      "sha256": "1c8c471b32559d148a3dc99be36938199617a33ffb18665f258a1bbbb065a27b"
+    },
+    {
+      "path": "b2-sbk-lab-03/SHA256SUMS",
+      "bytes": 332,
+      "sha256": "361a154ac5e22a9a0baf0c8bb2c9dd6fd103fa82482a1dd014318e50f6bc7cf2"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/report.json",
+      "bytes": 1767,
+      "sha256": "1c8c471b32559d148a3dc99be36938199617a33ffb18665f258a1bbbb065a27b"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/verification.log",
+      "bytes": 228547,
+      "sha256": "845b5a7376530faa7e1176d1d66c4659a7ca5ba743320f17ff7765a17f75a61a"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/verify_sbk.py",
+      "bytes": 20453,
+      "sha256": "f3a6cc7660997e311d90bca0e758c1dfa997f88e97108fe158abbc62b01e2732"
+    },
+    {
+      "path": "b2-sbk-lab-03/checks/sbk-jjtka2f2/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/bsp-r2.json",
+      "bytes": 1869,
+      "sha256": "e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/build_sbk.py",
+      "bytes": 17348,
+      "sha256": "71b4001e2389f871d7f0c62c5a40dbd0f5439c20f57b271abfbc8507ab2ed45b"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/run-sbk-build.sh",
+      "bytes": 2165,
+      "sha256": "22110ad3ea674a6f786bdf5053a69ba047334611519841aaac1c7ac08334074b"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/test_build_sbk.py",
+      "bytes": 17643,
+      "sha256": "44c7d75ed36b5aa16a073fb36e36ec113d5e210ab5142bdc8e0b34fe4f19dde0"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/verify_sbk.py",
+      "bytes": 20444,
+      "sha256": "5a4c9faa7284b9cacb3195fbff59bcc172974f97867358f76205bb0d54b789be"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-03/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-lab-04/build-manifest.json",
+      "bytes": 15026,
+      "sha256": "d269843a19d9709510c652c4e952c7612c0ea1cb3d713c36ffb79d3d31f31af4"
+    },
+    {
+      "path": "b2-sbk-lab-04/build.log",
+      "bytes": 176150,
+      "sha256": "f60d435bc88a72346f109dc1a0986300e1a8453fdafa2bf68e7abb6e3c2e1e45"
+    },
+    {
+      "path": "b2-sbk-lab-04/buildroot-live.log",
+      "bytes": 90444,
+      "sha256": "0deb2f2c3e83f7b8176f5b984ddccbb01addb07cd4dfccf89f9af1db5709d03d"
+    },
+    {
+      "path": "b2-sbk-lab-04/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-lab-04/configuration.tar.gz",
+      "bytes": 119343,
+      "sha256": "8b61b35cd050c6566c5c44e41c334a8773791901cbc94512645055b85b0bf755"
+    },
+    {
+      "path": "b2-sbk-lab-04/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-lab-04/image-release.json",
+      "bytes": 481,
+      "sha256": "f99d57a87f600295758b1a665f7be6d37c82db2a0d0a10e219f0140e4ec043d6"
+    },
+    {
+      "path": "b2-sbk-lab-04/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-lab-04/legal-info.tar.gz",
+      "bytes": 681815,
+      "sha256": "2cb822b4ad789bce09bcacd4307de7fefee755cacb9b2a475a35bcc35770f69e"
+    },
+    {
+      "path": "b2-sbk-lab-04/metadata-cleanup-check.log",
+      "bytes": 3694,
+      "sha256": "5d94bb969e9b2faef7c6cb11bd0a15acfd2df597f5a7deac6c05ed21ca0eb45e"
+    },
+    {
+      "path": "b2-sbk-lab-04/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-04/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-lab-04/profile-inputs.json",
+      "bytes": 7734,
+      "sha256": "806786c45a3059a817cfcd151de9c14f41d3428bd227ac6e5d2e7f226a777216"
+    },
+    {
+      "path": "b2-sbk-lab-04/rootfs-flash.json",
+      "bytes": 645,
+      "sha256": "f417c7997edb4b54585f1b0a6d455c80332542f0004e36a16d8c4bf6c2c24171"
+    },
+    {
+      "path": "b2-sbk-lab-04/sbk-profile.json",
+      "bytes": 13560,
+      "sha256": "8cb8af9c89bb84ee795658d98465eb3b2fab53b8311fb5eb3e2b39c1873596ea"
+    },
+    {
+      "path": "b2-sbk-lab-04/sbk-verification.json",
+      "bytes": 1767,
+      "sha256": "b4da756f8c0df88147b6855236ef1c01d0e78615aae85bd485ec04671aa2ce64"
+    },
+    {
+      "path": "b2-sbk-lab-04/SHA256SUMS",
+      "bytes": 332,
+      "sha256": "cb173ea73c0359c89c7abdad409352f2e48a9796b55678ff04bb685c8b70a48f"
+    },
+    {
+      "path": "b2-sbk-lab-04/windows-verification.json",
+      "bytes": 1356,
+      "sha256": "0abe2b6a14281fd5923c52cda1bee4e72f98ecc9fd12d60730e8703fd299fc37"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/report.json",
+      "bytes": 1767,
+      "sha256": "b4da756f8c0df88147b6855236ef1c01d0e78615aae85bd485ec04671aa2ce64"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/verification.log",
+      "bytes": 228547,
+      "sha256": "8cbed82a8c7f5116b99a45415bb1b3d51d018bd118ca0aade1d19c078ecad17d"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/verify_sbk.py",
+      "bytes": 20453,
+      "sha256": "f3a6cc7660997e311d90bca0e758c1dfa997f88e97108fe158abbc62b01e2732"
+    },
+    {
+      "path": "b2-sbk-lab-04/checks/sbk-7c8djl2l/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/bsp-r2.json",
+      "bytes": 1869,
+      "sha256": "e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/build_bsp.py",
+      "bytes": 22914,
+      "sha256": "836d4a7a49f455f7d19dc2e15c7fbfc9078d6676f60d5a7afee7df48d1813861"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/build_sbk.py",
+      "bytes": 17348,
+      "sha256": "71b4001e2389f871d7f0c62c5a40dbd0f5439c20f57b271abfbc8507ab2ed45b"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/run-sbk-build.sh",
+      "bytes": 2165,
+      "sha256": "22110ad3ea674a6f786bdf5053a69ba047334611519841aaac1c7ac08334074b"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/test_build_sbk.py",
+      "bytes": 17643,
+      "sha256": "44c7d75ed36b5aa16a073fb36e36ec113d5e210ab5142bdc8e0b34fe4f19dde0"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/verify_sbk.py",
+      "bytes": 20453,
+      "sha256": "f3a6cc7660997e311d90bca0e758c1dfa997f88e97108fe158abbc62b01e2732"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-lab-04/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-net-01/build-manifest.json",
+      "bytes": 17552,
+      "sha256": "98616acbd2129303b812e712dffd32a1e6e6415aa2dcaa5b8a82ab32c0319766"
+    },
+    {
+      "path": "b2-sbk-net-01/build.log",
+      "bytes": 176916,
+      "sha256": "a396adcbfe038edcbde616c42d4714554e01018ab724ba08a76c7e85c0c39c1a"
+    },
+    {
+      "path": "b2-sbk-net-01/buildroot-live.log",
+      "bytes": 90444,
+      "sha256": "fb80833f240ad072f0ad2b57a7874e4c7287b63350c177ce235720dc474fadd9"
+    },
+    {
+      "path": "b2-sbk-net-01/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-net-01/configuration.tar.gz",
+      "bytes": 129623,
+      "sha256": "80a752004d08bd3352262e276b3f3d3e7d2e1aad2ac7901b4d25ed2fc565ad0b"
+    },
+    {
+      "path": "b2-sbk-net-01/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-net-01/image-release.json",
+      "bytes": 709,
+      "sha256": "418dd8de4cf7330f457efc08627a6f9d7bdea5ce387f151573daa0260892dc7e"
+    },
+    {
+      "path": "b2-sbk-net-01/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-net-01/lab-network-verification.json",
+      "bytes": 284,
+      "sha256": "ec07cd61b23c114dce3169e78b954e88e77313a18febe1bb0da0d1ab79b6224c"
+    },
+    {
+      "path": "b2-sbk-net-01/legal-info.tar.gz",
+      "bytes": 681900,
+      "sha256": "abfcd12f36665d9714717908a2048949e95e7a078c2bde2b5f5db7912fde3ddf"
+    },
+    {
+      "path": "b2-sbk-net-01/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-net-01/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-net-01/profile-inputs.json",
+      "bytes": 10149,
+      "sha256": "9f4cf925343de1a32ea6a8084669d970c10ce1a3a6ce3894ac88314e608c8a1a"
+    },
+    {
+      "path": "b2-sbk-net-01/rootfs-flash.json",
+      "bytes": 650,
+      "sha256": "e2a8d265227b122c66b53eca2148762e16ff94de6b4ebc3769f9ff607ebdb94c"
+    },
+    {
+      "path": "b2-sbk-net-01/sbk-profile.json",
+      "bytes": 16081,
+      "sha256": "f158b3dc7011458da24c11aef373c752295e0cb2bbed0c34918626ed3514cfee"
+    },
+    {
+      "path": "b2-sbk-net-01/sbk-verification.json",
+      "bytes": 1870,
+      "sha256": "128d86be13dc019cc04f9cad50b568cdd59c0394a9b264f297f625163f29c173"
+    },
+    {
+      "path": "b2-sbk-net-01/SHA256SUMS",
+      "bytes": 332,
+      "sha256": "579432baf0e911dfab462aa98ed16d186f37d2cb36caf834c13b743a087c3fa0"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/check_lab_dhcp.py",
+      "bytes": 18173,
+      "sha256": "7f009a3a2a2333c0f366342b620343f5424b559056b14c1c146088e3201e56d7"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/dnsmasq.log",
+      "bytes": 1528,
+      "sha256": "1833c43d7cd7ab81bfddde15090b13ed2f6bef8eec0718fbdcb45a656f137a19"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/fixture.log",
+      "bytes": 197414,
+      "sha256": "4c21b0789804220e2dcc59751689929f3be74875b20d7acddd88a885a3a3f839"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/NetworkManager.log",
+      "bytes": 12311,
+      "sha256": "e8140248e7965073c0bcd965c233d0dff0fc00208e59cdfc91d0e4f7b14cfb68"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-0ytxhco_/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/check_lab_dhcp.py",
+      "bytes": 17504,
+      "sha256": "3d499cf35bb3633ed6fac5514287ed1557f8b3b70c1261a20433fec50088f2b9"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/dnsmasq.log",
+      "bytes": 2074,
+      "sha256": "129a8bb520b4997b5839546d38c221338eb73f9a3dcf952532b845d23abd48d2"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/fixture.log",
+      "bytes": 201542,
+      "sha256": "012a0d062445cef82ce30f96da0f7fccde5d0e580fa2f9d168767ae8b5c893a6"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/NetworkManager.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-1o4nasq9/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/check_lab_dhcp.py",
+      "bytes": 20095,
+      "sha256": "19f7bd08724f312fd5f1ed226ca01bca6f0f8708ca306a871503514974c1ef1f"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/dnsmasq.log",
+      "bytes": 2074,
+      "sha256": "92044ba3860377aa131cfe5ae443cd0f123379b9f82d5409145c9f5de29a158e"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/fixture.log",
+      "bytes": 197414,
+      "sha256": "7d423607b27841e904b674f4214bcc6bf19a6292c11f3db98199ab764ea03d4b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/NetworkManager.log",
+      "bytes": 27163,
+      "sha256": "32f00fc386556131e0ef6fbff93f4433739d9ad3d971d75af7d1b06ffe4f9aaf"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-7sjzxmww/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-krb5bova/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-krb5bova/check_lab_dhcp.py",
+      "bytes": 22249,
+      "sha256": "ac7edad416895406985e25064dea2dc8c1f946783078d6ed34854a139cf475de"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-krb5bova/fixture.log",
+      "bytes": 196685,
+      "sha256": "fa7e06dfa41ae86dd44ac3fdcd8217c761539a593769e99d3f716e2528088c59"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-krb5bova/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/absent-server.log",
+      "bytes": 230,
+      "sha256": "5a3ba857c1ba37af93efecd0b1f472648097969ad50b69c953ae68fc1aaf6a67"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/check_lab_dhcp.py",
+      "bytes": 22352,
+      "sha256": "a2fcadfe691bd3c69cd2bd3c7347ed0b4d42efa81146ac322a9a906f9f22b541"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/dnsmasq.log",
+      "bytes": 14586,
+      "sha256": "6a6c9f8d359f3bf49e9c761f17888e0ea9392abe1231c31d1eff181161f57eef"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/fixture.log",
+      "bytes": 197631,
+      "sha256": "1e3fbbf10496ed2ab120400920a2d5071cad817ab1a3673e00d1fdc6666f8eef"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/network-report.json",
+      "bytes": 1028,
+      "sha256": "f8eec1de6e43e3e64b72cfe4f275bf1f3688e4f3922f8d2627864e5a4a4a0d88"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/NetworkManager.log",
+      "bytes": 146346,
+      "sha256": "20e4a2cf66c60e81a067c7afed48d85db6becd24a62e5dfe3e37b959cbc1a279"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/sshd.log",
+      "bytes": 549,
+      "sha256": "1d1409b20ce9a109dc0243acdaecd3a4224aade9bd0adabec98772481566db4c"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-mx4akacn/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/check_lab_dhcp.py",
+      "bytes": 20391,
+      "sha256": "28ac3c2ca0cff413bad0facdb211c24cadb56e18670839eeb2d79ff13593791c"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/dnsmasq.log",
+      "bytes": 11522,
+      "sha256": "bcfb60edc0dc05b6df64eafb7b877555ee842b1755fb93966a611139d572e5fb"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/fixture.log",
+      "bytes": 197436,
+      "sha256": "03ad7983b4dfd38c6bbf7e18b96330f13253390c759bb48ed6151ba3180a8623"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/network-report.json",
+      "bytes": 921,
+      "sha256": "e78e9d7ff59e739fd307513e63ab363c202e45196c3dcbfc21bd578320bbbcdb"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/NetworkManager.log",
+      "bytes": 111930,
+      "sha256": "8e650e4063656dc878c86af8b615f0d9b09e9c8e7d45788745ee41c575a2f578"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/sshd.log",
+      "bytes": 549,
+      "sha256": "bfc2d2009f36352c69ccf328c7338980fdbdaa96a094ecb69adcefcf41879ea3"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-r9t55x3w/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/check_lab_dhcp.py",
+      "bytes": 17277,
+      "sha256": "8f376333c47f01b3365fe2574e120b447fc958c4a8117e8aeb590897fe8607cf"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/dnsmasq.log",
+      "bytes": 103,
+      "sha256": "d22353ff5bc911c7377ec2d93b75cc0ef9f814b8fd97bf39a8b100c2bb2ccf9d"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/fixture.log",
+      "bytes": 197370,
+      "sha256": "e4d12abb69c8462ae2dfa181aa6fd63ecce38b012007f2011d0769858b7e901a"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/router.log",
+      "bytes": 563,
+      "sha256": "2d8a079d892e73487f12f695d6179938001b706121affd42287f34f230230679"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/dhcp-xdqkzjp8/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/build_bsp.py",
+      "bytes": 23644,
+      "sha256": "f0321f2874fd3eec59d9a0bd2ee7e052b12dfa1c5098894f083c9f6e09b869d6"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/lab_network_checks.py",
+      "bytes": 4316,
+      "sha256": "8b305646427eecd0324055586052f90bcf107738559be8efeb9fbaf4c19bd38f"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/report.json",
+      "bytes": 1076,
+      "sha256": "4e435bdce8968517c69d8d89f1adfa44827d22d5f7b9afbf80570ec918466b1d"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/verification.log",
+      "bytes": 223320,
+      "sha256": "d924a54893a8b23c926ffa54a3df1d88c4ea9f51301dad9ccb3413513172199f"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-5fvdr_ao/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/build_bsp.py",
+      "bytes": 23665,
+      "sha256": "8d216769ae8f9b2c58d145f25eac992733600eb8da050482fb306549338736e1"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/lab_network_checks.py",
+      "bytes": 4529,
+      "sha256": "74b02986e2774d420ba5d960e97f090712828887e0761bb227a1a0f9e2939b9e"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/report.json",
+      "bytes": 1870,
+      "sha256": "128d86be13dc019cc04f9cad50b568cdd59c0394a9b264f297f625163f29c173"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/verification.log",
+      "bytes": 241547,
+      "sha256": "e44ed805f890598b56e50d94f0ec43fe4a5226f2ead9bd51a75418bd84e44fdc"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-bxfp1yku/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/build_bsp.py",
+      "bytes": 23644,
+      "sha256": "f0321f2874fd3eec59d9a0bd2ee7e052b12dfa1c5098894f083c9f6e09b869d6"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/lab_network_checks.py",
+      "bytes": 4228,
+      "sha256": "cb11660814a39f9d8eaec7dc18d77281e3b9509acd28f542a123cfea6d22723c"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/report.json",
+      "bytes": 1073,
+      "sha256": "f92d60e142d6f817bdbd57b6f7f2af0e76494724885affc86940f29117f791ab"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/verification.log",
+      "bytes": 216736,
+      "sha256": "1b9013b7dde11e3cf15062593b3c2a84c72b9f8d89c0437f03f5f0a4f4155e62"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/checks/sbk-ifdu98e5/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/bsp-r2.json",
+      "bytes": 1869,
+      "sha256": "e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/build_bsp.py",
+      "bytes": 23644,
+      "sha256": "f0321f2874fd3eec59d9a0bd2ee7e052b12dfa1c5098894f083c9f6e09b869d6"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/build_sbk.py",
+      "bytes": 18573,
+      "sha256": "680231d77ecc7bbee6c1349de8a811c6867a49a7dfa28e3c0f47b61bd79dd027"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/lab_network_checks.py",
+      "bytes": 4228,
+      "sha256": "cb11660814a39f9d8eaec7dc18d77281e3b9509acd28f542a123cfea6d22723c"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/lab_network.py",
+      "bytes": 5577,
+      "sha256": "ac1b8679066c53e4d069e9beabc44683bcc89e6752f2cec063cbf6ad96739b7c"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/run-sbk-build.sh",
+      "bytes": 2195,
+      "sha256": "e31ff5651df4aefb58d4d28dfd98d7d8cc93be193c5f6933146a9fc37efda325"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/test_build_sbk.py",
+      "bytes": 17932,
+      "sha256": "1a1d1a52cb20c29568df9e19f57ffc3b06c1446eb306e96e0c4efd1587974713"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/test_lab_network.py",
+      "bytes": 4761,
+      "sha256": "163094d6bacb4b053a19fff177b52e0893230cbbca9e3c226024b9abff29a573"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-01/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sbk-net-02/board-cable-02.log",
+      "bytes": 2992,
+      "sha256": "21179ce5d2e9d6aa9e6e9ae50132b5255458bc2bd5068f23c69cdcdc01949a56"
+    },
+    {
+      "path": "b2-sbk-net-02/board-check-01.log",
+      "bytes": 8030,
+      "sha256": "d10d8b162af8f4a712253f5bcf7c04684f3fe67de5b9953ee26635bf954daf61"
+    },
+    {
+      "path": "b2-sbk-net-02/board-dual-reboot-03.log",
+      "bytes": 13151,
+      "sha256": "692eec1a0040a34d43ac0ff4f91831266633b022bb901d437cf28caf76cccf89"
+    },
+    {
+      "path": "b2-sbk-net-02/board-eth1-reboot-03.log",
+      "bytes": 696,
+      "sha256": "fa3552851334babab1eda07d69063eabb01aae27a8ccfd80c6d696686ebb3ed7"
+    },
+    {
+      "path": "b2-sbk-net-02/board-link-01.log",
+      "bytes": 7251,
+      "sha256": "073cce9e55ba459bfc872eb9e9cb8b32d1556f5fb105c28573b8cc780f610076"
+    },
+    {
+      "path": "b2-sbk-net-02/board-pty.log",
+      "bytes": 135,
+      "sha256": "9fa9ba7dd4c2c3145d68084c0b6ba5d4bc131ae84d5d807c345867d296fca291"
+    },
+    {
+      "path": "b2-sbk-net-02/board-verification.json",
+      "bytes": 4110,
+      "sha256": "d8cffee836ac7ba002f710cd74555c6526be33d8d82a622054cee35842d48578"
+    },
+    {
+      "path": "b2-sbk-net-02/board-wrong-key.log",
+      "bytes": 57,
+      "sha256": "35b4f6826421cbce994ba1a2657626b77c944503e09047def485b315b07e2e38"
+    },
+    {
+      "path": "b2-sbk-net-02/build-manifest.json",
+      "bytes": 16174,
+      "sha256": "9d4fb5c9d86700c4f6f158f3ee6cdff3549676b3141145b8e9956a7825af2ba8"
+    },
+    {
+      "path": "b2-sbk-net-02/build.log",
+      "bytes": 249580,
+      "sha256": "2ecee3016712b76f18e71cbc440b142eaabc3f28f185da76b81f26da7c8e9fa8"
+    },
+    {
+      "path": "b2-sbk-net-02/buildroot-live.log",
+      "bytes": 543464,
+      "sha256": "c014c15fe2781a2c4a32f073591e7ec7a0782535e1737e87723a981316e0534f"
+    },
+    {
+      "path": "b2-sbk-net-02/buildroot.config",
+      "bytes": 114409,
+      "sha256": "30fa0bdd07d68a35aff73aae122b08fa3876ac279f25b14fe59e47cff04f4983"
+    },
+    {
+      "path": "b2-sbk-net-02/configuration.tar.gz",
+      "bytes": 135779,
+      "sha256": "9bb810da15d428d6bcfdc00f40108a1a27b104b8f622f223375a3965df8a34d1"
+    },
+    {
+      "path": "b2-sbk-net-02/console-dual-reboot-03.log",
+      "bytes": 72840,
+      "sha256": "a0934928def3ecf25320f5cd0f6d043b903dc917e4a5ad260dac9025c498f77f"
+    },
+    {
+      "path": "b2-sbk-net-02/extract.log",
+      "bytes": 59,
+      "sha256": "17ee31bf58cc3ce06cab173f899e7b3539be4d1ee997e615a41c098b23025886"
+    },
+    {
+      "path": "b2-sbk-net-02/generated-input-verification.json",
+      "bytes": 405,
+      "sha256": "4d333b98fc54995e52baadcdfa2ae0e528e6094e1c6ebfed6bbd127538faa36d"
+    },
+    {
+      "path": "b2-sbk-net-02/image-release.json",
+      "bytes": 709,
+      "sha256": "293121ba9a06832939bc50ae1a99834c4a939ed7189fe578f253506526447933"
+    },
+    {
+      "path": "b2-sbk-net-02/kernel.config",
+      "bytes": 199728,
+      "sha256": "f99a04b02f4653c1104ed9545be0c561e68a45fbf9df96e7b583fa9421b75472"
+    },
+    {
+      "path": "b2-sbk-net-02/lab-network-verification.json",
+      "bytes": 284,
+      "sha256": "9de89285e66e97f2e93de935958a862833e314b1ed6641e87df0dc73564fded3"
+    },
+    {
+      "path": "b2-sbk-net-02/legal-info.tar.gz",
+      "bytes": 681833,
+      "sha256": "db09fe9ca65ffe6d284697a6342ef3a53f80cae67abedf4b3ac014100b49f0c7"
+    },
+    {
+      "path": "b2-sbk-net-02/packages-preflight.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-net-02/packages.json",
+      "bytes": 82531,
+      "sha256": "eb0f7fdb4dea5c674448213965a562bae40a738474581bc132acaeb2e5cf5a74"
+    },
+    {
+      "path": "b2-sbk-net-02/profile-inputs.json",
+      "bytes": 10149,
+      "sha256": "0375b050cdb19347ef18c9cedbc0fe1977582e863532970a8617073dedd8c775"
+    },
+    {
+      "path": "b2-sbk-net-02/rootfs-flash.json",
+      "bytes": 517,
+      "sha256": "c95de398362b2b15dec4455a2f226b48881662a032d66d62eecee585f66b5cd5"
+    },
+    {
+      "path": "b2-sbk-net-02/sbk-profile.json",
+      "bytes": 16081,
+      "sha256": "402134617ab21f27335a5cd7fb70dc3b9912bc0dc4a17501c3deaaf2c7eaa278"
+    },
+    {
+      "path": "b2-sbk-net-02/sbk-verification.json",
+      "bytes": 1805,
+      "sha256": "3b472e1ad9bdbf9788e470a18051929fcf98bf77b0ff146facc36c016e3384b7"
+    },
+    {
+      "path": "b2-sbk-net-02/SHA256SUMS",
+      "bytes": 498,
+      "sha256": "504ccaeaddfb7edaa5f5df6ee850a7efd3b0f6a3e41125073583e0d8c8b1cbdc"
+    },
+    {
+      "path": "b2-sbk-net-02/windows-verification.json",
+      "bytes": 1487,
+      "sha256": "71da44cce71c99cc5a380c1a5cea1ad368215ab146878df5bb5bd9fde11732ff"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/absent-server.log",
+      "bytes": 230,
+      "sha256": "5a3ba857c1ba37af93efecd0b1f472648097969ad50b69c953ae68fc1aaf6a67"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/check_lab_dhcp.py",
+      "bytes": 22342,
+      "sha256": "d0faa2618486c2054cfd76afd4542e378eee16091230e791d8141ddedc3b0d01"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/dbus.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/dnsmasq.log",
+      "bytes": 14059,
+      "sha256": "98b2404f02193af88feebd5148ee9b64de55f2c506f19364d46f4bd682882ca2"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/fixture.log",
+      "bytes": 197631,
+      "sha256": "fcf10cf80d3c8a3d6ab4b1fe8a58059695c804297489bb3dcf3d6e7bbff64e4f"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/network-report.json",
+      "bytes": 1028,
+      "sha256": "f8eec1de6e43e3e64b72cfe4f275bf1f3688e4f3922f8d2627864e5a4a4a0d88"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/NetworkManager.log",
+      "bytes": 146850,
+      "sha256": "97f865dc97928a2f204d98bc11b2b96aba9bd72732363c8bd7bc826089e4d23d"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/router.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/sshd.log",
+      "bytes": 549,
+      "sha256": "ebd2d5e36bd3140af66a4a7d809f37a52377ebc408df338fc10cbe25640a4f76"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/dhcp-jn0d9xim/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/lab_network_checks.py",
+      "bytes": 4529,
+      "sha256": "74b02986e2774d420ba5d960e97f090712828887e0761bb227a1a0f9e2939b9e"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/report.json",
+      "bytes": 1805,
+      "sha256": "3b472e1ad9bdbf9788e470a18051929fcf98bf77b0ff146facc36c016e3384b7"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/verification.log",
+      "bytes": 248343,
+      "sha256": "584daa9a409f970d275ec1cc9ede71f95212e1ed07e13df3f114cf0322694f4f"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-02/checks/sbk-ayp0nd3c/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/bsp-r2.json",
+      "bytes": 1869,
+      "sha256": "e58ab0f1a6d4f3fee6c70070b7405e5b5f9184532415950dc6cdd569e290d805"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/build_bsp.py",
+      "bytes": 24499,
+      "sha256": "b273efb6190c6dce7079238147f9df0379f5a5cecba7f1e3fb182bf57a6e5590"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/build_sbk.py",
+      "bytes": 18633,
+      "sha256": "11c46dcfccc78358ba08569cd0c40c5d859a5725e01ff88f62a6306f72f0e2db"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/check_lab_dhcp.py",
+      "bytes": 22352,
+      "sha256": "a2fcadfe691bd3c69cd2bd3c7347ed0b4d42efa81146ac322a9a906f9f22b541"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/lab_network_checks.py",
+      "bytes": 4529,
+      "sha256": "74b02986e2774d420ba5d960e97f090712828887e0761bb227a1a0f9e2939b9e"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/lab_network.py",
+      "bytes": 6000,
+      "sha256": "082be0d962af79a91056b7c872ece0a20dd34e4d6bac9368fec06451cafdbdcf"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/run-sbk-build.sh",
+      "bytes": 2195,
+      "sha256": "e31ff5651df4aefb58d4d28dfd98d7d8cc93be193c5f6933146a9fc37efda325"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/runtime_checks.py",
+      "bytes": 8920,
+      "sha256": "fdf796ffe7ce3d88314ded96b2c49fd69bd925e2093bebcddf6c0a2300fabbd2"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/sbk-image.json",
+      "bytes": 5142,
+      "sha256": "4f7fa0602dab3e05f13739c8ce73ece0deda7f1ca5ccc1c3e5655411c4d92665"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/sdk-smoke.cpp",
+      "bytes": 2207,
+      "sha256": "f7144f4430739e660e503b22a5f556dfe4ab11416aac154a4186409082c2d19d"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/test_build_sbk.py",
+      "bytes": 17932,
+      "sha256": "1a1d1a52cb20c29568df9e19f57ffc3b06c1446eb306e96e0c4efd1587974713"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/test_lab_network.py",
+      "bytes": 5537,
+      "sha256": "f751dc98ddfc1747cc01bac31397ad8b7253dc28d487c91f2dd61e8ef20f2dcb"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/verify_sbk.py",
+      "bytes": 21230,
+      "sha256": "c11d6fd535e759bf6423f7c504ece7eb37431344133e939ed2d215fc5139f56b"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/verify-image.sh",
+      "bytes": 2297,
+      "sha256": "f4fe73488ea615afb2ce9ae05ee6b80b7c98b66398bf3c85a555f9b69fa75f4d"
+    },
+    {
+      "path": "b2-sbk-net-02/recipe-source/sdk-smoke/CMakeLists.txt",
+      "bytes": 455,
+      "sha256": "09a6cba8b7ef32237bd3ef6cb98ff1e00c201f03a44ac675a74467f6be5a16cf"
+    },
+    {
+      "path": "b2-sshd-review-20261208/fixture-setup.log",
+      "bytes": 207800,
+      "sha256": "0d2f1402620537a466ece987d5fda1a85f2e166d084f2558462b1e177feab923"
+    },
+    {
+      "path": "b2-sshd-review-20261208/image-var-template.log",
+      "bytes": 108,
+      "sha256": "db67ce86aef7579038c98fae39a8a2cc87373516997b264acc72a87fd69a67be"
+    },
+    {
+      "path": "b2-sshd-review-20261208/private-fixture-with-empty.log",
+      "bytes": 170,
+      "sha256": "38da75b8fdb594ae7c39e556aac3965e32e1b95e32f394e9b2fad1ca8d814c3d"
+    },
+    {
+      "path": "b2-sshd-review-20261208/report.json",
+      "bytes": 645,
+      "sha256": "55c95b8e579138fc89595b124a7914deb4a09ecd7f568b88adc7d50ed9ed4342"
+    },
+    {
+      "path": "b2-vendor-reference/certdata2pem.py",
+      "bytes": 5968,
+      "sha256": "67fd06909e1f3451a5674f5edcdf45e7af389eac9fda8502a8e11bfc41f138f0"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/board/forlinx/common/post-build.sh",
+      "bytes": 1084,
+      "sha256": "2e21841413c77fd56420414fc77b757a88bea9e509464a57268beabf1bec79fb"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/ca-certificates/ca-certificates.mk",
+      "bytes": 1643,
+      "sha256": "af86556706eb49db0083eef711fd733b592094715cde40e2ccd8c874c1ab3b77"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/libopenssl/Config.in",
+      "bytes": 3273,
+      "sha256": "67acbcdcf80b7f57f77761add554bc13994dd19855306e7c36e9b075919ca935"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/libopenssl/libopenssl.mk",
+      "bytes": 6039,
+      "sha256": "b30b1f4b2d03d44704e6ebdf3a291acccf39d666e3499da9b6b983a76bea9055"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/network-manager/Config.in",
+      "bytes": 2394,
+      "sha256": "3e9d4e21bf8607c9fdfe9252ce121c3643960d1ed0d9d9867113e35b30f31840"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/sqlite/Config.in",
+      "bytes": 2637,
+      "sha256": "0c0cdb5a78fdba3f7039ca351532ffd11057749f6828c3b55002f6c842ae1b51"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/sqlite/sqlite.mk",
+      "bytes": 2192,
+      "sha256": "5e3fb723f0cef1708712d7fb01699c38c33490a7f0fec5cdd2bfb3567ee43bd5"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/strongswan/Config.in",
+      "bytes": 6172,
+      "sha256": "593ca327b7b7c5d9f270188a84c8cb81d2841eb665dfc6aa9064d152a51f7d8c"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/strongswan/strongswan.mk",
+      "bytes": 4439,
+      "sha256": "762952d5ecac0ce01c3576c43c4902327b1a65651a3579451ffde47e0d771c37"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/package/systemd/Config.in",
+      "bytes": 18481,
+      "sha256": "0c8567bc4bd5183911ad5f522e44738ada1126c4fc6f5417419df79b3bb68d86"
+    },
+    {
+      "path": "b2-vendor-reference/buildroot/system/Config.in",
+      "bytes": 20617,
+      "sha256": "fe1d5299d506e5df70fdcbd5832038c36d5956f166d693e3b1888c1e5a423e44"
+    },
+    {
+      "path": "b2-vendor-reference/device/forlinx/common/scripts/mk-buildroot.sh",
+      "bytes": 5884,
+      "sha256": "b4f512e0a94092259d671f1c4f4a562ab918223d8f94810102eb6b7669e0064d"
+    },
+    {
+      "path": "b2-vendor-reference/device/forlinx/common/scripts/mk-firmware.sh",
+      "bytes": 1957,
+      "sha256": "1e597be7098bda9bc42a43771c04f27a1247edd9c9a005d7fe18c14447e706ae"
+    },
+    {
+      "path": "b2-vendor-reference/device/forlinx/common/scripts/mk-kernel.sh",
+      "bytes": 8391,
+      "sha256": "d7c62f555cc6fea8d752b1e3a0164e9111280b2d9d885bdb455511526c04546c"
+    },
+    {
+      "path": "b2-vendor-reference/device/forlinx/common/scripts/mk-rootfs.sh",
+      "bytes": 7903,
+      "sha256": "daab1d50cfd8f5db2308f1cb3484a040acde95dafc4a370bce551cfb321538f9"
+    },
+    {
+      "path": "b2-vendor-reference/output/.config",
+      "bytes": 5919,
+      "sha256": "2e08880fe9d71d3167157d7b5e897fa816dd814f003560d7f5352f4cd695b027"
+    }
+  ],
+  "preserve": [
+    "canonical tools/boards/ok3562-c",
+    "canonical packaging/buildroot",
+    "docs and release evidence",
+    "original BSP at E:\\Forlinx",
+    "SSH identities and lab-access configuration",
+    "other application/QEMU builds"
+  ]
+}

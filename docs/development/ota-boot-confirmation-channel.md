@@ -67,10 +67,33 @@ actual Root/NOR recovery proof.
 
 Socket buffers bounded, nonblocking send/recv với poll≤10ms, cancellation và
 pidfd liveness; SO_PASSCRED mỗi message. Cấm SCM_RIGHTS: đóng mọi fd đã nhận kể cả
-frame lỗi/truncated. Sai identity/sequence/context/frame, timeout/cancel/peer exit
-đóng cả endpoint; không mang reply muộn sang request sau. Caller phải sở hữu
+frame lỗi/truncated. Sai identity/sequence/context/frame, cancel, clock lỗi,
+namespace thay đổi hoặc peer exit đóng cả endpoint. Inspect thông thường hết
+hạn cũng đóng endpoint. Caller phải sở hữu
 endpoint độc quyền vì shutdown cũng áp dụng cho fd aliases. SIGPIPE dùng
 MSG_NOSIGNAL, không thay disposition toàn tiến trình.
+
+### Đối chiếu sau confirm hết hạn chờ reply
+
+Sau khi gửi trọn frame confirm, deadline gốc vẫn giới hạn admission/grant ở
+Root; không gia hạn hay phát lại confirm khi đợi journal/receipt sau effect.
+Client trả `indeterminate` nếu chỉ hết thời gian chờ, giữ kênh xác thực và tối
+đa một request đang chờ. Mọi confirm tiếp theo bị chặn cho đến khi có kết quả
+inspect mới. ACK đến đúng hạn cũng phải được theo sau bởi inspect mới trước
+khi cho phép confirm khác.
+
+Inspect trong trạng thái này dùng budget đọc riêng: trước tiên nhận và kiểm
+credentials/session/sequence/method đúng request còn chờ, bỏ toàn bộ action
+hoặc observation cũ, rồi mới gửi inspect mới nếu còn thời gian. Chỉ observation
+của request mới, được lấy trong window mới và giữ nguyên admission, mới được
+trả về Core. Nếu vẫn chờ reply, trả unavailable; lần đọc sau tiếp tục nhận đúng
+một frame đó, không xếp thêm request. Frame đã tiêu thụ được bỏ khỏi pending
+trước khi kiểm deadline lần cuối để không chờ lại một reply không còn tồn tại.
+
+Chỉ phân loại deadline sau khi kiểm cancellation, clock continuity/suspend,
+boot, namespace và Root pidfd. Các lỗi khác vẫn fence; không reconnect hoặc
+chấp nhận ACK như receipt. Wire v1/v2 và persistent schema không đổi. Đây là
+sửa đường đối chiếu transport, chưa chứng minh actual RAUC/NOR completion.
 
 ## Kiểm thử và trạng thái
 
@@ -80,7 +103,24 @@ health/journal qua synthetic Root source. Root source trong test không ghi NOR,
 không đọc signed image/native installed receipt; pass không chứng minh RAUC hoặc
 boot A/B. [Checkpoint C2B1](ota-boot-confirmation-channel-checkpoint.md) ghi native68
 unit/14 process cases, ASan/UBSan10 unit/5 process và ARM64 compile đã đạt; chưa
-chạy mode này trong QEMU hoặc actual RAUC broker.
+chạy mode này trong QEMU hoặc actual RAUC broker ở checkpoint C2B1 đó.
+
+Ngày06/12/2026, bản đối chiếu reply muộn build native và ARM64 đạt.
+VMware kernel5.15 thiếu SO_PEERPIDFD, nên native kernel suite không đạt tại
+constructor; không bỏ yêu cầu xác thực để chạy test. Cùng target unit/process
+đã chạy trên QEMU ARM64 kernel6.8.0-151-generic:15unit và13process đạt,
+gồm reply1800ms sau original1000ms, chỉ fresh inspect tạo confirmed,
+ACK-only giữ intent và không phát confirm lần2. UART/inputs/report đã SCP
+và đối chiếu SHA trong [evidence](../../build/evidence/qemu-vmware-rl09-cow-startup/confirmation-reconcile/report.json).
+Đây là synthetic Root fixture không có NOR/install authority; chưa chốt
+health signed A/B của updater mới. Không chạy ASan/TSan/full matrix ở CP1 này.
+
+Sau CP1, updater mới trong signed cohort391/8e đã qua health slot B trên
+QEMU: Root durable receipt/last-good và Main phase3/journal3/reason12 cùng
+operation/PID, một confirm call. Supervisor chờ proof mới rồi dừng owner;
+không nhận ACK muộn làm receipt. [Checkpoint r4](../../build/evidence/qemu-vmware-rl09-cow-startup/confirmation-reconcile-r4-target-health-checkpoint.json)
+đã so journal với NOR và hai signed images. Pipeline vẫn exit1 ở source
+release broker, chưa nghiệm thu rollback/cold-health cả hai slot hoặc RL09.
 
 C2B2/3 vẫn cần actual Root broker + RAUC writer, versioned durable binding/receipt,
 confirmation cả A/B mỗi healthy boot, fault/reply loss và repeated QEMU boots.

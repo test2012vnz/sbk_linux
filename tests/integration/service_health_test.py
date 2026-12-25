@@ -10,6 +10,24 @@ from gateway_permissions import module
 
 
 class ServiceHealth(unittest.TestCase):
+    def test_fallback_preflight_accepts_only_the_matching_held_source_plan(self):
+        plan = 'a' * 64
+        checks = {'owner_available': False, 'polling_available': True, 'reset_idle': True}
+        manager = {'state': 'degraded', 'checks': checks, 'scope': {'held_source_plan': plan}}
+        publication = {'health': {'generation_consistent': True}, 'services': {
+            'manager': {'health': manager}, 'runtime': {'health': {'state': 'healthy'}},
+            'connector': {'health': {'state': 'healthy'}},
+        }}
+        ready = self.supervisor.fallback_source_ready
+        self.assertTrue(ready(publication, plan))
+        self.assertFalse(ready(publication, None))
+        self.assertFalse(ready(publication, 'b' * 64))
+        checks['reset_idle'] = False
+        self.assertFalse(ready(publication, plan))
+        checks['reset_idle'] = True
+        publication['services']['connector']['health']['state'] = 'degraded'
+        self.assertFalse(ready(publication, plan))
+
     def test_startup_receipt_requires_the_component_schema_integer_and_nonzero_raw_hash(self):
         supervisor = module(Path(__file__).resolve().parents[2] / "packaging/service/sbk-edge-supervisor.py", "startup_receipt_contract")
         value = {"schema_id": "sbk.manager.run-config", "schema_version": 2, "sha256": "a" * 64}

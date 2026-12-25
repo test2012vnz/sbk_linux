@@ -154,6 +154,44 @@ TEST_F(OwnerTest, SaveAndProvisionRetriesReturnHistoryWithoutRepublishingOldConf
     EXPECT_EQ(wait(save_async("wrong body", a, 4)).outcome, OwnerOutcome::conflict);
     EXPECT_EQ(wait(save_async("beta", a, 4, operator_two())).outcome, OwnerOutcome::conflict);
 }
+TEST_F(OwnerTest, OptionalStoragePolicyPersistsAndLegacySaveCannotDropIt) {
+    using config::StorageVolume;
+    ready();
+    const auto legacy = view();
+    ASSERT_TRUE(legacy.lease.view().storage());
+    EXPECT_EQ(legacy.lease.view().storage()->outbox, StorageVolume::sd_data);
+    const auto old_version = version();
+
+    const auto a = site.dump();
+    const auto b = network.dump();
+    const auto save_policy = [&](std::string_view bytes, unsigned operation, const storage::ConfigVersion& expected) {
+        const std::array docs{config::SiteConfigInput{"site.json", a}, config::SiteConfigInput{"network.json", b},
+            config::SiteConfigInput{"storage.json", bytes}};
+        auto r = request(OwnerAction::save, operation);
+        r.expected = &expected;
+        r.documents = docs;
+        return call(r);
+    };
+    EXPECT_EQ(save_policy("", 4, old_version).outcome, OwnerOutcome::invalid);
+    constexpr auto policy = R"({"schema_version":1,"stores":{"history":{"volume":"emmc_userdata"}}})";
+    const auto result = save_policy(policy, 5, old_version);
+    ASSERT_EQ(result.outcome, OwnerOutcome::saved);
+    EXPECT_EQ(wait(save_async("beta", *result.version, 6)).outcome, OwnerOutcome::conflict);
+    EXPECT_EQ(save_policy(policy, 5, old_version).version, result.version);
+    EXPECT_EQ(provision().version, old_version);
+    stop();
+    start();
+    const auto current = view();
+    ASSERT_TRUE(current.lease);
+    ASSERT_TRUE(current.lease.view().storage());
+    ASSERT_TRUE(current.lease.view().version());
+    EXPECT_EQ(*current.lease.view().version(), *result.version);
+    EXPECT_EQ(current.lease.view().storage()->history, StorageVolume::emmc_userdata);
+    EXPECT_EQ(current.lease.view().storage()->outbox, StorageVolume::sd_data);
+    EXPECT_EQ(current.lease.view().storage()->journal, StorageVolume::emmc_userdata);
+    EXPECT_EQ(current.lease.view().documents().size(), 3U);
+    EXPECT_EQ(legacy.lease.view().storage()->history, StorageVolume::sd_data);
+}
 TEST_F(OwnerTest, ConcurrentCasAllowsOnlyOneSave) {
     ready(); const auto v = version();
     auto first = std::async(std::launch::async, [&] { return save_async("one", v, 4); });

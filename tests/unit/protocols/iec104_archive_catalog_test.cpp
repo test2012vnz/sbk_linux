@@ -93,6 +93,67 @@ TEST_F(ArchiveCatalogTest, LegacyAbsenceStaysExplicitAndNeverAutoAdopts) {
     auto req = request(); req.expected_branch = id(5);
     EXPECT_EQ(get(worker, req).error, ArchiveCatalogError::conflict); EXPECT_FALSE(worker.report().lineage);
 }
+TEST_F(ArchiveCatalogTest, RecordLimitRetainsPendingRowsAndContinuesVerifiedCatalog) {
+    auto options = config();
+    options.limits = {256, 128};
+    options.flush_interval = 800ms;
+    {
+        EvnArchiveStore store;
+        ASSERT_EQ(store.open(options.file, station, options.limits, *options.lineage_source), ArchiveError::none);
+        std::array<EvnArchiveSample, EvnArchiveStore::max_batch> batch;
+        for (std::uint32_t start = 0; start < 255U;) {
+            const auto count = std::min(255U - start, static_cast<std::uint32_t>(batch.size()));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                batch[i] = {station, 1, utc - 256U + start + i, 420, 1};
+                batch[i].values.front() = static_cast<float>(start + i);
+            }
+            ASSERT_EQ(store.append(std::span(batch).first(count), 0), ArchiveError::none);
+            start += count;
+        }
+    }
+
+    {
+        EvnArchiveWorker worker(options);
+        for (int i = 0; i < 2; ++i) {
+            const auto deadline = Clock::now() + 200ms;
+            while (!worker.capture_due(Clock::now()) && Clock::now() < deadline) { std::this_thread::sleep_for(5ms); }
+            ASSERT_TRUE(worker.capture_due(Clock::now()));
+            worker.capture(sbk::edge::northbound::EvnProjection{}, Clock::now());
+        }
+        const auto deadline = Clock::now() + 2s;
+        while (!worker.report().quota_observed && Clock::now() < deadline) { std::this_thread::sleep_for(5ms); }
+        const auto report = worker.report();
+        ASSERT_TRUE(report.quota_observed);
+        EXPECT_TRUE(report.record_limit_reached);
+        EXPECT_EQ(report.faults, 0U);
+        EXPECT_EQ(report.state.records, 255U);
+        EXPECT_EQ(report.state.cursor, 0U);
+        EXPECT_EQ(report.state.expired, 0U);
+        EXPECT_FALSE(worker.capture_due(Clock::now() + 1s));
+        auto pinned = request(); pinned.expected_branch = id(5);
+        const auto view = get(worker, pinned);
+        ASSERT_EQ(view.error, ArchiveCatalogError::none);
+        ASSERT_TRUE(view.sample && view.sample->lineage);
+        EXPECT_EQ(view.sample->lineage->branch, id(5));
+    }
+
+    EvnArchiveStore reopened;
+    ASSERT_EQ(reopened.open(options.file, station, options.limits), ArchiveError::none);
+    for (std::uint32_t i = 0; i < 255U; ++i) {
+        std::optional<EvnArchiveSample> sample;
+        ASSERT_EQ(reopened.head(sample), ArchiveError::none);
+        ASSERT_TRUE(sample);
+        EXPECT_EQ(sample->sequence, i + 1U);
+        EXPECT_EQ(sample->utc_milliseconds, utc - 256U + i);
+        EXPECT_EQ(sample->valid_bitmap, 1U);
+        EXPECT_EQ(sample->values.front(), static_cast<float>(i));
+        ASSERT_EQ(reopened.transport_accepted(sample->sequence), ArchiveError::none);
+    }
+    std::optional<EvnArchiveSample> empty;
+    EXPECT_EQ(reopened.head(empty), ArchiveError::none);
+    EXPECT_FALSE(empty);
+}
+
 TEST_F(ArchiveCatalogTest, InvalidExpiredCancelledDisabledAndFailedOwnersRejectWithoutFuture) {
     EvnArchiveWorker worker(config()); auto req = request(); req.deadline = Clock::now() + 1s;
     auto bad = worker.inspect_catalog(req); EXPECT_EQ(bad.error, ArchiveCatalogError::invalid); EXPECT_FALSE(bad.completion.valid());

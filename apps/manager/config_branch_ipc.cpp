@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdio>
 #include <iterator>
 #include <openssl/evp.h>
 #include <stdexcept>
@@ -16,6 +18,16 @@ using ipc::ErrorCode;
 template<class T> bool nonzero(const T& value) { return std::any_of(value.begin(),value.end(),[](auto c){return c!=0;}); }
 std::int64_t ns(Clock::time_point value) { return std::chrono::duration_cast<std::chrono::nanoseconds>(value.time_since_epoch()).count(); }
 Clock::time_point at(std::int64_t value) { return Clock::time_point{std::chrono::nanoseconds{value}}; }
+void release_admission(const char* stage,unsigned result,std::int64_t deadline_ns) noexcept {
+    static std::atomic<unsigned> remaining{24};
+    auto count=remaining.load(std::memory_order_relaxed);
+    while(count&&!remaining.compare_exchange_weak(count,count-1,std::memory_order_relaxed)){}
+    if(count){
+        const auto left=std::chrono::duration_cast<std::chrono::microseconds>(at(deadline_ns)-Clock::now());
+        (void)std::fprintf(stderr,"cow manager release ipc phase=%s result=%u request_us=%lld\n",
+            stage,result,static_cast<long long>(left.count()));
+    }
+}
 OwnerId owner_id(const ipc::Uuid& value) {
     OwnerId out{}; constexpr char digits[]="0123456789abcdef";
     for (std::size_t i=0;i<value.size();++i) { out[2*i]=digits[value[i]>>4U];out[2*i+1]=digits[value[i]&15U]; } return out;
@@ -137,15 +149,19 @@ private:
         std::erase_if(queries_,[&](const auto& q){return q.transport==ctx.transport_session && q.request==ctx.request_id;});
     }
     std::optional<mc::Payload> dispatch(const mc::RequestContext& ctx,const mc::BranchRequest& q) {
+        const auto reject=[&](const char* stage,ErrorCode code){
+            if(q.action==mc::BranchAction::release_source){release_admission(stage,static_cast<unsigned>(code),ctx.deadline_ns);}
+            return mc::Error{code};
+        };
         if (ctx.principal.empty() || ctx.principal.size()>64 || ctx.principal.find('\0')!=ctx.principal.npos ||
             !nonzero(ctx.transport_session) || !nonzero(ctx.request_id) || ctx.now_ns<0 || ctx.deadline_ns<=0 ||
             !nonzero(q.operation) || (q.plan_sha256 && !nonzero(*q.plan_sha256))) { return mc::Error{ErrorCode::bad_request}; }
-        if (ctx.now_ns>=ctx.deadline_ns || Clock::now()>=at(ctx.deadline_ns)) { erase(ctx);return mc::Error{ErrorCode::deadline_expired}; }
+        if (ctx.now_ns>=ctx.deadline_ns || Clock::now()>=at(ctx.deadline_ns)) { erase(ctx);return reject("entry_deadline",ErrorCode::deadline_expired); }
         if (ctx.deadline_ns-ctx.now_ns>ipc::limits::max_ttl_ns) { return mc::Error{ErrorCode::bad_request}; }
         reap(ctx.now_ns);
         const auto native=action(q.action);
         const auto auth=options_.authorize(ctx.principal,native);
-        if (!auth || !valid_owner_id(auth->session)) { erase(ctx);return mc::Error{ErrorCode::forbidden}; }
+        if (!auth || !valid_owner_id(auth->session)) { erase(ctx);return reject("principal",ErrorCode::forbidden); }
         const auto owner=options_.owner();
         if (!owner) { erase(ctx);return mc::Error{ErrorCode::view_unavailable}; }
         const auto stamp=owner->diagnostics();
@@ -174,10 +190,13 @@ private:
         request.expected=&expected;request.branch_plan=&*plan;request.deadline=Clock::now()+options_.execution_window;
         request.branch_registry_revision=q.registry_revision;
         const auto final=options_.authorize(ctx.principal,native);
-        if (!final || final->session!=auth->session) { return mc::Error{ErrorCode::forbidden}; }
+        if (!final || final->session!=auth->session) { return reject("principal_recheck",ErrorCode::forbidden); }
         if (options_.owner()!=owner) { return mc::Error{ErrorCode::view_changed}; }
-        if (Clock::now()>=at(ctx.deadline_ns)) { return mc::Error{ErrorCode::deadline_expired}; }
+        if (Clock::now()>=at(ctx.deadline_ns)) { return reject("submit_deadline",ErrorCode::deadline_expired); }
         auto submitted=owner->submit(request);
+        if(q.action==mc::BranchAction::release_source){
+            release_admission(submitted.handle?"submit_handle":"submit_refused",static_cast<unsigned>(submitted.outcome),ctx.deadline_ns);
+        }
         if (submitted.outcome!=OwnerOutcome::accepted || !submitted.handle) { return error(submitted.outcome); }
         writes_.push_back({owner,q.operation,std::move(submitted.handle)});
         return mc::BranchReply{q.action,q.operation,unhex<16>(id_text(stamp.instance)),ns(Clock::now()),mc::BranchDisposition::admitted,q.plan_sha256,{}};

@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bảng và quan hệ dữ liệu · Gateway Solar</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172e27;
+      --muted: #425a51;
+      --paper: #f4f6f1;
+      --white: #fff;
+      --line: #d6e0d8;
+      --dark: #153b31;
+      --accent: #1e614d;
+      --green: #e7f3eb;
+      --blue: #eaf2fa;
+      --gold: #faf1dc;
+      --mono: Consolas, "Cascadia Mono", monospace;
+      font: 16px/1.57 "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); }
+    .wrap { width: min(1190px, calc(100% - 3rem)); margin-inline: auto; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible, summary:focus-visible, .scroll:focus-visible { outline: 3px solid #936215; outline-offset: 3px; }
+    h1, h2, h3, p { margin-block: 0; }
+    h1 { font-size: clamp(2.35rem, 5.2vw, 4.45rem); line-height: 1.04; letter-spacing: -.055em; max-width: 19ch; }
+    h2 { font-size: clamp(1.55rem, 3.3vw, 2.48rem); line-height: 1.15; letter-spacing: -.032em; }
+    h3 { font-size: 1.12rem; line-height: 1.35; }
+    code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+    header { background: var(--dark); color: #f7fff9; border-bottom: 4px solid #c0af68; }
+    header .wrap { padding-block: 2.75rem 2.5rem; }
+    .kicker { font-size: .86rem; font-weight: 700; color: #d0e8db; margin-bottom: .72rem; }
+    header .sub { color: #ecf5ef; margin-top: .92rem; max-width: 74ch; font-size: 1.12rem; }
+    nav { background: var(--white); border-bottom: 1px solid var(--line); }
+    nav .wrap { display: flex; gap: .38rem 1.25rem; flex-wrap: wrap; padding-block: .76rem; }
+    nav a { font-size: .93rem; font-weight: 650; }
+    main { padding-block: 1.75rem 3rem; }
+    section + section { margin-top: 2.7rem; padding-top: 2.05rem; border-top: 1px solid var(--line); }
+    .lead { color: var(--muted); max-width: 88ch; margin: .63rem 0 1rem; }
+    .overline { color: var(--muted); font-size: .9rem; font-weight: 650; margin-bottom: .38rem; }
+    .owners { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .74rem; margin-block: 1rem; }
+    .owners article { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--white); }
+    .owners article p { margin-top: .33rem; }
+    .owners article:nth-child(1) { border-top: 4px solid #418269; }
+    .owners article:nth-child(2) { border-top: 4px solid #9e742f; }
+    .owners article:nth-child(3) { border-top: 4px solid #4878a2; }
+    .diagram {
+      background: #fdfefc; border: 1px solid var(--line); padding: .95rem; border-radius: .75rem; margin-block: 1rem;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+      gap: .5rem; align-items: center;
+    }
+    .diagram.delivery { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.5fr); }
+    .diagram-column { display: grid; gap: .48rem; min-width: 0; }
+    .node { display: block; min-width: 0; background: var(--green); border: 1px solid #c8dfd2; border-radius: .48rem; color: var(--ink); text-decoration: none; padding: .65rem; }
+    .node.fact { background: var(--blue); border-color: #cedfed; }
+    .node.stream { background: var(--blue); border-color: #cedfed; }
+    .node:hover { border-color: var(--accent); }
+    .node code { display: block; font-weight: 750; }
+    .node span { display: block; color: var(--muted); font-size: .88rem; margin-top: .15rem; }
+    .edge { color: var(--accent); text-align: center; font: 700 .82rem/1.2 var(--mono); white-space: nowrap; }
+    .edge b { display: block; font-size: 1.3rem; }
+    .mobile-edge { display: none !important; }
+    .key { color: var(--muted); font-size: .89rem; }
+    .note { margin-block: 1rem; border-left: 4px solid var(--accent); background: var(--green); border-radius: .23rem .64rem .64rem .23rem; padding: .78rem .95rem; }
+    .note.warn { background: var(--gold); border-color: #976c21; }
+    .note p + p, .body > p + p { margin-top: .54rem; }
+    .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: .63rem; background: var(--white); margin-block: .75rem 1rem; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: .94rem; }
+    .wide table { min-width: 650px; }
+    thead { background: #e9f0e9; }
+    th, td { border-bottom: 1px solid var(--line); padding: .57rem .78rem; vertical-align: top; }
+    tbody tr:nth-child(even) { background: #f8faf7; }
+    tbody tr:last-child td { border-bottom: 0; }
+    details { margin-block: .49rem; background: var(--white); border: 1px solid var(--line); border-radius: .56rem; }
+    details:target { border-color: var(--accent); outline: 2px solid #abd1bc; }
+    summary { cursor: pointer; padding: .73rem .83rem; font-weight: 700; }
+    summary .role { font-weight: 500; color: var(--muted); margin-left: .37rem; }
+    .body { padding: 0 .9rem .85rem; }
+    dl { display: grid; grid-template-columns: minmax(9rem, 1.03fr) 2fr; margin: .64rem 0 .23rem; border-top: 1px solid var(--line); }
+    dt, dd { margin: 0; padding: .39rem .55rem; border-bottom: 1px solid var(--line); }
+    dt { background: #eff5ef; }
+    .rules { color: var(--muted); font-size: .91rem; margin-top: .57rem; }
+    .path { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .52rem; list-style: none; padding: 0; margin-block: .7rem 1rem; }
+    .path li { border: 1px solid #bcd6c7; background: #e9f3ec; border-radius: .38rem; padding: .33rem .49rem; }
+    .path li + li::before { content: "→"; margin-right: .37rem; color: var(--accent); }
+    pre { background: #eaf2ed; padding: .7rem .8rem; border-radius: .48rem; overflow-x: auto; font-size: .87rem; line-height: 1.45; }
+    pre code { font-size: 1em; overflow-wrap: normal; }
+    ul.checks { padding-left: 1.28rem; }
+    ul.checks li + li { margin-top: .55rem; }
+    footer { background: #e7eee7; border-top: 1px solid var(--line); padding-block: 1.1rem; font-size: .92rem; }
+    @media (max-width: 840px) {
+      .diagram, .diagram.delivery { grid-template-columns: minmax(0, 1fr); }
+      .mobile-edge { display: block !important; }
+      .desktop-edge { display: none !important; }
+      .edge { padding-block: .08rem; }
+    }
+    @media (max-width: 560px) {
+      .wrap { width: calc(100% - 1.4rem); }
+      header .wrap { padding-block: 1.8rem 1.72rem; }
+      .owners { grid-template-columns: 1fr; }
+      dl { grid-template-columns: minmax(0, 1fr); }
+      dt { border-bottom: 0; }
+    }
+    @media print {
+      nav { display: none; }
+      .wrap { width: 100%; }
+      header { background: white; color: var(--ink); }
+      header .kicker, header .sub { color: var(--ink); }
+      .wide table { min-width: 0; }
+      .scroll { overflow: visible; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="kicker">Đề xuất schema logic · 10/12/2026</p>
+      <h1>Bảng và quan hệ dữ liệu Gateway Solar</h1>
+      <p class="sub">Từ nguồn đo đến bản ghi lịch sử, sự kiện và gói gửi. Sơ đồ có thể bấm để mở danh sách cột, khóa và quy tắc của từng bảng.</p>
+    </div>
+  </header>
+  <nav aria-label="Mục lục">
+    <div class="wrap">
+      <a href="#so-do">Sơ đồ ERD</a>
+      <a href="#history">Các bảng History</a>
+      <a href="#journal-outbox">Sự kiện và gửi dữ liệu</a>
+      <a href="#du-lieu-mau">Dữ liệu mẫu</a>
+      <a href="#quy-tac-ghi-doc">Ghi, đọc và tương thích</a>
+      <a href="#nghien-cuu">Nguồn nghiên cứu</a>
+    </div>
+  </nav>
+  <main class="wrap">
+    <section id="so-do">
+      <h2>Sơ đồ quan hệ</h2>
+      <p class="lead">Một gateway và nhiều thiết bị dùng chung mô hình. Một loại điểm như công suất AC tổng có thể xuất hiện trên nhiều thiết bị. Mỗi chuỗi xác định duy nhất nguồn, thế hệ vật lý, định nghĩa điểm và kênh.</p>
+      <div class="owners">
+        <article><h3>History · Manager · OP01</h3><p>Định danh nguồn, định nghĩa điểm, lịch sử công suất, bộ đếm, trạng thái và khoảng thiếu.</p></article>
+        <article><h3>Journal · Manager · OP02</h3><p>Sự kiện gateway theo mã, mức độ và trình tự. Dùng bảng <a href="#op02-event"><code>op02_event</code></a> hiện có.</p></article>
+        <article><h3>Delivery · Connector · NB02</h3><p>Đích gửi, gói đang chờ, điểm tiếp tục và kỳ gửi bị bỏ. Schema thuộc phạm vi NB02.</p></article>
+      </div>
+
+      <figure class="diagram" aria-label="Quan hệ từ nguồn và điểm đo tới chuỗi, đoạn và bảng lịch sử">
+        <div class="diagram-column">
+          <a class="node" href="#source-generations"><code>source_generations</code><span>Thiết bị hoặc gateway theo thế hệ vật lý</span></a>
+          <a class="node" href="#point-definitions"><code>point_definitions</code><span>Điểm chuẩn, đơn vị, kiểu và phiên bản</span></a>
+        </div>
+        <div class="edge" aria-label="Mỗi nguồn và mỗi định nghĩa điểm có thể được dùng bởi nhiều chuỗi"><span>1 → N</span><b class="desktop-edge" aria-hidden="true">⟶</b><b class="mobile-edge" aria-hidden="true">↓</b></div>
+        <a class="node" href="#series"><code>series</code><span>Một điểm và một kênh của một nguồn</span></a>
+        <div class="edge" aria-label="Một chuỗi có thể có nhiều đoạn"><span>1 → N</span><b class="desktop-edge" aria-hidden="true">⟶</b><b class="mobile-edge" aria-hidden="true">↓</b></div>
+        <a class="node" href="#series-segments"><code>series_segments</code><span>Profile, binding, phiên nguồn và chính sách lúc ghi</span></a>
+        <div class="edge" aria-label="Một đoạn có thể có nhiều bản ghi của loại chuỗi"><span>1 → N</span><b class="desktop-edge" aria-hidden="true">⟶</b><b class="mobile-edge" aria-hidden="true">↓</b></div>
+        <div class="diagram-column">
+          <a class="node fact" href="#metric-windows"><code>metric_windows</code><span>Giá trị tức thời theo cửa sổ</span></a>
+          <a class="node fact" href="#counter-samples"><code>counter_samples</code><span>Chỉ số bộ đếm tại lần đọc thật</span></a>
+          <a class="node fact" href="#state-changes"><code>state_changes</code><span>Mốc và chuyển trạng thái được đo</span></a>
+        </div>
+      </figure>
+      <p class="key">Mũi tên đi từ bảng cha đến bảng con. <code>1 → N</code> nghĩa là một bản ghi cha có thể có nhiều bản ghi con. Một đoạn chỉ ghi vào bảng lưu tương ứng với kiểu <code>gauge</code>, <code>counter</code> hoặc <code>state</code> của chuỗi. Xem thêm <a href="#history-meta"><code>store_meta</code></a> và <a href="#history-gaps"><code>history_gaps</code></a>.</p>
+      <div class="scroll wide" tabindex="0" aria-label="Khóa ngoại giữa các bảng History">
+        <table>
+          <thead><tr><th scope="col">Khóa cha</th><th scope="col">Khóa ngoại ở bảng con</th><th scope="col">Ý nghĩa</th></tr></thead>
+          <tbody>
+            <tr><td><code>source_generations.source_gen_id</code></td><td><code>series.source_gen_id</code></td><td>Một thế hệ inverter có nhiều chuỗi, ví dụ công suất và điện năng.</td></tr>
+            <tr><td><code>point_definitions.point_def_id</code></td><td><code>series.point_def_id</code></td><td>Nhiều inverter dùng chung định nghĩa công suất AC tổng.</td></tr>
+            <tr><td><code>series.series_id</code></td><td><code>series_segments.series_id</code></td><td>Chuỗi công suất có thể qua nhiều lần đổi profile, phiên hoặc chính sách.</td></tr>
+            <tr><td><code>series_segments.segment_id</code></td><td><code>metric_windows.segment_id</code>, <code>counter_samples.segment_id</code>, <code>state_changes.segment_id</code></td><td>Mỗi bản ghi đo thuộc một đoạn. Tra ngược đoạn để lấy điểm, thiết bị và phiên bản.</td></tr>
+            <tr><td><code>source_generations.source_gen_id</code> hoặc <code>series.series_id</code></td><td><code>history_gaps.source_gen_id</code> hoặc <code>history_gaps.series_id</code></td><td>Điền một FK cho khoảng thiếu theo nguồn hoặc chuỗi. Để trống cả hai cho phạm vi kho.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">
+        <p><strong>Hai loại liên kết.</strong> Các mũi tên là FK thực bên trong một SQLite store. Profile, revision cấu hình và registry gốc được đọc theo tham chiếu bất biến của Manager. Journal và Delivery liên hệ History qua thời điểm, định danh hoặc payload đã ghi trong contract của chúng.</p>
+      </div>
+    </section>
+
+    <section id="history">
+      <h2>Các bảng History</h2>
+      <p class="lead"><strong>PK</strong> là khóa chính. <strong>FK</strong> trỏ đến bảng cha. <strong>UQ</strong> là ràng buộc duy nhất nghiệp vụ. Các kiểu SQLite, giới hạn kích thước và DDL sẽ được chốt trong checkpoint thiết kế trước khi triển khai.</p>
+      <p class="key">Kiểu đề xuất. Khóa số cục bộ, thời gian UTC, thời lượng và cờ dùng <code>INTEGER</code>. Với sequence hoặc generation nguồn cần đủ miền uint64, dùng mã hóa <code>BLOB</code> 8 byte theo thứ tự byte lớn trước. Mã chuẩn và tham chiếu profile dùng <code>TEXT</code>. Thống kê gauge dùng <code>REAL</code> hữu hạn. Chỉ số bộ đếm giữ kiểu nguyên có kiểm giới hạn. Byte gói và hash dùng <code>BLOB</code>.</p>
+
+      <details id="history-meta">
+        <summary><code>store_meta</code><span class="role">· Một dòng nhận diện kho History</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>singleton_id</code></dt><dd>PK cố định bằng 1.</dd>
+            <dt><code>site_id</code></dt><dd>Công trình của kho. Phạm vi một site cục bộ.</dd>
+            <dt><code>store_uuid</code></dt><dd>Định danh vòng đời của kho, dùng trong cursor đọc. Tạo ID mới khi khởi tạo lại kho hoặc đưa diễn tiến về một bản phục hồi cũ.</dd>
+            <dt><code>last_record_seq</code></dt><dd>Mốc sequence của các bản ghi History và khoảng thiếu đã commit, do writer cấp cùng giao dịch.</dd>
+          </dl>
+          <p class="rules">Phiên bản schema dùng <code>PRAGMA user_version</code>. DB có <code>application_id</code> riêng để kiểm nhầm loại kho.</p>
+        </div>
+      </details>
+      <details id="source-generations">
+        <summary><code>source_generations</code><span class="role">· Nguồn đo theo thế hệ</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>source_gen_id</code></dt><dd>PK tham chiếu cục bộ cho một thế hệ nguồn.</dd>
+            <dt><code>source_kind, source_key</code></dt><dd>Loại <code>gateway</code> hoặc <code>device</code>, kèm ID logic ổn định do owner cấp.</dd>
+            <dt><code>identity_generation</code></dt><dd>Thế hệ nguồn đã xác nhận. Đổi khi thay nguồn vật lý tại cùng vị trí logic.</dd>
+            <dt><code>equipment_class</code></dt><dd>Loại nghiệp vụ như inverter, meter, sensor, BMS hoặc gateway.</dd>
+            <dt><code>label_at_registration</code></dt><dd>Tên dùng để tra lịch sử khi thiết bị đã rời cấu hình hiện hành.</dd>
+          </dl>
+          <p class="rules">UQ <code>(source_kind, source_key, identity_generation)</code>. Danh sách hiện hành, tên đang hiển thị và tài nguyên vật lý đọc từ Manager. Bảng này giữ phần nhận diện tối thiểu để lịch sử cũ vẫn đọc được.</p>
+        </div>
+      </details>
+      <details id="point-definitions">
+        <summary><code>point_definitions</code><span class="role">· Danh mục nghĩa và đơn vị của điểm</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>point_def_id</code></dt><dd>PK của bản định nghĩa lưu cục bộ. Canonical PointId vẫn do domain sở hữu.</dd>
+            <dt><code>point_key, descriptor_version</code></dt><dd>Khóa chuẩn và phiên bản bất biến, ví dụ <code>ac.active_power.total</code> phiên bản 1.</dd>
+            <dt><code>unit, value_kind</code></dt><dd>Đơn vị chuẩn và nhóm <code>gauge</code>, <code>counter</code> hoặc <code>state</code>.</dd>
+            <dt><code>max_instance</code></dt><dd>Trần kênh. Điểm đơn dùng 0. Với điểm lặp, kênh từ 1 tới giới hạn catalog.</dd>
+            <dt><code>definition_ref</code></dt><dd>Tham chiếu descriptor bất biến chứa quy ước dấu, độ phân giải chuẩn, giới hạn giá trị và bảng mã trạng thái khi áp dụng.</dd>
+          </dl>
+          <p class="rules">UQ <code>(point_key, descriptor_version)</code>. Khi đổi nghĩa, đơn vị hoặc quy ước dấu, thêm phiên bản đúng contract. Lưu cả định nghĩa cũ chừng nào History còn cần diễn giải.</p>
+        </div>
+      </details>
+      <details id="series">
+        <summary><code>series</code><span class="role">· Nguồn nào đo điểm nào</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>series_id</code></dt><dd>PK của chuỗi.</dd>
+            <dt><code>source_gen_id</code></dt><dd>FK đến <code>source_generations</code>.</dd>
+            <dt><code>point_def_id</code></dt><dd>FK đến <code>point_definitions</code>.</dd>
+            <dt><code>instance</code></dt><dd>Kênh của điểm. Đối chiếu giới hạn trong định nghĩa khi mở chuỗi.</dd>
+          </dl>
+          <p class="rules">UQ <code>(source_gen_id, point_def_id, instance)</code>. Mỗi dòng có đúng một nguồn và đúng một định nghĩa. Thêm thiết bị hoặc thêm kênh tạo dòng mới, giữ chung cấu trúc bảng.</p>
+        </div>
+      </details>
+      <details id="series-segments">
+        <summary><code>series_segments</code><span class="role">· Profile và tính liên tục tại lúc ghi</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>segment_id, series_id</code></dt><dd>PK của đoạn và FK tới chuỗi.</dd>
+            <dt><code>binding_ref, config_revision</code></dt><dd>Binding của nguồn đã áp dụng, gồm bối cảnh kết nối, vị trí đo và quy ước chiều nếu có. Revision dùng truy vết đúng cấu hình.</dd>
+            <dt><code>profile_ref, policy_ref</code></dt><dd>Tham chiếu bất biến có ID và phiên bản. Giữ được tài liệu nguồn và chính sách lịch sử đã áp dụng. Profile gateway có thể tham chiếu bộ định nghĩa nguồn hệ thống.</dd>
+            <dt><code>source_epoch, clock_epoch</code></dt><dd>Phiên phát mẫu và phiên thời gian đã xác thực.</dd>
+            <dt><code>window_ms</code></dt><dd>Độ rộng cửa sổ với chuỗi <code>gauge</code>. Các kiểu còn lại để trống.</dd>
+            <dt><code>opened_utc_ms, closed_utc_ms, is_open</code></dt><dd>Biên của đoạn, kèm trạng thái mở. Đoạn đã đóng có thể thiếu mốc kết thúc khi UTC không kiểm chứng được.</dd>
+            <dt><code>open_reason</code></dt><dd>Lý do tách đoạn, ví dụ bắt đầu, đổi binding, đổi phiên hoặc reset bộ đếm.</dd>
+            <dt><code>last_source_seq</code></dt><dd>Tiến độ nguồn đã đối soát và commit. Ghi cùng bản ghi History, hoặc cùng gap khi có phần thiếu xác nhận được.</dd>
+          </dl>
+          <p class="rules">Tối đa một đoạn mở cho mỗi chuỗi. Đổi đơn vị hoặc nghĩa điểm tạo chuỗi theo định nghĩa mới. Đổi cách đọc có cùng nghĩa mở đoạn mới trên chuỗi hiện tại. ID profile và file định nghĩa giữ quản lý phiên bản ở Manager.</p>
+        </div>
+      </details>
+      <details id="metric-windows">
+        <summary><code>metric_windows</code><span class="role">· Công suất, nhiệt độ, bức xạ, dung lượng trống</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>record_seq, segment_id</code></dt><dd>PK số thứ tự ghi và FK đến đoạn nguồn.</dd>
+            <dt><code>window_start_utc_ms</code></dt><dd>Mốc đầu cửa sổ. Mốc cuối cửa sổ lấy từ mốc đầu cộng <code>window_ms</code> của đoạn.</dd>
+            <dt><code>span_from_ms, span_to_ms</code></dt><dd>Độ lệch đầu/cuối phần cửa sổ thuộc đoạn, tính từ mốc đầu. Cho phép ghi phần lẻ khi đoạn đổi giữa cửa sổ.</dd>
+            <dt><code>last_sample_utc_ms</code></dt><dd>Thời điểm thật của mẫu dùng làm giá trị cuối, khi có mẫu hợp lệ.</dd>
+            <dt><code>valid_ms</code></dt><dd>Thời lượng mẫu còn hiệu lực trong phần cửa sổ. Độ phủ và thời lượng thiếu tính từ biên và giá trị này.</dd>
+            <dt><code>last_value, min_value, max_value</code></dt><dd>Giá trị cuối, nhỏ nhất, lớn nhất hợp lệ. Ô trống nếu không xác định.</dd>
+            <dt><code>weighted_value_ms</code></dt><dd>Tổng giá trị × thời lượng hiệu lực trên các khoảng có căn cứ. Trung bình tính khi đọc với mẫu số <code>valid_ms</code> dương.</dd>
+          </dl>
+          <p class="rules">UQ <code>(segment_id, window_start_utc_ms)</code>. Kiểm <code>0 ≤ span_from_ms &lt; span_to_ms ≤ window_ms</code>, <code>0 ≤ valid_ms ≤ span_to_ms − span_from_ms</code>. Epoch UTC chồng lấn giữ các đoạn riêng và trả cờ gián đoạn khi tổng hợp. Truy vấn cắt giữa cửa sổ phải thể hiện biên chưa phân bổ được.</p>
+        </div>
+      </details>
+      <details id="counter-samples">
+        <summary><code>counter_samples</code><span class="role">· Điện năng tích lũy và các bộ đếm</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>record_seq, segment_id</code></dt><dd>PK của bản ghi và FK đến đoạn bộ đếm.</dd>
+            <dt><code>source_seq, observed_utc_ms</code></dt><dd>Trình tự nguồn và thời điểm đọc lấy mẫu, có UTC xác thực.</dd>
+            <dt><code>counter_value</code></dt><dd>Chỉ số nguyên theo đơn vị và độ phân giải đã chốt, ví dụ Wh. Profile phải bảo đảm miền biểu diễn và chuyển đổi đúng.</dd>
+          </dl>
+          <p class="rules">UQ <code>(segment_id, source_seq)</code>. Tính delta từ hai mốc có tính liên tục xác nhận được. Khi reset, thay nguồn hoặc hết giới hạn kiểm chứng, mở baseline mới. Khi dọn retention, giữ mốc trước biên nếu còn cần để đọc phần dữ liệu giữ lại.</p>
+        </div>
+      </details>
+      <details id="state-changes">
+        <summary><code>state_changes</code><span class="role">· Lịch sử trạng thái đo được</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>record_seq, segment_id</code></dt><dd>PK của bản ghi và FK tới đoạn trạng thái.</dd>
+            <dt><code>source_seq, observed_utc_ms</code></dt><dd>Trình tự và thời điểm quan sát thay đổi hoặc baseline.</dd>
+            <dt><code>state_code, is_baseline</code></dt><dd>Mã hoặc bitmask theo định nghĩa của điểm, và cờ lần xác nhận đầu của đoạn.</dd>
+          </dl>
+          <p class="rules">UQ <code>(segment_id, source_seq)</code>. Bật theo policy cho trạng thái cần lưu. Mất liên lạc được biểu diễn bằng quality và gap; sau gián đoạn cần quan sát lại để xác nhận baseline.</p>
+        </div>
+      </details>
+      <details id="history-gaps">
+        <summary><code>history_gaps</code><span class="role">· Khoảng thiếu trong lịch sử</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>record_seq</code></dt><dd>PK và thứ tự ghi nhận trong History.</dd>
+            <dt><code>source_gen_id, series_id</code></dt><dd>FK tùy phạm vi. Tối đa một trong hai có giá trị. Cả hai trống biểu thị toàn kho.</dd>
+            <dt><code>from_utc_ms, to_utc_ms</code></dt><dd>Biên biết được, để trống biên chưa xác minh. Khi có cả hai, biên cuối lớn hơn biên đầu.</dd>
+            <dt><code>reason, missing_count</code></dt><dd>Mã lý do và số mẫu thiếu nếu xác nhận được. Ví dụ timeout, clock không tin cậy hoặc writer hết dung lượng.</dd>
+          </dl>
+          <p class="rules">Dùng cho kỳ lấy mẫu đã bỏ lỡ hoặc dữ liệu đã biết bị ảnh hưởng. Khoảng nghỉ bình thường theo nhịp polling vẫn theo contract tuổi mẫu của chuỗi.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="journal-outbox">
+      <h2>Sự kiện gateway và gói gửi đi</h2>
+      <p class="lead">Journal mô tả việc đã xảy ra trong gateway. Delivery mô tả một gói đi đến đâu và đã hoàn tất theo ACK nào. Mỗi kho có writer, retention và trình tự riêng.</p>
+      <details id="op02-event">
+        <summary><code>op02_event</code><span class="role">· Bảng đang có trong OP02</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>seq</code></dt><dd>PK tăng dần trong journal.</dd>
+            <dt><code>source, code, severity</code></dt><dd>Mã thành phần, mã sự kiện và mức độ. Baseline có các nguồn Manager, Runtime, Connector, Network và Updater.</dd>
+            <dt><code>utc_ms</code></dt><dd>Thời điểm UTC xác thực theo contract v1.</dd>
+            <dt><code>revision, generation</code></dt><dd>Bối cảnh cấu hình tùy chọn theo kiểu mã hóa của journal.</dd>
+            <dt><code>alarm_condition</code></dt><dd>Loại điều kiện cảnh báo ở các bản ghi raise/clear.</dd>
+          </dl>
+          <p class="rules">Liên hệ timeline qua UTC và context đã có. <code>source</code> là mã thành phần phát sự kiện. Mở rộng tới correlation theo thiết bị, boot hoặc ACK cảnh báo cần thiết kế version và nguồn phát riêng.</p>
+        </div>
+      </details>
+      <figure class="diagram delivery" aria-label="Quan hệ một luồng gửi tới các gói, một tiến độ và các khoảng thiếu giao nhận">
+        <a class="node stream" href="#delivery-streams"><code>delivery_streams</code><span>Một phiên cấu hình của một đích gửi</span></a>
+        <div class="edge" aria-label="Một luồng liên hệ các bảng con"><b class="desktop-edge" aria-hidden="true">⟶</b><b class="mobile-edge" aria-hidden="true">↓</b></div>
+        <div class="diagram-column">
+          <a class="node fact" href="#outbox-messages"><code>outbox_messages</code><span>1 → N · Các gói còn chờ hoặc đợi ACK</span></a>
+          <a class="node fact" href="#delivery-checkpoints"><code>delivery_checkpoints</code><span>1 → 1 · Tiến độ tạo đồng giao dịch khi mở luồng</span></a>
+          <a class="node fact" href="#delivery-gaps"><code>delivery_gaps</code><span>1 → N · Các kỳ/gói kết thúc vì lý do khác ACK</span></a>
+        </div>
+      </figure>
+      <details id="delivery-meta">
+        <summary><code>store_meta</code><span class="role">· Một dòng riêng trong Delivery DB</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>singleton_id, site_id</code></dt><dd>PK cố định bằng 1 và mã site cục bộ.</dd>
+            <dt><code>store_uuid</code></dt><dd>Vòng đời của kho Delivery. Header chứa loại DB và phiên bản schema.</dd>
+          </dl>
+        </div>
+      </details>
+      <details id="delivery-streams">
+        <summary><code>delivery_streams</code><span class="role">· Đích, contract và policy của gói gửi</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>stream_id</code></dt><dd>PK của luồng gửi.</dd>
+            <dt><code>destination_key, destination_generation</code></dt><dd>UQ cho một phiên đích. Backlog tiếp tục theo cấu hình bất biến của phiên đó.</dd>
+            <dt><code>protocol, encoder_ref, route_ref</code></dt><dd>Giao thức, phiên contract mã hóa và tham chiếu định tuyến đã pin. Thông tin bí mật do owner cấp riêng.</dd>
+            <dt><code>cadence_ms, ack_policy, quota_bytes, ttl_ms</code></dt><dd>Nhịp thu gói, mức ACK cần đạt, ngân sách dung lượng và tuổi tối đa.</dd>
+            <dt><code>state</code></dt><dd><code>active</code>, <code>drain</code> hoặc <code>retired</code>.</dd>
+          </dl>
+        </div>
+      </details>
+      <details id="outbox-messages">
+        <summary><code>outbox_messages</code><span class="role">· Gói đang chờ xử lý</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>stream_id, sequence</code></dt><dd>PK ghép. <code>stream_id</code> là FK đến luồng.</dd>
+            <dt><code>capture_key</code></dt><dd>Khóa kỳ tạo gói, duy nhất trong luồng. Với kiểu lịch theo UTC, key là mốc kỳ.</dd>
+            <dt><code>message_id</code></dt><dd>ID ổn định dùng để dedup theo contract. Duy nhất trong luồng.</dd>
+            <dt><code>observed_utc_ms</code></dt><dd>Mốc thu đại diện của gói theo contract. Timestamp từng điểm nằm trong payload nếu contract hỗ trợ.</dd>
+            <dt><code>payload, payload_sha256</code></dt><dd>Byte gói đã encode và hash đối chiếu. Worker dùng lại chính các byte này khi gửi bù.</dd>
+            <dt><code>expires_utc_ms</code></dt><dd>Mốc hết hạn đã quyết lúc enqueue nếu có. Cho phép đối soát expiry độc lập với lần gửi lại.</dd>
+          </dl>
+        </div>
+      </details>
+      <details id="delivery-checkpoints">
+        <summary><code>delivery_checkpoints</code><span class="role">· Mốc đã xử lý của luồng</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>stream_id</code></dt><dd>PK kiêm FK. Luồng và dòng tiến độ đầu tiên được tạo đồng giao dịch.</dd>
+            <dt><code>last_capture_key</code></dt><dd>Kỳ đã xử lý và commit gần nhất. Giữ lại sau khi dọn gói.</dd>
+            <dt><code>last_assigned_seq</code></dt><dd>Số thứ tự gói lớn nhất đã cấp.</dd>
+            <dt><code>resolved_through_seq</code></dt><dd>Biên dải đã kết thúc liên tục theo policy, gồm ACK hợp lệ và gói kết thúc có lý do.</dd>
+          </dl>
+          <p class="rules">Chỉ tiến biên qua kết quả terminal. Chốt ACK cùng dọn gói trong một giao dịch. Với MQTT QoS 1, PUBACK xác nhận ở mức receiver của lượt chuyển MQTT. Nếu cần bằng chứng ứng dụng backend đã lưu, dùng receipt ứng dụng gắn với ID gói. <a href="https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html#_Toc398718102">OASIS MQTT 3.1.1, QoS 1</a>.</p>
+        </div>
+      </details>
+      <details id="delivery-gaps">
+        <summary><code>delivery_gaps</code><span class="role">· Thiếu hoặc kết thúc theo policy</span></summary>
+        <div class="body">
+          <dl>
+            <dt><code>gap_seq, stream_id</code></dt><dd>PK của khoảng thiếu và FK đến luồng.</dd>
+            <dt><code>first_capture_key, last_capture_key</code></dt><dd>Dải kỳ gửi biết được.</dd>
+            <dt><code>first_sequence, last_sequence</code></dt><dd>Dải sequence nếu gói đã được cấp số.</dd>
+            <dt><code>reason, affected_count</code></dt><dd>Lý do và số gói hoặc số kỳ bị ảnh hưởng, ví dụ thiếu quota, hết hạn hoặc thiếu snapshot.</dd>
+          </dl>
+          <p class="rules">Mất WAN còn giữ gói trong hàng đợi. Gap phát sinh khi kỳ/gói thật sự bị bỏ theo policy. Dải sequence và dải kỳ có thể khuyết theo nguyên nhân.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="du-lieu-mau">
+      <h2>Đọc quan hệ qua một ví dụ</h2>
+      <p class="lead">Số liệu dưới đây minh họa khóa và quan hệ. Giờ hiển thị theo UTC+7. Kho lưu thời điểm dạng mili giây UTC.</p>
+      <p class="lead">Profile model 103 của mẫu ánh xạ <code>A11</code> sang <code>ac.active_power.total</code>. Bảng <code>point_definitions</code> lưu nghĩa công suất AC tổng và đơn vị W. Bảng <code>series_segments</code> giữ tham chiếu đúng phiên bản profile đã dùng để đọc <code>A11</code>.</p>
+      <ol class="path" aria-label="Đường tra từ inverter đến bản ghi đo">
+        <li><code>INV-001 / gen 1</code></li>
+        <li><code>source_gen_id 1011</code></li>
+        <li><code>series_id 501</code></li>
+        <li><code>segment_id 8001</code></li>
+        <li><code>record_seq 9010</code></li>
+      </ol>
+      <div class="scroll wide" tabindex="0" aria-label="Ví dụ các chuỗi dùng chung một định nghĩa điểm">
+        <table>
+          <thead><tr><th scope="col">Nguồn</th><th scope="col">ID thế hệ</th><th scope="col">Định nghĩa điểm</th><th scope="col">Chuỗi</th><th scope="col">Đoạn</th><th scope="col">Bảng lưu</th></tr></thead>
+          <tbody>
+            <tr><td>INV-001 · gen 1</td><td>1011</td><td>901 · Công suất AC tổng (W)</td><td>501</td><td>8001</td><td><code>metric_windows</code></td></tr>
+            <tr><td>INV-002 · gen 1</td><td>1021</td><td>901 · Công suất AC tổng (W)</td><td>504</td><td>8004</td><td><code>metric_windows</code></td></tr>
+            <tr><td>INV-001 · gen 1</td><td>1011</td><td>902 · Điện năng phát tích lũy (Wh)</td><td>502</td><td>8002</td><td><code>counter_samples</code></td></tr>
+            <tr><td>Meter sản lượng</td><td>2011</td><td>912 · Điện năng xuất (Wh)</td><td>508</td><td>8008</td><td><code>counter_samples</code></td></tr>
+            <tr><td>Meter lưới</td><td>2021</td><td>913 · Điện năng nhập (Wh)</td><td>510</td><td>8010</td><td><code>counter_samples</code></td></tr>
+            <tr><td>Cảm biến bức xạ</td><td>3011</td><td>921 · Bức xạ (W/m²), descriptor đề xuất</td><td>512</td><td>8012</td><td><code>metric_windows</code></td></tr>
+            <tr><td>Gateway</td><td>11</td><td>951 · Dung lượng trống (byte), descriptor đề xuất</td><td>550</td><td>8050</td><td><code>metric_windows</code></td></tr>
+            <tr><td>INV-001 · gen 2</td><td>1012</td><td>901 · Công suất AC tổng (W)</td><td>601</td><td>8101</td><td><code>metric_windows</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="lead">Điểm 901 chỉ khai báo một lần. Hai inverter và cả máy thay thế cùng dùng định nghĩa ấy. Chuỗi 501 vẫn thuộc máy cũ, chuỗi 601 thuộc máy mới. Nếu chỉ đổi địa chỉ bus của máy cũ và xác nhận cùng nguồn vật lý, chuỗi 501 có thêm đoạn ghi với binding mới.</p>
+      <div class="scroll wide" tabindex="0" aria-label="Ví dụ bản ghi cửa sổ và bộ đếm">
+        <table>
+          <thead><tr><th scope="col">Bảng</th><th scope="col">Sequence</th><th scope="col">Đoạn</th><th scope="col">Mốc</th><th scope="col">Giá trị đã ghi</th></tr></thead>
+          <tbody>
+            <tr><td><code>counter_samples</code></td><td>9002</td><td>8002</td><td>08:00:05</td><td><code>counter_value = 12345600 Wh</code></td></tr>
+            <tr><td><code>metric_windows</code></td><td>9010</td><td>8001</td><td>Cửa sổ 08:00–08:05, mẫu cuối 08:00:05</td><td><code>last_value = 20000 W</code>, <code>valid_ms = 5000</code>, <code>weighted_value_ms = 100000000 W·ms</code>. Độ phủ khoảng 1,67% trong ví dụ.</td></tr>
+            <tr><td><code>counter_samples</code></td><td>9013</td><td>8002</td><td>08:05:09</td><td><code>counter_value = 12345900 Wh</code>. Nếu continuity hợp lệ, phần tăng là 300 Wh trong khoảng giữa hai lần đọc.</td></tr>
+            <tr><td><code>history_gaps</code></td><td>9014</td><td>—</td><td>Kỳ đọc sau</td><td><code>source_gen_id = 1011</code>, <code>reason = source_timeout</code> khi đã xác nhận một lượt đọc bị bỏ lỡ.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <details>
+        <summary>Cách truy vấn công suất theo inverter và thời gian</summary>
+        <div class="body">
+          <p>Ví dụ SQL đọc các cửa sổ có mốc đầu trong dải đã căn biên. Nếu API nhận khoảng tùy ý, reader phải biểu diễn cửa sổ giao một phần và độ phủ tương ứng có thể xác định.</p>
+          <pre><code>SELECT s.series_id, sg.identity_generation, seg.segment_id,
+       p.descriptor_version, m.window_start_utc_ms, m.last_value,
+       p.unit, m.valid_ms
+FROM source_generations AS sg
+JOIN series AS s ON s.source_gen_id = sg.source_gen_id
+JOIN point_definitions AS p ON p.point_def_id = s.point_def_id
+JOIN series_segments AS seg ON seg.series_id = s.series_id
+JOIN metric_windows AS m ON m.segment_id = seg.segment_id
+WHERE sg.source_kind = 'device' AND sg.source_key = :device_key
+  AND p.point_key = 'ac.active_power.total' AND s.instance = 0
+  AND m.window_start_utc_ms &gt;= :from_ms
+  AND m.window_start_utc_ms &lt; :to_ms
+ORDER BY m.window_start_utc_ms, m.record_seq;</code></pre>
+          <p class="rules">Có thể lọc thêm thế hệ nếu người dùng muốn xem đúng một máy vật lý. Khi xuất đồ thị qua nhiều thế hệ hoặc phiên descriptor, trả định danh đoạn để UI biểu diễn chỗ gián đoạn.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="quy-tac-ghi-doc">
+      <h2>Ràng buộc triển khai và nghiệm thu</h2>
+      <ul class="checks">
+        <li><strong>Đường ghi.</strong> Runtime giữ snapshot sống, Manager ghi History bằng writer có hàng đợi và ACK bền vững. Commit khóa bản ghi và tiến độ trong cùng giao dịch. Trùng khóa cùng dữ liệu trả kết quả đã có. Trùng khóa khác nội dung báo conflict.</li>
+        <li><strong>Khóa ngoại và chỉ mục.</strong> Bật FK cho mọi connection liên quan, kiểm <code>foreign_key_check</code> sau migrate. Ưu tiên index <code>series_segments(series_id, opened_utc_ms)</code>, khóa duy nhất của cửa sổ, và <code>(segment_id, observed_utc_ms, record_seq)</code> cho bảng mẫu. Bổ sung index đường xóa theo thời gian nếu benchmark cần. <a href="https://sqlite.org/foreignkeys.html#fk_indexes">SQLite, Foreign Keys</a> · <a href="https://sqlite.org/queryplanner.html">SQLite, Query Planning</a>.</li>
+        <li><strong>Độ phủ và chất lượng.</strong> Giá trị đo 0 hợp lệ giữ nguyên. TTL, quality và khoảng hợp lệ quyết định dữ liệu có thể dùng. 60 inverter × 5 giây cho một lượt đọc mất khoảng 5 phút/vòng danh nghĩa. Số mẫu thực quyết định độ phủ, kể cả khi UI dựng lưới thời gian 1 phút.</li>
+        <li><strong>Dung lượng.</strong> Một cơ sở 60 máy với ba điểm mỗi lượt tạo khoảng 51.840 giá trị đầu vào/ngày nếu vòng quét đều 5 phút. Đo số dòng thật, DB + WAL + SHM, thời gian đọc/ghi và thời gian dọn trước khi chốt quota. Writer xóa lô bản ghi con trước rồi mới dọn metadata hết tham chiếu. Giữ mốc tiến độ đủ để lần gửi lại sau retention không tái tạo dữ liệu đã xóa. <a href="https://sqlite.org/wal.html#avoiding_excessively_large_wal_files">SQLite, giới hạn tăng WAL</a>.</li>
+        <li><strong>Thứ tự triển khai.</strong> CP0 thử fixture quan hệ và kiểm khóa. CP1 native kiểm lịch sử, thêm model, đổi generation, reset counter, clock và tải 60 inverter. CP2 kiểm Runtime → Manager, reboot, đĩa đầy và reader cũ qua A/B. Journal OP02 chạy regression theo phạm vi. NB02 có gate ACK riêng.</li>
+      </ul>
+      <div class="note warn">Bản này là thiết kế để rà soát. Nguồn theo thế hệ và điểm chuẩn có metadata riêng. Các bảng dung lượng lớn chỉ giữ FK đến đoạn và số liệu của chính bản ghi. Phiên bản profile và binding được giữ ở đoạn để đọc đúng dữ liệu cũ.</div>
+    </section>
+
+    <section id="nghien-cuu">
+      <h2>Nghiên cứu và quyết định áp dụng</h2>
+      <div class="scroll wide" tabindex="0" aria-label="Nguồn nghiên cứu và quyết định áp dụng cho gateway">
+        <table>
+          <thead><tr><th scope="col">Nguồn</th><th scope="col">Cách áp dụng</th></tr></thead>
+          <tbody>
+            <tr><td><a href="https://docs.ogc.org/is/23-019/23-019.html">OGC SensorThings 2.0 · Datastream</a></td><td>Dùng nguyên lý gom quan sát theo nguồn và đại lượng. Gateway chọn một điểm/kênh trên mỗi chuỗi để lọc và giữ ngữ nghĩa dễ kiểm.</td></tr>
+            <tr><td><a href="https://sunspec.org/wp-content/uploads/2025/01/SunSpec-Device-Information-Model-Specificiation-V1-1-final.pdf">SunSpec Device Information Model 1.1</a></td><td>Tham khảo cách khai báo model, point, kiểu, hệ số scale và nhóm lặp. Đặt thanh ghi và scale ở profile có phiên bản; dữ liệu History dùng nghĩa và đơn vị chuẩn.</td></tr>
+            <tr><td><a href="https://opentelemetry.io/docs/specs/otel/logs/data-model/">OpenTelemetry Logs Data Model</a></td><td>Phân biệt thời điểm xảy ra và thời điểm quan sát, giữ nguồn và mức độ cho log. Baseline OP02 dùng contract journal riêng và một timestamp UTC đã xác thực.</td></tr>
+            <tr><td><a href="https://sqlite.org/stricttables.html">SQLite STRICT</a> · <a href="https://sqlite.org/foreignkeys.html">Foreign Keys</a></td><td>Ưu tiên kiểu cột và FK rõ. Schema mở rộng qua dòng định nghĩa, chuỗi và profile. Kiểm miền giá trị, tính liên tục và quan hệ khác loại ở writer.</td></tr>
+            <tr><td><a href="https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html#_Toc398718102">OASIS MQTT 3.1.1</a></td><td>Giữ ID nghiệp vụ của gói qua gửi lại và ghi rõ mức ACK. PUBACK và biên nhận ứng dụng có ngữ nghĩa riêng.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="key">Các chuẩn là nguồn tham khảo cho từng quyết định. Tích hợp API hoặc chứng nhận chuẩn thuộc phạm vi riêng.</p>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <p><a href="thiet-ke-luu-tru-gateway-solar.html">Kiến trúc tổng thể</a> · <a href="../../docs/architecture/device-snapshot.md">Canonical point và snapshot</a> · <a href="../../docs/development/op01-history-writer-plan.md">Kế hoạch OP01 hiện có</a> · <a href="../../libs/observability/README.md">Journal OP02 hiện có</a></p>
+    </div>
+  </footer>
+  <script>
+    function openLinkedTable() {
+      const target = document.getElementById(location.hash.slice(1));
+      if (target?.tagName === "DETAILS") target.open = true;
+    }
+    window.addEventListener("hashchange", openLinkedTable);
+    openLinkedTable();
+  </script>
+</body>
+</html>

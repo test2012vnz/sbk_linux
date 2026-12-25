@@ -19,6 +19,11 @@ trước activation. Xem kết quả cài, recovery và fallback trong
 
 [Staging native](../../docs/development/ota-artifact-staging.md) và [native signature verifier](../../docs/development/ota-native-release-verifier.md) đã có API riêng, chưa nối admission/install job vào executable development cũ. `sbk-edge-ota-reader-sandbox` là helper nội bộ fixed role signature/manifest với FD đã pin, NNP/resource/PDEATHSIG/staging lease; không endpoint hoặc installer. Target/catalog/maintenance/job và real RAUC A/B tiếp tục theo [U3 plan](../../docs/development/ota-release-admission-plan.md).
 
+`sbk-edge-ota-transfer` nhận gói qua HTTPS hoặc từ route upload của Manager
+Web và bàn giao một artifact `ready` có định danh, kích thước và SHA-256.
+Chữ ký, tương thích, maintenance và quyền cài do các bước downstream kiểm
+riêng. Xem [cách bật, cấu hình và kiểm thử RL10](../../docs/development/rl10-ota-transfer-interruption-plan.md#đường-nhận-gói-đã-triển-khai).
+
 ## Metadata cấu hình qua Manager IPC (development)
 
 `sbk-edge-update-lab --development-catalog ENDPOINT KEYDIR HARDWARE` đọc hai owner primary/polling qua một Manager Client, cùng deadline≤500ms; stdin pipe nhận `capture`/`quit`. Manager run-config phải bật `catalog_ipc` và peer catalog role riêng. Private vault chỉ thuộc updater; report không có document body/key hoặc install authority. [Technical contract và kiểm thử](../../docs/development/ota-config-catalog-ipc.md#c2c2c-manager-executable-và-updater-typed-client).

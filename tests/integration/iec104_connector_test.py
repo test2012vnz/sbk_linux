@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qemu"))
 from nb03_iec104_master import Peer
 
 
-def read_event(child, expected):
-    assert select.select([child.stdout], [], [], 4)[0], expected
+def read_event(child, expected, timeout=4):
+    assert select.select([child.stdout], [], [], timeout)[0], expected
     data = json.loads(child.stdout.readline())
     assert data["event"] == expected, data
     return data
@@ -117,7 +117,43 @@ def main(binary, runtime_binary=None, hardware=None):
                         return struct.unpack_from("<fB", data, 9)
 
                 assert active_power() == (2.5, 0)
-                before = send({"mode": "iec104_stats"}, "iec104_stats")
+                def telemetry_status():
+                    return send({"mode": "iec104_stats"}, "iec104_stats")
+
+                def wait_status(predicate, timeout=4):
+                    deadline = time.monotonic() + timeout
+                    while True:
+                        status = telemetry_status()
+                        if predicate(status):
+                            return status
+                        assert time.monotonic() < deadline, status
+                        time.sleep(0.02)
+
+                # Keep the original capture fresh while forcing the client's own
+                # clock to fail. Reconnecting alone must not republish sequence 2.
+                now = time.monotonic_ns()
+                frame["projection"].update(captured_ns=now, sequence=2, max_age_ms=5000)
+                frame["projection"]["fields"][0] = [1, 2.5, now, now]
+                runtime.stdin.write(b"telemetry " + json.dumps(frame["projection"]).encode() + b"\n")
+                assert read_event(runtime, "telemetry_offered")["published"]
+                wait_status(lambda status: status["ipc_sequence"] == 2)
+                send({"mode": "runtime_fixture_clock", "state": "unavailable"}, "connector_fixture_clock")
+                wait_status(lambda status: status["ipc_restart_pending"])
+                assert active_power() == (0, 0x80)
+                send({"mode": "runtime_fixture_clock", "state": "normal"}, "connector_fixture_clock")
+                reconnected = wait_status(lambda status: status["ipc_restarts"] >= 1 and not status["ipc_restart_pending"])
+                assert reconnected["ipc_sequence"] == 2 and reconnected["ipc_epoch_changes"] == 0
+                assert active_power() == (0, 0x80)
+                # Runtime still owns the previous principal session for up to 5 s.
+                # Allow headroom before starting the new capture's freshness window.
+                time.sleep(0.5)
+                now = time.monotonic_ns()
+                frame["projection"].update(captured_ns=now, sequence=3)
+                frame["projection"]["fields"][0] = [1, 2.5, now, now]
+                runtime.stdin.write(b"telemetry " + json.dumps(frame["projection"]).encode() + b"\n")
+                assert read_event(runtime, "telemetry_offered")["published"]
+                before = wait_status(lambda status: status["ipc_sequence"] == 3, timeout=8)
+                assert active_power() == (2.5, 0)
                 assert before["ipc_epoch_changes"] == 0, before
                 runtime.kill()
                 assert runtime.wait(timeout=3) != 0
@@ -151,6 +187,20 @@ def main(binary, runtime_binary=None, hardware=None):
             sequence, bitmap, payload = db.execute("SELECT seq,valid,payload FROM sample ORDER BY seq LIMIT 1").fetchone()
             assert sequence == 1 and bitmap == 1 and struct.unpack_from("<f", payload)[0] == 2.5
         if runtime:
+            for fault, restarts in (("unavailable", 4), ("different_namespace", 0)):
+                failed = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                try:
+                    read_event(failed, "connector_ready")
+                    start = time.monotonic()
+                    failed.stdin.write(json.dumps({"mode": "runtime_fixture_clock", "state": fault}).encode() + b"\n")
+                    read_event(failed, "connector_fixture_clock")
+                    failure = read_event(failed, "connector_ipc_failed", timeout=8)
+                    assert failure["channel"] == "runtime" and failure["restarts"] == restarts, failure
+                    assert failed.wait(timeout=3) == 1
+                    if restarts:
+                        assert time.monotonic() - start >= 3.75
+                finally:
+                    stop_child(failed)
             runtime.stdin.write(b"quit\n")
             assert read_event(runtime, "stopped")["runtime_stopped"]
             assert runtime.wait(timeout=3) == 0

@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Báo cáo lưu dữ liệu thiết bị v1 · SBK Edge Linux</title>
+  <style>
+    :root {
+      --paper: #f5f6f2;
+      --card: #fff;
+      --ink: #152b28;
+      --muted: #4d615a;
+      --line: #dce4da;
+      --forest: #103c34;
+      --green: #17644f;
+      --mint: #dbefdf;
+      --sand: #f6edda;
+      --amber: #735222;
+      --frame: 1152px;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+      font-size: 16px;
+      line-height: 1.55;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+    a { color: var(--green); text-underline-offset: .19em; }
+    a:hover { text-decoration-thickness: 2px; }
+    button { font: inherit; }
+    :focus-visible { outline: 3px solid #277b63; outline-offset: 3px; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.18; }
+    h1 { font-size: clamp(2.5rem, 5.4vw, 4.55rem); letter-spacing: -.065em; font-weight: 750; }
+    h2 { font-size: clamp(1.75rem, 3.25vw, 2.65rem); letter-spacing: -.045em; }
+    h3 { font-size: 1.18rem; letter-spacing: -.023em; }
+    code { font: .9em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    .wrap { width: min(var(--frame), calc(100% - 64px)); margin-inline: auto; }
+    .top { border-bottom: 1px solid var(--line); }
+    .top .wrap { min-height: 70px; display: flex; align-items: center; gap: 24px; justify-content: space-between; }
+    .brand { font-weight: 750; letter-spacing: -.025em; white-space: nowrap; }
+    .nav { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+    .nav a { font-size: .89rem; color: var(--muted); text-decoration: none; }
+    .nav a:hover { color: var(--green); text-decoration: underline; }
+    .print { border: 1px solid #bdcec3; border-radius: 8px; background: var(--card); color: var(--ink); padding: 7px 13px; cursor: pointer; white-space: nowrap; font-size: .86rem; }
+    .print:hover { background: var(--mint); }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 5vw, 76px); padding: 58px 0 44px; }
+    .label { font-size: .77rem; color: var(--green); font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    .hero h1 { margin: 13px 0 18px; }
+    .hero .intro { color: var(--muted); max-width: 47ch; font-size: 1.09rem; }
+    .meta { margin-top: 26px; color: var(--muted); font-size: .87rem; }
+    .flow { background: var(--forest); color: #eef7ed; border-radius: 18px; padding: 25px; box-shadow: 0 12px 24px #15382b18; }
+    .flow h2 { font-size: 1.15rem; letter-spacing: -.02em; margin-bottom: 16px; }
+    .flow-chain, .branches { display: grid; gap: 12px; }
+    .flow-chain { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.22fr); align-items: center; }
+    .flow-node { padding: 12px 13px; border: 1px solid #80b39b70; background: #ffffff0b; border-radius: 10px; min-width: 0; }
+    .flow-node strong { display: block; font-size: .94rem; }
+    .flow-node small { color: #c4e1d4; display: block; font-size: .8rem; line-height: 1.45; margin-top: 3px; }
+    .arrow { color: #a8ddbd; text-align: center; font-size: 1.2rem; }
+    .fork { border-left: 1px solid #93c9ab; height: 16px; margin-left: 50%; }
+    .branches { grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid #93c9ab70; padding-top: 12px; }
+    .branch { background: #ebf5e8; color: var(--forest); border-radius: 9px; padding: 10px; min-width: 0; }
+    .branch b, .branch span { display: block; }
+    .branch b { font-size: .88rem; }
+    .branch span { font-size: .76rem; color: #416259; line-height: 1.36; margin-top: 4px; }
+    .facts { background: var(--card); border: 1px solid var(--line); border-radius: 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .fact { padding: 19px 24px; }
+    .fact + .fact { border-left: 1px solid var(--line); }
+    .fact b { display: block; color: var(--forest); font-size: 1.25rem; letter-spacing: -.03em; }
+    .fact span { color: var(--muted); font-size: .85rem; }
+    section { scroll-margin-top: 16px; margin-block: 52px; }
+    .section-head { display: flex; gap: 18px 34px; align-items: end; justify-content: space-between; margin-bottom: 17px; }
+    .section-head p { max-width: 44ch; color: var(--muted); font-size: .93rem; }
+    .section-head .label { margin-bottom: 7px; }
+    .columns { display: grid; grid-template-columns: minmax(0, 1.44fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+    .panel-pad { padding: 23px; }
+    .panel h3 { margin-bottom: 10px; }
+    .panel p + p { margin-top: 11px; }
+    .muted { color: var(--muted); }
+    .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .steps .panel { border-top: 3px solid #84b894; }
+    .steps p { font-size: .93rem; }
+    .source-note { margin-top: 12px; color: var(--muted); font-size: .88rem; }
+    .table-box { overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: .91rem; }
+    caption { padding: 15px 17px; text-align: left; color: var(--forest); font-weight: 750; background: #edf4ec; }
+    th, td { text-align: left; vertical-align: top; padding: 11px 17px; }
+    th { font-weight: 650; }
+    thead th { color: var(--muted); font-size: .8rem; background: #f9faf7; }
+    tbody tr { border-top: 1px solid var(--line); }
+    tbody tr:nth-child(even) { background: #fbfcfa; }
+    .metric { background: #e8f2e6; border-color: #d2e6d1; }
+    .reading { margin: 8px 0 3px; font-size: clamp(2.25rem, 4vw, 3.1rem); line-height: 1.15; font-weight: 750; color: var(--forest); letter-spacing: -.06em; }
+    .coverage { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; margin: 14px 0 8px; font-size: .84rem; font-weight: 700; }
+    progress { width: 100%; height: 9px; border: 0; border-radius: 9px; overflow: hidden; background: #c4d5c1; color: var(--green); }
+    progress::-webkit-progress-bar { background: #c4d5c1; }
+    progress::-webkit-progress-value { background: var(--green); }
+    progress::-moz-progress-bar { background: var(--green); }
+    .guard { background: var(--sand); border-color: #ece0c7; }
+    .guard h3 { color: #4b371e; }
+    .guard ul, .criteria { margin: 0; padding-left: 1.15rem; }
+    .guard li + li, .criteria li + li { margin-top: 8px; }
+    .scenario { margin-top: 16px; padding: 22px; }
+    .interactive-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+    .scenario button { border: 1px solid #cddacf; border-radius: 7px; color: var(--forest); padding: 6px 11px; background: #f8faf7; cursor: pointer; font-size: .85rem; }
+    .scenario button[aria-pressed='true'] { background: var(--forest); border-color: var(--forest); color: #fff; }
+    .scenario-meta { color: var(--muted); min-height: 1.55em; margin-bottom: 12px; }
+    .packets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
+    .packet { background: #f7f9f5; border: 1px solid var(--line); border-radius: 9px; padding: 11px 12px; }
+    .packet time, .packet code { display: block; }
+    .packet time { color: var(--muted); font-size: .78rem; }
+    .packet code { margin: 2px 0 6px; font-weight: 750; }
+    .packet span { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--mint); color: var(--forest); font-size: .82rem; }
+    .packet .waiting { background: var(--sand); color: var(--amber); }
+    .packet .absent { background: #e9ede8; color: var(--muted); }
+    .sample-size .fact b { font-size: clamp(1.3rem, 3vw, 2rem); }
+    .assessment { margin-top: 16px; }
+    .assessment .criteria { color: var(--muted); font-size: .91rem; }
+    .trace-intro { margin-bottom: 13px; color: var(--muted); }
+    .trace { list-style: none; padding: 0; margin: 0; }
+    .trace-step { position: relative; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 18px; padding-bottom: 14px; }
+    .trace-step::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: -14px; border-left: 1px solid #a9c9b9; }
+    .trace-step:last-child::before { display: none; }
+    .trace-time { position: relative; padding: 4px 0 0 29px; color: var(--forest); font-size: .93rem; font-weight: 700; }
+    .trace-time::before { content: ''; position: absolute; left: 4px; top: 9px; width: 12px; height: 12px; border: 2px solid var(--paper); border-radius: 50%; background: var(--green); }
+    .trace-time span { display: block; margin-top: 2px; color: var(--muted); font-size: .79rem; font-weight: 500; }
+    .trace-card { padding: 17px 20px; }
+    .trace-card h3 { margin-bottom: 6px; }
+    .trace-card > p { color: var(--muted); }
+    .trace-ops { display: grid; grid-template-columns: minmax(0, 255px) minmax(0, 1fr); margin: 12px 0 0; padding: 1px 13px; border-radius: 8px; background: #f1f6ef; font-size: .9rem; }
+    .trace-ops dt, .trace-ops dd { margin: 0; padding: 8px 0; }
+    .trace-ops dt { font-weight: 650; padding-right: 10px; color: var(--forest); }
+    .trace-ops dt:nth-of-type(n+2), .trace-ops dd:nth-of-type(n+2) { border-top: 1px solid var(--line); }
+    .trace-states { margin-top: 5px; }
+    .trace-states code { white-space: normal; }
+    .trace-note { margin-top: 10px; color: var(--muted); font-size: .88rem; }
+    .dict-legend { color: var(--muted); margin-bottom: 19px; font-size: .9rem; }
+    .trim-summary { margin-bottom: 20px; }
+    .trim-summary h3 { color: var(--forest); }
+    .trim-summary .trace-ops { background: #f7f9f5; }
+    .dict-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .dict-group > h3 { color: var(--forest); margin-bottom: 10px; }
+    .dict-group > h3 span { color: var(--muted); font-size: .83em; font-weight: 550; }
+    .dict-item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; scroll-margin-top: 16px; }
+    .dict-item summary { position: relative; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px 12px 32px; font-weight: 700; color: var(--forest); cursor: pointer; border-radius: 9px; }
+    .dict-item summary::-webkit-details-marker { display: none; }
+    .dict-item summary::before { content: ''; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; position: absolute; left: 16px; top: 50%; width: 6px; height: 6px; transform: translateY(-50%) rotate(-45deg); }
+    .dict-item[open] summary::before { transform: translateY(-66%) rotate(45deg); }
+    .dict-item summary:hover, .dict-item[open] summary { background: #edf4ec; }
+    .dict-item summary span { color: var(--muted); font-size: .8rem; font-weight: 550; white-space: nowrap; }
+    .dict-body > p { color: var(--muted); padding: 10px 14px; font-size: .86rem; }
+    .dict-body > .dict-key { padding-top: 0; color: var(--forest); font-weight: 650; overflow-wrap: anywhere; }
+    .dict-body table { table-layout: fixed; font-size: .85rem; }
+    .dict-body th, .dict-body td { padding: 8px 10px; }
+    .dict-body thead th:nth-child(1) { width: 31%; }
+    .dict-body thead th:nth-child(2) { width: 17%; }
+    .dict-body .field-type { font: .79em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    .dict-body .sample { display: block; color: var(--green); margin-top: 3px; font-size: .84em; }
+    .dict-body .dict-note { background: #f9faf7; border-radius: 0 0 10px 10px; }
+    .record-group > h3 { margin-bottom: 5px; }
+    .record-group > h3 span { color: var(--muted); font-size: .83em; font-weight: 550; }
+    .record-group > .source-note { margin: 0 0 12px; }
+    .record-group + .record-group { margin-top: 26px; }
+    .record-set > p { margin: 0; padding: 12px 14px; color: var(--muted); font-size: .88rem; }
+    .record-scroll { overflow-x: auto; border-radius: 0 0 9px 9px; }
+    .record-scroll table { width: max-content; min-width: 100%; font-size: .83rem; }
+    .record-scroll th, .record-scroll td { padding: 9px 12px; white-space: nowrap; }
+    .record-scroll thead th { background: #f0f4ef; }
+    .record-scroll tr > :first-child { position: sticky; left: 0; border-right: 1px solid var(--line); background: #f0f4ef; }
+    .record-scroll .raw-time { display: block; margin-top: 2px; color: var(--muted); font-size: .76rem; }
+    .record-scroll .null-value { color: var(--muted); }
+    .record-print-note { display: none; }
+    footer { border-top: 1px solid var(--line); padding: 25px 0 36px; color: var(--muted); font-size: .87rem; }
+    footer p + p { margin-top: 8px; }
+    @media (max-width: 850px) {
+      .wrap { width: calc(100% - 40px); }
+      .hero { gap: 24px; padding-top: 38px; }
+      .flow { padding: 17px; }
+      .top .wrap { gap: 12px; }
+      .nav { gap: 8px 11px; }
+    }
+    @media (max-width: 680px) {
+      .wrap { width: calc(100% - 32px); }
+      .top .wrap { padding: 11px 0; flex-wrap: wrap; }
+      .nav { order: 3; width: 100%; }
+      .hero, .columns, .section-head, .steps, .dict-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .hero { padding: 30px 0 24px; gap: 22px; }
+      .hero h1 { margin: 8px 0 13px; }
+      .hero .intro { font-size: 1rem; }
+      .meta { margin-top: 14px; }
+      .fact { padding: 11px 10px; }
+      .fact b { font-size: 1rem; }
+      .fact span { font-size: .76rem; }
+      section { margin-block: 35px; }
+      th, td { padding: 9px 10px; font-size: .8rem; }
+      thead th:first-child { width: 46%; }
+      .panel-pad, .scenario { padding: 16px; }
+      .trace-step { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-left: 24px; }
+      .trace-time { margin-left: -24px; }
+      .trace-time span { display: inline; margin-left: 6px; }
+      .trace-card { padding: 13px; }
+      .trace-ops { grid-template-columns: minmax(0, 1fr); padding: 2px 10px; }
+      .trace-ops dt { padding-bottom: 2px; }
+      .trace-ops dd { padding-top: 0; }
+      .trace-ops dd:nth-of-type(n+2) { border-top: 0; }
+      .packets { gap: 5px; }
+      .packet { padding: 6px; min-width: 0; }
+      .packet span { padding-inline: 3px; font-size: .75rem; }
+    }
+    @media print {
+      :root { background: #fff; }
+      .wrap { width: 100%; }
+      .top, .interactive-controls { display: none !important; }
+      .hero { padding-top: 4px; }
+      .flow { box-shadow: none; print-color-adjust: exact; }
+      .trace-step { break-inside: avoid; }
+      .panel, .facts, tr { break-inside: avoid; }
+      section { margin-block: 24px; }
+      h2, h3 { break-after: avoid; }
+      .dict-groups { display: block; }
+      .dict-group + .dict-group { margin-top: 16px; }
+      .dict-item summary { break-after: avoid; }
+      .record-print-note { display: block; margin-bottom: 12px; color: var(--muted); font-size: .87rem; }
+      .record-scroll { overflow: visible; }
+      .record-scroll table { width: 100%; table-layout: fixed; }
+      .record-scroll th, .record-scroll td { white-space: normal; overflow-wrap: anywhere; padding: 6px; }
+      .record-scroll tr > :first-child { position: static; }
+      .record-scroll .sample-print-extra { display: none; }
+      a { color: #152b28; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <div class="brand">SBK Edge Linux</div>
+      <nav class="nav" aria-label="Các phần báo cáo">
+        <a href="#vi-du-xuyen-suot">Ví dụ xuyên suốt</a>
+        <a href="#nguon">Lấy dữ liệu</a>
+        <a href="#history">Lịch sử</a>
+        <a href="#outbox">Outbox</a>
+        <a href="#chi-tiet-bang">Chi tiết bảng</a>
+        <a href="#ban-ghi-mau">Dữ liệu mẫu</a>
+        <a href="#kiem-thu">Kiểm thử</a>
+      </nav>
+      <button type="button" class="print" id="print-report" hidden>In / lưu PDF</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <div>
+        <p class="label">Thiết kế telemetry v1</p>
+        <h1>Dữ liệu thiết bị từ lúc đọc đến lúc gửi bù</h1>
+        <p class="intro">Runtime đọc thiết bị một lần. Manager lưu số đo cần tra cứu. Connector ghi gói trước khi gửi và giữ gói chờ xác nhận.</p>
+        <p class="meta">10/12/2026 · Phương án rút gọn schema để rà trước khi triển khai</p>
+      </div>
+      <div class="flow">
+        <h2>Luồng dữ liệu trên gateway</h2>
+        <div class="flow-chain">
+          <div class="flow-node"><strong>Thiết bị</strong><small>Inverter, công tơ và các thiết bị đã cấu hình</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="flow-node"><strong>Runtime</strong><small>Đọc Modbus RTU/TCP, chuẩn hóa giá trị và quality</small></div>
+        </div>
+        <div class="fork" aria-hidden="true"></div>
+        <div class="branches" aria-label="Ba cách dùng dữ liệu chuẩn từ Runtime">
+          <div class="branch"><b>RAM</b><span>Snapshot mới nhất để xem hiện tại</span></div>
+          <div class="branch"><b>History</b><span>Số đo theo phút để tra cứu và xuất CSV</span></div>
+          <div class="branch"><b>Outbox</b><span>Gói SolarBK chờ gửi hoặc chờ ACK</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="facts" aria-label="Các mốc thiết kế chính">
+      <div class="fact"><b>1 phút</b><span>Cửa sổ lịch sử ban đầu</span></div>
+      <div class="fact"><b>120 giây</b><span>Chu kỳ gói SolarBK</span></div>
+      <div class="fact"><b>2 DB riêng</b><span>History và Outbox có quota riêng</span></div>
+    </div>
+
+    <section id="vi-du-xuyen-suot" aria-labelledby="trace-heading">
+      <div class="section-head">
+        <div><h2 id="trace-heading">Ví dụ xuyên suốt với INV-001</h2></div>
+        <p>Ngày 09/12/2026, giờ Việt Nam. Gateway vẫn đọc được inverter sau khi WAN mất. Gói 1201 đã được xác nhận trước khi đường truyền gián đoạn.</p>
+      </div>
+      <p class="trace-intro"><strong>Thiết bị <code>101</code></strong> · Chuỗi công suất <code>501</code> · Đoạn <code>8001</code> · Luồng gửi SolarBK <code>7</code></p>
+      <ol class="trace">
+        <li class="trace-step">
+          <div class="trace-time">Trước 08:00<span>Khởi tạo</span></div>
+          <article class="panel trace-card">
+            <h3>Chuẩn bị kho và cấu hình</h3>
+            <p>Manager cung cấp profile đọc Modbus của <code>INV-001</code>. Connector chọn luồng SolarBK với chu kỳ 120 giây.</p>
+            <dl class="trace-ops">
+              <dt>Ghi <a href="#hist-store-meta"><code>history.db.store_meta</code></a> và <a href="#out-store-meta"><code>delivery.db.store_meta</code></a></dt><dd>Khi tạo mỗi kho, ghi một dòng định danh và phiên bản.</dd>
+              <dt>Ghi <a href="#out-streams"><code>delivery_streams</code></a></dt><dd>Khi cấu hình đích được áp dụng, lưu luồng <code>7</code>, định dạng, chu kỳ và mức ACK.</dd>
+            </dl>
+          </article>
+        </li>
+        <li class="trace-step">
+          <div class="trace-time"><time datetime="2026-12-09T08:00:00+07:00">08:00</time><span>Đọc thiết bị</span></div>
+          <article class="panel trace-card">
+            <h3>Runtime cập nhật snapshot trong RAM</h3>
+            <p>Runtime đọc thanh ghi Modbus và chuyển về <code>ac.active_power.total</code>. Mẫu đầu là <strong>23.000 W</strong>, quality <code>good</code>. Snapshot giữ ID thiết bị, thời điểm lấy mẫu và sequence.</p>
+            <dl class="trace-ops">
+              <dt>Cập nhật RAM</dt><dd>Runtime thay snapshot hiện tại. Bước đọc thanh ghi chưa ghi SQLite.</dd>
+              <dt>History nhận mẫu</dt><dd>Manager nhận quan sát mới để tổng hợp. Chuỗi hoặc đoạn chưa có sẽ được tạo khi ghi History.</dd>
+            </dl>
+          </article>
+        </li>
+        <li class="trace-step">
+          <div class="trace-time"><time datetime="2026-12-09T08:01:00+07:00">08:01</time><span>Chốt lịch sử</span></div>
+          <article class="panel trace-card">
+            <h3>Manager ghi phút 08:00–08:01 vào History</h3>
+            <p>Cửa sổ có 55 giây hợp lệ và 5 giây thiếu mẫu inverter. Trung bình trong phần hợp lệ là <strong>24 kW</strong>, độ phủ <strong>91,7%</strong>.</p>
+            <dl class="trace-ops">
+              <dt>Tạo <a href="#rows-hist-series"><code>series</code></a> và <a href="#rows-hist-segments"><code>series_segments</code></a></dt><dd>Nếu lần đầu ghi, tạo chuỗi <code>501</code> và đoạn <code>8001</code>. Các phút kế tiếp dùng lại ID khi nguồn và profile còn khớp.</dd>
+              <dt>Thêm <a href="#rows-hist-minute"><code>aggregate_1m</code></a></dt><dd>Dòng <code>9001</code> giữ <code>valid_ms=55000</code>, <code>unknown_ms=5000</code> và <code>weighted_value_ms=1320000000</code>. Khi đọc, tính trung bình và đánh dấu độ phủ một phần.</dd>
+              <dt>Thêm <a href="#rows-hist-gaps"><code>history_gaps</code></a></dt><dd>Dòng <code>81</code> ghi khoảng thiếu 08:00:55–08:01:00 của chuỗi <code>501</code>.</dd>
+              <dt>Cập nhật tiến độ History</dt><dd>Lưu mốc nguồn đã ghi vào <code>series_segments</code> và số thứ tự mới nhất vào <code>history.db.store_meta</code> cùng giao dịch ghi.</dd>
+            </dl>
+          </article>
+        </li>
+        <li class="trace-step">
+          <div class="trace-time"><time datetime="2026-12-09T08:02:00+07:00">08:02</time>–<time datetime="2026-12-09T08:04:00+07:00">08:04</time><span>WAN mất</span></div>
+          <article class="panel trace-card">
+            <h3>Connector ghi gói 1202 và 1203 vào Outbox</h3>
+            <p>Lúc 08:02, snapshot mới của inverter có công suất <strong>25.400 W</strong>. Connector lấy snapshot của cả danh sách thiết bị để tạo gói toàn trạm <code>1202</code>. Kỳ 08:04 tạo gói <code>1203</code>. Trong lúc WAN mất, Manager tiếp tục tổng hợp các mẫu mới theo phút.</p>
+            <dl class="trace-ops">
+              <dt>Thêm <a href="#out-messages"><code>outbox_messages</code></a></dt><dd>Ghi mỗi gói một dòng gồm ID, sequence, giờ gốc, checksum và byte payload, gắn với phiên bản luồng <code>7</code>. Định tuyến lấy từ <code>delivery_streams</code>. Commit trước lần gửi đầu.</dd>
+              <dt>Cập nhật <a href="#out-checkpoints"><code>delivery_checkpoints</code></a></dt><dd>Cùng giao dịch với mỗi lần thêm gói. Sau 08:04, luồng <code>7</code> có <code>last_assigned_seq=1203</code> và <code>resolved_through_seq=1201</code>. Đếm hàng đợi từ hai dòng <code>1202</code> và <code>1203</code>.</dd>
+              <dt><a href="#out-gaps"><code>delivery_gaps</code></a></dt><dd>Hai kỳ đã được ghi đủ vào hàng đợi. Bảng này chỉ phát sinh dòng nếu có kỳ bị bỏ hoặc gói hết hạn theo policy.</dd>
+            </dl>
+          </article>
+        </li>
+        <li class="trace-step">
+          <div class="trace-time"><time datetime="2026-12-09T08:05:00+07:00">08:05</time><span>Mạng trở lại</span></div>
+          <article class="panel trace-card">
+            <h3>Connector gửi bù gói cũ nhất trước</h3>
+            <p>Connector đọc gói <code>1202</code> từ Outbox và gửi cùng ID, giờ gốc 08:02 và nguyên byte đã lưu. Nếu mất ACK, lần gửi lại vẫn dùng đúng gói này.</p>
+            <dl class="trace-ops">
+              <dt>Đọc <a href="#out-messages"><code>outbox_messages</code></a></dt><dd>Lấy gói chưa xác nhận ở đầu luồng. Bước gửi chưa thêm dòng mới và chưa tiến mốc xác nhận.</dd>
+              <dt><a href="#out-checkpoints"><code>delivery_checkpoints</code></a></dt><dd>Giữ mốc <code>1201</code> trong lúc đợi ACK. Gói <code>1203</code> chờ đến lượt.</dd>
+            </dl>
+          </article>
+        </li>
+        <li class="trace-step">
+          <div class="trace-time"><time datetime="2026-12-09T08:05:03+07:00">08:05:03</time><span>ACK hợp lệ</span></div>
+          <article class="panel trace-card">
+            <h3>Xác nhận 1202, rồi gửi tiếp 1203</h3>
+            <p>Ví dụ này dùng ACK mức broker MQTT. PUBACK khớp lượt gửi của gói <code>1202</code> xác nhận broker đã nhận. Xác nhận ứng dụng đã lưu dữ liệu phụ thuộc hợp đồng của backend.</p>
+            <dl class="trace-ops">
+              <dt>Cập nhật <a href="#out-checkpoints"><code>delivery_checkpoints</code></a></dt><dd>Tiến <code>resolved_through_seq</code> lên <code>1202</code>. Sau khi dọn gói đã ACK, đếm Outbox còn một gói.</dd>
+              <dt>Xóa <a href="#out-messages"><code>outbox_messages</code></a></dt><dd>Dọn gói đã xác nhận trong cùng giao dịch cập nhật tiến độ. Sau commit, gói <code>1203</code> được gửi với thời điểm gốc 08:04.</dd>
+            </dl>
+          </article>
+        </li>
+      </ol>
+      <div class="panel table-box trace-states">
+        <table>
+          <caption>Hàng đợi luồng 7 thay đổi thế nào</caption>
+          <thead><tr><th scope="col">Mốc</th><th scope="col">Gói còn trong <code>outbox_messages</code></th><th scope="col">Đã xử lý đến</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">08:02 · Ghi gói đầu</th><td><code>1202</code></td><td><code>1201</code></td></tr>
+            <tr><th scope="row">08:04 · Ghi thêm</th><td><code>1202, 1203</code></td><td><code>1201</code></td></tr>
+            <tr><th scope="row">08:05 · Gửi 1202</th><td><code>1202, 1203</code></td><td><code>1201</code></td></tr>
+            <tr><th scope="row">08:05:03 · ACK 1202</th><td><code>1203</code></td><td><code>1202</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="trace-note">Các dòng History liên kết đúng ví dụ <code>INV-001</code>. Phần <a href="#rows-out-gaps">dữ liệu mẫu Outbox</a> phía dưới minh họa riêng ca đầy quota, trong đó kỳ 08:04 bị từ chối.</p>
+    </section>
+
+    <section id="nguon" aria-labelledby="source-heading">
+      <div class="section-head">
+        <div><p class="label">Runtime</p><h2 id="source-heading">Lấy dữ liệu thiết bị</h2></div>
+        <p>Giao thức, địa chỉ và cách đọc từng thông số lấy từ cấu hình và profile thiết bị.</p>
+      </div>
+      <div class="steps">
+        <article class="panel panel-pad"><h3>Đọc theo profile</h3><p class="muted">Manager cấp cấu hình đã kiểm tra. Runtime là owner bus và kết nối Modbus RTU/TCP, cấp mẫu cho các phần sử dụng dữ liệu.</p></article>
+        <article class="panel panel-pad"><h3>Chuẩn hóa số đo</h3><p class="muted">Mỗi điểm giữ mã thông số, kênh, giá trị, thời điểm lấy mẫu và quality. Snapshot gắn với thiết bị, revision và phiên Runtime.</p></article>
+        <article class="panel panel-pad"><h3>Kiểm độ mới</h3><p class="muted">Đọc hiện tại lấy snapshot mới nhất. Mẫu mất kết nối hoặc đã cũ được đánh dấu thiếu. History nhận quan sát mới và ghi rõ khoảng mất mẫu.</p></article>
+      </div>
+      <p class="source-note">Runtime đã có snapshot thiết bị và IPC cho projection EVN. Feed History và đường lấy snapshot toàn bộ thiết bị cho SolarBK thuộc checkpoint tích hợp.</p>
+    </section>
+
+    <section id="history" aria-labelledby="history-heading">
+      <div class="section-head">
+        <div><p class="label">OP01 · Manager</p><h2 id="history-heading">Lịch sử số đo</h2></div>
+        <p>Ghi theo lô khi cửa sổ một phút đóng. Tra cứu theo thiết bị và khoảng thời gian, kèm độ phủ của dữ liệu.</p>
+      </div>
+      <div class="columns">
+        <div class="panel table-box">
+          <table>
+            <caption><code>history.db</code> · 5 bảng lõi</caption>
+            <thead><tr><th scope="col">Bảng</th><th scope="col">Dữ liệu lưu</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a href="#hist-store-meta"><code>store_meta</code></a></th><td>Định danh kho, công trình, phiên bản schema.</td></tr>
+              <tr><th scope="row"><a href="#hist-series"><code>series</code></a></th><td>Thiết bị, thế hệ vật lý, thông số, kênh và đơn vị.</td></tr>
+              <tr><th scope="row"><a href="#hist-segments"><code>series_segments</code></a></th><td>Đoạn áp dụng của nguồn/profile và tiến độ đã ghi.</td></tr>
+              <tr><th scope="row"><a href="#hist-minute"><code>aggregate_1m</code></a></th><td>Số liệu tổng hợp và thời lượng hợp lệ hoặc bị thiếu trong từng phút.</td></tr>
+              <tr><th scope="row"><a href="#hist-gaps"><code>history_gaps</code></a></th><td>Khoảng thiếu dữ liệu, lý do và số đếm khi xác định được.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <aside class="panel panel-pad metric" aria-labelledby="example-heading">
+          <h3 id="example-heading">Ví dụ công suất một phút</h3>
+          <p class="muted"><code>INV-001</code> · 08:00–08:01</p>
+          <p class="reading">24 kW</p>
+          <p class="muted">Trung bình trong 55 giây dữ liệu hợp lệ</p>
+          <div class="coverage"><progress value="55" max="60" aria-label="55 trên 60 giây có dữ liệu hợp lệ"></progress><span>91,7%</span></div>
+          <p>5 giây thiếu mẫu được ghi vào độ phủ. Số 0 chỉ xuất hiện khi có mẫu đo 0 hợp lệ.</p>
+        </aside>
+      </div>
+      <p class="source-note">Đợt đầu chọn công suất AC, điện năng tích lũy và nhiệt độ khi thiết bị hỗ trợ. Điện năng tính theo đoạn công tơ liên tục. Thay thiết bị hoặc reset công tơ mở đoạn mới.</p>
+    </section>
+
+    <section id="outbox" aria-labelledby="outbox-heading">
+      <div class="section-head">
+        <div><p class="label">NB02 · Connector</p><h2 id="outbox-heading">Gói chờ gửi</h2></div>
+        <p>Mỗi đích có chu kỳ, hàng đợi và quy tắc xác nhận riêng. Một gói đang chờ ACK trên mỗi luồng.</p>
+      </div>
+      <div class="columns">
+        <div class="panel table-box">
+          <table>
+            <caption><code>delivery.db</code> · 5 bảng lõi</caption>
+            <thead><tr><th scope="col">Bảng</th><th scope="col">Dữ liệu lưu</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a href="#out-store-meta"><code>store_meta</code></a></th><td>Định danh và phiên bản kho Connector.</td></tr>
+              <tr><th scope="row"><a href="#out-streams"><code>delivery_streams</code></a></th><td>Đích nhận, chu kỳ, format, quota và mức ACK.</td></tr>
+              <tr><th scope="row"><a href="#out-messages"><code>outbox_messages</code></a></th><td>ID gói, sequence, giờ gốc, checksum và nội dung nguyên gói.</td></tr>
+              <tr><th scope="row"><a href="#out-checkpoints"><code>delivery_checkpoints</code></a></th><td>Kỳ đã xử lý và tiến độ xác nhận theo đích.</td></tr>
+              <tr><th scope="row"><a href="#out-gaps"><code>delivery_gaps</code></a></th><td>Kỳ bị bỏ, gói hết hạn và lý do.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <aside class="panel panel-pad guard" aria-labelledby="guard-heading">
+          <h3 id="guard-heading">Quy tắc gửi và giữ gói</h3>
+          <ul>
+            <li><strong>Ghi trước, gửi sau.</strong> Khi mất mạng, mất ACK hoặc reboot, gửi lại cùng ID, byte và giờ gốc.</li>
+            <li><strong>Dọn sau ACK đúng.</strong> PUBACK xác nhận broker MQTT đã nhận. Xác nhận backend đã lưu thuộc hợp đồng phát hành.</li>
+            <li><strong>Khi đầy.</strong> Giữ gói đang chờ còn hạn, từ chối kỳ mới nếu vẫn thiếu chỗ và ghi lý do.</li>
+          </ul>
+        </aside>
+      </div>
+
+      <div class="panel scenario" aria-labelledby="scenario-heading">
+        <h3 id="scenario-heading">Mô phỏng một lần mất WAN</h3>
+        <div class="interactive-controls" id="scenario-controls" aria-label="Chọn thời điểm mô phỏng" hidden>
+          <button type="button" data-scenario="online" aria-pressed="false">08:00 · Có mạng</button>
+          <button type="button" data-scenario="offline" aria-pressed="true">08:04 · Mất WAN</button>
+          <button type="button" data-scenario="recovering" aria-pressed="false">08:05 · Gửi bù</button>
+        </div>
+        <p class="scenario-meta" id="scenario-summary" aria-live="polite">WAN mất sau khi gói 1201 được xác nhận. Hai gói sau vẫn được lưu trên gateway.</p>
+        <ol class="packets" aria-label="Gói SolarBK theo thứ tự">
+          <li class="packet"><time datetime="08:00">Giờ gốc 08:00</time><code>#1201</code><span>Đã xác nhận</span></li>
+          <li class="packet"><time datetime="08:02">Giờ gốc 08:02</time><code>#1202</code><span class="waiting">Chờ mạng</span></li>
+          <li class="packet"><time datetime="08:04">Giờ gốc 08:04</time><code>#1203</code><span class="waiting">Chờ mạng</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="chi-tiet-bang" aria-labelledby="dict-heading">
+      <div class="section-head">
+        <div><h2 id="dict-heading">Ý nghĩa và các cột cần lưu</h2></div>
+        <p>Mỗi bảng giải thích một dòng đại diện cho gì và khi nào dòng đó được ghi. Bộ cột dưới đây là phương án rút gọn để rà trước khi viết DDL SQLite.</p>
+      </div>
+      <div class="panel panel-pad trim-summary">
+        <h3>Giữ 10 bảng, rút từ 109 xuống 82 cột</h3>
+        <dl class="trace-ops">
+          <dt>Tính khi đọc</dt><dd>Giờ kết thúc phút bằng giờ bắt đầu + 60.000 ms. Trung bình và độ phủ lấy từ số liệu đã lưu. Số byte của gói lấy từ <code>length(payload)</code>, số gói chờ đếm theo luồng.</dd>
+          <dt>Lấy từ bảng sở hữu dữ liệu</dt><dd>Mỗi gói chỉ tham chiếu phiên bản luồng gửi. Giao thức, định tuyến, định dạng và mức ACK lấy từ phiên bản luồng đã lưu. Khi các thông tin này đổi, tạo luồng mới và giữ luồng cũ đến khi xử lý xong gói cũ.</dd>
+          <dt>Để sau khi cần truy vết sâu</dt><dd>Thời điểm tạo kho, tên và vai trò thiết bị theo từng đoạn, dấu thời gian từng mẫu đầu/cuối và biên nhận ACK chi tiết. Mốc đã xử lý vẫn lưu bền vững, còn kỳ bị bỏ và gói hết hạn vẫn có lý do trong bảng gap.</dd>
+          <dt>Giữ để phục hồi đúng</dt><dd>ID và checksum của gói, thời điểm gốc, mốc đã xử lý, đoạn nguồn đo và thời lượng thiếu mẫu. Đo chi phí đếm hàng đợi trong bài kiểm quota trước khi quyết định có cần lưu số đếm tổng hợp.</dd>
+        </dl>
+      </div>
+      <p class="dict-legend">PK là khóa chính, FK là khóa tham chiếu, dấu <code>?</code> nghĩa là có thể để <code>NULL</code>. Các mốc <code>utc_ms</code> dùng mili giây UTC. <code>BLOB(n)</code> chỉ dữ liệu nhị phân có đúng n byte, hiển thị dạng hex. Các giá trị mẫu hợp thành một bản ghi trong mỗi bảng.</p>
+      <p class="dict-legend"><a href="#ban-ghi-mau">Xem 5 dòng mẫu có liên kết cho mỗi bảng</a>.</p>
+      <div class="dict-groups">
+        <div class="dict-group" aria-labelledby="dict-history-heading">
+          <h3 id="dict-history-heading"><code>history.db</code> <span>· OP01</span></h3>
+          <details class="dict-item" id="hist-store-meta" open>
+            <summary><code>store_meta</code><span>5 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Kho này của công trình nào?</strong> Một dòng nhận diện kho và phiên bản cấu trúc. Tạo khi khởi tạo DB. Khi ghi lịch sử, cập nhật số thứ tự mới nhất để mở lại vẫn tiếp tục đúng mốc. <a href="#rows-hist-store-meta">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">Một dòng mỗi kho. CP0 sẽ chốt cách cưỡng chế ràng buộc một dòng.</p>
+              <table aria-label="Các cột của store_meta">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>site_id</code></th><td><span class="field-type">TEXT</span></td><td>Mã công trình gắn với kho. <span class="sample">Ví dụ <code>site-demo-01</code></span></td></tr>
+                  <tr><th scope="row"><code>store_id</code></th><td><span class="field-type">TEXT</span></td><td>Định danh ổn định của kho history. <span class="sample">Ví dụ <code>history-demo-01</code></span></td></tr>
+                  <tr><th scope="row"><code>store_generation</code></th><td><span class="field-type">INTEGER</span></td><td>Thế hệ của kho để phân biệt hai vòng đời dữ liệu. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>schema_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản cấu trúc mà chương trình phải hiểu trước khi mở kho. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>last_record_seq</code></th><td><span class="field-type">INTEGER</span></td><td>Số thứ tự bản ghi history đã cấp gần nhất. Cập nhật cùng giao dịch ghi. <span class="sample">Ví dụ <code>9005</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="hist-series">
+            <summary><code>series</code><span>8 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Đang lưu thông số nào của thiết bị nào?</strong> Một dòng định nghĩa một chuỗi đo, ví dụ công suất AC của inverter 101. Tạo khi bật lưu lần đầu hoặc thay thế thiết bị bằng thế hệ mới. Các bản ghi phút dùng lại ID chuỗi. <a href="#rows-hist-series">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK series_id. Duy nhất theo (device_id, identity_generation, point_key, descriptor_version, instance) trong cùng công trình.</p>
+              <table aria-label="Các cột của series">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>series_id</code></th><td><span class="field-type">INTEGER</span></td><td>ID chuỗi nội bộ. <span class="sample">Ví dụ <code>501</code></span></td></tr>
+                  <tr><th scope="row"><code>device_id</code></th><td><span class="field-type">INTEGER</span></td><td>ID thiết bị từ cấu hình Manager. <span class="sample">Ví dụ <code>101</code></span></td></tr>
+                  <tr><th scope="row"><code>identity_generation</code></th><td><span class="field-type">BLOB(8)</span></td><td>Thế hệ thiết bị vật lý. Thay thiết bị sẽ phân biệt được dữ liệu cũ. <span class="sample">Ví dụ <code>0x0000000000000001</code></span></td></tr>
+                  <tr><th scope="row"><code>point_key</code></th><td><span class="field-type">TEXT</span></td><td>Mã thông số theo catalog chuẩn. <span class="sample">Ví dụ <code>ac.active_power.total</code></span></td></tr>
+                  <tr><th scope="row"><code>descriptor_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản định nghĩa thông số. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>instance</code></th><td><span class="field-type">INTEGER</span></td><td>Số kênh của thông số trong thiết bị. <span class="sample">Ví dụ <code>0</code></span></td></tr>
+                  <tr><th scope="row"><code>unit</code></th><td><span class="field-type">TEXT</span></td><td>Đơn vị sau chuẩn hóa. <span class="sample">Ví dụ <code>W</code></span></td></tr>
+                  <tr><th scope="row"><code>aggregation_rule</code></th><td><span class="field-type">TEXT</span></td><td>Cách tổng hợp số đo của chuỗi. <span class="sample">Ví dụ <code>gauge</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="hist-segments">
+            <summary><code>series_segments</code><span>12 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Số đo đến từ giai đoạn nào?</strong> Một dòng giữ phiên nguồn, ánh xạ giờ, profile và mốc đã ghi của một đoạn. Mở đoạn mới khi nguồn hoặc quy tắc đo thay đổi, hoặc khi công tơ cần đặt lại mốc tính. <a href="#rows-hist-segments">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK segment_id. FK series_id → series.series_id.</p>
+              <table aria-label="Các cột của series_segments">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>segment_id</code></th><td><span class="field-type">INTEGER</span></td><td>ID đoạn ghi. <span class="sample">Ví dụ <code>8001</code></span></td></tr>
+                  <tr><th scope="row"><code>series_id</code></th><td><span class="field-type">INTEGER</span></td><td>Chuỗi đo mà đoạn này thuộc về. <span class="sample">Ví dụ <code>501</code></span></td></tr>
+                  <tr><th scope="row"><code>source_binding_id</code></th><td><span class="field-type">TEXT</span></td><td>Mã binding của đường lấy số đo tại giai đoạn này. <span class="sample">Ví dụ <code>inv-101-rtu</code></span></td></tr>
+                  <tr><th scope="row"><code>runtime_epoch</code></th><td><span class="field-type">BLOB(16)</span></td><td>Định danh phiên Runtime cấp mẫu. <span class="sample">Ví dụ <code>0x00000000000000000000000000000009</code></span></td></tr>
+                  <tr><th scope="row"><code>clock_epoch</code></th><td><span class="field-type">BLOB</span></td><td>Định danh giai đoạn áp dụng ánh xạ UTC. <span class="sample">Ví dụ <code>0x434C4B2D33</code></span></td></tr>
+                  <tr><th scope="row"><code>config_revision</code></th><td><span class="field-type">BLOB(8)</span></td><td>Revision cấu hình lúc đoạn có hiệu lực. <span class="sample">Ví dụ <code>0x000000000000002A</code></span></td></tr>
+                  <tr><th scope="row"><code>profile_id</code></th><td><span class="field-type">TEXT</span></td><td>Profile dùng để diễn giải số đo. <span class="sample">Ví dụ <code>pv-demo</code></span></td></tr>
+                  <tr><th scope="row"><code>profile_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản của profile. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>policy_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản quy tắc lấy mẫu và tổng hợp. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>opened_utc_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Mốc bắt đầu ghi theo đoạn này. <span class="sample">Ví dụ <code>1796778000000</code></span></td></tr>
+                  <tr><th scope="row"><code>closed_utc_ms</code></th><td><span class="field-type">INTEGER?</span></td><td>Mốc đóng đoạn nếu đã xác định. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>last_source_seq</code></th><td><span class="field-type">BLOB(8)?</span></td><td>Mốc nguồn đã commit để đối chiếu khi mở lại. <span class="sample">Ví dụ <code>0x0000000000000038</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="hist-minute">
+            <summary><code>aggregate_1m</code><span>13 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Thiết bị đo được gì trong phút đó?</strong> Khi chốt phút, ghi một dòng cho mỗi chuỗi và đoạn có kết quả. Công suất, nhiệt độ lưu min/max/last và phần tính trung bình. Công tơ lưu số đếm cuối, phần tăng đã xác minh và trạng thái liên tục. <a href="#rows-hist-minute">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK record_seq. Duy nhất theo (series_id, segment_id, window_start_utc_ms). Cặp chuỗi và đoạn phải khớp.</p>
+              <table aria-label="Các cột của aggregate_1m">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>record_seq</code></th><td><span class="field-type">INTEGER</span></td><td>Số thứ tự bản ghi đã commit. <span class="sample">Ví dụ <code>9001</code></span></td></tr>
+                  <tr><th scope="row"><code>series_id</code></th><td><span class="field-type">INTEGER</span></td><td>Chuỗi đo đang được tổng hợp. <span class="sample">Ví dụ <code>501</code></span></td></tr>
+                  <tr><th scope="row"><code>segment_id</code></th><td><span class="field-type">INTEGER</span></td><td>Đoạn nguồn áp dụng cho số đo. <span class="sample">Ví dụ <code>8001</code></span></td></tr>
+                  <tr><th scope="row"><code>window_start_utc_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Bắt đầu cửa sổ một phút, tính theo UTC. <span class="sample">Ví dụ <code>1796778000000</code></span></td></tr>
+                  <tr><th scope="row"><code>valid_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Thời lượng có dữ liệu hợp lệ trong đoạn. <span class="sample">Ví dụ <code>55000</code></span></td></tr>
+                  <tr><th scope="row"><code>unknown_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Thời lượng thiếu dữ liệu thuộc phạm vi đoạn. <span class="sample">Ví dụ <code>5000</code></span></td></tr>
+                  <tr><th scope="row"><code>last</code></th><td><span class="field-type">REAL?</span></td><td>Số đo gauge cuối cùng trong phạm vi tổng hợp. <span class="sample">Ví dụ <code>25000</code></span></td></tr>
+                  <tr><th scope="row"><code>min</code></th><td><span class="field-type">REAL?</span></td><td>Số đo gauge nhỏ nhất đã quan sát. <span class="sample">Ví dụ <code>23000</code></span></td></tr>
+                  <tr><th scope="row"><code>max</code></th><td><span class="field-type">REAL?</span></td><td>Số đo gauge lớn nhất đã quan sát. <span class="sample">Ví dụ <code>26000</code></span></td></tr>
+                  <tr><th scope="row"><code>weighted_value_ms</code></th><td><span class="field-type">REAL?</span></td><td>Tổng giá trị gauge nhân thời lượng hợp lệ. Chia cho valid_ms để tính trung bình. <span class="sample">Ví dụ <code>1320000000</code></span></td></tr>
+                  <tr><th scope="row"><code>last_counter</code></th><td><span class="field-type">INTEGER?</span></td><td>Mốc đếm cuối của công tơ. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>known_delta</code></th><td><span class="field-type">INTEGER?</span></td><td>Phần điện năng tăng đã xác minh được từ cặp số đếm liên tục. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>counter_status</code></th><td><span class="field-type">TEXT?</span></td><td>Trạng thái công tơ, ví dụ liên tục, reset hoặc gián đoạn. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                </tbody>
+              </table>
+              <p class="dict-note">Dòng công suất có trung bình 1.320.000.000 ÷ 55.000 = 24.000 W và độ phủ 55.000 ÷ (55.000 + 5.000) = 91,7%. Nếu phút có nhiều đoạn, ghép thời lượng theo đoạn trước khi tính. Các cột công tơ để NULL. Với dòng điện năng, bộ tổng hợp lấy chênh lệch từ các số đếm liên tục trước khi ghi <code>known_delta</code>.</p>
+            </div>
+          </details>
+          <details class="dict-item" id="hist-gaps">
+            <summary><code>history_gaps</code><span>8 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Vì sao biểu đồ có khoảng trống?</strong> Một dòng ghi phạm vi, thời gian và lý do khi thiếu mẫu hoặc đã dọn do hết thời hạn lưu. Gộp các mẫu mất liên tiếp thành một khoảng. <a href="#rows-hist-gaps">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK gap_seq. Phạm vi chuỗi dùng series_id và tra thiết bị từ series. Phạm vi thiết bị dùng device_id. Phạm vi toàn kho để trống cả hai.</p>
+              <table aria-label="Các cột của history_gaps">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>gap_seq</code></th><td><span class="field-type">INTEGER</span></td><td>ID khoảng thiếu. <span class="sample">Ví dụ <code>81</code></span></td></tr>
+                  <tr><th scope="row"><code>scope</code></th><td><span class="field-type">TEXT</span></td><td>Mức áp dụng của khoảng thiếu. <span class="sample">Ví dụ <code>series</code></span></td></tr>
+                  <tr><th scope="row"><code>device_id</code></th><td><span class="field-type">INTEGER?</span></td><td>ID chỉ ghi khi phạm vi là một thiết bị. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>series_id</code></th><td><span class="field-type">INTEGER?</span></td><td>Chuỗi liên quan nếu phạm vi là chuỗi. <span class="sample">Ví dụ <code>501</code></span></td></tr>
+                  <tr><th scope="row"><code>from_utc_ms</code></th><td><span class="field-type">INTEGER?</span></td><td>Mốc bắt đầu đã biết. <span class="sample">Ví dụ <code>1796778055000</code></span></td></tr>
+                  <tr><th scope="row"><code>to_utc_ms</code></th><td><span class="field-type">INTEGER?</span></td><td>Mốc kết thúc đã biết. <span class="sample">Ví dụ <code>1796778060000</code></span></td></tr>
+                  <tr><th scope="row"><code>reason</code></th><td><span class="field-type">TEXT</span></td><td>Lý do, ví dụ mất nguồn mẫu, hết dung lượng hoặc hết hạn lưu. <span class="sample">Ví dụ <code>source_unavailable</code></span></td></tr>
+                  <tr><th scope="row"><code>missing_count</code></th><td><span class="field-type">INTEGER?</span></td><td>Số mẫu bị thiếu nếu đếm được. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+        <div class="dict-group" aria-labelledby="dict-outbox-heading">
+          <h3 id="dict-outbox-heading"><code>delivery.db</code> <span>· NB02</span></h3>
+          <details class="dict-item" id="out-store-meta" open>
+            <summary><code>store_meta</code><span>4 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Đây có đúng là kho gửi của công trình này?</strong> Một dòng lưu định danh và phiên bản kho khi tạo DB. Connector kiểm lại khi mở kho sau restart. <a href="#rows-out-store-meta">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">Một dòng mỗi kho. Tiến độ xác nhận nằm trong delivery_checkpoints theo từng đích.</p>
+              <table aria-label="Các cột của store_meta">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>site_id</code></th><td><span class="field-type">TEXT</span></td><td>Mã công trình của kho gửi. <span class="sample">Ví dụ <code>site-demo-01</code></span></td></tr>
+                  <tr><th scope="row"><code>store_id</code></th><td><span class="field-type">TEXT</span></td><td>Định danh riêng của kho Connector. <span class="sample">Ví dụ <code>delivery-demo-01</code></span></td></tr>
+                  <tr><th scope="row"><code>store_generation</code></th><td><span class="field-type">INTEGER</span></td><td>Thế hệ của kho gửi. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>schema_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản cấu trúc của kho gửi. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="out-streams">
+            <summary><code>delivery_streams</code><span>12 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Gửi cho ai và xác nhận bằng cách nào?</strong> Một dòng lưu một phiên bản cấu hình của đích, gồm chu kỳ, định dạng, định tuyến, ACK và hạn mức. Ghi khi áp dụng cấu hình gửi. <a href="#rows-out-streams">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK stream_id. Duy nhất theo (destination_id, destination_generation). Các giá trị quota, TTL và ACK dưới đây là fixture minh họa.</p>
+              <table aria-label="Các cột của delivery_streams">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>stream_id</code></th><td><span class="field-type">INTEGER</span></td><td>ID luồng nội bộ. <span class="sample">Ví dụ <code>7</code></span></td></tr>
+                  <tr><th scope="row"><code>destination_id</code></th><td><span class="field-type">TEXT</span></td><td>Mã đích nhận. <span class="sample">Ví dụ <code>solarbk-demo</code></span></td></tr>
+                  <tr><th scope="row"><code>destination_generation</code></th><td><span class="field-type">INTEGER</span></td><td>Thế hệ cấu hình đích. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>protocol</code></th><td><span class="field-type">TEXT</span></td><td>Giao thức chuyển giao. <span class="sample">Ví dụ <code>mqtt</code></span></td></tr>
+                  <tr><th scope="row"><code>profile_id</code></th><td><span class="field-type">TEXT</span></td><td>Profile đóng gói của đích. <span class="sample">Ví dụ <code>solarbk-lab</code></span></td></tr>
+                  <tr><th scope="row"><code>format_version</code></th><td><span class="field-type">INTEGER</span></td><td>Phiên bản định dạng payload. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                  <tr><th scope="row"><code>routing_ref</code></th><td><span class="field-type">TEXT</span></td><td>Tham chiếu tới phiên bản định tuyến cố định của luồng. Giữ phiên bản này khi còn gói cần xử lý. <span class="sample">Ví dụ <code>route-lab-01</code></span></td></tr>
+                  <tr><th scope="row"><code>cadence_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Khoảng thời gian giữa các kỳ gửi. <span class="sample">Ví dụ <code>120000</code></span></td></tr>
+                  <tr><th scope="row"><code>ack_policy</code></th><td><span class="field-type">TEXT</span></td><td>Mức ACK cần có để hoàn tất gói. <span class="sample">Ví dụ <code>broker_puback</code></span></td></tr>
+                  <tr><th scope="row"><code>quota_bytes</code></th><td><span class="field-type">INTEGER</span></td><td>Hạn mức queue của đích. <span class="sample">Ví dụ <code>536870912</code></span></td></tr>
+                  <tr><th scope="row"><code>ttl_ms</code></th><td><span class="field-type">INTEGER?</span></td><td>Thời hạn giữ một gói chờ xác nhận theo profile. <span class="sample">Ví dụ <code>604800000</code></span></td></tr>
+                  <tr><th scope="row"><code>state</code></th><td><span class="field-type">TEXT</span></td><td>Vòng đời luồng, gồm active, drain hoặc retired. <span class="sample">Ví dụ <code>active</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="out-messages">
+            <summary><code>outbox_messages</code><span>8 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Gói nào còn chờ gửi hoặc chờ ACK?</strong> Một dòng chứa đúng nội dung gói đã tạo. Ghi trước lần gửi đầu, đọc lại khi mất mạng hoặc reboot và dọn sau kết quả cuối theo policy. <a href="#rows-out-messages">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK (stream_id, sequence). Duy nhất theo (stream_id, capture_key). Khi gửi lại, giữ nguyên byte và đọc định tuyến từ đúng phiên bản luồng mà gói tham chiếu.</p>
+              <table aria-label="Các cột của outbox_messages">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>stream_id</code></th><td><span class="field-type">INTEGER</span></td><td>Luồng nhận gói, tham chiếu delivery_streams. <span class="sample">Ví dụ <code>7</code></span></td></tr>
+                  <tr><th scope="row"><code>sequence</code></th><td><span class="field-type">INTEGER</span></td><td>Thứ tự xử lý trong luồng. <span class="sample">Ví dụ <code>1202</code></span></td></tr>
+                  <tr><th scope="row"><code>capture_key</code></th><td><span class="field-type">INTEGER</span></td><td>Khóa kỳ gửi, ví dụ mốc bắt đầu kỳ UTC theo profile. <span class="sample">Ví dụ <code>1796778120000</code></span></td></tr>
+                  <tr><th scope="row"><code>message_id</code></th><td><span class="field-type">TEXT</span></td><td>ID gói ổn định qua các lần gửi. <span class="sample">Ví dụ <code>00000000-0000-4000-8000-000000001202</code></span></td></tr>
+                  <tr><th scope="row"><code>observed_utc_ms</code></th><td><span class="field-type">INTEGER</span></td><td>Thời điểm gốc lúc thu gói. <span class="sample">Ví dụ <code>1796778120000</code></span></td></tr>
+                  <tr><th scope="row"><code>payload_sha256</code></th><td><span class="field-type">BLOB(32)</span></td><td>Digest dùng để đối chiếu payload khi đọc lại. <span class="sample">Ví dụ <code>0xca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb</code></span></td></tr>
+                  <tr><th scope="row"><code>payload</code></th><td><span class="field-type">BLOB</span></td><td>Nguyên byte của gói đã encode. <span class="sample">Ví dụ <code>0x61</code></span></td></tr>
+                  <tr><th scope="row"><code>expires_utc_ms</code></th><td><span class="field-type">INTEGER?</span></td><td>Mốc hết hạn theo policy của gói nếu đã xác định. <span class="sample">Ví dụ <code>1797382920000</code></span></td></tr>
+                </tbody>
+              </table>
+              <p class="dict-note">Fixture dùng byte 0x61 để minh họa payload, kích thước và SHA-256. Gói SolarBK thật dùng JSON UTF-8 đã encode theo profile đích.</p>
+            </div>
+          </details>
+          <details class="dict-item" id="out-checkpoints">
+            <summary><code>delivery_checkpoints</code><span>4 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Sau reboot phải tiếp tục từ đâu?</strong> Một dòng giữ kỳ gần nhất đã xử lý, sequence đã cấp và đoạn sequence liên tục đã có kết quả. Cập nhật khi tạo gói, ghi kỳ bị bỏ hoặc chốt kết quả gửi. <a href="#rows-out-checkpoints">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK và FK stream_id → delivery_streams.stream_id. Cập nhật tiến độ cùng giao dịch thêm, dọn gói hoặc ghi gap.</p>
+              <table aria-label="Các cột của delivery_checkpoints">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>stream_id</code></th><td><span class="field-type">INTEGER</span></td><td>ID luồng. <span class="sample">Ví dụ <code>7</code></span></td></tr>
+                  <tr><th scope="row"><code>last_capture_slot</code></th><td><span class="field-type">INTEGER</span></td><td>Kỳ gần nhất đã xử lý bền vững, gồm cả kỳ từ chối đã ghi gap. <span class="sample">Ví dụ <code>1796778240000</code></span></td></tr>
+                  <tr><th scope="row"><code>last_assigned_seq</code></th><td><span class="field-type">INTEGER</span></td><td>Sequence gói đã cấp gần nhất. <span class="sample">Ví dụ <code>1202</code></span></td></tr>
+                  <tr><th scope="row"><code>resolved_through_seq</code></th><td><span class="field-type">INTEGER</span></td><td>Mốc cuối của dải liên tục đã có kết quả. Có thể gồm gói đã ACK và gói đã kết thúc có lý do lưu ở delivery_gaps. <span class="sample">Ví dụ <code>1201</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="dict-item" id="out-gaps">
+            <summary><code>delivery_gaps</code><span>8 cột</span></summary>
+            <div class="dict-body">
+              <p><strong>Vì sao kỳ này không giao được?</strong> Một dòng ghi một hoặc nhiều kỳ bị bỏ do thiếu dữ liệu, đầy quota hoặc gói hết hạn. WAN mất mà gói vẫn còn trong Outbox thì kỳ đó vẫn đang chờ. <a href="#rows-out-gaps">Xem 5 dòng mẫu</a>.</p>
+              <p class="dict-key">PK gap_seq. FK stream_id → delivery_streams.stream_id. Kỳ bị bỏ trước khi tạo gói có sequence để trống.</p>
+              <table aria-label="Các cột của delivery_gaps">
+                <thead><tr><th scope="col">Cột</th><th scope="col">Kiểu</th><th scope="col">Ý nghĩa và giá trị mẫu</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><code>gap_seq</code></th><td><span class="field-type">INTEGER</span></td><td>ID của khoảng gián đoạn. <span class="sample">Ví dụ <code>17</code></span></td></tr>
+                  <tr><th scope="row"><code>stream_id</code></th><td><span class="field-type">INTEGER</span></td><td>Luồng phát sinh khoảng thiếu. <span class="sample">Ví dụ <code>7</code></span></td></tr>
+                  <tr><th scope="row"><code>first_capture_slot</code></th><td><span class="field-type">INTEGER?</span></td><td>Kỳ đầu bị ảnh hưởng nếu xác định được. <span class="sample">Ví dụ <code>1796778240000</code></span></td></tr>
+                  <tr><th scope="row"><code>last_capture_slot</code></th><td><span class="field-type">INTEGER?</span></td><td>Kỳ cuối bị ảnh hưởng nếu xác định được. <span class="sample">Ví dụ <code>1796778240000</code></span></td></tr>
+                  <tr><th scope="row"><code>first_sequence</code></th><td><span class="field-type">INTEGER?</span></td><td>Sequence đầu nếu đã cấp ID gói. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>last_sequence</code></th><td><span class="field-type">INTEGER?</span></td><td>Sequence cuối nếu đã cấp ID gói. <span class="sample">Ví dụ <code>NULL</code></span></td></tr>
+                  <tr><th scope="row"><code>reason</code></th><td><span class="field-type">TEXT</span></td><td>Lý do, ví dụ thiếu snapshot, hết hạn hoặc đầy quota. <span class="sample">Ví dụ <code>quota_rejected</code></span></td></tr>
+                  <tr><th scope="row"><code>affected_count</code></th><td><span class="field-type">INTEGER?</span></td><td>Số kỳ hoặc số gói thuộc khoảng này. <span class="sample">Ví dụ <code>1</code></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </div>
+      <p class="source-note"><a href="../docs/architecture/telemetry-record-schema-proposal.md">Đối chiếu đặc tả telemetry đầy đủ</a>. Dòng mẫu Outbox ở đây minh họa ca đầy quota, còn ví dụ xuyên suốt phía trên minh họa ca mất WAN.</p>
+    </section>
+
+    <section id="ban-ghi-mau" aria-labelledby="rows-heading">
+      <div class="section-head">
+        <div><h2 id="rows-heading">5 dòng mẫu cho mỗi bảng</h2></div>
+        <p>Dữ liệu mô phỏng ngày 09/12/2026. Cuộn ngang trong mỗi bảng để xem đủ cột. Giờ dễ đọc theo UTC+7, số bên dưới là mili giây UTC trong DB.</p>
+      </div>
+      <p class="record-print-note">Bản in hiển thị tối đa 5 cột đầu. Mở HTML để xem toàn bộ cột.</p>
+      <div class="record-group" aria-labelledby="rows-history-heading">
+        <h3 id="rows-history-heading"><code>history.db</code> <span>· OP01</span></h3>
+        <p class="source-note">Theo vết công suất INV-001 từ <code>series_id=501</code> đến <code>segment_id=8001</code> rồi <code>record_seq=9001</code>.</p>
+        <details class="dict-item record-set" id="rows-hist-store-meta" open>
+          <summary><code>store_meta</code><span>5 dòng</span></summary>
+          <p>Mỗi dòng là một kho khác nhau. Kho site-demo-01 liên kết với các mẫu History bên dưới. Kho mới chưa có số liệu bắt đầu với last_record_seq = 0.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng history.db store_meta">
+            <table aria-label="Năm dòng mẫu history.db store_meta">
+              <thead><tr><th scope="col"><code>site_id</code></th><th scope="col"><code>store_id</code></th><th scope="col"><code>store_generation</code></th><th scope="col"><code>schema_version</code></th><th scope="col"><code>last_record_seq</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>site-demo-01</code></th><td><code>history-demo-01</code></td><td><code>1</code></td><td><code>1</code></td><td><code>9005</code></td></tr>
+                <tr><th scope="row"><code>site-demo-02</code></th><td><code>history-demo-02</code></td><td><code>1</code></td><td><code>1</code></td><td><code>3450</code></td></tr>
+                <tr><th scope="row"><code>site-demo-03</code></th><td><code>history-demo-03</code></td><td><code>2</code></td><td><code>1</code></td><td><code>728</code></td></tr>
+                <tr><th scope="row"><code>site-demo-04</code></th><td><code>history-demo-04</code></td><td><code>1</code></td><td><code>1</code></td><td><code>0</code></td></tr>
+                <tr><th scope="row"><code>site-demo-05</code></th><td><code>history-demo-05</code></td><td><code>3</code></td><td><code>1</code></td><td><code>216000</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-hist-series">
+          <summary><code>series</code><span>5 dòng</span></summary>
+          <p>Thiết bị 101 có ba chuỗi. Thiết bị 102 giữ hai thế hệ riêng cho cùng một thông số.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng history.db series">
+            <table aria-label="Năm dòng mẫu history.db series">
+              <thead><tr><th scope="col"><code>series_id</code></th><th scope="col"><code>device_id</code></th><th scope="col"><code>point_key</code></th><th scope="col"><code>unit</code></th><th scope="col"><code>identity_generation</code></th><th scope="col" class="sample-print-extra"><code>descriptor_version</code></th><th scope="col" class="sample-print-extra"><code>instance</code></th><th scope="col" class="sample-print-extra"><code>aggregation_rule</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>501</code></th><td><code>101</code></td><td><code>ac.active_power.total</code></td><td><code>W</code></td><td><code>0x0000000000000001</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>gauge</code></td></tr>
+                <tr><th scope="row"><code>502</code></th><td><code>101</code></td><td><code>energy.generated.total</code></td><td><code>Wh</code></td><td><code>0x0000000000000001</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>counter</code></td></tr>
+                <tr><th scope="row"><code>503</code></th><td><code>101</code></td><td><code>device.temperature.internal</code></td><td><code>degC</code></td><td><code>0x0000000000000001</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>gauge</code></td></tr>
+                <tr><th scope="row"><code>504</code></th><td><code>102</code></td><td><code>ac.active_power.total</code></td><td><code>W</code></td><td><code>0x0000000000000001</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>gauge</code></td></tr>
+                <tr><th scope="row"><code>505</code></th><td><code>102</code></td><td><code>ac.active_power.total</code></td><td><code>W</code></td><td><code>0x0000000000000002</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>gauge</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-hist-segments">
+          <summary><code>series_segments</code><span>5 dòng</span></summary>
+          <p>Đoạn 8004 của INV-002 đóng lúc 08:05 khi thay máy. Đoạn 8005 thuộc thế hệ mới.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng history.db series_segments">
+            <table aria-label="Năm dòng mẫu history.db series_segments">
+              <thead><tr><th scope="col"><code>segment_id</code></th><th scope="col"><code>series_id</code></th><th scope="col"><code>opened_utc_ms</code></th><th scope="col"><code>closed_utc_ms</code></th><th scope="col"><code>source_binding_id</code></th><th scope="col" class="sample-print-extra"><code>runtime_epoch</code></th><th scope="col" class="sample-print-extra"><code>clock_epoch</code></th><th scope="col" class="sample-print-extra"><code>config_revision</code></th><th scope="col" class="sample-print-extra"><code>profile_id</code></th><th scope="col" class="sample-print-extra"><code>profile_version</code></th><th scope="col" class="sample-print-extra"><code>policy_version</code></th><th scope="col" class="sample-print-extra"><code>last_source_seq</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>8001</code></th><td><code>501</code></td><td><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td><code class="null-value">NULL</code></td><td><code>inv-101-rtu</code></td><td class="sample-print-extra"><code>0x00000000000000000000000000000009</code></td><td class="sample-print-extra"><code>0x434C4B2D33</code></td><td class="sample-print-extra"><code>0x000000000000002A</code></td><td class="sample-print-extra"><code>pv-demo</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0x0000000000000038</code></td></tr>
+                <tr><th scope="row"><code>8002</code></th><td><code>502</code></td><td><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td><code class="null-value">NULL</code></td><td><code>inv-101-rtu</code></td><td class="sample-print-extra"><code>0x00000000000000000000000000000009</code></td><td class="sample-print-extra"><code>0x434C4B2D33</code></td><td class="sample-print-extra"><code>0x000000000000002A</code></td><td class="sample-print-extra"><code>pv-demo</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0x0000000000000018</code></td></tr>
+                <tr><th scope="row"><code>8003</code></th><td><code>503</code></td><td><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td><code class="null-value">NULL</code></td><td><code>inv-101-rtu</code></td><td class="sample-print-extra"><code>0x00000000000000000000000000000009</code></td><td class="sample-print-extra"><code>0x434C4B2D33</code></td><td class="sample-print-extra"><code>0x000000000000002A</code></td><td class="sample-print-extra"><code>pv-demo</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0x000000000000003C</code></td></tr>
+                <tr><th scope="row"><code>8004</code></th><td><code>504</code></td><td><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td><time datetime="2026-12-09T01:05:00.000Z">09/12 08:05:00</time><code class="raw-time">1796778300000</code></td><td><code>inv-102-rtu</code></td><td class="sample-print-extra"><code>0x00000000000000000000000000000009</code></td><td class="sample-print-extra"><code>0x434C4B2D33</code></td><td class="sample-print-extra"><code>0x000000000000002A</code></td><td class="sample-print-extra"><code>pv-demo</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>8005</code></th><td><code>505</code></td><td><time datetime="2026-12-09T01:05:00.000Z">09/12 08:05:00</time><code class="raw-time">1796778300000</code></td><td><code class="null-value">NULL</code></td><td><code>inv-102-rtu</code></td><td class="sample-print-extra"><code>0x00000000000000000000000000000009</code></td><td class="sample-print-extra"><code>0x434C4B2D33</code></td><td class="sample-print-extra"><code>0x000000000000002B</code></td><td class="sample-print-extra"><code>pv-demo</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>0x000000000000003C</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-hist-minute">
+          <summary><code>aggregate_1m</code><span>5 dòng</span></summary>
+          <p>Năm dòng lần lượt là công suất thiếu 5 giây, điện năng tăng 400 Wh, nhiệt độ đủ phút, công suất mất mẫu và công suất đo được đúng 0 W. Cuộn sang phải để xem tất cả cột.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng history.db aggregate_1m">
+            <table aria-label="Năm dòng mẫu history.db aggregate_1m">
+              <thead><tr><th scope="col"><code>record_seq</code></th><th scope="col"><code>series_id</code></th><th scope="col"><code>valid_ms</code></th><th scope="col"><code>last</code></th><th scope="col"><code>known_delta</code></th><th scope="col" class="sample-print-extra"><code>window_start_utc_ms</code></th><th scope="col" class="sample-print-extra"><code>segment_id</code></th><th scope="col" class="sample-print-extra"><code>unknown_ms</code></th><th scope="col" class="sample-print-extra"><code>min</code></th><th scope="col" class="sample-print-extra"><code>max</code></th><th scope="col" class="sample-print-extra"><code>weighted_value_ms</code></th><th scope="col" class="sample-print-extra"><code>last_counter</code></th><th scope="col" class="sample-print-extra"><code>counter_status</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>9001</code></th><td><code>501</code></td><td><code>55000</code></td><td><code>25000</code></td><td><code class="null-value">NULL</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><code>8001</code></td><td class="sample-print-extra"><code>5000</code></td><td class="sample-print-extra"><code>23000</code></td><td class="sample-print-extra"><code>26000</code></td><td class="sample-print-extra"><code>1320000000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>9002</code></th><td><code>502</code></td><td><code>56000</code></td><td><code class="null-value">NULL</code></td><td><code>400</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><code>8002</code></td><td class="sample-print-extra"><code>4000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code>12346000</code></td><td class="sample-print-extra"><code>continuous</code></td></tr>
+                <tr><th scope="row"><code>9003</code></th><td><code>503</code></td><td><code>60000</code></td><td><code>42</code></td><td><code class="null-value">NULL</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><code>8003</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>41</code></td><td class="sample-print-extra"><code>43</code></td><td class="sample-print-extra"><code>2520000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>9004</code></th><td><code>504</code></td><td><code>0</code></td><td><code class="null-value">NULL</code></td><td><code class="null-value">NULL</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><code>8004</code></td><td class="sample-print-extra"><code>60000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>9005</code></th><td><code>505</code></td><td><code>60000</code></td><td><code>0</code></td><td><code class="null-value">NULL</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:05:00.000Z">09/12 08:05:00</time><code class="raw-time">1796778300000</code></td><td class="sample-print-extra"><code>8005</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code>0</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-hist-gaps">
+          <summary><code>history_gaps</code><span>5 dòng</span></summary>
+          <p>Khoảng thiếu có thể áp dụng cho một chuỗi, một thiết bị hoặc toàn kho. missing_count để NULL khi chỉ biết khoảng thời gian.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng history.db history_gaps">
+            <table aria-label="Năm dòng mẫu history.db history_gaps">
+              <thead><tr><th scope="col"><code>gap_seq</code></th><th scope="col"><code>scope</code></th><th scope="col"><code>series_id</code></th><th scope="col"><code>reason</code></th><th scope="col"><code>from_utc_ms</code></th><th scope="col" class="sample-print-extra"><code>to_utc_ms</code></th><th scope="col" class="sample-print-extra"><code>device_id</code></th><th scope="col" class="sample-print-extra"><code>missing_count</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>81</code></th><td><code>series</code></td><td><code>501</code></td><td><code>source_unavailable</code></td><td><time datetime="2026-12-09T01:00:55.000Z">09/12 08:00:55</time><code class="raw-time">1796778055000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:01:00.000Z">09/12 08:01:00</time><code class="raw-time">1796778060000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>82</code></th><td><code>series</code></td><td><code>502</code></td><td><code>source_unavailable</code></td><td><time datetime="2026-12-09T01:00:56.000Z">09/12 08:00:56</time><code class="raw-time">1796778056000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:01:00.000Z">09/12 08:01:00</time><code class="raw-time">1796778060000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>83</code></th><td><code>series</code></td><td><code>504</code></td><td><code>source_unavailable</code></td><td><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:01:00.000Z">09/12 08:01:00</time><code class="raw-time">1796778060000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>84</code></th><td><code>device</code></td><td><code class="null-value">NULL</code></td><td><code>clock_untrusted</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:05:00.000Z">09/12 08:05:00</time><code class="raw-time">1796778300000</code></td><td class="sample-print-extra"><code>102</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>85</code></th><td><code>store</code></td><td><code class="null-value">NULL</code></td><td><code>retention</code></td><td><time datetime="2026-12-02T00:45:00.000Z">02/12 07:45:00</time><code class="raw-time">1796172300000</code></td><td class="sample-print-extra"><time datetime="2026-12-02T01:00:00.000Z">02/12 08:00:00</time><code class="raw-time">1796173200000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+      <div class="record-group" aria-labelledby="rows-outbox-heading">
+        <h3 id="rows-outbox-heading"><code>delivery.db</code> <span>· NB02</span></h3>
+        <p class="source-note">Theo vết <code>stream_id=7</code>. Gói <code>1202</code> còn trong hàng đợi, mốc đã xác nhận dừng ở <code>1201</code>.</p>
+        <details class="dict-item record-set" id="rows-out-store-meta">
+          <summary><code>store_meta</code><span>5 dòng</span></summary>
+          <p>Mỗi dòng là một kho khác nhau. Kho site-demo-01 liên kết với các mẫu Outbox bên dưới.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng delivery.db store_meta">
+            <table aria-label="Năm dòng mẫu delivery.db store_meta">
+              <thead><tr><th scope="col"><code>site_id</code></th><th scope="col"><code>store_id</code></th><th scope="col"><code>store_generation</code></th><th scope="col"><code>schema_version</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>site-demo-01</code></th><td><code>delivery-demo-01</code></td><td><code>1</code></td><td><code>1</code></td></tr>
+                <tr><th scope="row"><code>site-demo-02</code></th><td><code>delivery-demo-02</code></td><td><code>1</code></td><td><code>1</code></td></tr>
+                <tr><th scope="row"><code>site-demo-03</code></th><td><code>delivery-demo-03</code></td><td><code>2</code></td><td><code>1</code></td></tr>
+                <tr><th scope="row"><code>site-demo-04</code></th><td><code>delivery-demo-04</code></td><td><code>1</code></td><td><code>1</code></td></tr>
+                <tr><th scope="row"><code>site-demo-05</code></th><td><code>delivery-demo-05</code></td><td><code>3</code></td><td><code>1</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-out-streams">
+          <summary><code>delivery_streams</code><span>5 dòng</span></summary>
+          <p>Luồng 8 đang dọn gói cũ của SCADA A. Luồng 10 là cấu hình mới. Quota, TTL và ACK là giá trị thử nghiệm.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng delivery.db delivery_streams">
+            <table aria-label="Năm dòng mẫu delivery.db delivery_streams">
+              <thead><tr><th scope="col"><code>stream_id</code></th><th scope="col"><code>destination_id</code></th><th scope="col"><code>destination_generation</code></th><th scope="col"><code>cadence_ms</code></th><th scope="col"><code>ack_policy</code></th><th scope="col" class="sample-print-extra"><code>state</code></th><th scope="col" class="sample-print-extra"><code>protocol</code></th><th scope="col" class="sample-print-extra"><code>profile_id</code></th><th scope="col" class="sample-print-extra"><code>format_version</code></th><th scope="col" class="sample-print-extra"><code>routing_ref</code></th><th scope="col" class="sample-print-extra"><code>quota_bytes</code></th><th scope="col" class="sample-print-extra"><code>ttl_ms</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>7</code></th><td><code>solarbk-demo</code></td><td><code>1</code></td><td><code>120000</code></td><td><code>broker_puback</code></td><td class="sample-print-extra"><code>active</code></td><td class="sample-print-extra"><code>mqtt</code></td><td class="sample-print-extra"><code>solarbk-lab</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>route-lab-01</code></td><td class="sample-print-extra"><code>536870912</code></td><td class="sample-print-extra"><code>604800000</code></td></tr>
+                <tr><th scope="row"><code>8</code></th><td><code>scada-demo-a</code></td><td><code>1</code></td><td><code>60000</code></td><td><code>application_receipt</code></td><td class="sample-print-extra"><code>drain</code></td><td class="sample-print-extra"><code>lab_scada</code></td><td class="sample-print-extra"><code>scada-lab</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>route-lab-02</code></td><td class="sample-print-extra"><code>67108864</code></td><td class="sample-print-extra"><code>900000</code></td></tr>
+                <tr><th scope="row"><code>9</code></th><td><code>scada-demo-b</code></td><td><code>1</code></td><td><code>240000</code></td><td><code>application_receipt</code></td><td class="sample-print-extra"><code>active</code></td><td class="sample-print-extra"><code>lab_scada</code></td><td class="sample-print-extra"><code>scada-lab</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>route-lab-03</code></td><td class="sample-print-extra"><code>67108864</code></td><td class="sample-print-extra"><code>120000</code></td></tr>
+                <tr><th scope="row"><code>10</code></th><td><code>scada-demo-a</code></td><td><code>2</code></td><td><code>60000</code></td><td><code>application_receipt</code></td><td class="sample-print-extra"><code>active</code></td><td class="sample-print-extra"><code>lab_scada</code></td><td class="sample-print-extra"><code>scada-lab</code></td><td class="sample-print-extra"><code>2</code></td><td class="sample-print-extra"><code>route-lab-04</code></td><td class="sample-print-extra"><code>67108864</code></td><td class="sample-print-extra"><code>900000</code></td></tr>
+                <tr><th scope="row"><code>11</code></th><td><code>collector-demo</code></td><td><code>1</code></td><td><code>120000</code></td><td><code>application_receipt</code></td><td class="sample-print-extra"><code>active</code></td><td class="sample-print-extra"><code>https</code></td><td class="sample-print-extra"><code>collector-lab</code></td><td class="sample-print-extra"><code>1</code></td><td class="sample-print-extra"><code>route-lab-05</code></td><td class="sample-print-extra"><code>33554432</code></td><td class="sample-print-extra"><code>600000</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-out-messages">
+          <summary><code>outbox_messages</code><span>5 dòng</span></summary>
+          <p>Mỗi luồng có một gói chưa xác nhận. Payload dùng một byte a–e để dễ kiểm kích thước và SHA-256. Payload sản phẩm theo profile của đích.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng delivery.db outbox_messages">
+            <table aria-label="Năm dòng mẫu delivery.db outbox_messages">
+              <thead><tr><th scope="col"><code>stream_id</code></th><th scope="col"><code>sequence</code></th><th scope="col"><code>capture_key</code></th><th scope="col"><code>payload</code></th><th scope="col"><code>message_id</code></th><th scope="col" class="sample-print-extra"><code>observed_utc_ms</code></th><th scope="col" class="sample-print-extra"><code>payload_sha256</code></th><th scope="col" class="sample-print-extra"><code>expires_utc_ms</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>7</code></th><td><code>1202</code></td><td><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td><code>0x61</code></td><td><code>00000000-0000-4000-8000-000000001202</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td class="sample-print-extra"><code>0xca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb</code></td><td class="sample-print-extra"><time datetime="2026-12-16T01:02:00.000Z">16/12 08:02:00</time><code class="raw-time">1797382920000</code></td></tr>
+                <tr><th scope="row"><code>8</code></th><td><code>47</code></td><td><time datetime="2026-12-09T01:01:00.000Z">09/12 08:01:00</time><code class="raw-time">1796778060000</code></td><td><code>0x62</code></td><td><code>00000000-0000-4000-8000-000000000047</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:01:00.000Z">09/12 08:01:00</time><code class="raw-time">1796778060000</code></td><td class="sample-print-extra"><code>0x3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:16:00.000Z">09/12 08:16:00</time><code class="raw-time">1796778960000</code></td></tr>
+                <tr><th scope="row"><code>9</code></th><td><code>72</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td><code>0x63</code></td><td><code>00000000-0000-4000-8000-000000000072</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><code>0x2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:06:00.000Z">09/12 08:06:00</time><code class="raw-time">1796778360000</code></td></tr>
+                <tr><th scope="row"><code>10</code></th><td><code>1</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td><code>0x64</code></td><td><code>00000000-0000-4000-8000-000000000001</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><code>0x18ac3e7343f016890c510e93f935261169d9e3f565436429830faf0934f4f8e4</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:19:00.000Z">09/12 08:19:00</time><code class="raw-time">1796779140000</code></td></tr>
+                <tr><th scope="row"><code>11</code></th><td><code>21</code></td><td><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td><code>0x65</code></td><td><code>00000000-0000-4000-8000-000000000021</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td class="sample-print-extra"><code>0x3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:12:00.000Z">09/12 08:12:00</time><code class="raw-time">1796778720000</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-out-checkpoints">
+          <summary><code>delivery_checkpoints</code><span>5 dòng</span></summary>
+          <p>Luồng 7 đã xác nhận đến gói 1201, còn một gói 1202 chờ gửi hoặc chờ xác nhận. Luồng 10 chưa nhận ACK nào.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng delivery.db delivery_checkpoints">
+            <table aria-label="Năm dòng mẫu delivery.db delivery_checkpoints">
+              <thead><tr><th scope="col"><code>stream_id</code></th><th scope="col"><code>last_assigned_seq</code></th><th scope="col"><code>resolved_through_seq</code></th><th scope="col"><code>last_capture_slot</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>7</code></th><td><code>1202</code></td><td><code>1201</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td></tr>
+                <tr><th scope="row"><code>8</code></th><td><code>47</code></td><td><code>46</code></td><td><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td></tr>
+                <tr><th scope="row"><code>9</code></th><td><code>72</code></td><td><code>71</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td></tr>
+                <tr><th scope="row"><code>10</code></th><td><code>1</code></td><td><code>0</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td></tr>
+                <tr><th scope="row"><code>11</code></th><td><code>21</code></td><td><code>20</code></td><td><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <details class="dict-item record-set" id="rows-out-gaps">
+          <summary><code>delivery_gaps</code><span>5 dòng</span></summary>
+          <p>Dòng 19 có sequence 71 vì gói đã được tạo rồi mới hết hạn. Các kỳ bị từ chối trước khi tạo gói để sequence là NULL.</p>
+          <div class="record-scroll" role="region" tabindex="0" aria-label="Cuộn ngang bảng delivery.db delivery_gaps">
+            <table aria-label="Năm dòng mẫu delivery.db delivery_gaps">
+              <thead><tr><th scope="col"><code>gap_seq</code></th><th scope="col"><code>stream_id</code></th><th scope="col"><code>reason</code></th><th scope="col"><code>first_sequence</code></th><th scope="col"><code>affected_count</code></th><th scope="col" class="sample-print-extra"><code>first_capture_slot</code></th><th scope="col" class="sample-print-extra"><code>last_capture_slot</code></th><th scope="col" class="sample-print-extra"><code>last_sequence</code></th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><code>17</code></th><td><code>7</code></td><td><code>quota_rejected</code></td><td><code class="null-value">NULL</code></td><td><code>1</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>18</code></th><td><code>8</code></td><td><code>missing_snapshot</code></td><td><code class="null-value">NULL</code></td><td><code>1</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:02:00.000Z">09/12 08:02:00</time><code class="raw-time">1796778120000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>19</code></th><td><code>9</code></td><td><code>expired</code></td><td><code>71</code></td><td><code>1</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:00:00.000Z">09/12 08:00:00</time><code class="raw-time">1796778000000</code></td><td class="sample-print-extra"><code>71</code></td></tr>
+                <tr><th scope="row"><code>20</code></th><td><code>10</code></td><td><code>missing_snapshot</code></td><td><code class="null-value">NULL</code></td><td><code>1</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:03:00.000Z">09/12 08:03:00</time><code class="raw-time">1796778180000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:03:00.000Z">09/12 08:03:00</time><code class="raw-time">1796778180000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+                <tr><th scope="row"><code>21</code></th><td><code>11</code></td><td><code>quota_rejected</code></td><td><code class="null-value">NULL</code></td><td><code>1</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><time datetime="2026-12-09T01:04:00.000Z">09/12 08:04:00</time><code class="raw-time">1796778240000</code></td><td class="sample-print-extra"><code class="null-value">NULL</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="kiem-thu" aria-labelledby="test-heading">
+      <div class="section-head">
+        <div><p class="label">Ubuntu VMware</p><h2 id="test-heading">Tải thử và điều kiện nghiệm thu</h2></div>
+        <p>Số dòng và số gói dưới đây là kích thước fixture. Quota theo byte sẽ chốt sau khi đo DB và WAL.</p>
+      </div>
+      <div class="facts sample-size" aria-label="Kích thước bộ dữ liệu kiểm thử">
+        <div class="fact"><b>1.512.000</b><span>Dòng History trong 7 ngày</span></div>
+        <div class="fact"><b>6.480.000</b><span>Dòng History trong 30 ngày</span></div>
+        <div class="fact"><b>5.040</b><span>Gói SolarBK trong 7 ngày offline</span></div>
+      </div>
+      <p class="source-note">History giả định 50 inverter, ba chuỗi đo mỗi thiết bị và một dòng mỗi chuỗi mỗi phút.</p>
+      <div class="columns assessment">
+        <article class="panel panel-pad"><h3>OP01 · History</h3><ul class="criteria"><li>Đọc theo thiết bị khi writer và retention cùng chạy.</li><li>Giữ dữ liệu đã commit sau dừng tiến trình; đọc lại sau reboot ở mốc tích hợp.</li><li>Đo quota DB/WAL/SHM, RAM và độ trễ truy vấn.</li></ul></article>
+        <article class="panel panel-pad"><h3>NB02 · Outbox</h3><ul class="criteria"><li>Ngắt mạng, mất ACK và reboot; so ID, byte và giờ gốc.</li><li>Hai đích tiến độc lập; ACK trùng không xác nhận gói sau.</li><li>Kiểm đầy quota và đối chiếu mức ACK với backend khi tích hợp.</li></ul></article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>OP02 giữ journal, cảnh báo và chẩn đoán riêng. OP01.1 và NB02 nghiệm thu theo phạm vi triển khai tương ứng.</p>
+      <p><a href="../docs/architecture/telemetry-record-schema-proposal.md">Thiết kế telemetry v1</a> · <a href="../docs/development/op01-history-writer-plan.md">Kế hoạch OP01.1</a></p>
+    </div>
+  </footer>
+
+  <script>
+    const controls = document.getElementById('scenario-controls');
+    const summary = document.getElementById('scenario-summary');
+    const packetStates = [...document.querySelectorAll('.packet span')];
+    const scenarios = {
+      online: {
+        summary: 'Gói 1201 đã được ghi và nhận ACK. Các kỳ 08:02 và 08:04 chưa đến.',
+        packets: [['Đã xác nhận', ''], ['Chưa tới kỳ', 'absent'], ['Chưa tới kỳ', 'absent']]
+      },
+      offline: {
+        summary: 'WAN mất sau khi gói 1201 được xác nhận. Hai gói sau vẫn được lưu trên gateway.',
+        packets: [['Đã xác nhận', ''], ['Chờ mạng', 'waiting'], ['Chờ mạng', 'waiting']]
+      },
+      recovering: {
+        summary: 'WAN trở lại. Connector gửi gói 1202 với nguyên ID, nội dung và giờ 08:02. Gói 1203 đợi ACK của gói trước.',
+        packets: [['Đã xác nhận', ''], ['Đang chờ ACK', 'waiting'], ['Chờ đến lượt', 'waiting']]
+      }
+    };
+    for (const button of controls.querySelectorAll('button[data-scenario]')) {
+      button.addEventListener('click', () => {
+        const current = scenarios[button.dataset.scenario];
+        summary.textContent = current.summary;
+        for (const [index, [label, state]] of current.packets.entries()) {
+          packetStates[index].textContent = label;
+          packetStates[index].className = state;
+        }
+        for (const candidate of controls.querySelectorAll('button')) {
+          candidate.setAttribute('aria-pressed', String(candidate === button));
+        }
+      });
+    }
+    controls.hidden = false;
+    const dictionaries = [...document.querySelectorAll('.dict-item')];
+    function revealTable(hash) {
+      const target = document.getElementById(hash.slice(1));
+      if (target?.matches('.dict-item')) target.open = true;
+    }
+    for (const link of document.querySelectorAll('a[href^="#hist-"], a[href^="#out-"], a[href^="#rows-"]')) {
+      link.addEventListener('click', () => revealTable(link.hash));
+    }
+    window.addEventListener('hashchange', () => revealTable(location.hash));
+    revealTable(location.hash);
+    let closedBeforePrint = null;
+    window.addEventListener('beforeprint', () => {
+      if (closedBeforePrint) return;
+      closedBeforePrint = dictionaries.filter(table => !table.open);
+      for (const table of closedBeforePrint) table.open = true;
+    });
+    window.addEventListener('afterprint', () => {
+      for (const table of closedBeforePrint ?? []) table.open = false;
+      closedBeforePrint = null;
+    });
+    const printButton = document.getElementById('print-report');
+    printButton.hidden = false;
+    printButton.addEventListener('click', () => window.print());
+  </script>
+</body>
+</html>

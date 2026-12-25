@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Manager network read response v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "state", "snapshot", "error"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "state": {"enum": ["snapshot", "unavailable"]},
+    "snapshot": {},
+    "error": {}
+  },
+  "if": {"properties": {"state": {"const": "snapshot"}}},
+  "then": {"properties": {"snapshot": {"$ref": "#/definitions/snapshot"}, "error": {"type": "null"}}},
+  "else": {"properties": {"snapshot": {"type": "null"}, "error": {"enum": [
+    "unauthenticated", "forbidden", "bad_request", "method_not_allowed", "source_unavailable",
+    "manager_unavailable", "projection_unavailable", "request_deadline", "rate_limited",
+    "shutting_down", "internal_error"
+  ]}}},
+  "definitions": {
+    "counter": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+    "snapshot": {
+      "type": "object", "additionalProperties": false,
+      "required": ["revision", "generation", "hardware_profile_hash", "apply_phase", "observed_ipv4", "ports"],
+      "properties": {
+        "revision": {"$ref": "#/definitions/counter"},
+        "generation": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "hardware_profile_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "apply_phase": {"enum": ["unknown", "pending", "applying", "applied", "failed", "unavailable"]},
+        "observed_ipv4": {
+          "type": "object", "additionalProperties": false, "required": ["state", "age_ns"],
+          "properties": {"state": {"const": "unavailable"}, "age_ns": {"type": "null"}}
+        },
+        "ports": {"type": "array", "items": {"$ref": "#/definitions/port"}}
+      }
+    },
+    "port": {
+      "type": "object", "additionalProperties": false, "required": ["id", "role", "desired_ipv4", "link"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "role": {"enum": ["wan", "lan", "disabled"]},
+        "desired_ipv4": {
+          "oneOf": [
+            {"type": "object", "additionalProperties": false, "required": ["mode"],
+             "properties": {"mode": {"enum": ["dhcp", "disabled"]}}},
+            {"type": "object", "additionalProperties": false, "required": ["mode", "address", "prefix", "gateway", "dns"],
+             "properties": {
+               "mode": {"const": "static"}, "address": {"type": "string", "format": "ipv4"},
+               "prefix": {"type": "integer", "minimum": 0, "maximum": 32},
+               "gateway": {"type": ["string", "null"], "format": "ipv4"},
+               "dns": {"type": ["array", "null"], "items": {"type": "string", "format": "ipv4"}}
+             }}
+          ]
+        },
+        "link": {
+          "type": "object", "additionalProperties": false, "required": ["state", "age_ns", "admin_up", "carrier"],
+          "properties": {"state": {"enum": ["snapshot", "unavailable"]}, "age_ns": {}, "admin_up": {}, "carrier": {}},
+          "if": {"properties": {"state": {"const": "snapshot"}}},
+          "then": {"properties": {"age_ns": {"$ref": "#/definitions/counter"}, "admin_up": {"type": "boolean"},
+                    "carrier": {"enum": ["up", "down", "unknown"]}}},
+          "else": {"properties": {"age_ns": {"type": "null"}, "admin_up": {"type": "null"}, "carrier": {"type": "null"}}}
+        }
+      }
+    }
+  }
+}

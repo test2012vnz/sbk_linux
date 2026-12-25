@@ -1,0 +1,7 @@
+if(NOT TARGET trantor)
+  message(FATAL_ERROR "The locked Trantor source must be configured first")
+endif()
+if(NOT TARGET Trantor::Trantor)
+  add_library(Trantor::Trantor ALIAS trantor)
+endif()
+set(Trantor_FOUND TRUE)

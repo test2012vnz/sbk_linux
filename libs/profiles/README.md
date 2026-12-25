@@ -23,3 +23,35 @@ Profile đầu tiên theo v2 là `sungrow.string-inverter` variant `sg33cx`. T�
 [Schema v3](../../schemas/device-modbus-read-v3.schema.json) dùng FC04 qua TCP và format `uint16`, `uint32`, `int32` theo point. Cặp word là MSW-first. Không đặt sentinel bit cho dữ liệu integer. Miền `range` nếu khai báo được kiểm trên đơn vị canonical sau scale. Giá trị vượt miền giữ quality `invalid_value` và value rỗng. Các profile v1/v2 giữ schema và cách decode tương ứng.
 
 `eh12.emu` revision 1 đọc telemetry aggregate gồm SOC, SOH, giới hạn sạc/xả, trạng thái và công suất pin. Điểm `battery.fault` kết hợp faulted PCS và alarm words trong hai response FC04. Thiếu một response giữ `communication_error`. [Profile EH12](../../configs/device-profiles/eh12-emu-v1.json) · [Feedback PCS/BESS](../../docs/architecture/storage-feedback.md).
+
+## Gói profile chỉ đọc MX02
+
+[Schema manifest gói v1](../../schemas/device-modbus-profile-package-v1.schema.json)
+định nghĩa hai tệp `manifest.json` và `profile.json`. Manifest định danh
+`sbk.device-profile-package`, version gói, ID, revision và SHA-256 của byte
+profile. Version gói độc lập với schema của mapping. Loader xác minh
+kích thước, cấu trúc manifest, byte nguồn, ID và revision, rồi gọi decoder
+raw hiện hành cho schema v1, v2 hoặc v3. File raw và catalog cũ dùng lại
+đường nạp trước đó. SHA-256 trong PoC dùng để đối chiếu tính toàn vẹn của
+artifact đã pin. Xác thực nguồn phát hành thuộc phạm vi triển khai sau.
+
+`load_modbus_profile_package` nhận cặp byte hoặc đọc một thư mục gói từ
+`DurableFiles` do caller giữ quyền sở hữu. Biến thể đọc thư mục yêu cầu
+đúng hai file thường có giới hạn. Gói đã validate chứa byte nguồn, hash
+manifest/payload và đối tượng profile bất biến. Decoder vẫn giữ nguyên
+PointId, instance, đơn vị, quality và cách xử lý giá trị thiếu của raw.
+
+Trong LAB, `sbk-edge-mx02-profile-package-lab` dùng một owner và một
+store ext4 scratch. Preview đọc từ golden mà không mở bus. Apply thử mở
+một phiên RTU, kiểm identity SG33CX và đọc đủ các point bắt buộc. Probe lỗi
+đóng phiên thử và phục hồi bản active bằng phiên mới. Thành công publish
+`selection.json` với generation, active và previous đã xác minh. Rollback
+có chủ đích đọc lại gói previous theo hash, kiểm mẫu và publish generation
+mới. Reopen kiểm toàn bộ record được chọn và các gói tham chiếu. Draft
+không được chọn khi mở lại. Nếu artifact hoặc record hỏng, LAB trả lỗi
+trước khi phát mẫu. Tích hợp vào vòng đời dịch vụ Manager/Runtime thuộc
+phạm vi triển khai sau PoC.
+
+Kiểm native theo nhóm `ModbusReadProfile` và `ModbusProfilePackage`.
+Dùng `--mx02-profile-package` ở build/runner ARM64 để kiểm cả ba schema
+và vòng `A → B → A` qua ba lượt boot. [Kết quả và bằng chứng MX02](../../docs/development/mx02-read-profile-package-plan.md#kết-quả-trên-ubuntu-vmware).

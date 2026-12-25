@@ -1,4 +1,5 @@
 #include "nftables_lab.hpp"
+#include "nft_process.hpp"
 
 #include <sbk_edge/platform/file_input.hpp>
 
@@ -33,10 +34,12 @@ using Json = nlohmann::json;
 constexpr std::string_view filter_name = "sbk_nt03_filter";
 constexpr std::string_view nat_name = "sbk_nt03_nat";
 constexpr std::string_view gate_name = "live_marks";
-constexpr std::size_t batch_bytes = 64U * 1024U;
-constexpr std::size_t output_bytes = 256U * 1024U;
+using nft::batch_bytes;
+using nft::output_bytes;
+using nft::Fd;
+using nft::write_bytes;
+using nft::NftProcess;
 constexpr std::size_t recovery_bytes = 512U * 1024U;
-constexpr std::size_t stderr_bytes = 4U * 1024U;
 constexpr auto child_budget = 250ms;
 constexpr auto ipsec_child_budget = 750ms;
 constexpr auto gate_slack = 450ms;
@@ -46,143 +49,11 @@ constexpr auto refresh_interval = 650ms;
 constexpr auto report_slack = 300ms;
 constexpr std::string_view delete_tables = "delete table inet sbk_nt03_filter\ndelete table ip sbk_nt03_nat\n";
 
-class Fd {
-public:
-    explicit Fd(int value = -1) : value_(value) {}
-    ~Fd() { close(); }
-    Fd(const Fd&) = delete;
-    Fd& operator=(const Fd&) = delete;
-    int get() const noexcept { return value_; }
-    void close() noexcept { if (value_ >= 0) { ::close(std::exchange(value_, -1)); } }
-private:
-    int value_;
-};
-
-bool write_bytes(int fd, std::string_view bytes) {
-    while (!bytes.empty()) {
-        auto n = ::write(fd, bytes.data(), bytes.size());
-        if (n < 0 && errno == EINTR) { continue; }
-        if (n <= 0) { return false; }
-        bytes.remove_prefix(static_cast<std::size_t>(n));
-    }
-    return true;
-}
-
 bool scope_valid(const LabNamespace& scope) {
     const auto init = ln::init_namespace();
     return init && *init != scope.target && scope.target != scope.supervisor &&
         ln::current_namespace() == scope.target && ln::has_net_admin();
 }
-
-class NftProcess {
-public:
-    NftProcess(std::filesystem::path binary, const std::filesystem::path& library_directory, std::chrono::milliseconds budget)
-        : binary_(std::move(binary)), library_environment_("LD_LIBRARY_PATH=" + library_directory.string()), budget_(budget) {}
-
-    ~NftProcess() { (void)reap(); }
-
-    std::optional<std::string> run(bool write, std::string_view input, const OperationWindow& window,
-                                   std::size_t output_limit = output_bytes) {
-        if (input.size() > batch_bytes || !window.live() || !reap()) { return {}; }
-        const auto deadline = std::min(window.deadline, Clock::now() + budget_);
-        const auto alive = [&] { return window.live() && Clock::now() < deadline; };
-        const Fd data(::memfd_create("sbk-nft", MFD_CLOEXEC | MFD_ALLOW_SEALING));
-        if (data.get() < 0 || !write_bytes(data.get(), input) || ::lseek(data.get(), 0, SEEK_SET) < 0 ||
-            ::fcntl(data.get(), F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) < 0) { return {}; }
-        std::array<int, 2> out{}, err{};
-        if (::pipe2(out.data(), O_CLOEXEC) != 0) { return {}; }
-        Fd out_read(out[0]), out_write(out[1]);
-        if (::pipe2(err.data(), O_CLOEXEC) != 0) { return {}; }
-        Fd err_read(err[0]), err_write(err[1]);
-        if (::fcntl(out_read.get(), F_SETFL, O_NONBLOCK) < 0 || ::fcntl(err_read.get(), F_SETFL, O_NONBLOCK) < 0 ||
-            !alive() || !spawn(write, data.get(), out_write.get(), err_write.get())) { return {}; }
-        out_write.close();
-        err_write.close();
-        std::string output;
-        std::size_t errors{};
-        try {
-            while (alive()) {
-                if (!drain(out_read, output, errors, false, output_limit) ||
-                    !drain(err_read, output, errors, true, output_limit)) { break; }
-                if (reap() && out_read.get() < 0 && err_read.get() < 0) {
-                    return status_ == 0 && alive() ? std::optional{std::move(output)} : std::nullopt;
-                }
-                const auto pending = std::max(0ms, std::min(10ms, std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now())));
-                std::array<pollfd, 2> wait{{{out_read.get(), POLLIN, 0}, {err_read.get(), POLLIN, 0}}};
-                if (::poll(wait.data(), wait.size(), static_cast<int>(pending.count())) < 0 && errno != EINTR) { break; }
-            }
-        } catch (...) {
-            cancel();
-            throw;
-        }
-        cancel();
-        return {};
-    }
-
-private:
-    bool spawn(bool write, int input, int output, int error) {
-        // The fixture provides trusted absolute executable and optional absolute library directory.
-        std::array write_args{const_cast<char*>(binary_.c_str()), const_cast<char*>("-f"), const_cast<char*>("-"),
-                              static_cast<char*>(nullptr)};
-        std::array read_args{const_cast<char*>(binary_.c_str()), const_cast<char*>("-j"), const_cast<char*>("-s"),
-            const_cast<char*>("-n"), const_cast<char*>("list"), const_cast<char*>("ruleset"), static_cast<char*>(nullptr)};
-        std::array env{const_cast<char*>("LC_ALL=C"), library_environment_.size() > std::string_view("LD_LIBRARY_PATH=").size()
-            ? library_environment_.data() : nullptr, static_cast<char*>(nullptr)};
-        posix_spawn_file_actions_t actions;
-        if (::posix_spawn_file_actions_init(&actions) != 0) { return false; }
-        const bool valid = input > 2 && output > 2 && error > 2 &&
-            ::posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) == 0 &&
-            ::posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) == 0 &&
-            ::posix_spawn_file_actions_adddup2(&actions, error, STDERR_FILENO) == 0 &&
-            ::posix_spawn_file_actions_addclosefrom_np(&actions, 3) == 0;
-        const bool spawned = valid && ::posix_spawn(&pid_, binary_.c_str(), &actions, nullptr,
-                                                   write ? write_args.data() : read_args.data(), env.data()) == 0;
-        ::posix_spawn_file_actions_destroy(&actions);
-        if (!spawned) { pid_ = -1; }
-        return spawned;
-    }
-
-    bool reap() noexcept {
-        if (pid_ < 0) { return true; }
-        const auto n = ::waitpid(pid_, &status_, WNOHANG);
-        if (n == 0 || (n < 0 && errno == EINTR)) { return false; }
-        pid_ = -1;
-        if (n < 0) { status_ = -1; }
-        return true;
-    }
-
-    void cancel() noexcept {
-        if (reap()) { return; }
-        (void)::kill(pid_, SIGKILL);
-        const auto deadline = Clock::now() + 25ms;
-        while (!reap() && Clock::now() < deadline) { std::this_thread::sleep_for(1ms); }
-    }
-
-    static bool drain(Fd& fd, std::string& output, std::size_t& errors, bool error, std::size_t output_limit) {
-        if (fd.get() < 0) { return true; }
-        std::array<char, 4096> buffer{};
-        for (int i = 0; i < 8; ++i) {
-            const auto n = ::read(fd.get(), buffer.data(), buffer.size());
-            if (n == 0) { fd.close(); return true; }
-            if (n < 0) { return errno == EAGAIN || errno == EINTR; }
-            const auto bytes = static_cast<std::size_t>(n);
-            if (error) {
-                errors += bytes;
-                if (errors > stderr_bytes) { return false; }
-            } else {
-                if (bytes > output_limit - output.size()) { return false; }
-                output.append(buffer.data(), bytes);
-            }
-        }
-        return true;
-    }
-
-    std::filesystem::path binary_;
-    std::string library_environment_;
-    std::chrono::milliseconds budget_;
-    pid_t pid_{-1};
-    int status_{};
-};
 
 struct Expression { std::string text; Json json; };
 using Rule = std::vector<Expression>;
@@ -498,7 +369,7 @@ bool fits_readback(const Rules& model, Snapshot::ForeignExtent foreign) {
         model.text.size() + delete_tables.size() <= batch_bytes;
 }
 
-std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode) {
+std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode, const VerifyBootGuard& verify_boot_guard) {
     try {
         const auto callback = [](int depth, Json::parse_event_t, Json&) {
             if (depth > 24) { throw std::domain_error("nft_json_depth"); }
@@ -511,6 +382,7 @@ std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode) {
             items.front().at("metainfo").at("json_schema_version") != 1 ||
             items.front().at("metainfo").at("version") != "1.0.9") { return {}; }
         Snapshot snapshot;
+        Json boot_guard = Json::array();
         for (std::size_t i = 1; i < items.size(); ++i) {
             auto& item = items[i];
             if (!item.is_object() || item.size() != 1 || !item.begin()->is_object()) { return {}; }
@@ -519,6 +391,15 @@ std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode) {
             const auto& kind = member.key();
             const auto& name = value.at(kind == "table" ? "name" : "table").get_ref<const std::string&>();
             if (name != filter_name && name != nat_name) {
+                if (verify_boot_guard && name == wan_boot_guard_table) {
+                    if (mode == ReadbackMode::admission) {
+                        snapshot.foreign.bytes += formatted_bytes(item) + 2;
+                        ++snapshot.foreign.objects;
+                    }
+                    value.erase("handle");
+                    boot_guard.push_back(std::move(item));
+                    continue;
+                }
                 if (!recovery && (kind == "flowtable" || (kind == "chain" && value.contains("hook")))) { return {}; }
                 if (mode == ReadbackMode::admission) {
                     snapshot.foreign.bytes += formatted_bytes(item) + 2;
@@ -549,6 +430,7 @@ std::optional<Snapshot> decode(std::string_view bytes, ReadbackMode mode) {
             if (table_values.is_null()) { table_values = Json::array(); }
             table_values.push_back(std::move(item));
         }
+        if (verify_boot_guard && !verify_boot_guard(std::move(boot_guard))) { return {}; }
         order_objects(snapshot.tables);
         return snapshot;
     } catch (const Json::exception&) { return {}; }
@@ -662,11 +544,11 @@ struct NftablesLab::Impl {
         : Impl(value, config.binary, config.library_directory) { input = load(config); }
 
     Impl(const LabNamespace& value, const std::filesystem::path& binary, const std::filesystem::path& library_directory,
-         std::string_view xfrm_link = {})
+         std::string_view xfrm_link = {}, VerifyBootGuard boot_guard = {})
         : scope(value), process(binary, library_directory, xfrm_link.empty() ? child_budget : ipsec_child_budget),
           comment("sbk-nt03:" + value.tag),
           dynamic_forwarding(xfrm_link.empty() ? std::filesystem::path{} : proc_ipv4 / "conf" / xfrm_link / "forwarding"),
-          mark(seed_mark()) {
+          verify_boot_guard(std::move(boot_guard)), mark(seed_mark()) {
         if (!binary.is_absolute() || (!library_directory.empty() && (!library_directory.is_absolute() ||
             library_directory.string().find(':') != std::string::npos))) { throw std::runtime_error("firewall_fixture_scope"); }
     }
@@ -690,7 +572,7 @@ struct NftablesLab::Impl {
         }
         const auto bytes = process.run(false, {}, window, mode == ReadbackMode::recovery ? recovery_bytes : output_bytes);
         if (!bytes) { return {}; }
-        auto snapshot = decode(*bytes, mode);
+        auto snapshot = decode(*bytes, mode, verify_boot_guard);
         if (failure && !snapshot) { *failure = FirewallCheck::mismatch; }
         return snapshot;
     }
@@ -845,6 +727,7 @@ struct NftablesLab::Impl {
     std::optional<Rules> current, pending;
     std::optional<Sysctl> baseline;
     Snapshot::ForeignExtent foreign;
+    VerifyBootGuard verify_boot_guard;
     std::uint32_t mark{};
     bool forwarding{}, remove_pending{};
     Clock::time_point due{Clock::time_point::max()};
@@ -855,8 +738,9 @@ struct NftablesLab::Impl {
 NftablesLab::NftablesLab(const LabNamespace& scope, const FirewallLabConfig& config)
     : impl_(std::make_unique<Impl>(scope, config)) {}
 NftablesLab::NftablesLab(const LabNamespace& scope, const std::filesystem::path& executable,
-                         const std::filesystem::path& library_directory, std::string_view xfrm_link)
-    : impl_(std::make_unique<Impl>(scope, executable, library_directory, xfrm_link)) {}
+                         const std::filesystem::path& library_directory, std::string_view xfrm_link,
+                         VerifyBootGuard verify_boot_guard)
+    : impl_(std::make_unique<Impl>(scope, executable, library_directory, xfrm_link, std::move(verify_boot_guard))) {}
 NftablesLab::~NftablesLab() = default;
 const FirewallPolicy& NftablesLab::policy() const noexcept { return *impl_->input; }
 bool NftablesLab::preflight(const OperationWindow& w) {

@@ -31,7 +31,7 @@ struct TimePolicyStoreResult {
     config::TimePolicyError policy_error{config::TimePolicyError::none};
 };
 // Single serial caller. Open first; enrollment is explicit, never a legacy-file
-// fallback. No worker, IPC, apply, confirm/GC/reset or automatic metadata upgrade.
+// fallback. Save may reclaim generations after checking their references.
 class TimePolicyStore final {
 public:
     TimePolicyStore(std::unique_ptr<platform::DurableFiles>, std::shared_ptr<const domain::HardwareProfile>,
@@ -43,7 +43,8 @@ public:
     [[nodiscard]] TimePolicyStoreResult reconcile(storage::FileOperation = {}) noexcept;
     [[nodiscard]] TimePolicyStoreResult enroll(std::string_view bytes, const TimePolicyEnrollment&, storage::FileOperation = {}) noexcept;
     [[nodiscard]] TimePolicyStoreResult save(std::string_view bytes, const storage::ConfigVersion& expected,
-        std::string_view operation_id, const storage::ChangeContext&, storage::FileOperation = {}) noexcept;
+        std::string_view operation_id, const storage::ChangeContext&, storage::FileOperation = {},
+        const storage::ConfigVersion* applied = nullptr) noexcept;
     // Last verified point-in-time state; this getter does not perform I/O/progress.
     [[nodiscard]] std::shared_ptr<const StoredTimePolicy> current() const noexcept;
     [[nodiscard]] storage::ConfigInventoryResult inspect_storage(const storage::ConfigVersion&, storage::FileOperation = {}) noexcept;

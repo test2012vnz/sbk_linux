@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "status_file": "/run/sbk-edge/production/services-status.json",
+  "services": [
+    {"id": "runtime", "command": ["/usr/bin/sbk-edge-runtime-production", "--hardware-config", "/var/lib/sbk-edge/production/runtime/hardware.json", "--ipc-config", "/var/lib/sbk-edge/production/runtime/ports-ipc.json"], "credentials": {"uid": 23101, "gid": 23110}},
+    {"id": "manager-web", "command": ["/usr/bin/sbk-edge-manager-web", "--config", "/var/lib/sbk-edge/production/manager/https.json"], "credentials": {"uid": 23102, "gid": 23102, "groups": [23110, 23103]}},
+    {"id": "manager-config", "command": ["/usr/bin/sbk-edge-manager-config", "--config", "/etc/sbk-edge/production/manager-config.json"], "credentials": {"uid": 23103, "gid": 23103}},
+    {"id": "net-agent", "command": ["/usr/bin/sbk-edge-net-agent", "--config", "/etc/sbk-edge/production/net-agent.json"], "credentials": {"uid": 23104, "gid": 23104, "groups": [23103], "capabilities": ["net_admin", "net_raw", "net_bind_service"]}}
+  ]
+}

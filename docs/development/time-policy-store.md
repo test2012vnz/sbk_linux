@@ -20,7 +20,19 @@ Phải `open()` trước; root trống trả not_initialized và không tự enr
 
 Result tách operation_version (có thể receipt lịch sử) và current (actual persisted state của lần thành công). Retry operation cũ sau restart không relabel current thành revision cũ. Failed validation/CAS/capacity trả result.current null; getter `current()` có thể giữ state cũ đã verified nếu backend vẫn ready và không có lỗi I/O. Getter không I/O, không tăng worker progress và không làm dữ liệu có hạn dùng mới.
 
-No-change giữ revision và không tự ghi journal mới; không coi no_change là một durable operation receipt mới. Saved vẫn chỉ là persisted, chưa applied/readback/clock synchronized/confirmed. Repository không mark_confirmed/GC/unpin/reset hoặc tự xóa generation để cho save thành công. T2B phải bind policy thực đang dùng trên worker với đúng persisted ConfigVersion; saved-but-pending-restart không phải active policy catalog.
+No-change giữ revision và không tự ghi journal mới; không coi no_change là một durable operation receipt mới. Saved ghi nhận dữ liệu đã lưu. TimeOwner giữ riêng version đã áp dụng cho đến lần khởi động lại tiếp theo.
+
+Từ B7, nếu commit trả `capacity` và store vẫn `ready`, repository kiểm lại
+journal và tập tham chiếu dưới khóa owner. Nó chỉ thu hồi thư mục generation
+hết tham chiếu. Các active, confirmed và pin của mọi binding được giữ lại,
+cùng generation TimeOwner đang áp dụng trong process. Bản ghi thao tác
+terminal vẫn giữ receipt theo giới hạn hiện hành. Có intent đang mở thì
+cần reconcile trước khi thu hồi. Lỗi filesystem giữa lượt thu hồi chặn
+save tiếp cho tới khi reopen xác minh lại store.
+
+Sau thu hồi, repository thử lưu tối đa một lần bằng cùng expected revision,
+operation ID, context và deadline. Nếu các generation còn lại đều được bảo
+vệ hoặc dung lượng vẫn thiếu, save trả `capacity`.
 
 ## Deadline và phục hồi
 
@@ -37,7 +49,7 @@ Backend lỗi recovery/maintenance/unsupported không fallback seed. Snapshot ma
 | Retained generations / operation records | 4 / 32 |
 | Store quota / filesystem free-space floor | 1MiB / 16MiB |
 
-Metadata budgets nhỏ tùy ý có thể làm partial initialization, nên constructor reject override trước mutation. Caller trusted có thể hạ payload/generation/retention/operation-count/quota/free-floor, không tăng envelope này. Caps không là allocation bắt buộc hoặc RAM reservation. Retention đầy trả capacity, giữ dữ liệu cũ. Chưa có remote queue/sample credit pool ở T2A; phải bổ sung lifecycle/budget tại owner worker trước IPC.
+Metadata budgets nhỏ tùy ý có thể làm partial initialization, nên constructor reject override trước mutation. Caller trusted có thể hạ payload/generation/retention/operation-count/quota/free-floor, không tăng envelope này. Caps không là allocation bắt buộc hoặc RAM reservation.
 
 ## Build và evidence
 
@@ -56,3 +68,15 @@ CP0 prototype21/21 đạt: real FileConfigStore/Linux adapter, explicit enroll/s
 Chốt CP1 source cuối: **22/22 mỗi Debug, strict ASan/UBSan, ARM64 user-mode Cortex-A53 và native UID/GID65534** đạt, không skip/failure. ARM64 executable đã compile/link và kiểm ELF AArch64. Nonroot facts kiểm ba UID/GID65534, groups rỗng, CapEff/Prm/Inh/Amb=0 và NoNewPrivs=1 trước exec. Harness lần đầu dùng service umask0177 làm mkdtemp mode0600, bị adapter từ chối; đã chứng minh mode đó và chỉ chỉnh fixture sang0077. Manager development entry point vốn dùng0077; không nới policy ownership/permission hoặc thay service credentials. Một wrapper inline Python có lỗi newline escaping đã thay bằng runner evidence riêng; hai log lỗi harness được giữ, không tính pass.
 
 [Verification](../../build/evidence/ota-u3c3b4-time-store/verification.json) xác nhận542 source inputs SHA62e5a52f578e6337194c1ff5f03973000b9a13e3da52940dfff506786ee5941f, flags/binary/static-library hashes ba build và identity facts. Mọi build/test/collector terminal/reaped, source freeze đã nhả; Markdown không chạy lại tests. FaultFiles là injection trên filesystem thật, không là power-cut eMMC/HIL. T2A vẫn chỉ repository serial; chưa có worker/enrollment provisioning/IPC hoặc actual applied binding, không lấy component pass thay QEMU mới/OTA authority.
+
+### B7 · Kiểm native trên Ubuntu VMware ngày 12/12/2026
+
+TimePolicyStore 25/25, TimeOwner 27/27 và FileConfigStore 148/148 đạt.
+Ca lưu liên tiếp 100 lần giữ trần bốn generation. Ca hết quota với đủ
+active, confirmed, pin và applied trả `capacity` với binding và journal
+giữ nguyên. Sau unpin, chỉ generation hết tham chiếu được thu hồi.
+Ca lỗi fsync và stop trong lúc thu hồi giữ nguyên binding đã chọn rồi
+mở lại và thử lại cùng operation ID. Ca TimeOwner xác nhận generation
+đang áp dụng còn đọc được qua nhiều lần save và chỉ được thu hồi sau
+restart khi đã hết tham chiếu.
+[Bằng chứng native](../../build/evidence/review-b6-b7-20261212/native-evidence.tar.gz).

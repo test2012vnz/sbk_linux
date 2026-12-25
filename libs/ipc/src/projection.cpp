@@ -48,7 +48,8 @@ Result<RuntimeFailure> project_failure(const runtime::RuntimeFailure& failure) {
 }
 int hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
 }
-Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, const CaptureSample& sample) noexcept {
+Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, const CaptureSample& sample,
+                                  bool production_ports, bool production_uart) noexcept {
     try {
         if (sample.wire_before_ns < 0 || sample.wire_after_ns < sample.wire_before_ns ||
             sample.wire_after_ns - sample.wire_before_ns > limits::capture_budget_ns) {
@@ -57,7 +58,8 @@ Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, co
         const auto& registry = view.registry(); const auto& status = view.status();
         const auto& profile = registry.profile(); const auto& inventory = profile.inventory();
         if (registry.version() != status.version() || !registry.version().epoch.valid() || registry.version().generation == 0 ||
-            inventory.environment != domain::Environment::lab || registry.entries().size() != status.resources().size() ||
+            inventory.environment != (production_ports ? domain::Environment::production : domain::Environment::lab) ||
+            registry.entries().size() != status.resources().size() ||
             registry.entries().size() > limits::resources || profile.sha256().size() != 64) {
             return detail::fail<Snapshot>(CodecError::invalid_message);
         }
@@ -72,8 +74,12 @@ Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, co
         out.profile_id = inventory.profile_id; out.profile_revision = inventory.profile_revision;
         out.profile_schema_version = inventory.schema_version; out.status_revision = status.revision(); out.lifecycle = status.lifecycle();
         out.snapshot_age_ns = *snapshot_age.value; out.resource_max_age_ns = sample.resource_max_age_ns;
+        out.production_ports = production_ports;
+        if (production_ports) { out.provenance = {false, false, false}; }
         out.resources.reserve(registry.entries().size());
         for (const auto& declaration : registry.entries()) {
+            if (production_ports && declaration.key.kind != domain::ResourceKind::ethernet &&
+                declaration.key.kind != domain::ResourceKind::rs485) { continue; }
             const auto* observed = status.find(declaration.key);
             if (!observed) { return detail::fail<Snapshot>(CodecError::invalid_message); }
             const auto age = projected_age(sample.domain_now, observed->observed_at);
@@ -82,6 +88,17 @@ Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, co
             record.resolution = declaration.outcome; record.resolution_reason = declaration.reason;
             record.availability = observed->availability; record.health = observed->health; record.status_reason = observed->reason;
             record.observation_age_ns = *age.value; record.simulated_link = observed->simulated_link;
+            if (production_ports && observed->ethernet) {
+                record.admin_up = observed->ethernet->admin_up;
+                record.observed_carrier = observed->ethernet->carrier;
+            }
+            if (production_uart && record.key.kind == domain::ResourceKind::rs485) {
+                if (observed->health == domain::ResourceHealth::healthy && declaration.binding &&
+                    declaration.binding->linux_uart) { record.node_present = true; }
+                else if (observed->reason == domain::ResourceErrorCode::resource_not_found) {
+                    record.node_present = false;
+                }
+            }
             if (observed->last_progress_at) {
                 const auto progress = projected_age(sample.domain_now, *observed->last_progress_at);
                 if (!progress.successful()) { return detail::fail<Snapshot>(*progress.error); }
@@ -89,7 +106,7 @@ Result<Snapshot> project_snapshot(const platform::HardwareViewEnvelope& view, co
             }
             out.resources.push_back(std::move(record));
         }
-        if (!detail::snapshot_valid(out)) { return detail::fail<Snapshot>(CodecError::invalid_message); }
+        if (!detail::snapshot_valid(out, production_uart)) { return detail::fail<Snapshot>(CodecError::invalid_message); }
         return {std::move(out), std::nullopt};
     } catch (const std::bad_alloc&) { return detail::fail<Snapshot>(CodecError::allocation_failed); }
     catch (...) { return detail::fail<Snapshot>(CodecError::invalid_message); }

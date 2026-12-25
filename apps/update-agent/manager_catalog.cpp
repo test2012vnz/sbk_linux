@@ -11,7 +11,7 @@ namespace mc = ipc::manager_config;
 using Clock = std::chrono::steady_clock;
 constexpr std::int64_t catalog_age_ns = 500'000'000;
 constexpr auto capture_window = std::chrono::milliseconds(500);
-CatalogReadResult fail(CatalogReadFailure why) { return {{}, why}; }
+CatalogReadResult fail(CatalogReadFailure why, std::string_view source = {}) { return {{}, why, source}; }
 CatalogReadFailure failure(const ipc::Result<mc::Message>& response) {
     if (response.error) {
         switch (*response.error) {
@@ -66,7 +66,7 @@ public:
             if (cancel.stop_requested()) { return fail(CatalogReadFailure::cancelled); }
             if (!sample_clock()) { return fail(CatalogReadFailure::clock); }
             const auto* catalog = response.value ? std::get_if<mc::ConfigCatalog>(&response.value->payload) : nullptr;
-            if (!catalog) { return fail(failure(response)); }
+            if (!catalog) { return fail(failure(response), i == 0 ? "site" : "polling"); }
             if (catalog->inventory.has_value() != requirements.storage_inventory) { return fail(CatalogReadFailure::unverified); }
             const auto& h = response.value->header;
             if (!h.server_instance || h.host_boot != identity->boot || h.clock != identity_clock() || catalog->owner != sources[i] || catalog->hardware != hardware) { return fail(CatalogReadFailure::invalid); }
@@ -82,7 +82,7 @@ public:
             if (cancel.stop_requested()) { return fail(CatalogReadFailure::cancelled); }
             if (!sample_clock()) { return fail(CatalogReadFailure::clock); }
             const auto* catalog = response.value ? std::get_if<mc::ConfigCatalog>(&response.value->payload) : nullptr;
-            if (!catalog) { return fail(failure(response)); }
+            if (!catalog) { return fail(failure(response), "time_policy"); }
             if (catalog->inventory.has_value() != requirements.storage_inventory) { return fail(CatalogReadFailure::unverified); }
             const auto& header = response.value->header;
             if (header.server_instance != result.manager || header.host_boot != result.host_boot || header.clock != result.clock) { return fail(CatalogReadFailure::conflict); }
@@ -99,7 +99,7 @@ public:
             const auto now = sample_clock(); if (!now) { return fail(CatalogReadFailure::clock); }
             const auto* reply = response.value ? std::get_if<mc::ArchiveCatalogReply>(&response.value->payload) : nullptr;
             const auto* archive = reply ? std::get_if<mc::ArchiveCatalogData>(&reply->result) : nullptr;
-            if (!archive) { return fail(failure(response)); }
+            if (!archive) { return fail(failure(response), "archive"); }
             const auto& header = response.value->header;
             if (header.server_instance != result.manager || header.host_boot != result.host_boot || header.clock != result.clock) { return fail(CatalogReadFailure::conflict); }
             if (archive->hardware != hardware || !mc::valid_archive_catalog(*archive, *now)) { return fail(CatalogReadFailure::invalid); }

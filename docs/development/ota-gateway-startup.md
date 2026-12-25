@@ -6,6 +6,44 @@ QEMU A/B/cold flows đã đạt với explicit instruction clock theo
 audit đạt; [C1](ota-kernel-gateway-image.md) giữ kết quả riêng. Đây chưa production
 admission, fresh RAUC health grant hoặc wall-clock/board timing pass.
 
+## Package ARM64 ngoại tuyến trên VMware
+
+Ngày 05/12/2026, Ubuntu VMware build Release cho Runtime, Manager, Connector,
+Updater và helper Root từ snapshot khớp working copy Windows. Cấu hình LAB bật
+RTU, TCP, IEC104 và archive. Khôi phục 11 archive nguồn, 15 gói Python ARM64 và
+cặp libmodbus từ các đầu vào đã xác minh. Dùng host protoc 36.2 có SHA đã ghi.
+Build tối ưu dùng cấu hình CMake riêng trong sandbox, chỉ giao compile/link cho
+GCC ARM64. Lần đầu Autoconf của libsodium thiếu đường dẫn libc trong sysroot.
+Build incremental qua sau khi bổ sung cờ linker trong overlay của sandbox.
+
+Recipe gateway package v2 đóng gói bốn service, Python và ba simulator. Audit
+đọc lại 673 file từ staging, so kích thước, SHA và mode được khai báo. Audit
+tương tự trên staging Root đạt 17 file gồm 11 helper và runtime closure. Các
+note ARM64 sau strip được kiểm bằng parser native. Manager có branch-reader,
+Trial có install-dispatch v2, Health có thêm dispatch-capacity v1 và fixed-health
+v3. Bản ELF Manager bỏ note bị từ chối. Signed image và COW qua boot/NOR vẫn
+cần kiểm riêng.
+
+Cache đóng gói nằm tại `~/work/sbk-arm64-gateway-offline` trên VM. Giữ build,
+staging và gói đã khóa để tạo image. Xem [manifest](../../build/evidence/native-arm64-gateway-offline/attempt1/reports.sha256)
+và [báo cáo note](../../build/evidence/native-arm64-gateway-offline/attempt1/reader-notes.txt).
+
+Snapshot installed-slot v2 ngày 05/12/2026 dùng lại GCC ARM64, sysroot, RAUC
+và các cache đầu vào. Build incremental Release chạy 38 bước. Audit đọc lại
+673 tệp gateway và 17 tệp Root. Script Supervisor trong staging khớp source.
+Parser native đọc được cả note branch và installed-slot v2 từ ELF Manager
+sau strip. Bỏ riêng note installed-slot v2 làm kiểm v2 bị từ chối, còn kiểm
+legacy đạt. Package giữ tại `~/work/sbk-arm64-gateway-offline/installed-v2`
+trên VM. [Audit package](../../build/evidence/native-arm64-installed-v2-package/package-report.json).
+
+Bản ARM64 lineage v2 của RL09 dùng lại cache Release và đóng gói 4 ứng
+dụng, 11 Root helper. Audit kiểm 871 Git blob nguồn, 13 SHA-256 của
+checkpoint native, ABI AArch64, closure thư viện và note của helper
+sau strip. Note `lineage-checkpoint:2` và lệnh thu hồi còn nguyên trong
+các helper đem ký. [Audit package](../../build/evidence/native-arm64-rl09-lineage-v2/package-report.json).
+
+## Thành phần guest LAB
+
 Package gateway opt-in version2 thêm Python3.12 ARM64/stdlib và extension closure,
 Supervisor/provisioner installed, declared LAB device profiles/helpers/simulators.
 Mọi cached runtime package có exact size/hash trong dependencies.lock.json; base

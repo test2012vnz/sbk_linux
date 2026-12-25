@@ -10,13 +10,61 @@ bool failure_valid(const std::optional<RuntimeFailure>& failure) {
     const auto code = static_cast<int>(failure->code);
     return code >= 1 && code <= 16 && (!failure->resource || key_valid(*failure->resource)) && reason_valid(failure->detail);
 }
-bool record_valid(const ResourceRecord& record, const Snapshot& snapshot) {
+bool production_record_valid(const ResourceRecord& row, const Snapshot& snapshot, bool uart_mode) {
+    using namespace domain;
+    const bool ethernet = row.key.kind == ResourceKind::ethernet;
+    const bool uart = uart_mode && row.key.kind == ResourceKind::rs485;
+    if ((!ethernet && row.key.kind != ResourceKind::rs485) || row.simulated_link ||
+        (row.node_present && !uart) || (uart && (row.admin_up || row.observed_carrier))) { return false; }
+    if (row.health == ResourceHealth::healthy) {
+        return row.resolution == ResolutionOutcome::resolved && !row.resolution_reason &&
+            row.availability == Availability::available && !row.status_reason && row.last_progress_age_ns &&
+            (ethernet ? row.admin_up && row.observed_carrier && to_wire(*row.observed_carrier) :
+             uart && row.node_present == true);
+    }
+    if (row.required || snapshot.lifecycle != RuntimeLifecycle::degraded || row.admin_up || row.observed_carrier ||
+        row.availability == Availability::not_applicable || row.health == ResourceHealth::not_applicable ||
+        row.node_present == true ||
+        (uart && row.node_present.has_value() != (row.status_reason == ResourceErrorCode::resource_not_found))) { return false; }
+    if (row.resolution == ResolutionOutcome::unresolved) {
+        const auto reason = row.resolution_reason;
+        return (reason == ResourceErrorCode::adapter_not_supported || reason == ResourceErrorCode::resource_not_found ||
+                reason == ResourceErrorCode::resource_ambiguous || reason == ResourceErrorCode::resource_unavailable) &&
+            row.status_reason == reason && row.availability == Availability::unavailable &&
+            row.health == ResourceHealth::not_started && !row.last_progress_age_ns;
+    }
+    if ((!ethernet && !uart) || row.resolution != ResolutionOutcome::resolved || row.resolution_reason) { return false; }
+    return row.health == ResourceHealth::failed ? row.status_reason.has_value() :
+        row.health == ResourceHealth::starting && !row.status_reason && !row.last_progress_age_ns;
+}
+bool record_valid(const ResourceRecord& record, const Snapshot& snapshot, bool production_uart) {
     using namespace domain;
     if (!key_valid(record.key) || !to_wire(record.resolution) || !to_wire(record.availability) || !to_wire(record.health) ||
         !reason_valid(record.resolution_reason) || !reason_valid(record.status_reason) ||
         record.observation_age_ns < snapshot.snapshot_age_ns ||
         (record.last_progress_age_ns && *record.last_progress_age_ns < record.observation_age_ns) ||
         (record.simulated_link && (record.key.kind != ResourceKind::ethernet || !to_wire(*record.simulated_link)))) { return false; }
+    if (snapshot.production_ports) { return production_record_valid(record, snapshot, production_uart); }
+    const bool ethernet = record.key.kind == ResourceKind::ethernet;
+    const bool serial = record.key.kind == ResourceKind::rs485;
+    const bool observed = record.admin_up || record.observed_carrier || record.node_present;
+    if (snapshot.linux_observer && (ethernet || serial)) {
+        if (record.simulated_link || record.last_progress_age_ns ||
+            (ethernet && record.node_present) || (serial && (record.admin_up || record.observed_carrier))) { return false; }
+        if (record.availability == Availability::available) {
+            return record.resolution == ResolutionOutcome::resolved && !record.resolution_reason && !record.status_reason &&
+                record.health == ResourceHealth::not_started &&
+                (ethernet ? record.admin_up && record.observed_carrier && to_wire(*record.observed_carrier) :
+                            record.node_present == true);
+        }
+        if (record.availability != Availability::unavailable || record.health != ResourceHealth::not_started ||
+            record.admin_up || record.observed_carrier || record.node_present == true ||
+            (record.status_reason != ResourceErrorCode::resource_not_found &&
+             record.status_reason != ResourceErrorCode::resource_unavailable)) { return false; }
+        return record.resolution == ResolutionOutcome::resolved ? !record.resolution_reason :
+            record.resolution == ResolutionOutcome::unresolved && !record.required && record.resolution_reason == record.status_reason;
+    }
+    if (observed || (snapshot.linux_observer && record.resolution != ResolutionOutcome::not_declared)) { return false; }
     if (record.resolution == ResolutionOutcome::not_declared) {
         return record.key.kind != ResourceKind::rs485 && record.key.kind != ResourceKind::ethernet && !record.required &&
             !record.resolution_reason && record.availability == Availability::not_applicable &&
@@ -42,16 +90,22 @@ bool record_valid(const ResourceRecord& record, const Snapshot& snapshot) {
     return snapshot.lifecycle != RuntimeLifecycle::stopped || record.health == ResourceHealth::stopped;
 }
 }
-bool snapshot_valid(const Snapshot& snapshot) {
+bool snapshot_valid(const Snapshot& snapshot, bool production_uart) {
     if (!view_valid(snapshot.view) || !identifier(snapshot.profile_id) || snapshot.profile_revision == 0 ||
         snapshot.profile_schema_version != 1 || snapshot.status_revision == 0 || !to_wire(snapshot.lifecycle) ||
         snapshot.snapshot_age_ns < limits::age_guard_ns || snapshot.snapshot_max_age_ns != limits::snapshot_max_age_ns ||
         snapshot.resource_max_age_ns < limits::min_resource_max_age_ns || snapshot.resource_max_age_ns > limits::max_ttl_ns ||
-        snapshot.resources.size() > limits::resources || !lab_valid(snapshot.provenance)) { return false; }
+        snapshot.resources.size() > limits::resources) { return false; }
+    if (snapshot.linux_observer && snapshot.production_ports) { return false; }
+    if (snapshot.linux_observer || snapshot.production_ports) {
+        if (snapshot.provenance != LabState{false, false, false} ||
+            (snapshot.lifecycle != domain::RuntimeLifecycle::running &&
+             snapshot.lifecycle != domain::RuntimeLifecycle::degraded)) { return false; }
+    } else if (!lab_valid(snapshot.provenance)) { return false; }
     std::array<std::size_t, 7> counts{};
     for (std::size_t i = 0; i < snapshot.resources.size(); ++i) {
         const auto& record = snapshot.resources[i];
-        if (!record_valid(record, snapshot)) { return false; }
+        if (!record_valid(record, snapshot, production_uart)) { return false; }
         const auto number = to_wire(record.key.kind);
         ++counts[static_cast<std::size_t>(*number - 1)];
         for (std::size_t j = 0; j < i; ++j) {
@@ -61,6 +115,10 @@ bool snapshot_valid(const Snapshot& snapshot) {
     }
     // Profile schema v1 always declares the five singleton peripherals, even
     // when not present. Port inventory is variable and never inferred by index.
+    if (snapshot.production_ports) {
+        return counts[0] <= 64 && counts[1] <= 64 && std::any_of(snapshot.resources.begin(), snapshot.resources.end(),
+            [](const auto& resource) { return resource.key.kind == domain::ResourceKind::ethernet && resource.required; });
+    }
     return counts[0] <= 64 && counts[1] <= 64 &&
         std::all_of(counts.begin() + 2, counts.end(), [](auto count) { return count == 1; });
 }
@@ -138,7 +196,9 @@ std::optional<CodecError> detail::validate_payload(const Header& h, const Payloa
             ? std::nullopt : std::optional{CodecError::invalid_message};
     }
     if (const auto* body = std::get_if<Snapshot>(&payload)) {
-        return !request && detail::snapshot_valid(*body) ? std::nullopt : std::optional{CodecError::invalid_message};
+        return !request && (!body->linux_observer || h.minor >= 2) &&
+            (!body->production_ports || h.minor >= 3) && detail::snapshot_valid(*body, h.minor >= 4)
+            ? std::nullopt : std::optional{CodecError::invalid_message};
     }
     if (const auto* body = std::get_if<ServiceStatus>(&payload)) {
         return !request && !event && detail::service_valid(*body) ? std::nullopt : std::optional{CodecError::invalid_message};

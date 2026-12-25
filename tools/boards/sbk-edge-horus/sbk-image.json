@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "profile": "sbk-dev",
+  "role": "sbk-os-integration",
+  "board": "sbk-edge-horus",
+  "bsp_release": "Linux 5.10.198 R2",
+  "external_tree": "packaging/buildroot",
+  "defconfig": "configs/sbk_edge_horus_dev_defconfig",
+  "vendor_baseline": {
+    "buildroot/package/libopenssl/libopenssl.mk": "b30b1f4b2d03d44704e6ebdf3a291acccf39d666e3499da9b6b983a76bea9055",
+    "buildroot/package/libopenssl/libopenssl.hash": "5480053a2682dcbcc8d05e468f45205c8140374484d01939e3f3d4676283eeb3",
+    "buildroot/package/sqlite/sqlite.mk": "5e3fb723f0cef1708712d7fb01699c38c33490a7f0fec5cdd2bfb3567ee43bd5",
+    "buildroot/package/sqlite/sqlite.hash": "9934ee951e09cee3fd88aad1a5f2cee1334d462d33dbaf07499872aadccaf55d",
+    "buildroot/package/strongswan/strongswan.mk": "762952d5ecac0ce01c3576c43c4902327b1a65651a3579451ffde47e0d771c37",
+    "buildroot/package/strongswan/strongswan.hash": "a02e3fcbcd6c4eaafc7ffa3c143f1480065dcb259596fcc1868867d58c89c853",
+    "buildroot/configs/OK3562_Linux_defconfig": "1e7b1d96f2de5292a9b4a142b726a8aaccddeea06a830bac13566a860bbdd0b8",
+    "kernel/arch/arm64/configs/OK3562_Linux_defconfig": "f77aad68de9d81f76a610703764e8b3e6969b3eee14f8c80aba2d26594c2a13f",
+    "buildroot/package/cmake/cmake.mk": "fe1f5b9b45e4a57bd52cc00db12321133db2de1ece6ab2c395adf935065e6fe9",
+    "buildroot/package/cmake/cmake.hash": "6bc5d8fc3afed5f09c2c43538415b94bcb87202fc51111c4678b032c01757aa1",
+    "buildroot/package/ca-certificates/ca-certificates.mk": "af86556706eb49db0083eef711fd733b592094715cde40e2ccd8c874c1ab3b77",
+    "buildroot/package/ca-certificates/ca-certificates.hash": "dbc39fefed17a0931c596196de2e0b110bbe84dc3750d7a1cb2db0b618651a0a"
+  },
+  "disabled_openssl_1_1_patches": {
+    "0006-Add-support-for-io_pgetevents_time64-syscall.patch": "c3d22814a0ae55f41e0de5aa179cc588326ccc0b1f7a2c6f9cc40f55d0cc8e27",
+    "0001-Dont-waste-time-building-manpages-if-we-re-not-going.patch": "90a2c508f758f502920121a3ff75ed07235fa6b643ec3c5faba7094f6136a2f6",
+    "0004-Configure-use-ELFv2-ABI-on-some-ppc64-big-endian-sys.patch": "42598c69d1c0fc300482f8898bcd68d7684349653634996fdd094a53f835849e",
+    "0007-Fixup-support-for-io_pgetevents_time64-syscall.patch": "50e0c5964a235fea10df1d5fe8706cd732b04973e34609986b71d61467bc7f16",
+    "0002-Reproducible-build-do-not-leak-compiler-path.patch": "fa4a2c95a2b28e440d99de3147eb2440a84edf303628e8d1b071bba417ac48f7",
+    "0003-Introduce-the-OPENSSL_NO_MADVISE-to-disable-call-to-.patch": "93f4fb0fbb0ba6bc5d8d3b5be5373acd6d3855ace29827dbda9872809c86c4c8",
+    "0005-crypto-perlasm-ppc-xlate.pl-add-linux64v2-flavour.patch": "6693f1d40a5ae8aeb16b997f8c21335fbcb67ec9fb122b35e0e0fa54d51c6571"
+  },
+  "sources": [
+    {
+      "package": "libopenssl",
+      "version": "3.5.10",
+      "name": "openssl-3.5.10.tar.gz",
+      "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+      "bytes": 53337293,
+      "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+    },
+    {
+      "package": "strongswan",
+      "version": "6.1.0",
+      "name": "strongswan-6.1.0.tar.bz2",
+      "url": "https://download.strongswan.org/strongswan-6.1.0.tar.bz2",
+      "bytes": 4620545,
+      "sha256": "fe6c97481298767213cfc2e9a1da29fdd8018d481ff4cb9cf0283099654f20d4"
+    },
+    {
+      "package": "sqlite",
+      "version": "3.54.1",
+      "name": "sqlite-amalgamation-3540100.zip",
+      "url": "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip",
+      "bytes": 2990966,
+      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9"
+    },
+    {
+      "package": "cmake",
+      "version": "3.31.8",
+      "name": "cmake-3.31.8.tar.gz",
+      "url": "https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8.tar.gz",
+      "bytes": 11713806,
+      "sha256": "e3cde3ca83dc2d3212105326b8f1b565116be808394384007e7ef1c253af6caa"
+    },
+    {
+      "package": "ca-certificates",
+      "version": "20211016",
+      "name": "ca-certificates_20211016.tar.xz",
+      "url": "https://snapshot.debian.org/archive/debian/20211022T144903Z/pool/main/c/ca-certificates/ca-certificates_20211016.tar.xz",
+      "bytes": 239608,
+      "sha256": "2ae9b6dc5f40c25d6d7fe55e07b54f12a8967d1955d3b7b2f42ee46266eeef88"
+    }
+  ],
+  "required_rootfs": [
+    "BR2_INIT_SYSTEMD",
+    "BR2_PACKAGE_NETWORK_MANAGER",
+    "BR2_PACKAGE_NFTABLES",
+    "BR2_PACKAGE_STRONGSWAN",
+    "BR2_PACKAGE_CHRONY",
+    "BR2_PACKAGE_LIBOPENSSL",
+    "BR2_PACKAGE_SQLITE",
+    "BR2_TOOLCHAIN_BUILDROOT_CXX",
+    "BR2_PACKAGE_HOST_CMAKE"
+  ],
+  "forbidden_rootfs": [
+    "BR2_INIT_BUSYBOX",
+    "BR2_PACKAGE_EUDEV",
+    "BR2_PACKAGE_QT5",
+    "BR2_PACKAGE_QT5WEBENGINE",
+    "BR2_PACKAGE_WESTON",
+    "BR2_PACKAGE_SYSTEMD_NETWORKD",
+    "BR2_PACKAGE_SYSTEMD_TIMESYNCD",
+    "BR2_PACKAGE_RAUC",
+    "BR2_PACKAGE_PYTHON3",
+    "BR2_PACKAGE_CMAKE"
+  ],
+  "unverified": [
+    "board boot and IO",
+    "hardware watchdog activation",
+    "SBK application and production bootstrap",
+    "IPsec tunnel and routing policy",
+    "OTA installation and A/B"
+  ],
+  "forbidden_packages": [
+    "host-python-cryptography"
+  ]
+}

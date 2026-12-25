@@ -98,6 +98,32 @@ protected:
     Clock clock;
     std::stop_source stop;
 };
+TEST_F(StagingTest, InspectionRequiresExistingOwnerAndCannotCreateOrRecover) {
+    file_test::TempRoot empty;
+    const auto missing = open_artifact_staging(empty.path, limits, io, StagingAccess::inspect);
+    EXPECT_EQ(missing.error, Error::missing);
+    EXPECT_FALSE(missing.store);
+    EXPECT_TRUE(std::filesystem::is_empty(empty.path));
+
+    auto staged = stage();
+    ASSERT_TRUE(staged.artifact);
+    EXPECT_EQ(open_artifact_staging(root.path, limits, io, StagingAccess::inspect).error, Error::busy);
+    staged.artifact.reset();
+    store.reset();
+
+    io->failure = "sync";
+    auto inspection = open_artifact_staging(root.path, limits, io, StagingAccess::inspect);
+    ASSERT_TRUE(inspection.store);
+    const auto measured = inspection.store->acquire(id, window());
+    ASSERT_TRUE(measured.artifact);
+    EXPECT_EQ(measured.artifact->identity(), id);
+    EXPECT_EQ(inspection.store->import_file(source_fd, id, window()).error, Error::invalid_input);
+    EXPECT_EQ(inspection.store->discard(id, window()), Error::invalid_input);
+    EXPECT_EQ(inspection.store->recover(window()), Error::invalid_input);
+    EXPECT_EQ(open_artifact_staging(root.path, limits, io).error, Error::busy);
+    EXPECT_EQ(measured.artifact->check(window()), Error::none);
+}
+
 TEST_F(StagingTest, StreamsExactIdentityAndReadonlyPinThenDiscards) {
     auto result = stage(); ASSERT_EQ(result.error, Error::none); ASSERT_TRUE(result.artifact);
     EXPECT_EQ(result.artifact->identity(), id);
@@ -125,6 +151,62 @@ TEST_F(StagingTest, FileOrientedUmaskStillCreatesPrivateSearchableStagingDirecto
     ASSERT_EQ(::stat((root.path / "ready/artifact.raucb").c_str(), &file), 0); EXPECT_EQ(file.st_mode & 07777U, 0400U);
     EXPECT_EQ(result.artifact->check(window()), Error::none);
 }
+TEST_F(StagingTest, AdoptResumesOneInodeAfterRenameWithoutCopyingTheBundle) {
+    const auto control = root.path / "control";
+    const auto candidate = root.path / "candidate";
+    ASSERT_TRUE(std::filesystem::create_directory(control));
+    ASSERT_TRUE(std::filesystem::create_directory(candidate));
+    ASSERT_EQ(::chmod(control.c_str(), 0700), 0);
+    ASSERT_EQ(::chmod(candidate.c_str(), 0700), 0);
+    const auto source = control / "incoming.raucb";
+    file_test::put(source, bytes);
+    ASSERT_EQ(::chmod(source.c_str(), 0600), 0);
+    struct stat original{};
+    ASSERT_EQ(::stat(source.c_str(), &original), 0);
+    auto spool = open_artifact_staging(candidate, limits, io);
+    ASSERT_TRUE(spool.store);
+    auto wrong = id;
+    ++wrong.sha256[0];
+    EXPECT_EQ(spool.store->adopt_incoming(control, wrong, window()).error, Error::hash_mismatch);
+    ASSERT_TRUE(std::filesystem::exists(source));
+    io->failure = "publish";
+    EXPECT_EQ(spool.store->adopt_incoming(control, id, window()).error, Error::commit_indeterminate);
+    EXPECT_FALSE(std::filesystem::exists(source));
+    EXPECT_TRUE(std::filesystem::exists(candidate / "incoming/artifact.raucb"));
+    spool.store.reset();
+    io->failure.clear();
+    spool = open_artifact_staging(candidate, limits, io);
+    ASSERT_TRUE(spool.store);
+    const auto acquired = spool.store->adopt_incoming(control, id, window());
+    ASSERT_TRUE(acquired.artifact);
+    struct stat published{};
+    ASSERT_EQ(::fstat(acquired.artifact->borrow_native_fd(), &published), 0);
+    EXPECT_EQ(published.st_dev, original.st_dev);
+    EXPECT_EQ(published.st_ino, original.st_ino);
+    EXPECT_EQ(published.st_mode & 07777, 0400);
+    EXPECT_FALSE(std::filesystem::exists(candidate / "incoming"));
+    EXPECT_LT(io->written, 1024U);
+}
+TEST_F(StagingTest, RetainedRecordIndexPinsOnlyTheRequestedJobAndChecksItsBytes) {
+    limits = {256 * 1024, 320 * 1024, 0};
+    store.reset();
+    open();
+    ASSERT_EQ(stage().error, Error::none);
+    EXPECT_EQ(store->acquire_retained_record(id.job, window()).error, Error::invalid_input);
+    store.reset();
+    auto owner = open_artifact_staging(root.path, limits, io, StagingAccess::retained_reader);
+    ASSERT_TRUE(owner.store);
+    auto wrong = id.job;
+    ++wrong[0];
+    EXPECT_EQ(owner.store->acquire_retained_record(wrong, window()).error, Error::hash_mismatch);
+    const auto proof = owner.store->acquire_retained_record(id.job, window());
+    ASSERT_TRUE(proof.artifact);
+    EXPECT_EQ(proof.artifact->identity(), id);
+    auto observer = open_artifact_staging(root.path, limits, io, StagingAccess::retained_reader);
+    ASSERT_TRUE(observer.store);
+    EXPECT_TRUE(observer.store->acquire_retained_record(id.job, window()).artifact);
+    EXPECT_EQ(open_artifact_staging(root.path, limits, io).error, Error::busy);
+}
 TEST_F(StagingTest, PinKeepsOwnerLockAfterStoreDestruction) {
     auto result = stage(); ASSERT_EQ(result.error, Error::none);
     store.reset(); EXPECT_EQ(open_artifact_staging(root.path, limits).error, Error::busy);
@@ -146,6 +228,27 @@ TEST_F(StagingTest, IncorrectHashLeavesOnlyExplicitRecoverableIncoming) {
     EXPECT_EQ(stage().error, Error::recovery_required);
     EXPECT_EQ(store->recover(window()), Error::none); EXPECT_EQ(stage().error, Error::none);
 }
+TEST_F(StagingTest, FullyReceivedBytesRequireSuccessfulTransportBeforePublication) {
+    const auto failed = store->import_stream(id, window(), [&](const auto& sink) {
+        EXPECT_TRUE(sink({bytes.data(), bytes.size()}));
+        return false;
+    });
+    EXPECT_EQ(failed.error, Error::transfer_interrupted);
+    EXPECT_FALSE(std::filesystem::exists(root.path / "ready"));
+    ASSERT_EQ(store->recover(window()), Error::none);
+
+    const auto complete = store->import_stream(id, window(), [&](const auto& sink) {
+        constexpr std::size_t split = 65536;
+        return sink({bytes.data(), split}) && sink({bytes.data() + split, bytes.size() - split});
+    });
+    ASSERT_EQ(complete.error, Error::none);
+    ASSERT_TRUE(complete.artifact);
+    EXPECT_EQ(complete.artifact->check(window()), Error::none);
+    EXPECT_EQ(store->import_stream(id, window(), [](const auto&) {
+        ADD_FAILURE() << "busy staging must not start a second transport";
+        return false;
+    }).error, Error::busy);
+}
 TEST_F(StagingTest, CancelExpiryAndSuspendNeverPublish) {
     stop.request_stop(); EXPECT_EQ(stage().error, Error::window_closed);
     stop = {}; clock.value = {10000, 10100}; EXPECT_EQ(stage().error, Error::window_closed);
@@ -159,8 +262,18 @@ TEST_F(StagingTest, DeadlineDuringCopyFencesUntilRecovery) {
     EXPECT_EQ(store->recover(window()), Error::none); EXPECT_EQ(stage().error, Error::none);
 }
 TEST_F(StagingTest, SourceMutationCannotProducePublishedCandidate) {
+    struct stat original{};
+    ASSERT_EQ(::fstat(source_fd, &original), 0);
     bool changed = false;
-    io->observe = [&](auto step, int) { if (step == "write" && !changed) { changed = true; file_test::put(source.path / "input", bytes); } };
+    io->observe = [&](auto step, int) {
+        if (step != "write" || changed) { return; }
+        changed = true;
+        const auto path = source.path / "input";
+        file_test::put(path, bytes);
+        // A same-size rewrite within one filesystem clock tick can keep the same timestamps.
+        const timespec times[]{{0, UTIME_OMIT}, {original.st_mtim.tv_sec + 1, original.st_mtim.tv_nsec}};
+        ASSERT_EQ(::utimensat(AT_FDCWD, path.c_str(), times, 0), 0);
+    };
     EXPECT_EQ(stage().error, Error::unsafe); EXPECT_FALSE(std::filesystem::exists(root.path / "ready"));
 }
 TEST_F(StagingTest, ShortIoAndOneInterruptedCallAreHandled) {
@@ -270,10 +383,62 @@ TEST_F(StagingTest, RecoveryNeverDeletesUnknownOrSymlinkLeaves) {
 }
 TEST_F(StagingTest, DiscardLostAckAndRecoveryPreserveReadyPolicy) {
     ASSERT_EQ(stage().error, Error::none);
+    EXPECT_EQ(store->ready_status(id, window()), Error::none);
     io->failure = "publish"; io->after = true;
     EXPECT_EQ(store->discard(id, window()), Error::commit_indeterminate);
+    EXPECT_EQ(store->ready_status(id, window()), Error::missing);
     io->failure.clear(); EXPECT_EQ(stage().error, Error::recovery_required);
     EXPECT_EQ(store->recover(window()), Error::none); EXPECT_EQ(stage().error, Error::none);
+}
+TEST_F(StagingTest, BoundReclamationResumesAfterRenameAndPartialPayloadRemoval) {
+    auto acquired=stage();
+    ASSERT_TRUE(acquired.artifact);
+    const auto expected=acquired.artifact->nodes();
+    ASSERT_TRUE(expected);
+    acquired.artifact.reset();
+    store.reset();
+    auto reopen=[&]{return open_artifact_staging(root.path,limits,io,StagingAccess::existing_owner);};
+    auto maintenance=reopen();
+    ASSERT_TRUE(maintenance.store);
+    auto wrong=*expected;
+    ++wrong.artifact.inode;
+    EXPECT_EQ(maintenance.store->reclaim_retired(id,wrong,window()),Error::unsafe);
+    ASSERT_TRUE(std::filesystem::exists(root.path/"ready/artifact.raucb"));
+    io->failure="publish";
+    io->after=true;
+    EXPECT_EQ(maintenance.store->reclaim_retired(id,*expected,window()),Error::commit_indeterminate);
+    maintenance.store.reset();
+    io->failure.clear();
+    auto resumed=reopen();
+    ASSERT_TRUE(resumed.store);
+    ASSERT_TRUE(std::filesystem::remove(root.path/"discarded/artifact.raucb"));
+    EXPECT_EQ(resumed.store->reclaim_retired(id,*expected,window()),Error::none);
+    EXPECT_EQ(resumed.store->reclaim_retired(id,*expected,window()),Error::none);
+    EXPECT_FALSE(std::filesystem::exists(root.path/"discarded"));
+    EXPECT_TRUE(std::filesystem::exists(root.path/"owner.lock"));
+}
+TEST_F(StagingTest, BoundReclamationRefusesAnIncomingStageOrAReplacedPayload) {
+    auto staged=stage();
+    ASSERT_TRUE(staged.artifact);
+    const auto expected=staged.artifact->nodes();
+    ASSERT_TRUE(expected);
+    staged.artifact.reset();
+    store.reset();
+    auto cleanup=open_artifact_staging(root.path,limits,io,StagingAccess::existing_owner);
+    ASSERT_TRUE(cleanup.store);
+    const auto ready=root.path/"ready";
+    const auto incoming=root.path/"incoming";
+    std::filesystem::rename(ready,incoming);
+    EXPECT_EQ(cleanup.store->reclaim_retired(id,*expected,window()),Error::unsafe);
+    EXPECT_TRUE(std::filesystem::exists(incoming/"artifact.raucb"));
+    const auto discarded=root.path/"discarded";
+    std::filesystem::rename(incoming,discarded);
+    std::filesystem::rename(discarded/"artifact.raucb",source.path/"original");
+    file_test::put(discarded/"artifact.raucb",bytes);
+    ASSERT_EQ(::chmod((discarded/"artifact.raucb").c_str(),0400),0);
+    EXPECT_EQ(cleanup.store->reclaim_retired(id,*expected,window()),Error::unsafe);
+    EXPECT_TRUE(std::filesystem::exists(discarded/"artifact.raucb"));
+    EXPECT_TRUE(std::filesystem::exists(discarded/"identity.json"));
 }
 TEST_F(StagingTest, LimitsHeadroomAndSourceTypeAreEnforcedBeforeWriting) {
     auto bad = id; bad.bytes = limits.maximum_artifact_bytes + 1;

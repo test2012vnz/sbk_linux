@@ -3,14 +3,21 @@
 #include <sbk_edge/manager/config_branch_ipc.hpp>
 #include <sbk_edge/manager/config_branch_files.hpp>
 #include <sbk_edge/manager/config_branch_startup.hpp>
+#include <sbk_edge/manager/linux/config_branch_broker.hpp>
+#include "production_wan_boot.hpp"
+#include "config_apply_state.hpp"
+#include "wan_workflow.hpp"
 #include <sbk_edge/update/config_branch_publication.hpp>
 #include <sbk_edge/update/config_branch_activation.hpp>
 #include <sbk_edge/ipc/manager_config/client.hpp>
 #include <sbk_edge/ipc/manager_config/codec.hpp>
 #include <sbk_edge/ipc/query.hpp>
 #include <gtest/gtest.h>
+#include <future>
 #include <vector>
 #include <openssl/evp.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <time.h>
 
 namespace {
@@ -59,8 +66,9 @@ protected:
     std::shared_ptr<file_test::FaultControl> journal_faults=std::make_shared<file_test::FaultControl>();
     ConfigBranchRegistryState bootstrap;
     ConfigBranchForkPlan plan;
+    std::size_t branch_retained_generations{file_config_max_generations};
     void configure() {
-        StoreLimits limits; limits.retained_generations=16;
+        StoreLimits limits; limits.retained_generations=branch_retained_generations;
         h.branches=std::make_shared<ConfigBranchPrepare>(
             std::make_unique<ConfigBranchRegistry>(std::make_unique<file_test::FaultFiles>(file_test::files(registry_root.path),journal_faults)),
             factory,bootstrap,limits);
@@ -105,6 +113,81 @@ protected:
     OwnerResult query(AuthContext who=admin()) { return h.call(h.request(OwnerAction::query_branch,30,who)); }
     void restart() { h.stop(); h.branches.reset(); configure(); h.start(); }
 };
+TEST(ProductionCowWan, RootPipeCanOnlyRevoke) {
+    if (::geteuid() != 0) { GTEST_SKIP() << "the inherited pipe must be owned by Root"; }
+    int descriptors[2]{};
+    ASSERT_EQ(::pipe2(descriptors, O_CLOEXEC | O_NONBLOCK), 0);
+    ASSERT_FALSE(production_wan::revocation_descriptor(descriptors[1]));
+    auto lease = production_wan::revocation_descriptor(descriptors[0]);
+    ASSERT_TRUE(lease);
+    EXPECT_TRUE(production_wan::root_present(*lease));
+    EXPECT_NE(::fcntl(descriptors[0], F_GETFD) & FD_CLOEXEC, 0);
+    EXPECT_EQ(::close(descriptors[1]), 0);
+    EXPECT_FALSE(production_wan::root_present(*lease));
+}
+TEST(ProductionCowWan, RequiresActiveWriterAndRetainedFallbackReaderForNetworkSchemaTwo) {
+    update::ReleaseManifest manifest;
+    EXPECT_FALSE(production_wan::supports_wan_schema2(manifest, false));
+    manifest.storage_support.emplace();
+    auto& owners = manifest.storage_support->owners;
+    owners.push_back({"manager.site", "manager", {{"sbk.config.network", {1, 1}, {1, 1}}}});
+    EXPECT_FALSE(production_wan::supports_wan_schema2(manifest, false));
+    auto& network = owners.front().formats.front();
+    network.read.maximum = 2;
+    EXPECT_TRUE(production_wan::supports_wan_schema2(manifest, false));
+    EXPECT_FALSE(production_wan::supports_wan_schema2(manifest, true));
+    network.write.maximum = 2;
+    EXPECT_TRUE(production_wan::supports_wan_schema2(manifest, true));
+    owners.front().component = "connector";
+    EXPECT_FALSE(production_wan::supports_wan_schema2(manifest, false));
+}
+TEST_F(BranchOwner, WanV2RequiresMatchingCowAdmissionAndRechecksItBeforeBindingRename) {
+    h.stop();
+    h.allow_network_v2_lab = true;
+    h.authority->network_v2_compatible.store(true);
+    h.network = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) /
+        "tests/fixtures/config/site/network-v2-2eth.json"));
+    const auto before = plan.expected_source;
+    const auto binding_path = h.root / "bindings/local.json";
+    const auto binding = file_test::get(binding_path);
+    const auto name = h.site.at("display_name").get<std::string>();
+    h.start();
+    EXPECT_EQ(h.wait(h.save_async(name, before, 720)).outcome, OwnerOutcome::unavailable);
+    h.stop();
+
+    h.cow_wan_write = CowWanWriteAdmission{plan.target_branch_id, before.store_id, before.binding_id,
+        before.config_epoch, permit};
+    h.start();
+    EXPECT_EQ(h.wait(h.save_async(name, before, 721)).outcome, OwnerOutcome::unavailable);
+    h.stop();
+    h.cow_wan_write->branch_id = plan.source_branch_id;
+    h.cow_wan_write->config_epoch = file_test::identifier(900);
+    h.start();
+    EXPECT_EQ(h.wait(h.save_async(name, before, 722)).outcome, OwnerOutcome::unavailable);
+    h.stop();
+    h.cow_wan_write->config_epoch = before.config_epoch;
+    h.start();
+
+    std::atomic<bool> revoked{};
+    h.faults->observe = [&](std::string_view method, std::string_view path, bool after) {
+        if (method == "write" && path.starts_with("bindings/local.json.") && after) {
+            permit->live.store(false);
+            revoked.store(true);
+        }
+    };
+    EXPECT_EQ(h.wait(h.save_async(name, before, 723)).outcome, OwnerOutcome::cancelled);
+    h.faults->observe = {};
+    EXPECT_TRUE(revoked.load());
+    EXPECT_EQ(h.version(), before);
+    EXPECT_EQ(file_test::get(binding_path), binding);
+    EXPECT_EQ(h.call(h.request(OwnerAction::query_operation, 723)).outcome, OwnerOutcome::not_committed);
+    EXPECT_EQ(factory->creates.load(), 0U);
+    permit->live.store(true);
+    const auto saved = h.wait(h.save_async(name, before, 724));
+    ASSERT_EQ(saved.outcome, OwnerOutcome::saved);
+    ASSERT_TRUE(saved.version);
+    EXPECT_EQ(saved.version->revision, before.revision + 1);
+}
 TEST_F(BranchOwner, PrepareUsesWorkerAndRestartQueryVerifiesActualFiles) {
     const auto before=h.version(); const auto result=prepare(); ASSERT_EQ(result.outcome,OwnerOutcome::saved);
     ASSERT_TRUE(result.branch); ASSERT_TRUE(result.branch->prepared); EXPECT_TRUE(result.branch_verified); EXPECT_TRUE(result.branch_eligible);
@@ -125,6 +208,7 @@ TEST_F(BranchOwner, SourceMaintenanceIsExplicitDefaultDenyAndPreservesReadonlySn
     const auto held=h.wait(hold());ASSERT_EQ(held.outcome,OwnerOutcome::saved);ASSERT_TRUE(held.branch_maintenance);
     EXPECT_EQ(held.branch_registry_revision,2U);EXPECT_EQ(h.status().readiness,ConfigReadiness::maintenance);
     EXPECT_TRUE(h.status().source_maintenance);EXPECT_EQ(h.version(),before);
+    EXPECT_EQ(h.status().held_source_plan_sha256,held.branch_maintenance->plan_sha256);
     {auto read=h.view();ASSERT_TRUE(read.lease);EXPECT_TRUE(read.lease.view().authoritative());}
     auto inspect=h.request(OwnerAction::inspect_storage,609);inspect.storage_inventory=true;
     const auto catalog=h.call(inspect);ASSERT_TRUE(catalog.catalog);EXPECT_TRUE(catalog.catalog->inventory);
@@ -134,6 +218,7 @@ TEST_F(BranchOwner, SourceMaintenanceIsExplicitDefaultDenyAndPreservesReadonlySn
     EXPECT_EQ(prepare().outcome,OwnerOutcome::saved);
     EXPECT_TRUE(query().branch_verified);EXPECT_EQ(h.version(),before);
     restart();EXPECT_TRUE(h.status().source_maintenance);
+    EXPECT_EQ(h.status().held_source_plan_sha256,held.branch_maintenance->plan_sha256);
     EXPECT_EQ(h.wait(h.save_async("still denied",before,602)).outcome,OwnerOutcome::busy);
     const auto inspected=maintenance();ASSERT_TRUE(inspected.branch_maintenance);EXPECT_FALSE(inspected.branch_maintenance->release);
 }
@@ -145,7 +230,9 @@ TEST_F(BranchOwner, ExplicitReleaseIsBoundedIdempotentAndSurvivesRestart) {
     ASSERT_TRUE(done.branch_maintenance);ASSERT_TRUE(done.branch_maintenance->release);
     EXPECT_EQ(release().outcome,OwnerOutcome::loaded);EXPECT_EQ(release(33).outcome,OwnerOutcome::conflict);
     EXPECT_FALSE(h.status().source_maintenance);EXPECT_EQ(h.status().readiness,ConfigReadiness::ready);
-    restart();EXPECT_FALSE(h.status().source_maintenance);EXPECT_EQ(h.wait(hold()).outcome,OwnerOutcome::conflict);
+    EXPECT_TRUE(h.status().held_source_plan_sha256.empty());
+    restart();EXPECT_FALSE(h.status().source_maintenance);EXPECT_TRUE(h.status().held_source_plan_sha256.empty());
+    EXPECT_EQ(h.wait(hold()).outcome,OwnerOutcome::conflict);
     EXPECT_EQ(h.wait(h.save_async("after release",current,603)).outcome,OwnerOutcome::saved);
 }
 TEST_F(BranchOwner, SourceHoldCannotInterruptAnInflightApply) {
@@ -159,6 +246,163 @@ TEST_F(BranchOwner, FactoryResetCannotPreemptSourceHold) {
     const auto before=h.version();EXPECT_EQ(h.owner->factory_reset(reset_test::request(before,60)).outcome,OwnerOutcome::busy);
     EXPECT_EQ(environment->safety->purges.load(),0U);EXPECT_EQ(h.version(),before);
 }
+// The kernel authenticates this test process. Only the fixture endorses
+// frames without a signed boot, which the real Root issuer still requires.
+class WriterPeer {
+public:
+    WriterPeer() {
+        if(::socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,ends_.data())!=0){
+            throw std::runtime_error("branch writer socketpair");
+        }
+        const int enabled=1;
+        for(const auto fd:ends_){
+            if(::setsockopt(fd,SOL_SOCKET,SO_PASSCRED,&enabled,sizeof(enabled))!=0){
+                close(ends_[0]);
+                close(ends_[1]);
+                throw std::runtime_error("branch writer credentials");
+            }
+        }
+    }
+    ~WriterPeer(){close(ends_[0]);close(ends_[1]);}
+    WriterPeer(const WriterPeer&)=delete;
+    WriterPeer& operator=(const WriterPeer&)=delete;
+    update::RootJobBrokerResult negotiate(update::RootBranchWriteScope scope,bool obsolete_frame=false,
+                                          std::string_view lifetime="0fa0") {
+        auto root=std::async(std::launch::async,[&]{
+            pollfd input{ends_[0],POLLIN,0};
+            if(::poll(&input,1,1000)!=1){return false;}
+            std::array<char,104> frame{};
+            if(::recv(ends_[0],frame.data(),frame.size(),MSG_DONTWAIT)!=static_cast<ssize_t>(frame.size())){return false;}
+            std::string reply(frame.begin(),frame.end());
+            if(!reply.starts_with("SBKJOB2?")){return false;}
+            expected_attachment_=reply;
+            expected_attachment_[7]='.';
+            reply[6]=obsolete_frame?'1':'2';
+            reply[7]='!';
+            reply+=lifetime;
+            return ::send(ends_[0],reply.data(),reply.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(reply.size());
+        });
+        auto lease=update::request_root_branch_write_lease(ends_[1],{::getpid(),0,0},std::move(scope),Clock::now()+4s);
+        if(!root.get()){throw std::runtime_error("branch writer test frame");}
+        return lease;
+    }
+    bool acknowledged(){
+        pollfd input{ends_[0],POLLIN,0};
+        if(::poll(&input,1,1000)!=1){return false;}
+        std::array<char,104> frame{};
+        return ::recv(ends_[0],frame.data(),frame.size(),MSG_DONTWAIT)==static_cast<ssize_t>(frame.size())&&
+            std::string_view(frame.data(),frame.size())==expected_attachment_;
+    }
+    void disconnect(){close(ends_[0]);}
+private:
+    static void close(int& fd){if(fd>=0){(void)::close(fd);fd=-1;}}
+    std::array<int,2> ends_{};
+    std::string expected_attachment_;
+};
+
+class WriterAuthorityOwner : public BranchOwner {
+protected:
+    void SetUp() override {
+        if(::getuid()||::getgid()||::geteuid()||::getegid()){
+            GTEST_SKIP()<<"requires an isolated UID/GID 0 broker test";
+        }
+        BranchOwner::SetUp();
+        h.stop();
+        file_test::put(registry_root.path/"registry.json",*encode_config_branch_registry(bootstrap));
+        broker=std::make_shared<manager::linux::ConfigBranchBrokerAuthority>(admin(),id(10),h.authority);
+        start_owner();
+    }
+    void start_owner(){h.make_owner({},"local",broker);h.start();}
+    update::RootBranchWriteScope scope(update::RootBranchWrite action,std::uint64_t revision,unsigned operation=30) const {
+        return {action,plan,file_test::identifier(operation),file_test::identifier(operation+10000),file_test::identifier(10),
+            bootstrap.registry_id,bootstrap.reset_epoch,
+            plan.source_branch_id,bootstrap.reset_generation,revision,plan.expected_source};
+    }
+    void wait_invalid(const update::RootJobBrokerLease& lease){
+        const auto until=Clock::now()+500ms;
+        while(lease.valid()&&Clock::now()<until){std::this_thread::sleep_for(2ms);}
+        ASSERT_FALSE(lease.valid());
+    }
+    std::shared_ptr<manager::linux::ConfigBranchBrokerAuthority> broker;
+};
+
+TEST_F(WriterAuthorityOwner, ScopedWriterRequiresDurableHoldAndStaleResetCannotUnfreezeSource) {
+    using Write=update::RootBranchWrite;
+    EXPECT_EQ(hold().outcome,OwnerOutcome::denied);
+    EXPECT_EQ(submit().outcome,OwnerOutcome::denied);
+    {
+        WriterPeer obsolete;
+        const auto wrong_version=obsolete.negotiate(scope(Write::hold_source,1),true);
+        EXPECT_EQ(wrong_version.error,update::RootJobBrokerError::denied);
+        EXPECT_FALSE(wrong_version.lease);
+    }
+    {
+        WriterPeer peer;
+        const auto grant=peer.negotiate(scope(Write::prepare,1));
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        EXPECT_EQ(prepare().outcome,OwnerOutcome::conflict);
+        EXPECT_EQ(factory->creates.load(),0U);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    {
+        WriterPeer peer;
+        const auto grant=peer.negotiate(scope(Write::hold_source,1));
+        ASSERT_TRUE(grant.lease);
+        EXPECT_FALSE(grant.lease->writer_attached());
+        ASSERT_TRUE(broker->attach(grant.lease));
+        EXPECT_TRUE(peer.acknowledged());
+        EXPECT_FALSE(grant.lease->acknowledge_writer_attachment());
+        EXPECT_EQ(hold(2).outcome,OwnerOutcome::denied);
+        auto wrong=h.request(OwnerAction::hold_branch_source,30,operator_two());
+        wrong.expected=&plan.expected_source;wrong.branch_plan=&plan;wrong.branch_registry_revision=1;
+        EXPECT_EQ(h.owner->submit(wrong).outcome,OwnerOutcome::denied);
+        wrong.auth=admin();wrong.trace_id=id(11111);
+        EXPECT_EQ(h.owner->submit(wrong).outcome,OwnerOutcome::denied);
+        ASSERT_EQ(h.wait(hold()).outcome,OwnerOutcome::saved);
+        EXPECT_EQ(submit().outcome,OwnerOutcome::denied);
+        EXPECT_EQ(h.wait(h.save_async("held source",h.version(),601)).outcome,OwnerOutcome::busy);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    h.stop();
+    start_owner();
+    ASSERT_TRUE(h.status().source_maintenance);
+    {
+        WriterPeer peer;
+        const auto grant=peer.negotiate(scope(Write::prepare,2));
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        const auto saved=prepare();
+        ASSERT_EQ(saved.outcome,OwnerOutcome::saved);
+        EXPECT_TRUE(saved.branch_verified);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    const auto held=maintenance();
+    ASSERT_TRUE(held.branch_maintenance);
+    {
+        WriterPeer peer;
+        auto wrong_reset=scope(Write::release_source,held.branch_registry_revision,32);
+        ++wrong_reset.reset_generation;
+        const auto grant=peer.negotiate(std::move(wrong_reset));
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        EXPECT_EQ(release().outcome,OwnerOutcome::conflict);
+        EXPECT_TRUE(h.status().source_maintenance);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    {
+        WriterPeer peer;
+        const auto grant=peer.negotiate(scope(Write::release_source,held.branch_registry_revision,32));
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        auto wrong=h.request(OwnerAction::release_branch_source,33);
+        wrong.expected=&plan.expected_source;wrong.branch_plan=&plan;
+        EXPECT_EQ(h.owner->submit(wrong).outcome,OwnerOutcome::denied);
+        EXPECT_EQ(release().outcome,OwnerOutcome::saved);
+        EXPECT_FALSE(h.status().source_maintenance);
+    }
+}
+
 TEST_F(BranchOwner, RevocationAfterHoldReplaceCannotUnfreezeOnFailure) {
     permit->hold_allowed.store(true);bool revoked=false;
     journal_faults->observe=[&](auto method,auto,bool after){
@@ -355,6 +599,140 @@ ipc::Uuid wire_uuid(std::string_view raw) {
     for(std::size_t i=0;i<out.size();++i){out[i]=static_cast<std::uint8_t>((digit(raw[2*i])<<4U)|digit(raw[2*i+1]));}return out;
 }
 mc::Version wire_version(const ConfigVersion& value) {return {wire_uuid(value.store_id),value.binding_id,wire_uuid(value.config_epoch),value.revision,wire_uuid(value.generation_id)};}
+
+TEST_F(BranchOwner, FencedWanVerifiesFactoryBaselineAndRestoresOnlyTheSelectedBranch) {
+    ASSERT_EQ(prepare().outcome, OwnerOutcome::saved);
+    const auto inactive_root = branches_root.path / plan.target_branch_id;
+    const auto inactive = inactive_root / "bindings/local.json";
+    const auto inactive_bytes = file_test::get(inactive);
+    const auto inactive_network = inactive_root / "generations" / plan.bindings[0].target_generation_id / "network.json";
+    const auto inactive_network_bytes = file_test::get(inactive_network);
+    ASSERT_FALSE(inactive_bytes.empty());
+    ASSERT_FALSE(inactive_network_bytes.empty());
+    const auto original = h.version();
+    h.stop();
+    h.allow_network_v2_lab = true;
+    h.authority->network_v2_compatible.store(true);
+    h.network = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) /
+        "tests/fixtures/config/site/network-vp02-recovery.json"));
+    h.cow_wan_write = CowWanWriteAdmission{plan.source_branch_id, original.store_id, original.binding_id, original.config_epoch, permit};
+    h.start();
+    const auto saved = h.wait(h.save_async("WAN fixture", original, 730));
+    ASSERT_EQ(saved.outcome, OwnerOutcome::saved);
+    ASSERT_TRUE(saved.version);
+    const auto baseline = *saved.version;
+    h.stop();
+    const auto baseline_bytes = file_test::get(h.root / "generations" / baseline.generation_id / "network.json");
+    ASSERT_FALSE(baseline_bytes.empty());
+    file_test::TempRoot journal;
+    WanWorkflow workflow(journal.path, h.authority, h.hardware, admin(), peer(Participant::site), true,
+        WanWorkflowFence{permit, Clock::now() + 120s, hash(baseline_bytes)});
+    h.make_owner({}, baseline.binding_id, workflow.authority());
+    h.start();
+    const ParticipantSession site{Participant::site, id(734)}, network{Participant::network, id(735)};
+    auto registration = h.request(OwnerAction::register_session, 736);
+    registration.session = &site;
+    ASSERT_EQ(h.call(registration).outcome, OwnerOutcome::accepted);
+    registration.session = &network;
+    registration.operation_id = id(737);
+    registration.session_lifetime = std::make_shared<detail::ParticipantLifetime>(Clock::now() + 12s, true);
+    ASSERT_EQ(h.call(registration).outcome, OwnerOutcome::accepted);
+    workflow.start(h.owner, site);
+
+    const auto delivery = [&](std::uint64_t revision) {
+        const auto deadline = Clock::now() + 3s;
+        while (Clock::now() < deadline) {
+            auto lease = h.owner->take_apply(peer(Participant::network), network);
+            if (lease && lease.envelope().version().revision == revision) { return lease; }
+            std::this_thread::sleep_for(10ms);
+        }
+        return ApplyLease{};
+    };
+    const auto sha = h.hardware->sha256();
+    const auto half = wire_uuid(std::string_view(sha).substr(0, 32));
+    const auto rest = wire_uuid(std::string_view(sha).substr(32));
+    ipc::ProfileHash hardware{};
+    std::ranges::copy(half, hardware.begin());
+    std::ranges::copy(rest, hardware.begin() + 16);
+    const auto sample = [&](const ApplyEnvelope& applied, std::uint64_t sequence) {
+        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+        return std::make_shared<mc::NetworkObservation>(mc::NetworkObservation{wire_version(applied.version()),
+            hardware, sequence, now, {{"eth_wan", mc::ObservedIpv4Address{192, 0, 2, 2}, 24,
+                mc::ObservedIpv4Address{192, 0, 2, 1}, {}}, {"eth_lan", mc::ObservedIpv4Address{198, 51, 100, 2}, 24, {}, {}}},
+            mc::ObservedNetworkDns{{}, {}, now}, mc::NetworkPolicyProof{wire_uuid(id_text(applied.apply_id())), true}});
+    };
+    auto apply_baseline = delivery(baseline.revision);
+    ASSERT_TRUE(apply_baseline);
+    ASSERT_EQ(h.receipt(apply_baseline.envelope()).outcome, OwnerOutcome::accepted);
+    const auto applies_at = Clock::now() + 2s;
+    while (h.status().apply_phase == ApplyPhase::applying && Clock::now() < applies_at) { std::this_thread::sleep_for(10ms); }
+    ASSERT_EQ(h.status().apply_phase, ApplyPhase::applied);
+    ASSERT_FALSE(workflow.baseline_verified(h.view().lease.view()));
+    ASSERT_FALSE(h.view().lease.view().confirmed_version());
+    auto wrong = sample(apply_baseline.envelope(), 1);
+    wrong->policy->tunnel_open = false;
+    workflow.observe(std::move(wrong));
+    ASSERT_FALSE(workflow.baseline_verified(h.view().lease.view()));
+    workflow.observe(sample(apply_baseline.envelope(), 2));
+    apply_baseline = {};
+    const auto confirm_at = Clock::now() + 1s;
+    while (!workflow.baseline_verified(h.view().lease.view()) && Clock::now() < confirm_at) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_TRUE(workflow.baseline_verified(h.view().lease.view()));
+    EXPECT_EQ(h.version(), baseline);
+    EXPECT_FALSE(std::filesystem::exists(journal.path / "wan-operations.json"));
+
+    const auto etag = mc::wan_etag(wire_version(baseline), hardware);
+    ASSERT_TRUE(etag.successful());
+    const mc::WanOperationRequest submit{wire_uuid(file_test::identifier(740)), "operator", *etag.value,
+        mc::Ethernet{"eth_wan", mc::EthernetRole::wan, mc::Dhcp{}}};
+    EXPECT_FALSE(workflow.request(submit, Clock::now() + 2s));
+    auto candidate = delivery(baseline.revision + 1);
+    const mc::WanOperationRequest query{submit.operation, submit.account, {}, {}};
+    if (!candidate) {
+        const auto reply = workflow.request(submit, Clock::now() + 1s);
+        const auto* operation = reply ? std::get_if<mc::WanOperationReply>(&*reply) : nullptr;
+        FAIL() << "candidate revision=" << h.version().revision << " state="
+               << (operation ? static_cast<int>(operation->state) : -1)
+               << " journal=" << file_test::get(journal.path / "wan-operations.json");
+    }
+    ASSERT_EQ(h.receipt(candidate.envelope(), 1, ReceiptOutcome::failed).outcome, OwnerOutcome::accepted);
+    candidate = {};
+    const auto restored = delivery(baseline.revision + 2);
+    ASSERT_TRUE(restored);
+    ASSERT_EQ(h.receipt(restored.envelope()).outcome, OwnerOutcome::accepted);
+    workflow.observe(sample(restored.envelope(), 3));
+    const auto deadline = Clock::now() + 3s;
+    std::optional<mc::WanOperationReply> final;
+    while (Clock::now() < deadline) {
+        const auto status = workflow.request(query, Clock::now() + 1s);
+        if (status) {
+            const auto* reply = std::get_if<mc::WanOperationReply>(&*status);
+            if (reply && reply->state == mc::WanOperationState::rolled_back) { final = *reply; break; }
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_TRUE(final);
+    EXPECT_EQ(final->candidate_revision, baseline.revision + 1);
+    EXPECT_EQ(final->restored_revision, baseline.revision + 2);
+    auto verified = h.view();
+    ASSERT_TRUE(verified.lease.view().confirmed_version());
+    EXPECT_EQ(*verified.lease.view().confirmed_version(), restored.envelope().version());
+    EXPECT_EQ(verified.lease.view().version()->store_id, baseline.store_id);
+    const auto& ports = verified.lease.view().network()->ethernet;
+    const auto wan = std::ranges::find(ports, config::EthernetRole::wan, &config::EthernetConfig::role);
+    ASSERT_NE(wan, ports.end());
+    ASSERT_TRUE(wan->ipv4 && wan->ipv4->static_config);
+    EXPECT_EQ(wan->ipv4->static_config->address, "192.0.2.2");
+    EXPECT_EQ(file_test::get(inactive), inactive_bytes);
+    EXPECT_EQ(file_test::get(inactive_network), inactive_network_bytes);
+    permit->live.store(false);
+    const auto closed = workflow.request(submit, Clock::now() + 1s);
+    ASSERT_TRUE(closed);
+    EXPECT_EQ(std::get<mc::WanOperationReply>(*closed).state, mc::WanOperationState::unavailable);
+    workflow.stop();
+}
 std::int64_t monotonic_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 class BranchIpc : public BranchOwner {
 protected:
@@ -661,6 +1039,24 @@ TEST_F(BranchHeldStartup, ChildCanSaveWhileParentIsFrozenAndRootCanReleaseFromCh
     h.stop();h.branches.reset();run_owner(open({},"A"));EXPECT_FALSE(h.status().source_maintenance);
     EXPECT_EQ(h.wait(h.save_async("released parent",original,962)).outcome,OwnerOutcome::saved);
 }
+TEST_F(BranchHeldStartup, ReopenedSourceReleasesItsExactHoldOnceAndKeepsChildData) {
+    run_owner(open());const auto child=h.version();
+    ASSERT_EQ(h.wait(h.save_async("before rollback",child,963)).outcome,OwnerOutcome::saved);
+    const auto saved=h.version();h.stop();h.branches.reset();
+    run_owner(open({},"A"));ASSERT_TRUE(h.status().source_maintenance);ASSERT_EQ(h.version(),original);
+    auto denied=h.request(OwnerAction::release_branch_source,32);
+    denied.expected=&original;denied.branch_plan=&plan;
+    EXPECT_EQ(h.owner->submit(denied).outcome,OwnerOutcome::denied);
+    permit->release_allowed.store(true);
+    ASSERT_EQ(release().outcome,OwnerOutcome::saved);
+    EXPECT_EQ(release().outcome,OwnerOutcome::loaded);
+    EXPECT_EQ(release(33).outcome,OwnerOutcome::conflict);
+    EXPECT_FALSE(h.status().source_maintenance);
+    ASSERT_EQ(h.wait(h.save_async("after rollback",original,964)).outcome,OwnerOutcome::saved);
+    h.stop();h.branches.reset();
+    const auto retained=open();ASSERT_EQ(retained.outcome,StoreOutcome::loaded);
+    EXPECT_EQ(retained.version,saved);
+}
 TEST_F(BranchStartup, BootSlotReleaseGenerationOperationJobAndRawSelectionAreBound) {
     const auto correct=identity();
     for(unsigned i=0;i<7;++i){auto bad=correct;
@@ -765,8 +1161,10 @@ public:
         case 5:reply->record->verified=false;break;
         case 6:reply->sampled_ns-=2'000'000'000;break;
         case 7:reply->sampled_ns+=2'000'000'000;break;
-        case 8:reply->record->prepared->limits.retained_generations=8;break;
+        case 8:reply->record->prepared->limits.retained_generations=file_config_max_generations+1;break;
         case 9:reply->producer=wire_id(999);break;
+        case 10:reply->record->prepared->limits.retained_generations=0;break;
+        case 11:reply->record->prepared->limits.retained_generations=reply->record->prepared->versions.size();break;
         default:break;
         }return result;
     }
@@ -790,12 +1188,162 @@ public:
         return update::ClockPair{mono.tv_sec*1000+mono.tv_nsec/1'000'000,boot.tv_sec*1000+boot.tv_nsec/1'000'000};
     }
 };
+TEST_F(WriterAuthorityOwner, RootObservesExactDurableRegistryStateThroughActualManagerIpc) {
+    using Write=update::RootBranchWrite;
+    file_test::TempRoot endpoint,keys;
+    ipc::create_lab_keypair(keys.path,"server");
+    ipc::create_lab_keypair(keys.path,"root");
+    auto adapter=make_config_branch_ipc_adapter({[this]{return h.owner;},
+        [](std::string_view principal,OwnerAction)->std::optional<AuthContext>{
+            if(principal=="root"){return admin();}
+            return {};
+        }});
+    mc::ServerOptions server_options;
+    server_options.directory=endpoint.path;
+    server_options.secret_key=keys.path/"server.secret";
+    server_options.handler=adapter;
+    server_options.enable_config_branches=true;
+    server_options.enable_source_maintenance=true;
+    server_options.peers={{keys.path/"root.public","root",
+        static_cast<unsigned>(mc::Role::branch_operator)|static_cast<unsigned>(mc::Role::source_maintenance_operator)}};
+    mc::Server server(server_options);
+    {
+        struct RestoreMask {mode_t old;~RestoreMask(){::umask(old);}} mask{::umask(0177)};
+        server.start();
+    }
+    mc::ClientOptions client_options;
+    client_options.directory=endpoint.path;
+    client_options.secret_key=keys.path/"root.secret";
+    client_options.public_key=keys.path/"root.public";
+    client_options.server_key=keys.path/"server.public";
+    update::SourceMaintenanceClient root(client_options);
+    ActivationClock clock;
+    const auto window=[&]{
+        const auto now=clock.now().value();
+        return update::UpdateWindow{clock,now,now.monotonic_ms+1800,5,{}};
+    };
+    const auto canonical=encode_config_branch_plan(plan);
+    ASSERT_TRUE(canonical);
+    const auto plan_hash=wire_hash(*canonical);
+    std::uint64_t committed_revision{};
+    {
+        WriterPeer peer;
+        const auto phase=scope(Write::hold_source,1);
+        const auto grant=peer.negotiate(phase);
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        EXPECT_TRUE(peer.acknowledged());
+        const auto denied=root.dispatch(*grant.lease,window());
+        EXPECT_EQ(denied.state,update::RootBranchCommandState::not_sent);
+        EXPECT_FALSE(h.status().source_maintenance);
+        const mc::BranchRequest request{mc::BranchAction::hold_source,wire_id(30),wire_id(10030),
+            *canonical,plan_hash,1,wire_version(plan.expected_source)};
+        const auto ack=root.call(request,Clock::now()+1s);
+        ASSERT_TRUE(ack.value);
+        ASSERT_TRUE(std::holds_alternative<mc::BranchReply>(ack.value->payload));
+        const auto observed=root.observe(phase,window());
+        ASSERT_EQ(observed.state,update::RootBranchCommandState::observed);
+        ASSERT_TRUE(observed.observation&&observed.observation->maintenance);
+        EXPECT_TRUE(observed.observation->maintenance->source_verified);
+        committed_revision=observed.observation->registry_revision;
+        EXPECT_EQ(observed.registry_revision,committed_revision);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    {
+        WriterPeer peer;
+        const auto phase=scope(Write::prepare,committed_revision);
+        const auto grant=peer.negotiate(phase);
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        const mc::BranchRequest request{mc::BranchAction::prepare,wire_id(30),wire_id(10030),*canonical,plan_hash};
+        const auto ack=root.call(request,Clock::now()+1s);
+        ASSERT_TRUE(ack.value);
+        ASSERT_TRUE(std::holds_alternative<mc::BranchReply>(ack.value->payload));
+        const auto observed=root.observe(phase,window());
+        ASSERT_EQ(observed.state,update::RootBranchCommandState::observed);
+        ASSERT_TRUE(observed.observation&&observed.observation->record&&observed.observation->record->verified);
+        EXPECT_EQ(observed.observation->registry_revision,0U);
+        EXPECT_GT(observed.registry_revision,committed_revision);
+        auto wrong_trace=phase;
+        wrong_trace.trace_id=file_test::identifier(4055);
+        EXPECT_EQ(root.observe(wrong_trace,window()).error,update::BranchActivationError::conflict);
+        const auto held=maintenance();
+        ASSERT_TRUE(held.branch_maintenance);
+        committed_revision=held.branch_registry_revision;
+        EXPECT_EQ(observed.registry_revision,committed_revision);
+        peer.disconnect();
+        wait_invalid(*grant.lease);
+    }
+    {
+        const auto phase=scope(Write::release_source,committed_revision,32);
+        const mc::BranchRequest request{mc::BranchAction::release_source,wire_id(32),wire_id(10032),
+            *canonical,plan_hash,0,wire_version(plan.expected_source)};
+        const auto original_registry=file_test::get(registry_root.path/"registry.json");
+        const auto expect_refused=[&](const mc::BranchRequest& command,std::string_view stage){
+            const auto outer=window();
+            testing::internal::CaptureStderr();
+            const auto reply=root.call(command,Clock::now()+1s);
+            const auto diagnostic=testing::internal::GetCapturedStderr();
+            ASSERT_TRUE(reply.value);
+            const auto* denied=std::get_if<mc::Error>(&reply.value->payload);
+            ASSERT_NE(denied,nullptr);
+            EXPECT_EQ(denied->code,ipc::ErrorCode::forbidden);
+            EXPECT_NE(diagnostic.find(std::string("authority phase=")+std::string(stage)),std::string::npos);
+            EXPECT_NE(diagnostic.find("ipc phase=submit_refused"),std::string::npos);
+            EXPECT_EQ(diagnostic.find(phase.operation_id),std::string::npos);
+            EXPECT_EQ(diagnostic.find(phase.trace_id),std::string::npos);
+            EXPECT_TRUE(outer.live());
+            EXPECT_EQ(file_test::get(registry_root.path/"registry.json"),original_registry);
+            EXPECT_TRUE(h.status().source_maintenance);
+        };
+        {
+            WriterPeer peer;
+            const auto grant=peer.negotiate(phase);
+            ASSERT_TRUE(grant.lease&&broker->attach(grant.lease)&&peer.acknowledged());
+            auto wrong=request;
+            wrong.trace=wire_id(4055);
+            expect_refused(wrong,"trace");
+            peer.disconnect();
+            wait_invalid(*grant.lease);
+            expect_refused(request,"lease_revoked_or_unattached");
+        }
+        {
+            WriterPeer peer;
+            const auto grant=peer.negotiate(phase,false,"00fa");
+            ASSERT_TRUE(grant.lease&&broker->attach(grant.lease)&&peer.acknowledged());
+            std::this_thread::sleep_until(grant.lease->deadline());
+            expect_refused(request,"lease_expired");
+        }
+    }
+    {
+        WriterPeer peer;
+        const auto phase=scope(Write::release_source,committed_revision,32);
+        const auto grant=peer.negotiate(phase);
+        ASSERT_TRUE(grant.lease&&broker->attach(grant.lease));
+        const mc::BranchRequest request{mc::BranchAction::release_source,wire_id(32),wire_id(10032),
+            *canonical,plan_hash,0,wire_version(plan.expected_source)};
+        const auto ack=root.call(request,Clock::now()+1s);
+        ASSERT_TRUE(ack.value);
+        ASSERT_TRUE(std::holds_alternative<mc::BranchReply>(ack.value->payload));
+        const auto observed=root.observe(phase,window());
+        ASSERT_EQ(observed.state,update::RootBranchCommandState::observed);
+        ASSERT_TRUE(observed.observation&&observed.observation->maintenance&&observed.observation->maintenance->release);
+        EXPECT_EQ(observed.observation->maintenance->release->operation,wire_id(32));
+        EXPECT_EQ(observed.registry_revision,observed.observation->registry_revision);
+        EXPECT_FALSE(h.status().source_maintenance);
+    }
+}
 // Explicit test lease only. Actual Root must supply native maintenance/readers/
 // reset/whole-job reservation evidence; no permissive implementation is shipped.
 class LabActivationLease final : public update::ConfigBranchActivationLease {
 public:
     std::atomic<bool> live{true};
+    std::int64_t expiry{std::numeric_limits<std::int64_t>::max()};
+    update::BranchActivationError recheck_error{update::BranchActivationError::none};
     bool valid() const noexcept override {return live.load();}
+    std::int64_t valid_until_ms() const noexcept override {return expiry;}
+    update::BranchActivationError recheck(const update::UpdateWindow& window) const noexcept override {
+        return recheck_error==update::BranchActivationError::none?ConfigBranchActivationLease::recheck(window):recheck_error;
+    }
     bool permits(const update::ConfigBranchActivationBinding& binding,const ConfigBranchForkPlan& plan,
         const update::PreparedBranchObservation& proof,const update::SourceMaintenanceObservation& source) const noexcept override {
         return live.load()&&binding.job==plan.job_id&&proof.provenance_live()&&source.provenance_live()&&source.reply().maintenance&&
@@ -865,6 +1413,23 @@ protected:
     }
     void TearDown() override {activation.reset();publisher.reset();reader.reset();source_reader.reset();if(server){server->stop();}server.reset();proxy.reset();BranchIpc::TearDown();}
 };
+class ActivationDefaultRetentionIpc : public ActivationIpc {
+protected:
+    void SetUp() override {
+        branch_retained_generations=StoreLimits{}.retained_generations;
+        ActivationIpc::SetUp();
+    }
+};
+TEST_F(ActivationDefaultRetentionIpc, ActualDefaultManagerReceiptCanBeObservedAndActivated) {
+    const auto observed=reader->capture(plan,Clock::now()+2s);
+    ASSERT_EQ(observed.error,update::BranchActivationError::none)<<observed.stage;
+    ASSERT_TRUE(observed.observation&&observed.observation->reply().record&&observed.observation->reply().record->prepared);
+    EXPECT_EQ(observed.observation->reply().record->prepared->limits.retained_generations,StoreLimits{}.retained_generations);
+    const auto result=activation->prepare(binding(),window());
+    ASSERT_EQ(result.error,update::BranchActivationError::none);
+    ASSERT_TRUE(result.permit&&result.permit->valid());
+    EXPECT_EQ(activation->check(*result.permit,window()),update::BranchActivationError::none);
+}
 TEST_F(ActivationIpc, ActualWireObservationPublishesThenRechecksAndPinsShortDeadline) {
     const auto before=h.version();const auto root=binding();const auto grant_window=window();
     const auto result=activation->prepare(root,grant_window);ASSERT_EQ(result.error,update::BranchActivationError::none);ASSERT_TRUE(result.permit);
@@ -879,10 +1444,188 @@ TEST_F(ActivationIpc, ActualWireObservationPublishesThenRechecksAndPinsShortDead
     const auto retry_attempt=activation->prepare(next_attempt,window());ASSERT_EQ(retry_attempt.error,update::BranchActivationError::none);
     EXPECT_EQ(retry_attempt.metadata_outcome,StoreOutcome::loaded);EXPECT_EQ(retry_attempt.permit->binding().installation_operation,root.installation_operation);
 }
+TEST_F(ActivationIpc, NativeResourceRecheckFencesPublicationAndCapsGrantDeadline) {
+    using Error=update::BranchActivationError;
+    const auto root=binding();
+    live->recheck_error=Error::denied;
+    const auto unavailable=activation->prepare(root,window());
+    EXPECT_EQ(unavailable.error,Error::denied);
+    EXPECT_EQ(unavailable.stage,"native.before_publish");
+    EXPECT_FALSE(unavailable.permit);
+    const auto initial=publisher->inspect();
+    ASSERT_TRUE(initial.selection);
+    EXPECT_EQ(initial.selection->selections().slots.size(),1U);
+
+    const auto gate_window=window();
+    live->recheck_error=Error::none;
+    live->expiry=gate_window.issued.monotonic_ms+500;
+    const auto admitted=activation->prepare(root,gate_window);
+    ASSERT_EQ(admitted.error,Error::none);
+    ASSERT_TRUE(admitted.permit);
+    EXPECT_EQ(admitted.permit->deadline_ms(),live->expiry);
+
+    live->recheck_error=Error::conflict;
+    std::string_view stage;
+    EXPECT_EQ(activation->check(*admitted.permit,window(),&stage),Error::conflict);
+    EXPECT_EQ(stage,"final.native");
+}
+TEST_F(ActivationIpc, ReopeningCompletedMetadataJobRevokesExistingPermit) {
+    file_test::TempRoot job_meta;
+    activation.reset();
+    publisher.reset();
+    publisher=std::make_unique<update::RootConfigPublisher>(file_test::files(context_meta.path),
+        file_test::files(selection_meta.path),file_test::files(job_meta.path));
+    activation=std::make_unique<update::ConfigBranchActivationGate>(*publisher,*reader,*source_reader,plan,live);
+
+    const auto root=binding();
+    const auto initial=config_branch_target_version(plan,plan.expected_source.binding_id);
+    const auto encoded=encode_config_branch_plan(plan);
+    ASSERT_TRUE(initial);
+    ASSERT_TRUE(encoded);
+    const update::RootConfigPublicationRequest request{root.source_slot,1,1,
+        {root.target_slot,root.release_sha256,root.generation,root.installation_operation,root.job,plan.target_branch_id,
+         bootstrap.reset_epoch,1,*initial,ConfigBranchPreparedReference{plan.operation_id,hash(*encoded)}}};
+    const auto id=file_test::identifier(996);
+    const auto reserved=publisher->reserve_job(id,request);
+    ASSERT_EQ(reserved.outcome,StoreOutcome::saved);
+    ASSERT_TRUE(reserved.reservation);
+    const auto result=activation->prepare(root,window());
+    ASSERT_EQ(result.error,update::BranchActivationError::none);
+    ASSERT_TRUE(result.permit);
+    ASSERT_TRUE(result.permit->valid());
+    ASSERT_TRUE(reserved.reservation->metadata_complete());
+
+    const auto reopened=publisher->reserve_job(id,request);
+    ASSERT_EQ(reopened.outcome,StoreOutcome::loaded);
+    ASSERT_TRUE(reopened.reservation);
+    EXPECT_NE(reopened.reservation,reserved.reservation);
+    EXPECT_TRUE(reopened.reservation->metadata_complete());
+    EXPECT_TRUE(live->valid());
+    EXPECT_FALSE(result.permit->valid());
+    EXPECT_EQ(activation->check(*result.permit,window()),update::BranchActivationError::denied);
+    const auto fresh=activation->prepare(root,window());
+    ASSERT_EQ(fresh.error,update::BranchActivationError::none);
+    ASSERT_TRUE(fresh.permit);
+    EXPECT_TRUE(fresh.permit->valid());
+}
+TEST_F(ActivationIpc, NativeRecordSessionMustMatchResetAndRemainsPinnedToThePermit) {
+    file_test::TempRoot job_meta,record_root,wrong_record_root;
+    activation.reset();
+    publisher.reset();
+    publisher=std::make_unique<update::RootConfigPublisher>(file_test::files(context_meta.path),
+        file_test::files(selection_meta.path),file_test::files(job_meta.path));
+    activation=std::make_unique<update::ConfigBranchActivationGate>(*publisher,*reader,*source_reader,plan,live);
+
+    const auto root=binding();
+    const auto initial=config_branch_target_version(plan,plan.expected_source.binding_id);
+    const auto encoded=encode_config_branch_plan(plan);
+    ASSERT_TRUE(initial);
+    ASSERT_TRUE(encoded);
+    const update::RootConfigPublicationRequest metadata{root.source_slot,1,1,
+        {root.target_slot,root.release_sha256,root.generation,root.installation_operation,root.job,plan.target_branch_id,
+         bootstrap.reset_epoch,1,*initial,ConfigBranchPreparedReference{plan.operation_id,hash(*encoded)}}};
+    ASSERT_TRUE(publisher->reserve_job(file_test::identifier(996),metadata).reservation);
+    const update::RootJobRecordRequest request{{file_test::identifier(997),root.job,root.installation_operation,"A","B",
+        root.release_sha256,bootstrap.reset_epoch,1,1},{{"journal",4096}}};
+    update::RootJobRecordStore unrelated(file_test::files(wrong_record_root.path));
+    auto wrong_request=request;
+    wrong_request.scope.reset_generation=2;
+    const auto unrelated_job=unrelated.create(wrong_request);
+    ASSERT_TRUE(unrelated_job.ok());
+    const auto denied=activation->prepare(root,window(),update::ConfigBranchActivationRecords{unrelated_job.session,"A","B"});
+    EXPECT_EQ(denied.error,update::BranchActivationError::conflict);
+    EXPECT_FALSE(denied.permit);
+    const auto unpublished=publisher->inspect();
+    ASSERT_TRUE(unpublished.context);
+    EXPECT_EQ(unpublished.context->revision,1U);
+
+    update::RootJobRecordStore store(file_test::files(record_root.path));
+    const auto job=store.create(request);
+    ASSERT_TRUE(job.ok());
+    const auto result=activation->prepare(root,window(),update::ConfigBranchActivationRecords{job.session,"A","B"});
+    ASSERT_EQ(result.error,update::BranchActivationError::none);
+    ASSERT_TRUE(result.permit);
+    EXPECT_TRUE(result.permit->valid());
+    store.stop();
+    EXPECT_FALSE(result.permit->valid());
+    EXPECT_EQ(activation->check(*result.permit,window()),update::BranchActivationError::denied);
+}
+class ActivationBrokerIpc : public ActivationIpc {
+protected:
+    void SetUp() override {
+        if(::getuid()||::getgid()||::geteuid()||::getegid()){
+            GTEST_SKIP()<<"requires an isolated UID/GID 0 broker test";
+        }
+        ActivationIpc::SetUp();
+    }
+};
+TEST_F(ActivationBrokerIpc, OnlyRootSideOwnsThePermitAndPeerExitStopsTheGrant) {
+    file_test::TempRoot job_meta,record_root;
+    activation.reset();
+    publisher.reset();
+    publisher=std::make_unique<update::RootConfigPublisher>(file_test::files(context_meta.path),
+        file_test::files(selection_meta.path),file_test::files(job_meta.path));
+    activation=std::make_unique<update::ConfigBranchActivationGate>(*publisher,*reader,*source_reader,plan,live);
+    const auto root=binding();
+    const auto initial=config_branch_target_version(plan,plan.expected_source.binding_id);
+    const auto encoded=encode_config_branch_plan(plan);
+    ASSERT_TRUE(initial&&encoded);
+    const auto plan_sha=hash(*encoded);
+    const update::RootConfigPublicationRequest metadata{root.source_slot,1,1,
+        {root.target_slot,root.release_sha256,root.generation,root.installation_operation,root.job,plan.target_branch_id,
+            bootstrap.reset_epoch,1,*initial,ConfigBranchPreparedReference{plan.operation_id,plan_sha}}};
+    const auto reserved=publisher->reserve_job(file_test::identifier(996),metadata);
+    ASSERT_TRUE(reserved.reservation);
+    const update::RootJobRecordRequest request{{file_test::identifier(997),root.job,root.installation_operation,"A","B",
+        root.release_sha256,bootstrap.reset_epoch,root.generation,1},{{"journal",4096}}};
+    update::RootJobRecordStore store(file_test::files(record_root.path));
+    const auto job=store.create(request);
+    ASSERT_TRUE(job.ok());
+    struct Pair {
+        std::array<int,2> descriptors{-1,-1};
+        ~Pair(){for(const auto fd:descriptors){if(fd>=0){(void)::close(fd);}}}
+    } pair;
+    ASSERT_EQ(::socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,pair.descriptors.data()),0);
+    const int enable=1;
+    for(const auto fd:pair.descriptors){ASSERT_EQ(::setsockopt(fd,SOL_SOCKET,SO_PASSCRED,&enable,sizeof(enable)),0);}
+    const auto deadline=Clock::now()+4s;
+    const update::RootJobBrokerPeer peer{::getpid(),0,0};
+    {
+        Pair writer_pair;
+        ASSERT_EQ(::socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,writer_pair.descriptors.data()),0);
+        for(const auto fd:writer_pair.descriptors){ASSERT_EQ(::setsockopt(fd,SOL_SOCKET,SO_PASSCRED,&enable,sizeof(enable)),0);}
+        const update::RootBranchWriteScope scope{update::RootBranchWrite::prepare,plan,plan.operation_id,
+            file_test::identifier(10030),file_test::identifier(10),
+            bootstrap.registry_id,bootstrap.reset_epoch,plan.source_branch_id,1,2,plan.expected_source};
+        const auto no_readers=update::issue_root_branch_write_lease(writer_pair.descriptors[0],peer,*publisher,reserved.reservation,
+            job.session,scope,{},window());
+        EXPECT_EQ(no_readers.error,update::RootJobBrokerError::denied);
+        EXPECT_FALSE(no_readers.lease);
+    }
+    auto server=std::async(std::launch::async,[&]{
+        return update::issue_root_job_lease(pair.descriptors[0],peer,*publisher,reserved.reservation,job.session,deadline);
+    });
+    auto manager=update::request_root_job_lease(pair.descriptors[1],peer,plan_sha,deadline);
+    const auto issuer=server.get();
+    ASSERT_TRUE(manager.lease&&issuer.lease);
+
+    const auto counterfeit=activation->prepare(root,window(),update::ConfigBranchActivationRecords{job.session,"A","B",manager.lease});
+    EXPECT_EQ(counterfeit.error,update::BranchActivationError::denied);
+    EXPECT_FALSE(counterfeit.permit);
+    EXPECT_FALSE(reserved.reservation->metadata_complete());
+
+    const auto authorized=activation->prepare(root,window(),update::ConfigBranchActivationRecords{job.session,"A","B",issuer.lease});
+    ASSERT_EQ(authorized.error,update::BranchActivationError::none);
+    ASSERT_TRUE(authorized.permit);
+    EXPECT_TRUE(authorized.permit->valid());
+    manager.lease.reset();
+    EXPECT_EQ(activation->check(*authorized.permit,window()),update::BranchActivationError::denied);
+    EXPECT_FALSE(authorized.permit->valid());
+}
 TEST_F(ActivationIpc, BadManagerJobPlanSourceVersionsFreshnessOrCapacityNeverProduceObservation) {
     // Each adversarial response gets a fresh transport: malformed frames can
     // put Client into backoff; low-memory sessions intentionally do not overlap.
-    for(unsigned mode=1;mode<=8;++mode){restart_transport();proxy->mode.store(mode);SCOPED_TRACE(mode);
+    for(const unsigned mode:{1U,2U,3U,4U,5U,6U,7U,8U,10U,11U}){restart_transport();proxy->mode.store(mode);SCOPED_TRACE(mode);
         const auto captured=reader->capture(plan,Clock::now()+2s);EXPECT_NE(captured.error,update::BranchActivationError::none);EXPECT_FALSE(captured.observation);
     }
     proxy->mode.store(0);restart_transport();const auto valid=reader->capture(plan,Clock::now()+2s);EXPECT_EQ(valid.error,update::BranchActivationError::none)<<valid.stage;ASSERT_TRUE(valid.observation)<<valid.stage;
@@ -902,6 +1645,53 @@ TEST_F(ActivationIpc, LeaseRevokedAfterPublicationCannotGrantAndSameOperationCan
     const auto root=binding();const auto failed=activation->prepare(root,window());EXPECT_NE(failed.error,update::BranchActivationError::none);EXPECT_FALSE(failed.permit);
     metadata_faults->observe={};live->live.store(true);const auto retry=activation->prepare(root,window());
     ASSERT_EQ(retry.error,update::BranchActivationError::none);EXPECT_EQ(retry.metadata_outcome,StoreOutcome::loaded);EXPECT_EQ(retry.permit->binding().operation,root.operation);
+}
+TEST_F(ActivationIpc, PostPublicationMeasurementUsesANewLeaseAndKeepsTheOriginalDeadline) {
+    const auto root=binding();const auto admission=window();
+    const auto original=live;
+    auto fresh=std::make_shared<LabActivationLease>();
+    fresh->expiry=admission.issued.monotonic_ms+500;
+    unsigned measurements=0;
+    const auto result=activation->prepare(root,admission,{},[&]{
+        ++measurements;
+        const auto committed=publisher->inspect();
+        EXPECT_TRUE(committed.context&&committed.context->revision==2);
+        original->live.store(false);
+        return fresh;
+    });
+    ASSERT_EQ(result.error,update::BranchActivationError::none)<<result.stage;
+    ASSERT_TRUE(result.permit);
+    EXPECT_EQ(measurements,1U);
+    EXPECT_FALSE(original->valid());
+    EXPECT_EQ(result.permit->deadline_ms(),fresh->expiry);
+    EXPECT_LE(result.permit->deadline_ms(),admission.deadline_ms);
+    EXPECT_EQ(activation->check(*result.permit,window()),update::BranchActivationError::none);
+}
+TEST_F(ActivationIpc, MissingReusedRevokedOrDeniedFreshLeaseNeverEscapesAsAPermit) {
+    for(unsigned mode=0;mode<4;++mode){
+        SCOPED_TRACE(mode);
+        const auto rejected=activation->prepare(binding(),window(),{},[&]() -> std::shared_ptr<const update::ConfigBranchActivationLease> {
+            if(mode==0){return {};}
+            if(mode==1){return live;}
+            auto fresh=std::make_shared<LabActivationLease>();
+            if(mode==2){fresh->live.store(false);}
+            else{fresh->recheck_error=update::BranchActivationError::conflict;}
+            return fresh;
+        });
+        EXPECT_NE(rejected.error,update::BranchActivationError::none);
+        EXPECT_FALSE(rejected.permit);
+    }
+}
+TEST_F(ActivationIpc, FreshNativeLeaseCannotHideSourceReleaseDuringRemeasurement) {
+    auto fresh=std::make_shared<LabActivationLease>();
+    const auto result=activation->prepare(binding(),window(),{},[&]{
+        permit->release_allowed.store(true);
+        EXPECT_EQ(release().outcome,OwnerOutcome::saved);
+        return fresh;
+    });
+    EXPECT_TRUE(fresh->valid());
+    EXPECT_NE(result.error,update::BranchActivationError::none);
+    EXPECT_FALSE(result.permit);
 }
 TEST_F(ActivationIpc, ManagerRestartAfterPublicationInvalidatesProducerAndNoPermitEscapes) {
     metadata_faults->observe=[&](auto method,auto,bool after){if(method=="replace"&&after){restart_exported();}};

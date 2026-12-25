@@ -14,7 +14,8 @@ class PollingConfigOwner final : public ipc::manager_config::Handler, public Res
 public:
     PollingConfigOwner(std::unique_ptr<storage::FileConfigStore>,
         std::shared_ptr<const domain::HardwareProfile>, std::shared_ptr<const config::PollingProfileCatalog>,
-        std::optional<std::string> factory_document = {}, bool maintenance_fenced = false);
+        std::optional<std::string> factory_document = {}, bool maintenance_fenced = false,
+        config::PollingFormat = config::PollingFormat::v1);
     ~PollingConfigOwner() override;
     [[nodiscard]] std::future<storage::StoreResult> save(std::string, std::optional<storage::ConfigVersion> expected);
     [[nodiscard]] std::future<OwnerResult> inspect_storage(std::chrono::steady_clock::time_point deadline,

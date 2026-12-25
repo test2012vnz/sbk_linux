@@ -1,4 +1,6 @@
 #include "rauc_reader_inventory.hpp"
+#include "rauc_config_registry_retention.hpp"
+#include "rauc_config_slot_mount.hpp"
 #include <gtest/gtest.h>
 #include <cstdlib>
 #include <filesystem>
@@ -14,6 +16,74 @@ namespace channel=sbk::edge::update::development;
 using namespace sbk::edge::update;
 using Json=nlohmann::json;
 using Fd=sbk::edge::boot_effect_lab::Fd;
+
+TEST(RaucV2TargetView, ReleasesTargetBeforeInstallAndOpensFreshView) {
+    const auto* supplied = std::getenv("SBK_EDGE_TEST_SLOT_LOOP");
+    if (!supplied) { GTEST_SKIP() << "requires a dedicated ext4 loop fixture"; }
+    const std::filesystem::path device(supplied);
+    const auto leaf = device.filename().string();
+    ASSERT_EQ(device.parent_path(), "/dev");
+    ASSERT_TRUE(leaf.starts_with("loop") && leaf.size() > 4 && leaf.find_first_not_of("0123456789", 4) == leaf.npos);
+    std::ifstream mapping(std::filesystem::path("/sys/block") / leaf / "loop/backing_file");
+    std::string backing;
+    ASSERT_TRUE(std::getline(mapping, backing));
+    const std::filesystem::path fixture = std::filesystem::path(backing).parent_path();
+    ASSERT_EQ(fixture.parent_path(), "/var/tmp");
+    ASSERT_TRUE(fixture.filename().string().starts_with("sbk-slot-mount-fixture."));
+    ASSERT_EQ(std::filesystem::path(backing).filename(), "slot.ext4");
+    const auto stamp = source::stat(Fd(::open(supplied, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)).get());
+    ASSERT_TRUE(S_ISBLK(stamp.st_mode));
+    const auto mountpoint = fixture / "view";
+    namespace mounted = sbk::edge::rauc_config_slot_mount;
+    namespace native = sbk::edge::platform::linux;
+    const auto policy_path = fixture / "actor.json";
+    {
+        std::ofstream policy(policy_path);
+        ASSERT_TRUE(policy);
+        policy << Json{{"installed_trust", (fixture / "installed-trust.json").string()}}.dump();
+    }
+    ASSERT_EQ(::chmod(policy_path.c_str(), 0600), 0);
+    sbk::edge::boot_effect_lab::Clock clock;
+    const auto issued = clock.now();
+    ASSERT_TRUE(issued);
+    const UpdateWindow operation{clock, *issued, issued->monotonic_ms + 5000, 5, {}};
+    const native::ProtectedFileLocation location{fixture, policy_path.filename().string(), 0};
+    const auto inherited = native::read_pinned_configuration(location, operation);
+    ASSERT_TRUE(inherited.configuration);
+    const auto scope = mounted::enter_for_policy(policy_path.string());
+    ASSERT_TRUE(scope && scope->current());
+    EXPECT_EQ(inherited.configuration->check(operation), native::ReleaseFilesError::changed);
+    const auto policy = native::read_pinned_configuration(location, operation);
+    ASSERT_TRUE(policy.configuration);
+
+    {
+        mounted::View before(*scope, mountpoint, supplied, stamp.st_rdev);
+        ASSERT_NO_THROW(before.attach());
+        Fd reader(::open(mountpoint.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        ASSERT_GE(reader.get(), 0);
+        EXPECT_EQ(source::stat(reader.get()).st_dev, stamp.st_rdev);
+        EXPECT_THROW(before.release(), std::runtime_error);
+        reader.reset();
+        ASSERT_NO_THROW(before.release());
+        EXPECT_NO_THROW(before.require_unclaimed());
+        EXPECT_EQ(policy.configuration->check(operation), native::ReleaseFilesError::none);
+        EXPECT_NE(source::stat(Fd(::open(mountpoint.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)).get()).st_dev,
+                  stamp.st_rdev);
+    }
+    {
+        mounted::View wrong_device(*scope, mountpoint, supplied, ::makedev(0, 0));
+        EXPECT_THROW(wrong_device.attach(), std::runtime_error);
+        mounted::View after(*scope, mountpoint, supplied, stamp.st_rdev);
+        ASSERT_NO_THROW(after.attach());
+        const auto root = Fd(::open(mountpoint.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        const auto marker = source::open_file(root.get(), "mount-proof.txt");
+        EXPECT_EQ(source::hash_file(marker.get(), 3), record::sha("v2\n"));
+        EXPECT_EQ(policy.configuration->check(operation), native::ReleaseFilesError::none);
+    }
+    const Fd unclaimed(::open(supplied, O_RDONLY | O_EXCL | O_NOFOLLOW | O_CLOEXEC));
+    EXPECT_GE(unclaimed.get(), 0);
+}
+
 void put(std::string& bytes,std::size_t at,std::uint64_t value,unsigned width) {
     for (unsigned i=0;i<width;++i) { bytes.at(at+i)=static_cast<char>(static_cast<unsigned char>(value>>(8U*i))); }
 }
@@ -48,10 +118,197 @@ protected:
     source::FileView capture() { return {directory.get(),::geteuid(),::getegid()}; }
     std::filesystem::path root; Fd directory; std::string body; Json metadata;
 };
+
+TEST_F(Fixture, PrepareAndB8AcceptManagerStartupV1AndV2WithTheSameScopeChecks) {
+    if (::geteuid() != 0) { GTEST_SKIP() << "requires a root-owned startup file"; }
+    namespace retention = sbk::edge::rauc_config_registry_retention;
+    namespace native = sbk::edge::platform::linux;
+    const auto path = root / "etc/manager.json";
+    const Json archive{{"context_root", "/run/horus/ota/archive/install-context"},
+                       {"selection_root", "/run/horus/ota/archive/selection"}};
+    Json startup{{"schema_version", 1}, {"config_branches", {
+        {"uid", 1101}, {"gid", 1101}, {"legacy_branch_id", std::string(32, '1')},
+        {"registry_root", "/data/horus-ota/manager/registry"}, {"branches_root", "/data/horus-ota/manager/branches"},
+        {"install_context_root", archive.at("context_root")}, {"selection_root", archive.at("selection_root")},
+        {"abandonment_root", "/run/horus/ota/archive/abandonment"},
+        {"installed_trust", "/etc/sbk-edge/horus-ota/installed-trust.json"},
+        {"boot_policy", {{"backend", "horus-emmc-misc-v1"}}}}}};
+    sbk::edge::boot_effect_lab::Clock clock;
+    const auto issued = clock.now();
+    ASSERT_TRUE(issued);
+    const UpdateWindow window{clock, *issued, issued->monotonic_ms + 5000, 5, {}};
+    const auto read = [&] { return retention::startup_registry(path.string(), archive, window); };
+    for (const auto version : {1, 2}) {
+        SCOPED_TRACE(version);
+        startup["schema_version"] = version;
+        write("etc/manager.json", startup.dump());
+        const auto parsed = read();
+        EXPECT_EQ(parsed.owner, 1101U);
+        EXPECT_EQ(parsed.group, 1101U);
+        EXPECT_EQ(parsed.registry, "/data/horus-ota/manager/registry");
+        EXPECT_EQ(parsed.branches, "/data/horus-ota/manager/branches");
+        ASSERT_TRUE(parsed.abandonment_root);
+        EXPECT_EQ(*parsed.abandonment_root, "/run/horus/ota/archive/abandonment");
+        EXPECT_EQ(parsed.input->check(window), native::ReleaseFilesError::none);
+    }
+    auto invalid = startup;
+    invalid["schema_version"] = 3;
+    write("etc/manager.json", invalid.dump());
+    EXPECT_THROW((void)read(), std::runtime_error);
+    invalid["schema_version"] = 2.0;
+    write("etc/manager.json", invalid.dump());
+    EXPECT_THROW((void)read(), std::runtime_error);
+    invalid = startup;
+    invalid["config_branches"]["selection_root"] = "/run/wrong-selection";
+    write("etc/manager.json", invalid.dump());
+    EXPECT_THROW((void)read(), std::runtime_error);
+    invalid = startup;
+    invalid["config_branches"]["uid"] = 0;
+    write("etc/manager.json", invalid.dump());
+    EXPECT_THROW((void)read(), std::runtime_error);
+    invalid = startup;
+    invalid["root_writer"] = Json::object();
+    write("etc/manager.json", invalid.dump());
+    EXPECT_THROW((void)read(), std::runtime_error);
+    write("etc/manager.json", startup.dump(), 0660);
+    EXPECT_THROW((void)read(), std::runtime_error);
+}
+
+TEST_F(Fixture, SameMountRequiresValidDescriptorsOnTheSameMount) {
+    const Fd child(::openat(directory.get(),"etc",O_RDONLY|O_DIRECTORY|O_CLOEXEC));
+    const Fd proc(::open("/proc",O_RDONLY|O_DIRECTORY|O_CLOEXEC));
+    ASSERT_GE(child.get(),0);
+    ASSERT_GE(proc.get(),0);
+    EXPECT_TRUE(source::same_mount(directory.get(),child.get()));
+    EXPECT_FALSE(source::same_mount(directory.get(),proc.get()));
+    EXPECT_FALSE(source::same_mount(directory.get(),-1));
+}
 TEST_F(Fixture, ActualFileBytesAndNoteMatchMetadataAndPinnedPaths) {
     const auto view=capture(); EXPECT_NO_THROW(view.check()); EXPECT_EQ(view.metadata(),metadata);
     EXPECT_FALSE(view.dispatch_capacity_supported());
     EXPECT_EQ(view.support().values[3].read,(readers::Range{1,2})); EXPECT_EQ(source::hash_file(view.helper_fd(),body.size()),metadata["helper"]["sha256"].get<std::string>());
+}
+TEST_F(Fixture, BranchReaderRequiresExactManagerNoteAndPinsBothPhysicalFileIdentities) {
+    namespace native = sbk::edge::platform::linux;
+    const auto capture_manager = [&] {
+        return source::ConfigBranchManagerFile(directory.get(), ::geteuid(), ::getegid());
+    };
+    write(source::branch_manager_path, body, 0755);
+    EXPECT_ANY_THROW((void)capture_manager());
+    append_note(native::config_branch_reader_formats, native::config_branch_reader_note_type);
+    write(source::branch_manager_path, body, 0755);
+    const auto manager = capture_manager();
+    EXPECT_NO_THROW(manager.check());
+    auto wrong_machine = body;
+    put(wrong_machine, 18, 62, 2);
+    write(source::branch_manager_path, wrong_machine, 0755);
+    EXPECT_ANY_THROW((void)capture_manager());
+    EXPECT_ANY_THROW(manager.check());
+    append_note(native::config_branch_reader_formats, native::config_branch_reader_note_type);
+    write(source::branch_manager_path, body, 0755);
+    EXPECT_ANY_THROW((void)capture_manager());
+}
+TEST_F(Fixture, InstalledSlotV2RequiresItsOwnExactNoteAlongsideTheLegacyReader) {
+    namespace native = sbk::edge::platform::linux;
+    const auto reader = [&](bool v2) {
+        return native::has_config_branch_reader_note(body.size(),[&](std::uint64_t at,std::span<unsigned char> bytes) {
+            if(at>body.size()||bytes.size()>body.size()-at){return false;}
+            std::copy_n(body.data()+static_cast<std::size_t>(at),bytes.size(),bytes.begin());
+            return true;
+        },v2);
+    };
+    append_note(native::config_branch_reader_formats,native::config_branch_reader_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_FALSE(reader(true));
+    append_note(native::installed_slot_reader_formats,native::installed_slot_reader_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_TRUE(reader(true));
+    append_note(native::installed_slot_reader_formats,native::installed_slot_reader_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_FALSE(reader(true));
+}
+TEST_F(Fixture, RegistryV3RequiresItsIndependentNoteAndKeepsTheV2ReaderContract) {
+    namespace native = sbk::edge::platform::linux;
+    const auto reader=[&](bool require_v3) {
+        return native::has_config_branch_reader_note(body.size(),[&](std::uint64_t at,std::span<unsigned char> bytes) {
+            if(at>body.size()||bytes.size()>body.size()-at){return false;}
+            std::copy_n(body.data()+static_cast<std::size_t>(at),bytes.size(),bytes.begin());
+            return true;
+        },true,require_v3);
+    };
+    append_note(native::config_branch_reader_formats,native::config_branch_reader_note_type);
+    append_note(native::installed_slot_reader_formats,native::installed_slot_reader_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_FALSE(reader(true));
+    append_note(native::config_branch_registry_v3_format,native::config_branch_registry_v3_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_TRUE(reader(true));
+    append_note(native::config_branch_registry_v3_format,native::config_branch_registry_v3_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_FALSE(reader(true));
+}
+TEST_F(Fixture, BranchAbandonmentReaderRequiresItsOwnExactSingleNote) {
+    namespace native = sbk::edge::platform::linux;
+    const auto reader=[&](bool require_b8){
+        return native::has_config_branch_reader_note(body.size(),[&](std::uint64_t at,std::span<unsigned char> bytes){
+            if(at>body.size()||bytes.size()>body.size()-at){return false;}
+            std::copy_n(body.data()+static_cast<std::size_t>(at),bytes.size(),bytes.begin());
+            return true;
+        },true,true,require_b8);
+    };
+    append_note(native::config_branch_reader_formats,native::config_branch_reader_note_type);
+    append_note(native::installed_slot_reader_formats,native::installed_slot_reader_note_type);
+    append_note(native::config_branch_registry_v3_format,native::config_branch_registry_v3_note_type);
+    EXPECT_TRUE(reader(false));
+    EXPECT_FALSE(reader(true));
+    write(source::branch_manager_path,body,0755);
+    EXPECT_ANY_THROW((void)source::ConfigBranchManagerFile(directory.get(),::geteuid(),::getegid(),183,true,true));
+    const auto legacy=body;
+    append_note("sbk.config.branch-abandonment:2",native::branch_abandonment_reader_note_type);
+    EXPECT_FALSE(reader(true));
+    body=legacy;
+    append_note(native::branch_abandonment_reader_format,native::branch_abandonment_reader_note_type);
+    EXPECT_TRUE(reader(true));
+    write(source::branch_manager_path,body,0755);
+    EXPECT_NO_THROW((void)source::ConfigBranchManagerFile(directory.get(),::geteuid(),::getegid(),183,true,true));
+    append_note(native::branch_abandonment_reader_format,native::branch_abandonment_reader_note_type);
+    EXPECT_FALSE(reader(true));
+    EXPECT_TRUE(reader(false));
+}
+TEST_F(Fixture, RootBranchAbandonmentNoteMustMatchTheMeasuredHelper) {
+    namespace native = sbk::edge::platform::linux;
+    EXPECT_FALSE(capture().branch_abandonment_supported());
+    const auto old_metadata=metadata;
+    append_note(native::branch_abandonment_reader_format,native::branch_abandonment_reader_note_type);
+    const auto new_metadata=metadata;
+    metadata=old_metadata;
+    save();
+    EXPECT_ANY_THROW(capture());
+    metadata=new_metadata;
+    save();
+    EXPECT_TRUE(capture().branch_abandonment_supported());
+    append_note(native::branch_abandonment_reader_format,native::branch_abandonment_reader_note_type);
+    EXPECT_FALSE(capture().branch_abandonment_supported());
+}
+TEST_F(Fixture, CompactBranchAbandonmentRequiresRetainedEvidenceReader) {
+    namespace native = sbk::edge::platform::linux;
+    const auto readable = [&](bool compact) {
+        return native::has_config_branch_reader_note(body.size(), [&](std::uint64_t at, std::span<unsigned char> bytes) {
+            if (at > body.size() || bytes.size() > body.size() - at) { return false; }
+            std::copy_n(body.data() + static_cast<std::size_t>(at), bytes.size(), bytes.begin());
+            return true;
+        }, true, true, true, compact);
+    };
+    append_note(native::config_branch_reader_formats, native::config_branch_reader_note_type);
+    append_note(native::installed_slot_reader_formats, native::installed_slot_reader_note_type);
+    append_note(native::config_branch_registry_v3_format, native::config_branch_registry_v3_note_type);
+    append_note(native::branch_abandonment_reader_format, native::branch_abandonment_reader_note_type);
+    EXPECT_TRUE(readable(false));
+    EXPECT_FALSE(readable(true));
+    append_note(native::compact_horus_reader_format, native::compact_horus_reader_note_type);
+    EXPECT_TRUE(readable(true));
+    append_note(native::compact_horus_reader_format, native::compact_horus_reader_note_type);
+    EXPECT_FALSE(readable(true));
 }
 TEST_F(Fixture, InstallDeclarationIsBoundByWholeElfHashWithTheLegacyMetadataShape) {
     EXPECT_FALSE(capture().install_support());
@@ -102,6 +359,76 @@ TEST_F(Fixture, DispatchCapabilityIsBoundByTheActualHelperAndIsSeparateFromRecor
     }
     EXPECT_EQ(capacity.metadata().at("support"),metadata.at("support"));
     EXPECT_EQ(capacity.metadata().size(),5U); // No new caller-supplied metadata authority.
+}
+TEST_F(Fixture, FixedHealthRequiresMeasuredDispatchAndAnExactIndependentDeclaration) {
+    EXPECT_FALSE(capture().fixed_health_supported());
+    append_note(readers::fixed_health_text,readers::fixed_health_note_type);
+    EXPECT_FALSE(capture().fixed_health_supported());
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    const auto upgraded=capture();
+    EXPECT_TRUE(upgraded.fixed_health_supported());
+    EXPECT_EQ(upgraded.metadata(),metadata);
+    append_note(readers::fixed_health_text,readers::fixed_health_note_type);
+    EXPECT_ANY_THROW(capture());
+}
+TEST_F(Fixture, LineageCheckpointRequiresMeasuredProfile3AndOneExactCapabilityNote) {
+    append_note(readers::lineage_checkpoint_v1_text, readers::lineage_checkpoint_note_type);
+    EXPECT_FALSE(capture().lineage_checkpoint_supported());
+    append_note(readers::dispatch_capacity_text, readers::dispatch_capacity_note_type);
+    EXPECT_FALSE(capture().lineage_checkpoint_supported());
+    append_note(readers::fixed_health_text, readers::fixed_health_note_type);
+    const auto upgraded = capture();
+    EXPECT_TRUE(upgraded.lineage_checkpoint_supported());
+    EXPECT_FALSE(upgraded.lineage_checkpoint_supported(2));
+    EXPECT_EQ(upgraded.metadata(), metadata);
+    append_note(readers::lineage_checkpoint_text, readers::lineage_checkpoint_note_type);
+    EXPECT_ANY_THROW(capture());
+}
+TEST_F(Fixture, LineageCheckpointV2ReaderRetainsV1Support) {
+    append_note(readers::dispatch_capacity_text, readers::dispatch_capacity_note_type);
+    append_note(readers::fixed_health_text, readers::fixed_health_note_type);
+    append_note(readers::lineage_checkpoint_text, readers::lineage_checkpoint_note_type);
+    const auto measured = capture();
+    EXPECT_TRUE(measured.lineage_checkpoint_supported(1));
+    EXPECT_TRUE(measured.lineage_checkpoint_supported(2));
+    EXPECT_FALSE(measured.lineage_checkpoint_supported(3));
+}
+TEST_F(Fixture, LineageCheckpointV3ReaderRequiresRollingHealthAndRetainsOlderSupport) {
+    append_note(readers::dispatch_capacity_text, readers::dispatch_capacity_note_type);
+    append_note(readers::fixed_health_text, readers::fixed_health_note_type);
+    append_note(readers::install_support_text, readers::install_note_type);
+    append_note(readers::lineage_checkpoint_v3_text, readers::lineage_checkpoint_note_type);
+    EXPECT_FALSE(capture().lineage_checkpoint_supported(3));
+    append_note(readers::health_window_text, readers::health_window_note_type);
+    const auto measured = capture();
+    EXPECT_TRUE(measured.health_window_supported());
+    EXPECT_TRUE(measured.lineage_checkpoint_supported(1));
+    EXPECT_TRUE(measured.lineage_checkpoint_supported(2));
+    EXPECT_TRUE(measured.lineage_checkpoint_supported(3));
+    EXPECT_FALSE(measured.lineage_checkpoint_supported(4));
+    EXPECT_EQ(measured.metadata(), metadata);
+    append_note(readers::lineage_checkpoint_text, readers::lineage_checkpoint_note_type);
+    EXPECT_ANY_THROW(capture());
+}
+TEST_F(Fixture, HealthWindowRequiresItsExactIndependentNoteAndExistingReaderPrerequisites) {
+    append_note(readers::health_window_text,readers::health_window_note_type);
+    EXPECT_FALSE(capture().health_window_supported());
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    append_note(readers::fixed_health_text,readers::fixed_health_note_type);
+    EXPECT_FALSE(capture().health_window_supported());
+    append_note(readers::install_support_text,readers::install_note_type);
+    const auto measured=capture();EXPECT_TRUE(measured.health_window_supported());
+    EXPECT_EQ(measured.metadata(),metadata);
+    append_note(readers::health_window_text,readers::health_window_note_type);
+    EXPECT_ANY_THROW(capture());
+}
+TEST_F(Fixture, UnknownHealthWindowVersionNeverUpgradesTheLegacyReader) {
+    append_note(readers::install_support_text,readers::install_note_type);
+    append_note(readers::dispatch_capacity_text,readers::dispatch_capacity_note_type);
+    append_note(readers::fixed_health_text,readers::fixed_health_note_type);
+    append_note("sbk.edge.native-health-window:2;sbk.edge.qemu.health-checkpoint:1",readers::health_window_note_type);
+    const auto measured=capture();EXPECT_FALSE(measured.health_window_supported());EXPECT_TRUE(measured.fixed_health_supported());
+    EXPECT_EQ(readers::elf_note({reinterpret_cast<const unsigned char*>(body.data()),body.size()}),readers::support_text);
 }
 TEST_F(Fixture, UnknownCapacityBodyNeverGrantsSupportAndLegacyBaseExtractionStillWorks) {
     const auto original=body;

@@ -51,6 +51,30 @@ bye
 Nếu đang dùng kênh chuyển file bench khác, chỉ cần đặt archive ở một
 đường dẫn đọc được từ COM9 và sửa `RTU_ARCHIVE` cho đúng ở bước sau.
 
+### Trở ngại SSH của ảnh `full-gpt-r2`
+
+COM9 xác nhận fingerprint của khóa bench khớp `lab-authorized_keys`.
+`sshd` từ chối đường dẫn chứa khóa với thông báo `Authentication refused:
+bad ownership or modes for directory /`. Đã trích và đối chiếu SHA-256
+rootfs từ chính ảnh `full-gpt-r2`. Inode gốc của SquashFS mang owner
+`0:0`, mode `0775`, tức group có quyền ghi theo metadata. Firmware
+mount SquashFS chỉ đọc. Có thể chuyển riêng archive qua kênh bench hoặc
+USB rồi kiểm SHA-256 từ COM9.
+
+Với USB, chép archive vào USB từ Windows. Trên Horus, dùng `lsblk -p`
+để nhận diện phân vùng USB rồi mount phân vùng đó chỉ đọc. Đặt
+`RTU_ARCHIVE` theo đường dẫn trên USB và làm bước xác minh, giải nén ở
+mục 2. Sau khi giải nén và kiểm checksum các tệp bên trong, unmount USB.
+
+Đề xuất cho lần build sau: chuẩn hóa root directory trong recipe
+`tools/boards/sbk-edge-horus/build_linux61_compact.py` thành `0:0 0755`
+và kiểm trực tiếp inode `/` sau đóng SquashFS. Hai ảnh mẫu trên VMware
+dưới umask `0002` đã tái hiện `0:0 0775` theo mặc định và cho ra
+`0:0 0755` khi đặt mode trước `mksquashfs`. Bước kiểm tiếp theo là
+đóng lại ảnh bằng recipe đã sửa và thử đăng nhập key-only với
+`StrictModes` đang bật. Bản sửa recipe và nạp ảnh lên board là các bước
+riêng, chờ duyệt phạm vi. [Quy tắc StrictModes của OpenSSH](https://man.openbsd.org/sshd_config#StrictModes).
+
 ## 2. Chạy tạm từ `/run`
 
 Dùng phiên root bench trên COM9. Xác nhận `fuser /dev/ttyS2` không in PID.
@@ -72,11 +96,18 @@ So SHA-256 với file `.sha256` ở đầu tài liệu rồi tạo staging:
 ```sh
 RTU_STAGE=$(mktemp -d /run/horus-rtu.XXXXXX) &&
 mount -t tmpfs -o size=4M,mode=0700,exec,nosuid,nodev tmpfs "$RTU_STAGE" &&
-tar -xzf "$RTU_ARCHIVE" -C "$RTU_STAGE" &&
+zcat "$RTU_ARCHIVE" > "$RTU_STAGE/payload.tar" &&
+tar -xf "$RTU_STAGE/payload.tar" -C "$RTU_STAGE" &&
+rm -f -- "$RTU_STAGE/payload.tar" &&
 MBPOLL_HOME="$RTU_STAGE/horus-r1-mbpoll-arm64-r1" &&
 (cd "$MBPOLL_HOME" && sha256sum -c SHA256SUMS) &&
 LD_LIBRARY_PATH="$MBPOLL_HOME/lib" "$MBPOLL_HOME/bin/mbpoll" -V
 ```
+
+Đã chạy bước xác minh này trên Horus sau khi chép qua COM9. Archive và
+6 mục đều khớp SHA-256. `mbpoll -V` trả `1.5-4`. BusyBox tar trên ảnh
+này cần giải nén gzip bằng `zcat` trước khi dùng `tar -xf`.
+[Bằng chứng COM9](../../../build/boards/sbk-edge-horus/artifacts/horus-r1-mbpoll-arm64-r1/com9-staging.txt).
 
 ## 3. Đọc, timeout và phục hồi
 

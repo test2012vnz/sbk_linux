@@ -37,6 +37,25 @@ Connector `iec104_archive_stats` thêm `lineage`: null cho legacy, object format
 
 ## Kiểm chứng theo checkpoint
 
+### Quota theo số bản ghi trên Horus
+
+`EvnArchiveStore::append` giữ nguyên mã `ArchiveError::quota` và trả thêm
+cờ tùy chọn khi batch vượt `max_records`. Worker giữ batch hữu hạn trong
+RAM, tạm dừng capture mới và tiếp tục phục vụ catalog và replay từ SQLite.
+Worker thử lại ở nhịp flush thông thường và tiếp tục capture khi batch đã
+commit hoặc hết hạn theo policy hiện có. `iec104_archive_stats` công bố
+`record_limit_reached` trong lúc chờ. `SQLITE_FULL`, lỗi I/O và hết dải
+sequence vẫn là lỗi archive, có ảnh hưởng đến health.
+
+Giữ nguyên quota, schema, cursor và quy tắc ACK/retention. Quota 256 bản
+ghi với 255 mẫu pending và một batch hai mẫu giữ nguyên 255 mẫu đã commit.
+Lượt native trên VMware đối chiếu sequence, timestamp, bitmap và payload
+sau khi mở lại, đồng thời kiểm catalog vẫn hợp lệ. Batch chưa ghi nằm
+trong RAM và có thể mất khi tiến trình dừng. Kết quả của bản sửa được ghi
+riêng với kiểm boot của gói r28 đã ký.
+
+### Kiểm tương thích lineage
+
 CP0→CP1 Debug:17/17 archive tests và hai Connector process tests đạt. Actual frozen Connector trước lineage (SHA256 `bc8839a2df0f08cea9bb369a49ccf5a353f96839beb48bd17c3fb90cd5c698f7`) mở DB mới có metadata, capture3.5, replay2.5/ACK rồi new reopen giữ branch/cursor. Old executable cũng tạo DB legacy và new executable replay4.5 mà không annotate. Script [compatibility](../../tests/integration/iec104_archive_compatibility_test.py) bắt buộc truyền binary cũ khác hash; không nhận cùng binary làm bằng chứng rollback reader. Không thay historical release manifest/reader floor bằng hash binary lab này.
 
 Tests gồm source failure/reopen không cần entropy, metadata malformed/partial/future, CAS/deadline/cancel/provider faults, idempotent receipt qua reopen, injected SQL ABORT và cancellation race với connection tiếp tục dùng được. Optional columns không thêm page/table/index cho hai empty DB trong fixture16-page cap;100 lần metadata read không tăng WAL. Đây là số đo fixture, không khẳng định mọi layout không tăng page hoặc độ bền eMMC. Review phát hiện `table_info` bỏ sót generated metadata: regression fail trước fix, đạt sau đổi table_xinfo.

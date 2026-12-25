@@ -1,0 +1,20 @@
+{
+  "format": "sbk.edge.installed-trust", "format_version": 2, "revision": "1",
+  "verifier": {
+    "reader": {"path": "/opt/sbk/reader", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"},
+    "sandbox": {"path": "/opt/sbk/sandbox", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
+    "unsquashfs": {"path": "/usr/bin/unsquashfs", "sha256": "3333333333333333333333333333333333333333333333333333333333333333"},
+    "keyring": {"path": "/var/lib/sbk/update/ca.pem", "sha256": "4444444444444444444444444444444444444444444444444444444444444444"},
+    "library_directory": ""
+  },
+  "platform": {"root": "/etc/sbk", "path": "update-platform.json"},
+  "candidate_stage": "/var/lib/sbk/update/candidate",
+  "slots": [
+    {"slot": "rootfs-a", "component_root": "/run/sbk/slot-a", "record_root": "/var/lib/sbk/update/references",
+      "retained_stage_root": "/var/lib/sbk/update/retained/a"},
+    {"slot": "rootfs-b", "component_root": "/run/sbk/slot-b", "record_root": "/var/lib/sbk/update/references",
+      "retained_stage_root": "/var/lib/sbk/update/retained/b"}
+  ],
+  "limits": {"artifact_bytes": "536870912", "stage_quota_bytes": "1073741824", "reserve_free_bytes": "0",
+    "component_bytes": "536870912", "total_component_bytes": "536870912", "prepare_timeout_ms": 30000}
+}

@@ -1,0 +1,14 @@
+enable data.mount
+enable sbk-data.service
+enable nftables.service
+enable NetworkManager.service
+enable chrony.service
+enable sshd.service
+disable systemd-networkd.service
+disable systemd-networkd.socket
+disable systemd-resolved.service
+disable systemd-timesyncd.service
+disable ipsec.service
+disable strongswan.service
+disable strongswan-swanctl.service
+disable rauc.service

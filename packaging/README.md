@@ -21,3 +21,34 @@ Service còn có opt-in health reporting; supervisor tổng hợp proof còn h�
 `RuntimeService` cài thêm policy JSON time service và chrony client template. Manager time_policy/Connector time_ipc opt-in dùng key time_reader riêng; không tự cài daemon hoặc chỉnh clock host. Địa chỉ NTP trong template cần thay theo công trình; RTC từ hardware inventory và trust policy. [Ownership, schema, build/test và phần chưa kiểm chứng](../docs/development/time-service.md).
 
 `UpdateDevelopment` cài sbk-edge-update-lab; runner `--ota-confirmation` đưa binary đã strip vào gateway-development-arm64.tar.gz, stage từ gói và kiểm ABI/hash như các service. Admission/keys/journal/Backend marker provision riêng trên store, không nằm trong gói. Updater chỉ dùng Backend file tường minh, chưa install/activate image production. [CLI, permissions, recovery và giới hạn](../docs/development/ota-file-backend.md).
+
+## Runtime production và Manager Web trên Linux x86_64
+
+Bật `SBK_EDGE_ENABLE_MANAGER_WEB=ON` cùng variant `production` và
+`BUILD_TESTING=OFF`. Build `sbk-edge-runtime-production` và
+`sbk-edge-manager-web`, sau đó cài các component `Runtime`,
+`ManagerWeb` và `ProductionService` vào cùng một prefix. Runtime
+vẫn cài riêng được khi tùy chọn Web tắt.
+
+Component `ProductionService` cài supervisor, provisioner manifest v1
+và mẫu deployment. Chỉnh đường dẫn trong mẫu theo prefix và layout,
+cấp config/keys/assets offline và khởi chạy bằng Python chuẩn của hệ
+thống. Ví dụ từ staging có owner root, với profile và khóa đã cấp.
+
+```sh
+python3 -I -B "$prefix/libexec/sbk-edge/sbk-edge-provision.py" "$manifest"
+python3 -I -B "$prefix/libexec/sbk-edge/sbk-edge-supervisor.py" --run-production-ports "$deployment"
+```
+
+Tệp deployment, binary và các thư mục tổ tiên tới chúng phải thuộc
+root và chặn quyền ghi của group/other. Tệp trạng thái 0600 nằm trong
+thư mục riêng root 0700. Runtime sở hữu hardware/IPC config 0600 và
+directory IPC 0750. Manager sở hữu HTTPS config, khóa TLS và danh sách
+tài khoản mode 0600, cùng cert và HTML mode 0644. Các vault CURVE dùng
+0700/0600 theo UID. Drogon dùng thư mục con `work/` mode 0700 do
+Manager sở hữu ngay cạnh HTTPS config. Launcher đặt umask 0077 cho
+Manager để thư mục do Drogon tạo có thể được chính UID Manager truy cập.
+Giá trị numeric trong mẫu phục vụ fixture VMware.
+Đổi UID của store đã triển khai cần migration riêng.
+[Mẫu deployment](service/production-ports.example.json)
+· [Contract launcher](../docs/development/runtime-core-variants.md#launcher-production-hai-uid).

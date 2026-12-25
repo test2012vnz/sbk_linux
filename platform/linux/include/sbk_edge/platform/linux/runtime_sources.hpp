@@ -111,6 +111,7 @@ public:
     PinnedConfiguration(const PinnedConfiguration&) = delete;
     PinnedConfiguration& operator=(const PinnedConfiguration&) = delete;
     [[nodiscard]] std::string_view bytes() const noexcept;
+    [[nodiscard]] FileNodeId node() const noexcept;
     [[nodiscard]] ReleaseFilesError check(const update::UpdateWindow&) const noexcept;
 private:
     friend PinnedConfigurationResult read_pinned_configuration(const ProtectedFileLocation&, const update::UpdateWindow&) noexcept;

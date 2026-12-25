@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Runtime production port and UART metadata IPC startup configuration",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "endpoint_directory", "secret_key_file", "manager_public_key_file", "resource_profile"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "endpoint_directory": {"$ref": "#/definitions/path"},
+    "secret_key_file": {"$ref": "#/definitions/path"},
+    "manager_public_key_file": {"$ref": "#/definitions/path"},
+    "resource_profile": {"enum": ["standard", "low_memory_256_mib"]}
+  },
+  "definitions": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/"}}
+}

@@ -65,10 +65,10 @@ struct RuntimeCoreDependencies {
     std::shared_ptr<const RuntimeBackend> backend;
     std::shared_ptr<const platform::ResourceWorkerFactory> workers;
     std::shared_ptr<const platform::RuntimeEpochProvider> epochs;
+    domain::Environment environment{domain::Environment::lab};
 };
 
 // One start attempt per instance. No default backend or OS epoch provider.
-// The current registry builder still accepts lab bindings only.
 class RuntimeCore final {
 public:
     explicit RuntimeCore(RuntimePolicy policy, RuntimeCoreDependencies dependencies);

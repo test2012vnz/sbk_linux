@@ -24,8 +24,11 @@ def system_directories(stage):
         path = stage / name; path.mkdir(mode=0o755, exist_ok=True); path.chmod(0o755)
 
 
-def stage_executable(stage, executable, sysroot, name, additional_libraries=None, *, destination=None, interpreter_required=True):
+def stage_executable(stage, executable, sysroot, name, additional_libraries=None, *, destination=None,
+                     interpreter_required=True, library_limit=32):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name): raise ValueError('LAB executable name')
+    if type(library_limit) is not int or not 1 <= library_limit <= 40:
+        raise ValueError('bounded ARM64 ELF closure limit required')
     executable, sysroot = executable.resolve(strict=True), sysroot.resolve(strict=True)
     readelf = shutil.which('readelf')
     if not readelf or not arm64(executable) or not sysroot.is_dir(): raise ValueError('ARM64 probe/sysroot/readelf required')
@@ -50,7 +53,7 @@ def stage_executable(stage, executable, sysroot, name, additional_libraries=None
         if len(dynamic) > 128 * 1024: raise ValueError('ELF dynamic metadata size')
         for required in re.findall(r'\(NEEDED\).*Shared library: \[([^\]]+)\]', dynamic):
             if required in closure: continue
-            if len(closure) >= 32: raise ValueError('ELF closure bounds')
+            if len(closure) >= library_limit: raise ValueError('ELF closure bounds')
             closure[required] = library(required); queue.append(closure[required])
     (stage / 'lib').mkdir(mode=0o755, exist_ok=True)
     (stage / 'lib').chmod(0o755)
@@ -101,7 +104,7 @@ def stage_rauc(stage, metadata_file, sysroot, handler, launcher, keyring, machin
     repo = Path(__file__).resolve().parents[2]
     locked = json.loads((repo / 'dependencies.lock.json').read_text())['dependencies']
     policy = locked['rauc_qemu_service']
-    if (metadata['format'] != 'sbk.edge.rauc-target-lab' or metadata['format_version'] != 1
+    if (metadata['format'] not in ('sbk.edge.rauc-target-lab', 'sbk.edge.rauc-target-offline') or metadata['format_version'] != 1
             or metadata['source'] != locked[policy['source_dependency']] or metadata['target_policy'] != policy
             or Path(metadata['sysroot']).resolve() != sysroot.resolve()
             or metadata['tool_sha256'] != sha(Path(metadata['tool'])) or metadata['dbus_sha256'] != sha(Path(metadata['dbus_daemon']))
@@ -126,9 +129,9 @@ def stage_rauc(stage, metadata_file, sysroot, handler, launcher, keyring, machin
     files = []
     for source_name, target_name, mode in templates:
         source = repo / 'packaging/ota' / source_name; target = stage / target_name
-        shutil.copyfile(source, target); target.chmod(mode); files.append({'path': target_name, 'sha256': sha(target)})
+        target.write_text(source.read_text(), newline='\n'); target.chmod(mode); files.append({'path': target_name, 'sha256': sha(target)})
     guest = stage / 'bin/rauc-readonly-lab.sh'
-    shutil.copyfile(repo / 'tests/qemu/rauc-readonly-lab.sh', guest); guest.chmod(0o755)
+    guest.write_text((repo / 'tests/qemu/rauc-readonly-lab.sh').read_text(), newline='\n'); guest.chmod(0o755)
     files.append({'path': 'bin/rauc-readonly-lab.sh', 'sha256': sha(guest)})
     (stage / 'etc/sbk-rauc-readonly').write_text('readonly-rauc-v1\n'); (stage / 'etc/sbk-rauc-readonly').chmod(0o444)
     (stage / 'etc/machine-id').write_text(machine_id + '\n'); (stage / 'etc/machine-id').chmod(0o444)

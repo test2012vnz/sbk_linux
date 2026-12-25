@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Manager Linux port observation response v2",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "state", "snapshot", "error"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "state": {"enum": ["snapshot", "unavailable"]},
+    "snapshot": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/snapshot"}]},
+    "error": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["code"], "properties": {"code": {"type": "string", "pattern": "^[a-z_]+$"}}}]}
+  },
+  "oneOf": [
+    {"properties": {"state": {"const": "snapshot"}, "snapshot": {"type": "object"}, "error": {"type": "null"}}},
+    {"properties": {"state": {"const": "unavailable"}, "snapshot": {"type": "null"}, "error": {"type": "object"}}}
+  ],
+  "definitions": {
+    "counter": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+    "uuid": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "reason": {"enum": [null, "resource_not_found", "resource_unavailable"]},
+    "snapshot": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source", "identity", "sequence", "status_revision", "profile", "lifecycle", "age_ns", "max_age_ns", "resource_max_age_ns", "provenance", "ports"],
+      "properties": {
+        "source": {"const": "linux_observer"},
+        "identity": {
+          "type": "object", "additionalProperties": false,
+          "required": ["host_boot", "server_instance", "runtime_epoch", "generation", "profile_hash"],
+          "properties": {
+            "host_boot": {"$ref": "#/definitions/uuid"}, "server_instance": {"$ref": "#/definitions/uuid"},
+            "runtime_epoch": {"$ref": "#/definitions/uuid"}, "generation": {"$ref": "#/definitions/counter"},
+            "profile_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
+        },
+        "sequence": {"$ref": "#/definitions/counter"}, "status_revision": {"$ref": "#/definitions/counter"},
+        "profile": {
+          "type": "object", "additionalProperties": false, "required": ["id", "revision", "schema_version"],
+          "properties": {"id": {"$ref": "#/definitions/id"}, "revision": {"type": "integer", "minimum": 1, "maximum": 4294967295}, "schema_version": {"const": 1}}
+        },
+        "lifecycle": {"enum": ["running", "degraded"]},
+        "age_ns": {"$ref": "#/definitions/counter"}, "max_age_ns": {"$ref": "#/definitions/counter"},
+        "resource_max_age_ns": {"$ref": "#/definitions/counter"},
+        "provenance": {
+          "type": "object", "additionalProperties": false, "required": ["simulated", "resources_verified", "ready_for_control"],
+          "properties": {"simulated": {"const": false}, "resources_verified": {"const": false}, "ready_for_control": {"const": false}}
+        },
+        "ports": {"type": "array", "maxItems": 128, "items": {"$ref": "#/definitions/port"}}
+      }
+    },
+    "port": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "id", "required", "resolution", "resolution_reason", "availability", "health", "status_reason", "observation_age_ns", "last_progress_age_ns", "status_usable", "admin_up", "carrier", "node_present"],
+      "properties": {
+        "kind": {"enum": ["rs485", "ethernet"]}, "id": {"$ref": "#/definitions/id"}, "required": {"type": "boolean"},
+        "resolution": {"enum": ["resolved", "unresolved"]}, "resolution_reason": {"$ref": "#/definitions/reason"},
+        "availability": {"enum": ["available", "unavailable"]}, "health": {"const": "not_started"},
+        "status_reason": {"$ref": "#/definitions/reason"}, "observation_age_ns": {"$ref": "#/definitions/counter"},
+        "last_progress_age_ns": {"type": "null"}, "status_usable": {"type": "boolean"},
+        "admin_up": {"type": ["boolean", "null"]}, "carrier": {"enum": ["up", "down", "unknown"]},
+        "node_present": {"type": ["boolean", "null"]}
+      },
+      "if": {"properties": {"kind": {"const": "ethernet"}}},
+      "then": {"properties": {"node_present": {"type": "null"}}},
+      "else": {"properties": {"admin_up": {"type": "null"}, "carrier": {"const": "unknown"}}}
+    }
+  }
+}

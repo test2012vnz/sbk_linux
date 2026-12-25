@@ -12,8 +12,21 @@
 namespace sbk::edge::ipc::transport {
 inline ByteBudget& process_budget() { static ByteBudget budget; return budget; }
 inline std::span<const Feature> features(bool status) { return baseline_features().first(status ? 3U : 2U); }
-inline HelloRequest offer(bool status = false, bool required = false, bool telemetry = false) {
+inline HelloRequest offer(bool status = false, bool required = false, bool telemetry = false, bool linux_ports = false,
+                          bool production_ports = false, bool production_uart = false) {
     HelloRequest h;
+    if (linux_ports || production_ports) {
+        h.max_minor = production_uart ? 4 : production_ports ? 3 : 2;
+        h.supported_features = {std::string(feature_id::snapshot_full),
+            std::string(production_ports ? feature_id::production_ports_read : feature_id::linux_ports_read)};
+        h.required_features = h.supported_features;
+        if (production_uart) {
+            h.min_minor = 4;
+            h.supported_features.emplace_back(feature_id::production_uart_read);
+            h.required_features.emplace_back(feature_id::production_uart_read);
+        }
+        return h;
+    }
     for (const auto& feature : features(status)) { h.supported_features.emplace_back(feature.id); }
     if (required) { h.required_features.emplace_back(feature_id::snapshot_full); h.required_features.emplace_back(feature_id::status_subscribe); }
     if (telemetry) { h.max_minor = 1; h.supported_features.emplace_back(feature_id::telemetry_evn_read); }

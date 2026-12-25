@@ -67,6 +67,65 @@ std::string encoded(const mc::Message& message) {
     if (!mc::encode_into(message, message.header.kind, output).successful()) { return {}; }
     return output;
 }
+TEST(ManagerConfigCodec, NetworkObservationIsOptInAndKeepsOnlyTypedBoundedData) {
+    const mc::Version version{id(4), "local", id(5), 7, id(6)};
+    ipc::ProfileHash hardware{};
+    hardware.back() = 1;
+    mc::NetworkObservation sample{version, hardware, 1, 95,
+        {{"wan", mc::ObservedIpv4Address{192, 0, 2, 2}, 24, mc::ObservedIpv4Address{192, 0, 2, 1}, 900}},
+        mc::ObservedNetworkDns{"wan", {{192, 0, 2, 53}}, 96}};
+    auto request = header(ipc::MessageKind::request);
+    request.expected_server = id(4);
+    const auto reply = header(ipc::MessageKind::reply);
+    const mc::ParticipantSession session{id(4), id(8)};
+    const auto upload = encoded({request, mc::PublishNetworkObservation{session, sample}});
+    ASSERT_FALSE(upload.empty());
+    const auto decoded = mc::decode(upload, request.kind);
+    ASSERT_TRUE(decoded.successful());
+    EXPECT_EQ(std::get<mc::PublishNetworkObservation>(decoded.value->payload).snapshot, sample);
+    EXPECT_FALSE(mc::decode(upload, reply.kind).successful());
+    EXPECT_FALSE(encoded({request, mc::GetNetworkObservation{version}}).empty());
+    EXPECT_FALSE(encoded({reply, mc::NetworkObservationAck{1}}).empty());
+    EXPECT_TRUE(mc::correlates({request, mc::PublishNetworkObservation{session, sample}}, {reply, mc::NetworkObservationAck{1}}));
+    EXPECT_FALSE(mc::correlates({request, mc::PublishNetworkObservation{session, sample}}, {reply, mc::NetworkObservationAck{2}}));
+    EXPECT_TRUE(encoded({reply, mc::NetworkObservationView{sample, 94}}).empty());
+    EXPECT_FALSE(encoded({reply, mc::NetworkObservationView{{}, 94}}).empty());
+    EXPECT_FALSE(encoded({reply, mc::NetworkObservationView{sample, {}}}).empty());
+    auto expired = sample;
+    mc::expire_network_leases(expired);
+    EXPECT_TRUE(expired.ports.empty());
+    EXPECT_FALSE(expired.dns);
+    sample.ports.push_back(sample.ports.front());
+    EXPECT_TRUE(encoded({request, mc::PublishNetworkObservation{session, sample}}).empty());
+    sample.ports.pop_back();
+    sample.dns->source_port_id = "foreign";
+    EXPECT_TRUE(encoded({request, mc::PublishNetworkObservation{session, sample}}).empty());
+    sample.dns.reset();
+    sample.ports.front().prefix = 33;
+    EXPECT_TRUE(encoded({request, mc::PublishNetworkObservation{session, sample}}).empty());
+    sample.ports.clear();
+    for (std::size_t index = 0; index < config::site_config_max_ethernet_ports; ++index) {
+        sample.ports.push_back({std::string(60, 'p') + std::to_string(index),
+            mc::ObservedIpv4Address{192, 0, 2, 2}, 24, mc::ObservedIpv4Address{192, 0, 2, 1}, {}});
+    }
+    const mc::Message large_request{request, mc::PublishNetworkObservation{session, sample}};
+    EXPECT_EQ(mc::encoded_size(large_request, request.kind).error, ipc::CodecError::resource_limit);
+    const mc::Limits observation_limits{mc::network_observation_message_cap, mc::reply_cap};
+    const auto request_size = mc::encoded_size(large_request, request.kind, observation_limits);
+    ASSERT_TRUE(request_size.successful());
+    std::string request_bytes(*request_size.value, '\0');
+    ASSERT_TRUE(mc::encode_into(large_request, request.kind, request_bytes, observation_limits).successful());
+    EXPECT_TRUE(mc::decode(request_bytes, request.kind, observation_limits).successful());
+    const auto maximum_view = encoded({reply, mc::NetworkObservationView{sample, {}}});
+    EXPECT_GT(maximum_view.size(), mc::request_cap);
+    EXPECT_TRUE(mc::decode(maximum_view, reply.kind).successful());
+
+    mc::HelloRequest hello;
+    hello.supported.emplace_back(mc::network_observed_v1);
+    hello.required = hello.supported;
+    EXPECT_FALSE(mc::negotiate(hello, "test"));
+    EXPECT_EQ(mc::required_reply_feature(mc::Payload{mc::NetworkObservationAck{1}}), mc::network_observed_v1);
+}
 TEST(ManagerConfigCodec, GoldenHelloDoesNotDispatchOnRuntimeRead) {
     mc::HelloRequest hello;
     hello.supported = {std::string(mc::features[0])}; hello.required = hello.supported;
@@ -88,6 +147,84 @@ TEST(ManagerConfigCodec, GoldenHelloDoesNotDispatchOnRuntimeRead) {
     const auto runtime = ipc::encode({header(ipc::MessageKind::request), ipc::HelloRequest{}}, ipc::Channel::rpc_request);
     ASSERT_TRUE(runtime.value);
     EXPECT_FALSE(mc::decode(*runtime.value, ipc::MessageKind::request).successful());
+}
+TEST(ManagerConfigCodec, WanOperationRequiresAnExplicitFeatureAndFullVersion) {
+    mc::Version version{id(4), "local", id(5), 7, id(6)};
+    ipc::ProfileHash hardware{};
+    hardware.back() = 1;
+    const auto etag = mc::wan_etag(version, hardware);
+    ASSERT_TRUE(etag.successful());
+    version.generation = id(9);
+    const auto another = mc::wan_etag(version, hardware);
+    ASSERT_TRUE(another.successful());
+    EXPECT_NE(etag.value, another.value);
+    hardware.back() = 2;
+    const auto different_hardware = mc::wan_etag(version, hardware);
+    ASSERT_TRUE(different_hardware.successful());
+    EXPECT_NE(another.value, different_hardware.value);
+
+    auto request = header(ipc::MessageKind::request);
+    request.expected_server = id(4);
+    mc::WanOperationRequest body{id(15), "admin", etag.value, mc::Ethernet{"wan", mc::EthernetRole::wan, mc::Dhcp{}}};
+    const mc::Message valid{request, body};
+    const auto bytes = encoded(valid);
+    ASSERT_FALSE(bytes.empty());
+    const auto parsed = mc::decode(bytes, request.kind);
+    ASSERT_TRUE(parsed.successful());
+    EXPECT_EQ(std::get<mc::WanOperationRequest>(parsed.value->payload).expected_etag, etag.value);
+    EXPECT_FALSE(mc::decode(bytes, ipc::MessageKind::reply).successful());
+    body.expected_etag.reset();
+    EXPECT_TRUE(encoded({request, body}).empty());
+    body.change.reset();
+    EXPECT_FALSE(encoded({request, body}).empty());
+    body.operation = {};
+    EXPECT_TRUE(encoded({request, body}).empty());
+
+    using enum mc::WanOperationState;
+    const auto reply = header(ipc::MessageKind::reply);
+    EXPECT_TRUE(encoded({reply, mc::WanOperationReply{id(15), rolled_back, 8, {}}}).empty());
+    EXPECT_TRUE(mc::correlates(valid, {reply, mc::WanOperationReply{id(15), rolled_back, 8, 9}}));
+    EXPECT_FALSE(mc::correlates(valid, {reply, mc::WanOperationReply{id(16), rolled_back, 8, 9}}));
+    EXPECT_EQ(mc::required_reply_feature(mc::Payload{mc::WanOperationReply{id(15), pending, {}, {}}}), mc::wan_operation_v1);
+    mc::HelloRequest hello;
+    hello.supported.emplace_back(mc::wan_operation_v1);
+    hello.required = hello.supported;
+    EXPECT_FALSE(mc::negotiate(hello, "old-manager"));
+}
+TEST(ManagerConfigCodec, NetworkPolicyProofRequiresV2AndBindsItsAcknowledgement) {
+    mc::HelloRequest hello;
+    hello.supported = {std::string(mc::apply_network_v2), std::string(mc::network_observed_v1),
+        std::string(mc::network_policy_proof_v1)};
+    hello.required = {std::string(mc::network_policy_proof_v1)};
+    EXPECT_FALSE(mc::negotiate(hello, "old-manager"));
+    const auto select = [&] {
+        return mc::negotiate(hello, "v2-manager", {}, false, false, false, false, false, false, false,
+            false, false, false, false, true, false, true);
+    };
+    ASSERT_TRUE(select());
+    hello.supported.erase(hello.supported.begin());
+    EXPECT_FALSE(select());
+
+    auto request = header(ipc::MessageKind::request);
+    request.expected_server = id(4);
+    const auto reply = header(ipc::MessageKind::reply);
+    ipc::ProfileHash hardware{};
+    hardware.back() = 1;
+    mc::NetworkObservation sample{{id(4), "local", id(5), 7, id(6)}, hardware, 2, 95, {}, {}};
+    const mc::ParticipantSession session{id(4), id(8)};
+    EXPECT_TRUE(encoded({request, mc::PublishNetworkPolicyProof{session, sample}}).empty());
+    sample.policy = mc::NetworkPolicyProof{id(12), false};
+    const mc::Message proof{request, mc::PublishNetworkPolicyProof{session, sample}};
+    const auto wire = encoded(proof);
+    ASSERT_FALSE(wire.empty());
+    const auto decoded = mc::decode(wire, request.kind);
+    ASSERT_TRUE(decoded.successful());
+    EXPECT_EQ(std::get<mc::PublishNetworkPolicyProof>(decoded.value->payload).snapshot, sample);
+    EXPECT_TRUE(mc::correlates(proof, {reply, mc::NetworkPolicyProofAck{2}}));
+    EXPECT_FALSE(mc::correlates(proof, {reply, mc::NetworkPolicyProofAck{3}}));
+    EXPECT_FALSE(mc::correlates(proof, {reply, mc::NetworkObservationAck{2}}));
+    EXPECT_TRUE(encoded({request, mc::PublishNetworkObservation{session, sample}}).empty());
+    EXPECT_TRUE(encoded({reply, mc::NetworkObservationView{sample, {}}}).empty());
 }
 TEST(ManagerConfigCodec, TimeFeatureIsAdditiveAndRequiresOptIn) {
     mc::HelloRequest hello;
@@ -178,6 +315,20 @@ TEST(ManagerConfigCodec, PollingIsOptInAndDocumentDigestAndCorrelationAreChecked
     EXPECT_TRUE(mc::correlates({request_header, mc::SubmitPollingReceipt{receipt}}, {reply_header, mc::PollingReceiptAck{receipt}}));
     auto stale = receipt; ++stale.sequence;
     EXPECT_FALSE(mc::correlates({request_header, mc::SubmitPollingReceipt{receipt}}, {reply_header, mc::PollingReceiptAck{stale}}));
+}
+TEST(ManagerConfigCodec, PollingV2RequiresBothOffersAndExplicitServerPolicy) {
+    mc::HelloRequest hello;
+    hello.supported = {std::string(mc::polling_v1), std::string(mc::polling_v2)};
+    hello.required = hello.supported;
+    EXPECT_FALSE(mc::negotiate(hello, "test", {}, false, true));
+    const auto accepted = mc::negotiate(hello, "test", {}, false, true, false, false, false, false, false, false, false, true);
+    ASSERT_TRUE(accepted);
+    for (auto feature : hello.required) {
+        EXPECT_NE(std::ranges::find(accepted->features, feature), accepted->features.end());
+    }
+    hello.supported.erase(hello.supported.begin());
+    hello.required = hello.supported;
+    EXPECT_FALSE(mc::negotiate(hello, "test", {}, false, true, false, false, false, false, false, false, false, true));
 }
 TEST(ManagerConfigCodec, DeliveryPayloadRequiresApplyingOwnerPhase) {
     const mc::Version version{id(1), "local", id(2), 1, id(3)};

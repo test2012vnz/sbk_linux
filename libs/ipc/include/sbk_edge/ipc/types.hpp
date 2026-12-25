@@ -109,6 +109,9 @@ struct ResourceRecord {
     std::int64_t observation_age_ns{};
     std::optional<std::int64_t> last_progress_age_ns;
     std::optional<domain::LinkState> simulated_link;
+    std::optional<bool> admin_up{};
+    std::optional<domain::LinkState> observed_carrier{};
+    std::optional<bool> node_present{};
     bool operator==(const ResourceRecord&) const = default;
 };
 struct Snapshot {
@@ -122,6 +125,8 @@ struct Snapshot {
     std::int64_t resource_max_age_ns{};
     std::vector<ResourceRecord> resources;
     LabState provenance;
+    bool linux_observer{};
+    bool production_ports{};
     bool operator==(const Snapshot&) const = default;
 };
 enum class FailureCode {

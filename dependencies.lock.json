@@ -200,6 +200,11 @@
       "license": "GPL-3.0-or-later OR commercial",
       "test_only": true
     },
+    "mosquitto": {
+      "version": "2.0.23",
+      "url": "https://mosquitto.org/files/source/mosquitto-2.0.23.tar.gz",
+      "sha256": "dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660"
+    },
     "sqlite": {
       "version": "3.54.1",
       "source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
@@ -207,6 +212,32 @@
       "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
       "license": "blessing",
       "test_only": true
+    },
+    "drogon": {
+      "version": "1.9.14",
+      "commit": "3aae769cc405cf5abb9d477675c6430924f02c7c",
+      "url": "https://codeload.github.com/drogonframework/drogon/tar.gz/3aae769cc405cf5abb9d477675c6430924f02c7c",
+      "sha256": "b0d856d203531de2909ff132c7e3d240575c40a67f34523cc70fc605f0be70a1",
+      "license": "MIT",
+      "component": "manager_web"
+    },
+    "trantor": {
+      "version": "78e480f5e138acdc05f76c55a2716718cd846364",
+      "commit": "78e480f5e138acdc05f76c55a2716718cd846364",
+      "url": "https://codeload.github.com/an-tao/trantor/tar.gz/78e480f5e138acdc05f76c55a2716718cd846364",
+      "sha256": "60487a296530a330d753fe3c5e492a885d043a5b8d7ffa4d9bdc96b2813a394b",
+      "license": "BSD-3-Clause",
+      "patch_manifest": "apps/manager/web/patches/trantor-event-loop-quit.json",
+      "patch_manifest_sha256": "2e341cdaeb8fca6128e01b4b75499241698c39ee2d89e2e029f6c1d2c4887404",
+      "component": "manager_web"
+    },
+    "jsoncpp": {
+      "version": "1.9.6",
+      "commit": "89e2973c754a9c02a49974d839779b151e95afd6",
+      "url": "https://codeload.github.com/open-source-parsers/jsoncpp/tar.gz/89e2973c754a9c02a49974d839779b151e95afd6",
+      "sha256": "fbdcd9beff428968710f339b15ae3911e295a5a71da0cbadbdd631d7a5aeaaee",
+      "license": "MIT",
+      "component": "manager_web"
     },
     "googletest": {
       "version": "1.18.0",

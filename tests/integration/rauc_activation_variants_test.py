@@ -60,7 +60,7 @@ class ActivationVariants(unittest.TestCase):
                     self.assertEqual(trial_notes, notes(BINARIES[offset]))
                     self.assertEqual(owner_notes, notes(BINARIES[offset+1]))
 
-    def test_only_the_declared_activation_write_range_changes_between_r_and_w(self):
+    def test_install_reader_declaration_changes_activation_write_range_between_r_and_w(self):
         before, after = notes(BINARIES[1]), notes(BINARIES[3])
         self.assertEqual(before[NOTE_TYPE], after[NOTE_TYPE])
         expected = copy.deepcopy(parse_install_support(before[INSTALL_NOTE_TYPE]))
@@ -69,9 +69,35 @@ class ActivationVariants(unittest.TestCase):
                 item['write']['max'] = 2
         self.assertEqual(parse_install_support(after[INSTALL_NOTE_TYPE]), expected)
 
+    def test_only_w_health_owner_advertises_profile3_before_and_after_strip(self):
+        for paths in (BINARIES, self.stripped):
+            for index, binary in enumerate(paths):
+                headers = subprocess.check_output(['readelf', '-lW', str(binary)], text=True, timeout=3)
+                for section, capability in (
+                    ('.note.sbk.edge.dispatch-capacity', 'sbk.edge.qemu.dispatch-capacity:1'),
+                    ('.note.sbk.edge.fixed-health', 'sbk.edge.qemu.fixed-health:3'),
+                    ('.note.sbk.edge.lineage-checkpoint', 'sbk.edge.qemu.lineage-checkpoint:2'),
+                ):
+                    with self.subTest(binary=binary, section=section):
+                        if index == 3:
+                            self.assertIn(section, headers)
+                            value = subprocess.check_output(['readelf', '-p', section, str(binary)], text=True, timeout=3)
+                            self.assertIn(capability, value)
+                        else:
+                            self.assertNotIn(section, headers)
+
     def test_readonly_query_cannot_be_mixed_with_an_effect_role_or_protocol_override(self):
         for binary in [BINARIES[0], BINARIES[2], self.stripped[0], self.stripped[2]]:
             for arguments in [[], ['--activate-generation'], ['--inspect-generation'],
+                              ['--config-branch-write', '/etc/sbk-root-branch-writer.json'],
+                              ['--release-config-fallback', '/etc/sbk-root-fallback-release.json'],
+                              ['--inspect-config-retention', '/etc/sbk-root-config-retention.json'],
+                              ['--prepare-config-checkpoint', '/etc/sbk-root-config-retention.json'],
+                              ['--publish-config-checkpoint', '/etc/sbk-root-config-retention.json'],
+                              ['--reclaim-config-checkpoint', '/etc/sbk-root-config-retention.json'],
+                              ['--activation-support', '--publish-config-checkpoint'],
+                              ['--activate-config-generation', '/etc/sbk-root-config-activation.json'],
+                              ['--recover-config-generation', '/etc/sbk-root-config-recovery.json'],
                               ['--activation-support', '--activate-generation'], ['--activation-support', '--activation-support'],
                               ['--activation-support', '--protocol=2'], ['--activation-support=/tmp/foreign.json']]:
                 with self.subTest(binary=binary, arguments=arguments):

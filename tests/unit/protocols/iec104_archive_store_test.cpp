@@ -91,8 +91,10 @@ TEST_F(EvnIec104ArchiveStore, RespectsDatabasePageCapAndExclusiveOwner) {
     std::array<EvnArchiveSample, EvnArchiveStore::max_batch> batch;
     batch.fill(sample(utc, 4.0F));
     ArchiveError result{};
-    for (unsigned i = 0; i < 150 && result == ArchiveError::none; ++i) { result = store.append(batch, 0); }
+    bool record_limit = true;
+    for (unsigned i = 0; i < 150 && result == ArchiveError::none; ++i) { result = store.append(batch, 0, &record_limit); }
     EXPECT_EQ(result, ArchiveError::quota);
+    EXPECT_FALSE(record_limit);
     ArchiveState state;
     ASSERT_EQ(store.state(state), ArchiveError::none);
     EXPECT_GE(state.records, batch.size());

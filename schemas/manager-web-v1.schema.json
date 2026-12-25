@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Manager HTTPS configuration v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "listen_port", "origin", "tls_cert_file", "tls_key_file", "auth_file", "web_file", "runtime", "session_ttl_seconds", "session_idle_seconds"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "listen_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "origin": {"type": "string"},
+    "lan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["interface", "address"],
+      "properties": {
+        "interface": {"type": "string", "minLength": 1, "maxLength": 15, "pattern": "^[^\\u0000]+$"},
+        "address": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}$"}
+      }
+    },
+    "tls_cert_file": {"$ref": "#/definitions/path"},
+    "tls_key_file": {"$ref": "#/definitions/path"},
+    "auth_file": {"$ref": "#/definitions/path"},
+    "web_file": {"$ref": "#/definitions/path"},
+    "session_ttl_seconds": {"type": "integer", "minimum": 2, "maximum": 900},
+    "session_idle_seconds": {"type": "integer", "minimum": 1, "maximum": 900},
+    "runtime": {
+      "type": "object", "additionalProperties": false,
+      "required": ["endpoint_directory", "secret_key_file", "public_key_file", "server_key_file", "resource_profile"],
+      "properties": {
+        "endpoint_directory": {"$ref": "#/definitions/path"},
+        "secret_key_file": {"$ref": "#/definitions/path"},
+        "public_key_file": {"$ref": "#/definitions/path"},
+        "server_key_file": {"$ref": "#/definitions/path"},
+        "resource_profile": {"enum": ["standard", "low_memory_256_mib"]},
+        "capabilities_source": {"enum": ["linux_observer", "production_runtime", "production_uart"]}
+      }
+    },
+    "network_read": {
+      "type": "object", "additionalProperties": false,
+      "required": ["endpoint_directory", "secret_key_file", "public_key_file", "server_key_file"],
+      "properties": {
+        "endpoint_directory": {"$ref": "#/definitions/path"},
+        "secret_key_file": {"$ref": "#/definitions/path"},
+        "public_key_file": {"$ref": "#/definitions/path"},
+        "server_key_file": {"$ref": "#/definitions/path"}
+      },
+      "description": "Optional dedicated Manager-config CURVE network_reader peer for the Network read APIs."
+    },
+    "wan_write": {
+      "type": "object", "additionalProperties": false,
+      "required": ["endpoint_directory", "secret_key_file", "public_key_file", "server_key_file"],
+      "properties": {
+        "endpoint_directory": {"$ref": "#/definitions/path"},
+        "secret_key_file": {"$ref": "#/definitions/path"},
+        "public_key_file": {"$ref": "#/definitions/path"},
+        "server_key_file": {"$ref": "#/definitions/path"}
+      },
+      "description": "Opt-in dedicated Manager-config CURVE wan_writer peer for the WAN APIs."
+    },
+    "op03": {
+      "type": "object", "additionalProperties": false,
+      "required": ["socket", "manager_uid"],
+      "properties": {"socket": {"$ref": "#/definitions/path"}, "manager_uid": {"type": "integer", "minimum": 0, "maximum": 4294967294}},
+      "description": "Opt-in local ConfigOwner OP03 endpoint for the VMware LAN fixture."
+    },
+    "mx05": {
+      "type": "object", "additionalProperties": false,
+      "required": ["endpoint_directory", "secret_key_file", "public_key_file", "server_key_file"],
+      "properties": {
+        "endpoint_directory": {"$ref": "#/definitions/path"},
+        "secret_key_file": {"$ref": "#/definitions/path"},
+        "public_key_file": {"$ref": "#/definitions/path"},
+        "server_key_file": {"$ref": "#/definitions/path"}
+      },
+      "description": "Optional MX05 LAB Manager-config IPC peer. Requires the MX05 LAB build option."
+    },
+    "ota_upload": {
+      "type": "object", "additionalProperties": false,
+      "required": ["socket", "uid"],
+      "properties": {"socket": {"$ref": "#/definitions/path"}, "uid": {"type": "integer", "minimum": 0, "maximum": 4294967295}},
+      "description": "Optional RL10 extension, accepted only when the OTA ingress target is built. Not part of PL10 capabilities acceptance."
+    }
+  },
+  "allOf": [{"if": {"required": ["op03"]}, "then": {"required": ["lan"], "properties": {"listen_port": {"const": 443}}}}],
+  "if": {"required": ["lan"]},
+  "then": {
+    "properties": {"origin": {"pattern": "^https://([0-9]{1,3}\\.){3}[0-9]{1,3}(:[1-9][0-9]{0,4})?$"}},
+    "not": {"anyOf": [{"required": ["mx05"]}, {"required": ["ota_upload"]}]}
+  },
+  "else": {"properties": {"origin": {"pattern": "^https://(localhost|127\\.0\\.0\\.1):[1-9][0-9]{0,4}$"}}},
+  "definitions": {"path": {"type": "string", "pattern": "^/", "minLength": 2}},
+  "description": "Default Linux loopback. Opt-in LAN requires an active interface with the exact unicast IPv4, binding to that interface, matching HTTPS origin and server certificate IP SAN. Backend also enforces idle <= TTL, unsigned JSON representation, duplicate-key rejection, bounded private input and TLS validity."
+}

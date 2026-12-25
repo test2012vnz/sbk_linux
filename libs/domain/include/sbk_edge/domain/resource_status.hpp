@@ -20,6 +20,7 @@ struct ResourceStatus {
     MonotonicTime observed_at{};
     std::optional<MonotonicTime> last_progress_at;
     std::optional<LinkState> simulated_link;
+    std::optional<EthernetObservation> ethernet{};
 };
 
 struct StatusUpdate {

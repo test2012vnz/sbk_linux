@@ -1,0 +1,20 @@
+Port 22
+ListenAddress 127.0.0.1
+ListenAddress ::1
+Include /run/sbk-edge-lab/sshd-listen.conf
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+PermitEmptyPasswords no
+UsePAM no
+PubkeyAuthentication yes
+AllowUsers sbk-maint
+AuthorizedKeysFile /data/maintenance/authorized_keys /data/os/console-auth/lab-authorized_keys
+HostKey /data/os/ssh/ssh_host_ed25519_key
+HostKey /data/os/ssh/ssh_host_rsa_key
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+PermitTunnel no
+Subsystem sftp /usr/libexec/sftp-server

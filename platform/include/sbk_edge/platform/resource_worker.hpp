@@ -9,6 +9,7 @@ struct ProbeResult {
     domain::Availability availability{domain::Availability::unknown};
     std::optional<domain::ResourceErrorCode> error;
     std::optional<domain::LinkState> simulated_link;
+    std::optional<domain::EthernetObservation> ethernet{};
 };
 
 // Called only by the owning worker, outside state locks. Implementations must

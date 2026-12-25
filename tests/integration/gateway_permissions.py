@@ -59,7 +59,7 @@ def stage_native_inputs(root, executables, hardware, profiles):
     return binaries, hardware_path, profile_paths
 
 
-def prepare(info, deployment, provision_script, supervisor_script):
+def prepare(info, deployment, provision_script, supervisor_script, *, manager_stores=None):
     if os.geteuid() != 0:
         raise RuntimeError("credential fixture requires isolated Linux root")
     supervisor = module(supervisor_script, "credential_supervisor")
@@ -123,8 +123,15 @@ def prepare(info, deployment, provision_script, supervisor_script):
     network_vault = directory("network-keys", "net-agent")
     for name in ("network.secret", "network.public", "server.public"):
         key(manager_keys / name, "network-keys", name, "net-agent")
+    if manager_stores is not None:
+        if set(manager_stores) != {"store", "polling_store"}:
+            raise ValueError("explicit COW Manager stores required")
+        for path in manager_stores.values():
+            value = path.lstat()
+            if not path.is_absolute() or not stat.S_ISDIR(value.st_mode) or value.st_uid != 21001 or value.st_gid != 21001 or stat.S_IMODE(value.st_mode) != 0o700:
+                raise ValueError("existing COW Manager store identity")
     for name in ("store", "polling-store"):
-        info["paths"][name] = directory(name, "manager")
+        info["paths"][name] = manager_stores[name.replace("-", "_")] if manager_stores is not None else directory(name, "manager")
     if info.get("time_service"):
         info["time_policy_store"] = directory("time-store", "manager")
         manager_input = json.loads(Path(deployment["services"][0]["command"][-1]).read_text())
@@ -199,7 +206,7 @@ def verify(info, state):
     for name, forbidden, flags in (("connector", target / "manager-keys/server.secret", os.O_RDONLY),
                              ("runtime", target / "connector-keys/connector.secret", os.O_RDONLY),
                              ("manager", target / "archive/evn.db", os.O_WRONLY | os.O_APPEND),
-                             ("connector", target / "polling-store/not-authorized.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL)):
+                             ("connector", info["paths"]["polling-store"] / "not-authorized.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL)):
         credential = identities[name]
         code = 'import os,sys\ntry:\n os.open(sys.argv[1],int(sys.argv[2]))\nexcept PermissionError: sys.exit(0)\nsys.exit(1)'
         child = subprocess.run([sys.executable, "-B", "-c", code, str(forbidden), str(flags)], preexec_fn=lambda: info["credential_module"].enter_credentials(credential),

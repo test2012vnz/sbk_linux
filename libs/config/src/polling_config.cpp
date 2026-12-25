@@ -13,8 +13,8 @@ namespace sbk::edge::config {
 namespace {
 using Json = nlohmann::json;
 void require(bool value) { if (!value) { throw std::invalid_argument("invalid_polling_document"); } }
-Json parse(std::string_view bytes) {
-    require(bytes.size() <= polling_document_max_bytes);
+Json parse(std::string_view bytes, std::size_t byte_limit = polling_document_max_bytes) {
+    require(bytes.size() <= byte_limit);
     std::vector<std::set<std::string>> keys;
     try { return Json::parse(bytes, [&](int depth, Json::parse_event_t event, Json& value) {
         require(depth <= 16);
@@ -90,11 +90,18 @@ const PollingProfile& PollingProfileCatalog::find(std::string_view id, std::uint
     if (found == profiles_.end()) { throw std::invalid_argument("unknown_polling_profile"); }
     return *found;
 }
-std::string validate_polling_document(std::string_view bytes, const domain::HardwareProfile& hardware,
-    const PollingProfileCatalog& catalog) {
-    auto document = parse(bytes);
+std::size_t polling_device_limit(const domain::HardwareProfile& hardware, PollingFormat format) {
+    if (format == PollingFormat::v1) { return polling_v1_max_devices; }
+    require(hardware.inventory().environment == domain::Environment::lab);
+    return std::min({polling_v2_lab_max_devices, northbound::max_evn_sources,
+        static_cast<std::size_t>(hardware.inventory().resource_limits.max_configured_devices)});
+}
+namespace {
+std::string validate_polling_json(Json document, const domain::HardwareProfile& hardware,
+    const PollingProfileCatalog& catalog, PollingFormat format) {
     fields(document, {"schema_version", "poll_interval_ms", "max_age_ms", "max_skew_ms", "tcp_endpoints", "devices"});
-    require(number(document.at("schema_version"), 1, 1) == 1);
+    const auto schema = format == PollingFormat::v2_lab ? 2U : 1U;
+    require(number(document.at("schema_version"), schema, schema) == schema);
     (void)number(document.at("poll_interval_ms"), 100, 1000);
     const auto age = number(document.at("max_age_ms"), 100, 5000);
     const auto skew = number(document.at("max_skew_ms"), 0, age);
@@ -108,7 +115,8 @@ std::string validate_polling_document(std::string_view bytes, const domain::Hard
         const auto port = static_cast<std::uint16_t>(number(item.at("port"), 1, UINT16_MAX));
         require(addresses.emplace(item.at("address").get<std::string>(), port).second);
     }
-    require(document.at("devices").is_array() && !document.at("devices").empty() && document.at("devices").size() <= 32);
+    require(document.at("devices").is_array() && !document.at("devices").empty() &&
+        document.at("devices").size() <= polling_device_limit(hardware, format));
     std::set<std::uint32_t> ids;
     std::set<std::tuple<std::string, std::string, std::uint8_t>> stations;
     std::vector<northbound::EvnPowerSource> sources;
@@ -152,16 +160,30 @@ std::string validate_polling_document(std::string_view bytes, const domain::Hard
     require(result.size() <= polling_document_max_bytes);
     return result;
 }
+}
+std::string validate_polling_document(std::string_view bytes, const domain::HardwareProfile& hardware,
+    const PollingProfileCatalog& catalog, PollingFormat format) {
+    return validate_polling_json(parse(bytes), hardware, catalog, format);
+}
+std::string validate_stored_polling_v2(std::string_view bytes, const domain::HardwareProfile& hardware,
+    const PollingProfileCatalog& catalog) {
+    return validate_polling_json(parse(bytes, polling_generation_max_bytes), hardware, catalog, PollingFormat::v2_lab);
+}
 std::string resolve_polling_document(std::string_view bytes, const domain::HardwareProfile& hardware,
-    const PollingProfileCatalog& catalog, std::span<const PollingPortBinding> bindings, std::uint64_t revision) {
-    require(revision != 0 && bindings.size() == hardware.inventory().rs485_ports.size());
-    auto document = parse(validate_polling_document(bytes, hardware, catalog));
+    const PollingProfileCatalog& catalog, std::span<const PollingPortBinding> bindings, std::uint64_t revision,
+    PollingFormat format) {
+    require(revision != 0 && bindings.size() <= hardware.inventory().rs485_ports.size());
+    auto document = parse(validate_polling_document(bytes, hardware, catalog, format));
     auto serial = Json::array();
     std::set<std::string> ids;
     for (const auto& binding : bindings) {
         require(ids.insert(binding.port_id).second && binding.path.is_absolute() &&
             std::ranges::any_of(hardware.inventory().rs485_ports, [&](const auto& port) { return port.id == binding.port_id; }));
         serial.push_back({{"port_id", binding.port_id}, {"path", binding.path.string()}});
+    }
+    for (const auto& port : hardware.inventory().rs485_ports) { require(!port.required || ids.contains(port.id)); }
+    for (const auto& device : document.at("devices")) {
+        require(device.at("transport") != "rtu" || ids.contains(device.at("endpoint").get<std::string>()));
     }
     document["rs485"] = std::move(serial);
     document["site_revision"] = revision;

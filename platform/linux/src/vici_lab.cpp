@@ -29,18 +29,23 @@ constexpr std::size_t max_depth = 8;
 constexpr std::size_t max_value = 1024;
 constexpr std::size_t max_events = 8;
 
-bool trusted(const std::filesystem::path& path, bool directory) {
+bool trusted(const std::filesystem::path& path, bool directory, bool managed) {
     struct stat info{};
-    return ::lstat(path.c_str(), &info) == 0 && info.st_uid == 0 &&
-        (directory ? S_ISDIR(info.st_mode) && (info.st_mode & 0777) == 0700 :
-                     S_ISSOCK(info.st_mode) && (info.st_mode & 0007) == 0);
+    if (::lstat(path.c_str(), &info) || info.st_uid != 0) { return false; }
+    if (managed) {
+        return info.st_gid == ::getegid() && (info.st_mode & 07777) == (directory ? 0750 : 0660) &&
+            (directory ? S_ISDIR(info.st_mode) : S_ISSOCK(info.st_mode));
+    }
+    return directory ? S_ISDIR(info.st_mode) && (info.st_mode & 0777) == 0700 :
+        S_ISSOCK(info.st_mode) && (info.st_mode & 0007) == 0;
 }
 
-int trusted_peer(int socket, NamespaceId target) {
+int trusted_peer(int socket, NamespaceId target, ManagedViciPeer managed) {
     ucred peer{};
     socklen_t length = sizeof(peer);
     if (::getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 || length != sizeof(peer) ||
         peer.uid != 0 || peer.pid <= 1) { return 0; }
+    if (managed.pid) { return peer.pid == managed.pid ? peer.pid : 0; }
     const auto path = "/proc/" + std::to_string(peer.pid) + "/ns/net";
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) { return 0; }
@@ -283,16 +288,26 @@ bool permitted(const Continue& live) noexcept {
 }  // namespace
 
 struct ViciLab::Impl {
-    Impl(NamespaceId value, std::filesystem::path endpoint) : target(value), path(std::move(endpoint)) {}
-    ~Impl() { if (pidfd >= 0) { ::close(pidfd); } }
+    Impl(NamespaceId value, std::filesystem::path endpoint, ManagedViciPeer provisioned)
+        : target(value), path(std::move(endpoint)), managed(provisioned) {
+        if (managed.pid) {
+            managed.pidfd = ::fcntl(provisioned.pidfd, F_DUPFD_CLOEXEC, 3);
+            if (managed.pidfd < 0) { throw std::runtime_error("VICI daemon descriptor"); }
+        }
+    }
+    ~Impl() {
+        if (pidfd >= 0) { ::close(pidfd); }
+        if (managed.pid) { ::close(managed.pidfd); }
+    }
 
     bool pin_peer(int socket, int pid) {
         if (process_live(pidfd)) { return pid == peer; }
         if (process_epoch == std::numeric_limits<std::uint64_t>::max()) { return false; }
-        const int pinned = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));
+        const int pinned = managed.pid ? ::fcntl(managed.pidfd, F_DUPFD_CLOEXEC, 3) :
+            static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));
         if (pinned < 0) { return false; }
         pollfd endpoint{socket, POLLRDHUP, 0};
-        if (trusted_peer(socket, target) != pid || !process_live(pinned) || ::poll(&endpoint, 1, 0) != 0) {
+        if (trusted_peer(socket, target, managed) != pid || !process_live(pinned) || ::poll(&endpoint, 1, 0) != 0) {
             ::close(pinned);
             return false;
         }
@@ -374,6 +389,7 @@ struct ViciLab::Impl {
 
     NamespaceId target;
     const std::filesystem::path path;
+    ManagedViciPeer managed;
     davici_conn* conn{};
     int fd{-1};
     int peer{}, pidfd{-1};
@@ -382,8 +398,8 @@ struct ViciLab::Impl {
     bool request_active{};
 };
 
-ViciLab::ViciLab(NamespaceId target, std::filesystem::path socket)
-    : impl_(std::make_unique<Impl>(target, std::move(socket))) {}
+ViciLab::ViciLab(NamespaceId target, std::filesystem::path socket, ManagedViciPeer peer)
+    : impl_(std::make_unique<Impl>(target, std::move(socket), peer)) {}
 
 ViciLab::~ViciLab() { disconnect(); }
 
@@ -403,13 +419,14 @@ bool ViciLab::connect(const Continue& live) {
     address.sun_family = AF_UNIX;
     const auto& path = state.path.native();
     if (!state.path.is_absolute() || path.size() >= sizeof(address.sun_path) || path.find('\0') != std::string::npos ||
-        !trusted(state.path.parent_path(), true) || !trusted(state.path, false) ||
+        (state.managed.pid && !process_live(state.managed.pidfd)) ||
+        !trusted(state.path.parent_path(), true, state.managed.pid != 0) || !trusted(state.path, false, state.managed.pid != 0) ||
         state.epoch_counter == std::numeric_limits<std::uint64_t>::max()) { return false; }
     std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) { return false; }
     const int peer = ::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0
-        ? trusted_peer(fd, state.target) : 0;
+        ? trusted_peer(fd, state.target, state.managed) : 0;
     if (peer == 0 || !live() || !state.pin_peer(fd, peer) ||
         davici_connect_socket(fd, Impl::watch, &state, &state.conn) != 0) {
         ::close(fd);

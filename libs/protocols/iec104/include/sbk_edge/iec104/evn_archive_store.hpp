@@ -69,7 +69,10 @@ public:
     // Creates lineage only for an empty new DB. Existing legacy DBs stay
     // unverified; failure to obtain a new ID never falls back to legacy.
     [[nodiscard]] ArchiveError open(const std::filesystem::path&, EvnArchiveStation, ArchiveLimits, ArchiveLineageSource&);
-    [[nodiscard]] ArchiveError append(std::span<const EvnArchiveSample>, std::uint64_t expire_before_utc_ms);
+    // Distinguishes logical row backpressure from SQLite's physical quota and
+    // sequence exhaustion. Existing callers still receive ArchiveError::quota.
+    [[nodiscard]] ArchiveError append(std::span<const EvnArchiveSample>, std::uint64_t expire_before_utc_ms,
+                                      bool* record_limit_reached = nullptr);
     [[nodiscard]] ArchiveError head(std::optional<EvnArchiveSample>&);
     // An ACK for a sequence pruned by retention finishes with expired and
     // leaves the persisted cursor where it was.

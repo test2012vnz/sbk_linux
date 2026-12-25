@@ -64,10 +64,20 @@ boot/selection resolver sau này mới quyết định BranchId của source. Fi
 còn phải validate exact version/profile/schema/namespace trước ready; empty root
 không được biến thành default config của một selected branch.
 
-Factory này chưa resolve actual slot/release/job/reset, chưa tạo writer-floor
-lease và không thay branch_proof_required của updater. Global retained reset,
-complete-reference GC, registry compaction và reservation toàn OTA job còn mở.
+Factory nhận identity từ transaction Manager registry và giữ lock trước khi
+tách thư mục. Resolver và Root owner xác minh actual slot/release/job/reset
+và quyền thu hồi trước khi gọi. Global retained reset vẫn có kế hoạch riêng.
 R9 frozen artifacts không chứa code này; không nhận native pass là boot/HIL pass.
+
+## Thu hồi branch theo checkpoint
+
+Manager giữ identity của container, khóa, thư mục branch và khóa con trong
+registry đã commit. Factory đổi tên branch sang `<id>.retiring` và sync
+container trước khi xóa. Nó kiểm cây còn lại theo giới hạn depth, số mục,
+cùng device và dưới lock gốc. Chỉ xóa khóa sau khi dọn và sync dữ liệu,
+rồi sync container sau khi gỡ tên thư mục. Trạng thái `.retiring` tính
+quota và chặn cấp thư mục mới. Startup vẫn có thể mở hai branch giữ lại.
+Tệp symlink, lock đang dùng và inode thay làm thu hồi dừng.
 
 ## Checkpoint
 

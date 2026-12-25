@@ -29,6 +29,14 @@
 - Validate kiểu, giới hạn, ID trùng, binding, adapter và tài nguyên thực trước apply. Thiếu tài nguyên required phải chặn chức năng phụ thuộc; không tự thay topology bằng default rồi điều khiển.
 - Thay topology đang chạy phải theo maintenance/restart và có recovery. Mock adapter chỉ được dùng trong profile test khai báo rõ; không fallback ngầm từ driver thật sang mock.
 
+### 3.1 Ngân sách flash và RAM của firmware đích
+
+- **Flash tối đa 256 MB (256.000.000 byte).** Cả file nạp hoàn chỉnh `update.img` và toàn bộ layout trên flash phải nằm trong trần này. Tính từ đầu thiết bị đến hết vùng dành cho bootloader, các slot, userdata, staging OTA, archive B8 và bảng phân vùng dự phòng nếu có.
+- **RAM tối đa 256 MiB (268.435.456 byte)** theo profile RAM 256 hiện có. Ở checkpoint tích hợp, chạy firmware với trần RAM này và ghi mức `MemAvailable` thấp nhất cùng kết quả kiểm OOM khi boot, chạy tải dịch vụ và thực hiện các ca OTA/B8 thuộc phạm vi. Ngân sách là của toàn hệ thống, gồm kernel, dịch vụ, tmpfs và bộ đệm OTA.
+- Khi bàn giao firmware để nạp, ghi số byte của file nạp, số byte layout và môi trường đo RAM. Ảnh vượt trần hoặc thiếu bằng chứng phải ghi rõ trạng thái. Ngoại lệ tài nguyên chỉ áp dụng cho lượt bench được người dùng duyệt cụ thể và phải ghi ngay khi bàn giao ảnh.
+
+[Ngân sách flash](docs/boards/sbk-edge-horus/flash-256mb-budget.md) · [Checkpoint kiểm RAM](docs/development/testing-checkpoints.md).
+
 ## 4 Kiến trúc và quyền sở hữu
 
 - Core/domain/control/protocol không phụ thuộc SDK hãng hoặc API ESP-IDF. Truy cập hệ điều hành và phần cứng qua platform adapter có contract kiểm thử được.
@@ -86,7 +94,15 @@
 - Cập nhật tài liệu kỹ thuật theo mục 11. Chỉ chạy lại/mở rộng test khi thay đổi hoặc kết quả mới cần đến.
 - Áp dụng [checkpoint kiểm thử](docs/development/testing-checkpoints.md): vòng sửa nhỏ CP0 chỉ incremental build và test trực tiếp; CP1 kiểm component; CP2 kiểm tích hợp; CP3 mới chốt full Debug/Release/ASan/TSan theo phạm vi. Không chạy full matrix sau mỗi chỉnh sửa nhỏ.
 - Dùng lại kết quả khi source/schema/fixture/dependency/toolchain/flags liên quan không đổi. Thay đổi chỉ Markdown kiểm nội dung/link/diff, không tự build/CTest lại. Lỗi memory/race hoặc thay đổi boundary có thể yêu cầu nâng mức kiểm tương ứng.
+- Cuối mỗi checkpoint, sau khi build/test đã kết thúc và bằng chứng đã lưu, dọn tệp rác, tệp tạm và đầu ra bỏ dở do lần chạy tạo ra trên Windows và Linux build mirror nếu có. Xác minh đường dẫn và nguồn gốc trước khi xóa. Giữ bằng chứng nghiệm thu, artifact còn tham chiếu và build/cache còn dùng cho lượt incremental.
 - Cập nhật [SESSION.md](SESSION.md) ở mỗi checkpoint để lưu scope đã duyệt, kết quả, commit/CI và bước tiếp theo; session không thay technical docs hoặc evidence nghiệm thu.
+
+### 10.1 Rút ngắn vòng phát triển
+
+- Chọn đường triển khai có tổng thời gian ngắn nhất trong phạm vi đã duyệt. Kiểm sớm đúng nguồn, target, ABI, nguồn lực và thiết bị cần dùng trước bước tốn thời gian. Khi có lỗi, tái hiện bằng ca nhỏ nhất và dừng các bước phụ thuộc vào kết quả lỗi.
+- Gom thay đổi liên quan vào một vòng build tăng dần theo nhóm target. Giữ build tree và cache còn hợp lệ. Dùng lại artifact đã xác minh nếu các đầu vào liên quan khớp. Sau khi sửa lỗi, chạy lại ca lỗi và các ca bị tác động trước khi chốt checkpoint.
+- Chuẩn bị fixture, lệnh chạy và nơi lưu bằng chứng trong lúc build. Làm song song các việc độc lập khi đủ tài nguyên. Chạy tuần tự khi dùng chung board hoặc khi các guest có thể làm sai phép đo timing, RAM hay health. Phối hợp một người điều khiển board tại một thời điểm.
+- Với firmware, đo kích thước và kiểm đầu vào trước khi ký. Dùng cùng bộ ký và hash đã chốt cho các ca liên quan. Lưu lệnh, hash, kết quả và bước còn mở để phiên sau tiếp tục đúng mốc. Giữ đầy đủ các bước xác minh chữ ký, tương thích, sao lưu/phục hồi và kiểm trên target theo phạm vi nghiệm thu.
 
 ## 11 Đồng bộ tài liệu kỹ thuật với mã nguồn
 

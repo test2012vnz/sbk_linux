@@ -1,4 +1,6 @@
 #include <sbk_edge/ipc/manager_config/codec.hpp>
+#include <limits>
+#include <time.h>
 #include <sbk_edge/config/site_config_loader.hpp>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -8,6 +10,14 @@
 #include <stdexcept>
 
 namespace sbk::edge::ipc::manager_config {
+Result<ProfileHash> wan_etag(const Version& version, const ProfileHash& hardware) noexcept {
+    try {
+        // JSON array gives fixed field order and disambiguates lengths.
+        const auto bytes = nlohmann::json::array({"sbk.wan.etag.v1", version.store, version.binding,
+            version.epoch, version.revision, version.generation, hardware}).dump();
+        return polling_document_digest(bytes);
+    } catch (...) { return {{}, CodecError::invalid_message}; }
+}
 Result<ProfileHash> polling_document_digest(std::string_view bytes) noexcept {
     ProfileHash hash{};
     unsigned length{};
@@ -175,9 +185,28 @@ const Network* ethernet(const Projection& p) noexcept {
     if (const auto* v2 = std::get_if<NetworkV2>(&p.payload)) { return &v2->ethernet; }
     return std::get_if<Network>(&p.payload);
 }
+void expire_network_leases(NetworkObservation& observation) noexcept {
+    constexpr auto ns_per_second = 1'000'000'000LL;
+    timespec clock{};
+    const bool usable = ::clock_gettime(CLOCK_BOOTTIME, &clock) == 0 && clock.tv_sec >= 0 &&
+        clock.tv_sec < std::numeric_limits<std::int64_t>::max() / ns_per_second;
+    const auto now = usable ? clock.tv_sec * ns_per_second + clock.tv_nsec : 0;
+    std::erase_if(observation.ports, [&](const auto& port) {
+        return port.lease_until_boot_ns && (!usable || *port.lease_until_boot_ns <= now);
+    });
+    if (observation.dns && observation.dns->source_port_id &&
+        std::none_of(observation.ports.begin(), observation.ports.end(), [&](const auto& port) {
+            return port.id == *observation.dns->source_port_id;
+        })) { observation.dns.reset(); }
+}
 std::string_view required_reply_feature(const Payload& payload) noexcept {
+    if (std::holds_alternative<WanOperationReply>(payload)) { return wan_operation_v1; }
+    if (std::holds_alternative<NetworkPolicyProofAck>(payload)) { return network_policy_proof_v1; }
+    if (std::holds_alternative<NetworkObservationView>(payload) ||
+        std::holds_alternative<NetworkObservationAck>(payload)) { return network_observed_v1; }
     if (const auto* branch=std::get_if<BranchReply>(&payload)) { return source_maintenance_action(branch->action)?source_maintenance_v1:config_branches_v1; }
     if (std::holds_alternative<ArchiveCatalogReply>(payload)) { return archive_catalog_v1; }
+    if (std::holds_alternative<AlarmView>(payload) || std::holds_alternative<AlarmAckReply>(payload)) { return mx05_alarms_v1; }
     if (const auto* catalog = std::get_if<ConfigCatalog>(&payload)) {
         if (catalog->inventory) { return storage_inventory_v1; }
         return catalog->owner == CatalogOwner::time_policy ? time_policy_catalog_v1 : config_catalog_read_v1;

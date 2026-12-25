@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-09",
+  "target": "sbk-edge-horus",
+  "bsp": "Linux 6.1.118 R1",
+  "build_id": "linux61-r1-base-04",
+  "vm": "Ubuntu 22.04 x86_64",
+  "artifact": "build/boards/sbk-edge-horus/artifacts/linux61-r1-base-04/sbk-edge-horus-linux61-r1-base-04-update.img",
+  "bytes": 1974387274,
+  "sha256": "b70da702f839ef2616970cc0ef94e060811aee522117b2ec7a0c36bae5895f0e",
+  "windows_reread_sha256_verified": true,
+  "input_archives_locked": 8,
+  "vendor_md5_match_count": 8,
+  "bsp_lock_sha256": "2605c04a48734d42d4203ef3ed406da81dc005392b4920d127c316ad46ceff91",
+  "repo_head": "3a1c9883efe793295b02ecaf19fe3f959c66543f",
+  "rootfs_origin": "vendor-prebuilt-with-built-modules-and-horus-hostname",
+  "rootfs_hostname": "sbk-edge-horus",
+  "rootfs_modules_release": "6.1.118",
+  "rootfs": {
+    "bytes": 1701838848,
+    "sha256": "da90d2866179d48a3ba6fbf5def1d283ffbf9187bfc3e4df0768ad5bc7106019"
+  },
+  "boot_kernel": {
+    "bytes": 47864320,
+    "sha256": "2161407518e41ec0e05caf92607c47879c910fbfb3ff2676701f2af0016240da"
+  },
+  "boot_dtb": {
+    "bytes": 158203,
+    "sha256": "747f700782d41df3843f72a80cd204b179293752f0a27b6725235ebf3fff9070"
+  },
+  "checks": {
+    "rockchip_rkfw_unpacked": true,
+    "component_sha256_match": true,
+    "package_entries_match": true,
+    "boot_fit_kernel_dtb_match": true,
+    "recovery_fit_kernel_dtb_ramdisk_match": true,
+    "rootfs_e2fsck_pass": true,
+    "parameter_sha256": "19a2e757331872c70a9d91840b74e58b6e5be092c7b583d6ccdfd2d5f5479411",
+    "vendor_reference_parameter_sha256": "19a2e757331872c70a9d91840b74e58b6e5be092c7b583d6ccdfd2d5f5479411",
+    "existing_python_suite_passed": 45,
+    "temporary_mounts_removed": true
+  },
+  "test_scope": "VM build and artifact verification, no board boot test",
+  "vm_free_bytes_after_build": 102180823040
+}

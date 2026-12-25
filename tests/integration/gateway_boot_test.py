@@ -71,14 +71,22 @@ class Gateway:
             assert time.monotonic() < deadline, (service, line, self.snapshot(), list(self.events)[-20:])
 
 
-def launch(info, start, supervisor_script, network_ready=None, reset=False, provision_script=None,
-           health_reporting=False, time_service=False, update_lab=None, failure_observer=None):
-    """Launch the shared composition without running any fault/test scenario."""
+def prepare_services(info, supervisor_script, reset=False, provision_script=None,
+                     health_reporting=False, time_service=False, update_lab=None, cow_startup=None):
+    """Prepare service inputs without starting owners or changing COW selection."""
     root = info["root"]
     info["injected_connector_restarts"] = 0
     manager_file, state_file, deployment = (root / name for name in ("manager.json", "services-status.json", "services.json"))
     maintenance_file = root / "maintenance.json"
     manager_settings = dict(info["manager_settings"])
+    manager_stores = None
+    if cow_startup is not None:
+        if not (provision_script and health_reporting and time_service):
+            raise ValueError("COW health composition requires explicit provisioning, health and time")
+        for name in ("store", "polling_store", "polling_factory", "config_branches"):
+            manager_settings[name] = cow_startup[name]
+        info["manager_settings"]["polling_factory"] = cow_startup["polling_factory"]
+        manager_stores = {name: Path(cow_startup[name]) for name in ("store", "polling_store")}
     if update_lab is not None:
         if provision_script is None:
             raise ValueError("catalog gateway requires explicit service provisioning")
@@ -108,14 +116,27 @@ def launch(info, start, supervisor_script, network_ready=None, reset=False, prov
         deployment_config["maintenance_file"] = str(maintenance_file)
     if provision_script is not None:
         from gateway_permissions import prepare
-        prepare(info, deployment_config, provision_script, supervisor_script)
+        prepare(info, deployment_config, provision_script, supervisor_script, manager_stores=manager_stores)
+    if cow_startup is not None:
+        deployment_config["services"][0]["command"][1] = "run-config-cow"
+        manager_file.chmod(0o600)
     if health_reporting:
         deployment_config["health"] = {"stable_ms": 500}
         for service in deployment_config["services"]:
             service["health"] = {"component": service["id"], "timeout_ms": 3000}
     deployment.write_text(json.dumps(deployment_config))
+    deployment.chmod(0o600)
     state_file.unlink(missing_ok=True)
-    child = start(sys.executable, "-B", supervisor_script, deployment)
+    return deployment, state_file
+
+
+def launch(info, start, supervisor_script, network_ready=None, reset=False, provision_script=None,
+           health_reporting=False, time_service=False, update_lab=None, failure_observer=None, cow_startup=None):
+    """Launch the shared composition without running any fault/test scenario."""
+    deployment, state_file = prepare_services(info, supervisor_script, reset, provision_script,
+        health_reporting, time_service, update_lab, cow_startup)
+    arguments = ("--cow-run-services", deployment) if cow_startup is not None else (deployment,)
+    child = start(sys.executable, "-B", supervisor_script, *arguments)
     gateway = Gateway(child, state_file)
     try:
         gateway.wait(lambda state: state.get("manager", {}).get("ready"))
@@ -378,6 +399,9 @@ def boot(info, start, supervisor_script, network_ready=None, observe=None, reboo
 
 
 if __name__ == "__main__":
+    optional_field = '--optional-field-offline' in sys.argv
+    if optional_field:
+        sys.argv.remove('--optional-field-offline')
     update_lab = None
     if "--update" in sys.argv:
         index = sys.argv.index("--update")
@@ -416,6 +440,22 @@ if __name__ == "__main__":
                 ota_health_probe = next(extra)
             if update_lab is not None:
                 update_lab = next(extra)
+        if optional_field:
+            if not (reset and provision and health) or (ota_health_probe or update_lab or time_service):
+                raise ValueError('optional field outage requires its own provisioned native LAB')
+            from gateway_ota_trial_faults import optional_field_outage
+            from gateway_persistence_test import stop
+
+            def check_field(info, start):
+                gateway, _ = launch(info, start, supervisor, reset=True, health_reporting=True,
+                                    provision_script=supervisor.with_name('sbk-edge-provision.py'))
+                try:
+                    return optional_field_outage(gateway, info, binaries[-1])
+                finally:
+                    stop(gateway)
+
+            print(json.dumps(exercise(*binaries, hardware, root, profiles_override=profiles, bootstrap=check_field)))
+            sys.exit(0)
         print(json.dumps(exercise(*binaries, hardware, root, profiles_override=profiles, bootstrap=lambda info, start: boot(info, start, supervisor, reset=reset,
             provision_script=supervisor.with_name("sbk-edge-provision.py") if provision else None, health_reporting=health, time_service=time_service,
             ota_health_probe=ota_health_probe, update_lab=update_lab))))

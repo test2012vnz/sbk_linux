@@ -1,0 +1,6 @@
+#!/bin/sh
+# Only IPv4 lifecycle events; selectors and bindings come from the lab policy.
+case "${2-}" in
+    up|down|dhcp4-change|reapply)
+        exec /usr/bin/timeout 25 /usr/libexec/sbk-edge/lab-ssh-listen.sh --event ;;
+esac

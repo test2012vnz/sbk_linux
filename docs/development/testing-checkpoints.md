@@ -34,6 +34,27 @@ việc giảm tần suất kiểm không bỏ các điều kiện nghiệm thu c
 trước khi đổi chính sách được thu kết quả và tái sử dụng nếu inputs liên quan còn
 khớp, không hủy/restart chỉ để đổi tên checkpoint.
 
+### Rút ngắn đường kiểm tích hợp trên VMware
+
+1. Pin source closure và artifact đầu vào một lần cho checkpoint. Có thể build
+   native và ARM64 song song khi dùng cache riêng và snapshot chỉ đọc, với số
+   job phù hợp RAM. Chỉ ký khi CP1 và hash parity đã đạt. R15 dùng cách này,
+   lệnh ARM64 sau gate native chỉ kiểm build incremental đã hoàn tất.
+2. Khi một QEMU đang chạy, chuẩn bị độc lập oracle, manifest và regression của
+   gate kế tiếp trong overlay riêng. Giữ payload/source mirror đã pin cho
+   guest hiện tại. Với r15, nhóm kiểm witness dữ liệu đã được chạy trong
+   sandbox native riêng khi QEMU vẫn dùng payload cũ.
+3. Runner tự nối các bước phụ thuộc khi checkpoint trước đạt. Dùng lại signed
+   bytes, kết quả component và state branch đã xác minh nếu chúng thật sự cùng
+   input/flags/profile. Khi cần nhánh kiểm thử mới, chỉ copy ảnh đã dừng,
+   đối chiếu parent hash trước/sau và giữ một owner ghi mỗi ảnh. Khi fail,
+   lưu phase cuối, timestamp, provenance và readback. Khoanh đúng file hoặc
+   boundary cần sửa trước khi dựng lại cohort.
+4. Đưa thời gian từng pha, điều kiện PASS thực và gate còn thiếu vào báo cáo
+   chung của Admin Coordinator. Dọn tệp chuyển, scratch và ảnh hết tham chiếu
+   ngay sau khi bằng chứng được lưu. Giữ cache và ảnh vẫn được dùng cho nhánh
+   kế tiếp để tránh build, ký hoặc cài lại cùng nội dung.
+
 ## Các mức kiểm thử
 
 | Mức | Khi chạy | Kiểm tra cần làm | Điều kiện qua mốc |
@@ -91,6 +112,13 @@ CP3 dùng các preset đầy đủ tại [linux-build.md](linux-build.md). Nếu
 Ghi checkpoint, phạm vi file/component, source commit hoặc input hash, lệnh, kết quả và test chưa chạy trong [SESSION.md](../../SESSION.md). Kết quả cũ chỉ dùng lại khi source, schema, fixture, dependency, compiler/flags và môi trường liên quan vẫn khớp. Một test subset pass chỉ chứng minh subset; không gắn nhãn 280/280 cho vòng CP0.
 
 Sau khi test đã pass, chỉ chạy lại hoặc mở rộng khi có source/input thay đổi, lỗi mới hoặc nghi vấn chưa được giải quyết. Tài liệu hoặc ghi kết quả CI không làm mất hiệu lực evidence source. Không lặp stress/performance/ptrace probe ở mọi vòng; dùng khi thay đúng behavior hoặc có dấu hiệu regression.
+
+## Dọn dẹp sau checkpoint
+
+1. Khi các tiến trình build/test của checkpoint đã kết thúc, lưu log, báo cáo, manifest và checksum cần cho nghiệm thu hoặc điều tra lỗi.
+2. Rà đầu ra do lần chạy tạo trên Windows và Linux build mirror nếu có. Xóa theo đường dẫn đã xác minh các tệp tạm, fixture còn sót, tải xuống dang dở và bản sao dùng một lần đã hết mục đích.
+3. Giữ source, dữ liệu của người dùng, artifact còn tham chiếu và build/cache dùng cho lần kiểm incremental tiếp theo. Dọn theo danh sách cụ thể, tránh clean cả cây build vì một checkpoint đã xong.
+4. Kiểm lại kết quả dọn dẹp. Ghi trong [SESSION.md](../../SESSION.md) nếu việc dọn làm thay đổi đường dẫn artifact hoặc đầu vào của bước tiếp theo.
 
 ## Checkpoint hiện tại và CI
 

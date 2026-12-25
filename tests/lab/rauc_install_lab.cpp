@@ -4,6 +4,8 @@
 #include "rauc_install_support.hpp"
 #include "rauc_install_guard.hpp"
 #include "rauc_candidate_reader.hpp"
+#include "rauc_config_install.hpp"
+#include "rauc_config_reservation.hpp"
 #include "rauc_health_capacity.hpp"
 #include <charconv>
 #include <grp.h>
@@ -30,6 +32,38 @@ namespace candidate_wire = sbk::edge::candidate_reader_wire;
 namespace generation_record = sbk::edge::rauc_install_record;
 namespace generation_journal = sbk::edge::rauc_install_journal;
 namespace generation_guard = sbk::edge::rauc_install_guard;
+namespace branch=sbk::edge::rauc_config_branch_writer;
+namespace journal_slots=sbk::edge::rauc_journal_slots;
+
+std::shared_ptr<journal_slots::Retained> read_history(const Json& scope,int directory,int lease) {
+    const bool with_metadata = scope.contains("records");
+    const auto& records = with_metadata ? scope.at("records") : scope;
+    const auto settings=branch::record_settings(records);
+    need(with_metadata == settings.checkpoint_root.has_value(), "candidate checkpoint history scope");
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    if (settings.checkpoint_root) {
+        record::exact(scope, {"records", "metadata"});
+        auto job = branch::open_job_storage(scope);
+        Clock clock;
+        const auto operation = window(clock);
+        const auto checkpoint = branch::open_job_checkpoint(settings.checkpoint_root, *job.publisher, operation, {until, {}});
+        return journal_slots::Retained::open(*job.records,job.record_id,directory,lease,{until,{}},0,0,checkpoint,job.retained_health_windows);
+    }
+    sbk::edge::update::RootJobRecordStore store(branch::open_files(settings.root));
+    return journal_slots::Retained::open(store,settings.reservation_id,directory,lease,{until,{}},0,0,{},settings.retained_health_windows);
+}
+
+constexpr int history_seals=F_SEAL_SEAL|F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_WRITE;
+Json history_request(int descriptor){
+    const auto stamp=sbk::edge::root_reader_source::stat(descriptor);
+    need(S_ISREG(stamp.st_mode)&&stamp.st_uid==0&&stamp.st_size>0&&stamp.st_size<=4096&&
+         ::fcntl(descriptor,F_GET_SEALS)==history_seals,"candidate history scope descriptor");
+    std::string bytes(static_cast<std::size_t>(stamp.st_size),'\0');
+    need(sbk::edge::root_reader_source::read_at(descriptor,0,{reinterpret_cast<unsigned char*>(bytes.data()),bytes.size()}),
+         "candidate history scope read");
+    return Json::parse(bytes);
+}
+
 int mount_command(const std::string& operation,const std::string& which) {
     Clock clock; const auto q=candidate_wire::read_request(6); candidate_wire::live(q,clock);
     auto log=high(::open((peer::directory(operation)+"/reader-"+which+"-rauc.log").c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600));
@@ -49,7 +83,8 @@ int mount_command(const std::string& operation,const std::string& which) {
 }
 void role_main(int argc, char** argv) {
     need(argc == 5 && std::string_view(argv[1]) == "role", "fixed role arguments"); const std::string role = argv[2], op = argv[3];
-    const bool reader=role.starts_with("reader-") && candidate_wire::selector(role.substr(7));
+    const bool fixed_reader=role=="reader-fixed-valid";
+    const bool reader=fixed_reader||(role.starts_with("reader-") && candidate_wire::selector(role.substr(7)));
     const bool mounted=role.starts_with("mount-") && candidate_wire::selector(role.substr(6));
     need(record::hex(op, 32) && (role == "dbus" || role == "service" || role == "status" || role == "badca" || role == "tampered" || role == "install" || reader || mounted), "fixed role");
     pid_t parent{}; const std::string_view number = argv[4]; const auto parsed = std::from_chars(number.data(), number.data() + number.size(), parent);
@@ -70,7 +105,19 @@ void role_main(int argc, char** argv) {
     const rlimit output_limit{1024 * 1024, 1024 * 1024}; need(!::setrlimit(RLIMIT_FSIZE, &output_limit), "role output cap");
     const auto directory = peer::directory(op), config = "--conf=" + directory + "/system.conf", bus = "unix:path=" + directory + "/bus.sock";
     need(!::setenv("PATH", "/bin", 1) && !::setenv("LD_LIBRARY_PATH", "/lib", 1) && !::setenv("LANG", "C", 1) && !::setenv("TMPDIR", "/run", 1) && !::setenv("DBUS_SYSTEM_BUS_ADDRESS", bus.c_str(), 1), "role environment");
-    if (reader) { const auto which=role.substr(7); candidate::inspect(op,which,[&] { return mount_command(op,which); }); return; }
+    if (reader) { const auto which=fixed_reader?std::string("valid"):role.substr(7);
+        std::function<std::shared_ptr<sbk::edge::rauc_record_publication::Publisher>(int,int)> history;
+        bool health_window{},abandonment{};
+        if(fixed_reader){
+            const Fd descriptor(5);
+            auto records=history_request(descriptor.get());
+            const auto& settings = records.contains("records") ? records.at("records") : records;
+            const auto resources=branch::record_settings(settings);
+            health_window=resources.health_window_root.has_value();
+            abandonment=resources.abandonment_root.has_value();
+            history=[records=std::move(records)](int directory,int lease){return read_history(records,directory,lease);};
+        }
+        candidate::inspect(op,which,[&] { return mount_command(op,which); },std::move(history),health_window,abandonment); return; }
     if (mounted) {
         const auto which=role.substr(6), prefix="--mount="+directory+"/reader-"+which, bundle="/bundle/"+which+".raucb";
         ::execl("/bin/rauc","rauc",config.c_str(),prefix.c_str(),"mount",bundle.c_str(),static_cast<char*>(nullptr)); throw std::runtime_error("candidate RAUC mount exec");
@@ -121,11 +168,13 @@ public:
         throw std::runtime_error("installer startup");
     }
     void close() { stop(service_); stop(bus_); }
-    void allow_generation_install(generation_journal::Begin published) {
+    void allow_generation_install(generation_journal::Begin published,
+            std::chrono::steady_clock::time_point deadline=std::chrono::steady_clock::time_point::max()) {
         need(write_ == Write::waiting && published == generation_journal::Begin::published, "one durable generation install");
+        write_until_=deadline;
         write_ = Write::ready;
     }
-    int command(const std::string& role, const std::string& log,int request=-1,int reply=-1) {
+    int command(const std::string& role, const std::string& log,int request=-1,int reply=-1,int history=-1) {
         if (write_ != Write::legacy) {
             need(role != "badca" && role != "tampered", "generation requires the signed candidate selector");
             if (role == "install") {
@@ -133,7 +182,7 @@ public:
                 write_ = Write::dispatched;
             }
         }
-        Child child; launch(child, role, log,request,reply); last_child_=child.pid; const auto deadline = std::chrono::steady_clock::now() + 90s;
+        Child child; launch(child, role, log,request,reply,history); last_child_=child.pid; const auto deadline = std::chrono::steady_clock::now() + 90s;
         auto next_sample = std::chrono::steady_clock::now();
         for (;;) {
             int status{}; const auto result = ::waitpid(child.pid, &status, WNOHANG);
@@ -173,7 +222,7 @@ private:
     void file(const std::string& name, const std::string& bytes, mode_t mode) {
         Fd fd(::open((root_ + '/' + name).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode)); need(fd.get() >= 0, "install config"); write_all(fd.get(), bytes); need(!::fchmod(fd.get(), mode), "install config mode");
     }
-    void launch(Child& child, const std::string& role, const std::string& name,int request=-1,int reply=-1) {
+    void launch(Child& child, const std::string& role, const std::string& name,int request=-1,int reply=-1,int history=-1) {
         auto output = high(::open((root_ + '/' + name + ".log").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)); auto parent = high(static_cast<int>(::syscall(SYS_pidfd_open, ::getpid(), 0))); SpawnActions actions;
         need(!::posix_spawn_file_actions_adddup2(&actions.actions, output.get(), 1) && !::posix_spawn_file_actions_adddup2(&actions.actions, output.get(), 2) && !::posix_spawn_file_actions_adddup2(&actions.actions, parent.get(), 9), "install role descriptors");
         for (int fd = 3; fd < 9; ++fd) { need(!::posix_spawn_file_actions_addclose(&actions.actions, fd), "install close descriptor"); }
@@ -182,9 +231,14 @@ private:
             need(request>=10 && reply>=10 && !::posix_spawn_file_actions_adddup2(&actions.actions,request,6) &&
                 !::posix_spawn_file_actions_adddup2(&actions.actions,reply,7) && !::posix_spawn_file_actions_adddup2(&actions.actions,lease_,8),"candidate reader descriptors");
         }
+        if(history>=0){
+            need(role=="reader-fixed-valid"&&history>=10&&!::posix_spawn_file_actions_adddup2(&actions.actions,history,5),
+                 "fixed-health candidate history descriptor");
+        }
         need(!::posix_spawn_file_actions_addclosefrom_np(&actions.actions, 10), "install closefrom");
         const auto number = std::to_string(::getpid()); char exe[] = "rauc-install-lab", fixed[] = "role", path[] = "PATH=/bin", libraries[] = "LD_LIBRARY_PATH=/lib", locale[] = "LC_ALL=C";
         char* argv[]{exe, fixed, const_cast<char*>(role.c_str()), op_.data(), const_cast<char*>(number.c_str()), nullptr}; char* env[]{path, libraries, locale, nullptr};
+        need(role!="install"||std::chrono::steady_clock::now()<write_until_,"install native dispatch deadline");
         pid_t pid{-1}; need(!::posix_spawn(&pid, "/bin/rauc-install-lab", &actions.actions, &actions.attributes, argv, env), "install spawn"); child.pid = pid;
     }
     void serve() {
@@ -213,11 +267,13 @@ private:
         const auto response = Json{{"version", 1}, {"ok", ok}, {"value", ok ? value : ""}, {"reason", reason}}.dump();
         need(::send(connection.get(), response.data(), response.size(), MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(response.size()), "install peer reply");
     }
-    int lease_; sbk::edge::platform::linux::NorBootPolicy policy_; slot::SlotRoles slots_; Write write_; Clock clock_; std::string op_, root_; Fd listener_, service_pidfd_; Child bus_, service_; pid_t last_child_{-1}; unsigned requests_{}, bad_{}; std::uint64_t max_pss_{}, min_available_{std::numeric_limits<std::uint64_t>::max()};
+    int lease_; sbk::edge::platform::linux::NorBootPolicy policy_; slot::SlotRoles slots_; Write write_;
+    std::chrono::steady_clock::time_point write_until_{std::chrono::steady_clock::time_point::max()};
+    Clock clock_; std::string op_, root_; Fd listener_, service_pidfd_; Child bus_, service_; pid_t last_child_{-1}; unsigned requests_{}, bad_{}; std::uint64_t max_pss_{}, min_available_{std::numeric_limits<std::uint64_t>::max()};
 };
 
 Json candidate_gate(Installer& installer,const Json& settings,const std::string& raw_policy,const std::string& which,
-                    const std::string& active,const std::string& boot,const std::optional<Json>& transaction={}) {
+                    const std::string& active,const std::string& boot,const std::optional<Json>& transaction={},const Json* records=nullptr) {
     namespace source=sbk::edge::root_reader_source;
     Fd payload(::open("/bundle",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)); const auto name=which+".raucb";
     const auto bundle=source::open_file(payload.get(),name.c_str()); const auto stamp=source::stat(bundle.get()); source::protected_file(stamp,0,0,256*1024*1024,false);
@@ -230,7 +286,16 @@ Json candidate_gate(Installer& installer,const Json& settings,const std::string&
     if (transaction) { q["transaction"]=*transaction; }
     auto request=candidate_wire::sealed_request(q); request=high(::fcntl(request.get(),F_DUPFD_CLOEXEC,10));
     auto response=candidate_wire::reply(); response=high(::fcntl(response.get(),F_DUPFD_CLOEXEC,10));
-    const auto status=installer.command("reader-"+which,"reader-"+which,request.get(),response.get());
+    Fd history;
+    if(records){
+        need(transaction&&which=="valid","fixed-health candidate launch scope");
+        history=high(::memfd_create("sbk-candidate-history",MFD_CLOEXEC|MFD_ALLOW_SEALING));
+        const auto value=records->dump();
+        need(value.size()<=4096,"candidate history request bound");
+        write_all(history.get(),value);
+        need(!::fcntl(history.get(),F_ADD_SEALS,history_seals),"candidate history scope seals");
+    }
+    const auto status=installer.command(records?"reader-fixed-valid":"reader-"+which,"reader-"+which,request.get(),response.get(),history.get());
     if (status!=0) {
         std::cerr<<"candidate reader "<<which<<" exit="<<status<<'\n';
         for (const auto& name:{"reader-"+which,"reader-"+which+"-rauc"}) {
@@ -250,6 +315,19 @@ Json candidate_gate(Installer& installer,const Json& settings,const std::string&
 void receipt(int directory, const Json& value) {
     const auto text = value.dump() + '\n'; need(text.size() <= 4096, "install receipt bound"); Fd fd(::openat(directory, "signed-install-receipt.json", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)); need(fd.get() >= 0, "install receipt create"); write_all(fd.get(), text); need(!::fsync(fd.get()) && !::fsync(directory), "install receipt durable");
 }
+
+std::unique_ptr<sbk::edge::rauc_health_capacity::Bank> reserve_named_health(const generation_journal::Journal& owner,
+                                                                         const generation_record::Intent& intent) {
+    using Bank=sbk::edge::rauc_health_capacity::Bank;
+    const Fd state(::open("/state",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));need(state.get()>=0,"health resource state root");
+    const auto name=Bank::directory_name(intent.generation);
+    const bool fresh=::mkdirat(state.get(),name.c_str(),0700)==0;need(fresh||errno==EEXIST,"health resource directory create");
+    const Fd directory(::openat(state.get(),name.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    need(directory.get()>=0,"health resource directory open");
+    if(fresh){need(!::fchmod(directory.get(),0700),"health resource directory mode");}
+    const auto lease=owner_lease(directory.get());need(!::fsync(state.get()),"health resource parent sync");
+    return Bank::preallocate_named(owner,state.get(),directory.get(),lease.get(),intent,Bank::max_sessions);
+}
 }
 
 int main(int argc, char** argv) {
@@ -257,15 +335,20 @@ int main(int argc, char** argv) {
         need(::geteuid() == 0, "install Root only"); peer::lab_image();
         const bool preflight=argc==2 && std::string_view(argv[1])=="--candidate-only";
         const bool generation_write=argc==2 && std::string_view(argv[1])=="--install-generation";
-        const bool generation=preflight || generation_write;
+        const bool config_install=argc==3 && std::string_view(argv[1])=="--install-config-generation";
+        const bool config_reserve=argc==3 && std::string_view(argv[1])=="--reserve-config-generation";
+        const bool cow_mode=config_install||config_reserve;
+        const bool generation=preflight || generation_write || cow_mode;
+        need(!cow_mode||(!::getuid()&&!::getgid()&&!::getegid()),"COW installer Root identity");
         if (argc != 1 && !generation) { role_main(argc, argv); return 0; }
         need(!::prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), "install subreaper");
+        const auto mount_namespace = cow_mode ? sbk::edge::rauc_config_slot_mount::enter_for_policy(argv[2]) : nullptr;
         const auto raw_policy=read_file("/etc/sbk-install-policy.json",4096); const auto parsed = sbk::edge::rauc_install_lab::policy(raw_policy); need(parsed.has_value(), "install policy");
         need(generation== (parsed->at("version")==4),"generation policy requires an explicit mode");
         const auto slot_bytes = parsed->at("image_bytes").get<std::uint64_t>();
         Fd journal(::open("/state/nor-guard", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
         need(journal.get() >= 0, "install journal");
-        const auto lease = owner_lease(journal.get());
+        const auto lease = owner_lease(journal.get(),cow_mode);
         auto boot_policy=sbk::edge::boot_lab::load_policy("/etc/sbk-boot-source.json");
         Clock boot_clock;
         const auto boot_window=window(boot_clock);
@@ -286,14 +369,33 @@ int main(int argc, char** argv) {
             namespace inventory=sbk::edge::root_reader_inventory;
             const auto nor=sbk::edge::rauc_install_nor::stamp(before,*slots);
             need(nor.source_attempts>0,"generation candidate source has no boot attempts");
-            const auto read_inventory=[&] { return inventory::capture(journal.get(),lease.get(),{},0,0,inventory::FormatSet::fallback_install); };
+            std::optional<Json> records;
+            std::optional<std::filesystem::path> health_window_root;
+            if(cow_mode){
+                const auto operation=window(boot_clock);
+                const auto policy=branch::pin_policy(branch::development::root_branch_path(Json(argv[2])),operation);
+                const auto config=config_reserve?branch::read_policy(policy->bytes(),"sbk.edge.rauc-config-reserve",
+                    {"format","version","plan_path","installed_trust","candidate","metadata","records"},"manager_startup"):
+                    branch::read_policy(policy->bytes(),"sbk.edge.rauc-config-install",
+                    {"format","version","scope","installed_trust","candidate","metadata","records","manager"});
+                const auto& scope = config.at("records");
+                health_window_root = branch::record_settings(scope).health_window_root;
+                if(config_reserve){
+                    sbk::edge::rauc_config_reservation::check_b8_manager_capacity(config,*parsed,operation);
+                }
+                records = scope.contains("lineage_checkpoint") ? Json{{"records",scope},{"metadata",config.at("metadata")}} : scope;
+            }
+            const auto read_inventory=[&] {
+                const auto history=records?read_history(*records,journal.get(),lease.get()):nullptr;
+                return inventory::capture(journal.get(),lease.get(),{},0,0,inventory::FormatSet::fallback_install,history.get());
+            };
             const auto snapshot=read_inventory();
             need(snapshot.entries<=generation_journal::max_native_install_entries,"generation journal has no space for install and health");
             need(snapshot.latest_generation<std::numeric_limits<std::uint32_t>::max(),"candidate next generation exhausted");
             const Json transaction{{"generation",snapshot.latest_generation+1U},{"job",parsed->at("job")},
                 {"release_sha256",parsed->at("release_sha256")},{"source_slot",slots->source().name},{"target_slot",slots->target().name},
                 {"target_before_sha256",initial},{"inventory_sha256",snapshot.sha256}};
-            auto checked=candidate_gate(installer,*parsed,raw_policy,"valid",active,boot,transaction);
+            auto checked=candidate_gate(installer,*parsed,raw_policy,"valid",active,boot,transaction,records?&*records:nullptr);
             need(environment()==before && read_inventory().sha256==snapshot.sha256 &&
                  device_hash(slots->source().device,slot_bytes)==active && device_hash(slots->target().device,slot_bytes)==initial,
                  "generation candidate preflight changed durable state");
@@ -304,12 +406,16 @@ int main(int argc, char** argv) {
             const bool compatible=checked.at("proof").at("decision")=="compatible";
             if (preflight || !compatible) { return compatible ? 0 : 1; }
 
-            const generation_journal::Journal owner(journal.get(),lease.get(),generation_journal::DisarmPolicy::required,0,0,{},generation_journal::FallbackPolicy::supported);
+            const generation_journal::Journal named(journal.get(),lease.get(),generation_journal::DisarmPolicy::required,0,0,{},
+                generation_journal::FallbackPolicy::supported);
             const auto confirmed=[&] {
                 if (snapshot.latest_generation==0) {
                     return generation_guard::bootstrap_confirmation(journal.get(),1,*slots,active,before);
                 }
-                const auto previous=owner.latest_good();
+                const auto history=records?read_history(*records,journal.get(),lease.get()):nullptr;
+                const generation_journal::Journal before_install(journal.get(),lease.get(),generation_journal::DisarmPolicy::required,
+                    0,0,{},generation_journal::FallbackPolicy::supported,history);
+                const auto previous=before_install.latest_good();
                 need(previous && previous->value.generation==snapshot.latest_generation && previous->value.source_sha256==active &&
                      previous->value.other_sha256==initial && sbk::edge::rauc_last_good_record::matches_boot(previous->value,boot,slots->running,nor),
                      "generation install needs current last-good proof");
@@ -323,32 +429,52 @@ int main(int argc, char** argv) {
                      slot::matches_root(native.boot->facts(),boot_policy,*slots,slot::identity(slots->source()),slot::identity(slots->target())),
                      "generation dispatch device scope");
             };
-            const auto check=[&] {
-                candidate_wire::live(request,boot_clock);
-                check_devices();
-            };
             generation_record::Intent intent{snapshot.latest_generation+1U,parsed->at("job").get<std::string>(),
                 parsed->at("release_sha256").get<std::string>(),boot,slots->running,generation_record::read_slot(transaction.at("target_slot")),
                 slot_bytes,request.at("bundle_sha256").get<std::string>(),record::sha(raw_policy),snapshot.sha256,active,initial,expected_image,nor};
-            // Private sibling namespace: never add resource names to nor-guard's
-            // closed record inventory. Candidate-only returned before this point.
-            namespace health_capacity=sbk::edge::rauc_health_capacity;
-            const Fd state(::open("/state",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));need(state.get()>=0,"health resource state root");
-            const auto resource_name=health_capacity::Bank::directory_name(intent.generation);
-            const bool fresh=::mkdirat(state.get(),resource_name.c_str(),0700)==0;need(fresh||errno==EEXIST,"health resource directory create");
-            const Fd health_directory(::openat(state.get(),resource_name.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
-            need(health_directory.get()>=0,"health resource directory open");
-            if(fresh){need(!::fchmod(health_directory.get(),0700),"health resource directory mode");}
-            const auto health_lease=owner_lease(health_directory.get());need(!::fsync(state.get()),"health resource parent sync");
-            auto health_bank=health_capacity::Bank::preallocate(owner,health_directory.get(),health_lease.get(),intent,health_capacity::Bank::max_sessions);
-            check();health_bank->check_pending();
-            std::cout<<Json{{"event","uboot_generation_health_capacity_ready"},{"boot",boot},{"generation",intent.generation},{"job",intent.job},
-                {"preallocation_sha256",health_bank->preallocation_sha256()},{"sessions",health_bank->sessions()},{"production_admission",false}}.dump()<<'\n'<<std::flush;
-            const auto disarmed=generation_guard::apply(owner,lease.get(),boot_policy,*slots,intent,confirmed,before,check);
+            if(config_reserve){
+                Json ready;
+                try{ready=sbk::edge::rauc_config_reservation::run(argv[2],boot_policy,intent,journal.get(),lease.get(),boot_clock,mount_namespace.get());}
+                catch(const Json::exception&){throw std::runtime_error("COW reservation policy JSON");}
+                check_devices();
+                need(environment()==before&&read_inventory().sha256==snapshot.sha256,"COW reservation changed NOR or install journal");
+                std::cout<<ready.dump()<<'\n'<<std::flush;
+                return 0;
+            }
+            auto cow=[&]()->std::unique_ptr<sbk::edge::rauc_config_install::Job> {
+                if(!config_install){return {};}
+                try{return std::make_unique<sbk::edge::rauc_config_install::Job>(argv[2],boot_policy,intent,boot_clock,
+                    mount_namespace.get(),snapshot.checkpoint_sha256,health_window_root);}
+                catch(const Json::exception&){throw std::runtime_error("COW install policy JSON");}
+            }();
+            auto health_bank=cow?nullptr:reserve_named_health(named,intent);
+            std::unique_ptr<generation_journal::Journal> mapped;
+            const auto open_owner=[&](const auto& final_intent)->const generation_journal::Journal& {
+                if(!cow){return named;}
+                auto publication=cow->bind(journal.get(),lease.get(),final_intent);
+                mapped=std::make_unique<generation_journal::Journal>(journal.get(),lease.get(),generation_journal::DisarmPolicy::required,
+                    0,0,generation_journal::Journal::Cut{},generation_journal::FallbackPolicy::supported,std::move(publication));
+                return *mapped;
+            };
+            const auto check=[&] {
+                candidate_wire::live(request,boot_clock);
+                check_devices();
+                if(cow){cow->check_effect();}
+                else{health_bank->check_pending();}
+                candidate_wire::live(request,boot_clock);
+            };
+            if(cow){cow->begin_effect();cow->prepare_reference();}
+            check();
+            if(health_bank){std::cout<<Json{{"event","uboot_generation_health_capacity_ready"},{"boot",boot},{"generation",intent.generation},{"job",intent.job},
+                {"preallocation_sha256",health_bank->preallocation_sha256()},{"sessions",health_bank->sessions()},{"production_admission",false}}.dump()<<'\n'<<std::flush;}
+            const auto deadline=[&] { return cow?cow->deadline_ms():std::numeric_limits<std::int64_t>::max(); };
+            const auto disarmed=generation_guard::apply_with_journal(lease.get(),boot_policy,*slots,intent,confirmed,before,open_owner,check,deadline);
+            const auto& owner=cow?*mapped:named;
             std::cout<<Json{{"event","uboot_generation_target_disabled"},{"receipt",Json::parse(sbk::edge::rauc_disarm_record::encode(disarmed))},
                 {"nor_write_required",nor.target_attempts!=0},{"production_admission",false}}.dump()<<'\n'<<std::flush;
 
-            installer.start();
+            const bool managed_target = cow && cow->manages_target_mount();
+            if (!managed_target) { installer.start(); }
             namespace source=sbk::edge::root_reader_source;
             const Fd payload(::open("/bundle",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
             const auto bundle=source::open_file(payload.get(),"valid.raucb");
@@ -362,16 +488,23 @@ int main(int argc, char** argv) {
                 return generation_record::Observation{boot,slots->running,slot_bytes,source_sha,target_sha,
                     sbk::edge::rauc_install_nor::stamp(environment(),*slots)};
             };
+            if (managed_target) {
+                cow->begin_effect();
+                cow->release_target_for_install();
+                installer.start();
+            }
             const auto preimage=observe();
+            if(cow && !managed_target){cow->begin_effect();}
             check();
             const auto admitted=owner.prepare(intent,preimage);
             check();
             const auto dispatch_bundle=source::open_file(payload.get(),"valid.raucb");
             need(source::same(bundle_stamp,source::stat(dispatch_bundle.get())) &&
                  intent.nor_before.sector_sha256==record::sha(environment()),"generation dispatch artifact/NOR changed");
-            candidate_wire::live(request,boot_clock);
-            health_bank->check_pending();
-            installer.allow_generation_install(admitted);
+            check();
+            const auto dispatch_deadline=cow?std::chrono::steady_clock::time_point{std::chrono::milliseconds{cow->deadline_ms()}}:
+                std::chrono::steady_clock::time_point::max();
+            installer.allow_generation_install(admitted,dispatch_deadline);
             const auto status=installer.command("install","install");
             installer.close();
             const bool clean=status==0 && installer.bad_requests()>0;
@@ -379,9 +512,11 @@ int main(int argc, char** argv) {
             check_devices();
             const auto installed=owner.complete(intent.generation,readback,true,!clean);
             need(clean && installed.outcome==generation_record::Readback::installed,"generation install result; inspect durable journal");
-            health_bank->seal_installed();
+            if(cow){cow->publish_reference(intent,installed);}
+            if(health_bank){health_bank->seal_installed();}
             std::cout<<Json{{"event","uboot_generation_installed"},{"receipt",Json::parse(generation_record::encode_receipt(installed))},
-                {"boot_activation",false},{"production_admission",false},{"health_capacity_sessions",health_bank->sessions()},
+                {"boot_activation",false},{"production_admission",false},
+                {"health_capacity_sessions",health_bank?health_bank->sessions():sbk::edge::rauc_fixed_health_slots::maximum_boots},
                 {"max_sampled_rauc_pss_kib",installer.sampled_pss()},
                 {"min_sampled_mem_available_kib",installer.sampled_available()}}.dump()<<'\n'<<std::flush;
             return 0;

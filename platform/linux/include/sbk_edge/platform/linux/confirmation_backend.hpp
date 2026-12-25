@@ -11,6 +11,9 @@ namespace sbk::edge::platform::linux {
 // /proc namespace links). No named socket or reconnect fallback.
 // The Root owner must independently prove admission, health and readback at the
 // effect boundary. The channel authenticates that owner, not its implementation.
+// A fully sent confirm may outlive its reply budget. Keep at most one pending
+// frame, forbid another confirm until a fresh inspect, and discard authenticated
+// late responses before a new read-only request. ACK never supplies a receipt.
 class ConfirmationChannelBackend final : public update::UpdateBackend {
 public:
     ConfirmationChannelBackend(int channel, const update::UpdateWindow&);

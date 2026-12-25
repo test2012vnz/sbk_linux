@@ -102,7 +102,8 @@ template<class Prepare, class Check>
 inline WriteResult write_guarded(int lease, const native::NorBootPolicy& policy, layout::SlotRoles slots,
                                  std::string_view boot, const std::array<unsigned char, 16>& nonce,
                                  std::string_view before, std::string_view transaction, Prepare prepare, Check check,
-                                 std::function<std::int64_t()> deadline = {},std::function<void()> before_send={},bool reuse_log=false) {
+                                 std::function<std::int64_t()> deadline = {},std::function<void()> before_send={},bool reuse_log=false,
+                                 std::function<void()> final_check={}) {
     rauc_effect_peer::lab_image();
     need(::geteuid() == 0 && ::getegid() == 0 && install::record::uuid(boot) && install::record::hex(hs(nonce), 32),
          "NOR LAB owner scope");
@@ -154,6 +155,7 @@ inline WriteResult write_guarded(int lease, const native::NorBootPolicy& policy,
          "disarm context changed before grant");
     check();
     if(before_send){before_send();check();need(grant.live()&&environment()==before,"NOR dispatch witness outlived context");}
+    if(final_check){final_check();}
     const auto effective_deadline=deadline?std::min(grant.deadline_ms,deadline()):grant.deadline_ms;
     const auto final_sample=grant.sample();
     need(final_sample&&effective_deadline>final_sample->monotonic_ms,"NOR source proof expired before grant");
@@ -178,26 +180,30 @@ inline WriteResult write_guarded(int lease, const native::NorBootPolicy& policy,
     return {after, exit};
 }
 
-template<class Check>
-inline disarm::Receipt apply(const journal::Journal& owner, int lease, const native::NorBootPolicy& policy,
-                             layout::SlotRoles slots, install::Intent& proposed, std::string_view confirmation,
-                             std::string_view before, Check check) {
+// The factory sees the final install intent after the Parent has verified the
+// exact proposed NOR sector, and before a disarm record or grant is published.
+template<class OpenJournal, class Check>
+inline disarm::Receipt apply_with_journal(int lease, const native::NorBootPolicy& policy, layout::SlotRoles slots,
+        install::Intent& proposed, std::string_view confirmation, std::string_view before,
+        OpenJournal open_journal, Check check, std::function<std::int64_t()> deadline = {}) {
     rauc_effect_peer::lab_image();
     need(::geteuid() == 0 && ::getegid() == 0 && slots.running == proposed.source, "disarm LAB owner scope");
     const auto initial = nor::stamp(before, slots);
     need(initial.source_attempts > 0 && environment() == before, "disarm initial NOR scope");
     std::array<unsigned char, 16> nonce{};
     need(::RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) == 1, "disarm operation entropy");
+    const journal::Journal* owner{};
     const auto prepare = [&](const install::NorStamp& after) {
         proposed.nor_before = after;
-        return owner.prepare_disarm(disarm::bind(proposed, hs(nonce), std::string(confirmation), initial), initial);
+        owner = &open_journal(proposed);
+        return owner->prepare_disarm(disarm::bind(proposed, hs(nonce), std::string(confirmation), initial), initial);
     };
     if (!initial.target_attempts) {
         check();
         need(environment() == before && prepare(initial) == journal::DisarmBegin::already_disabled && environment() == before,
              "disarm readonly proof");
         check();
-        return owner.complete_disarm(proposed.generation, proposed.boot, proposed.source, initial, true, false);
+        return owner->complete_disarm(proposed.generation, proposed.boot, proposed.source, initial, true, false);
     }
     std::optional<nor::Proposal> proposal;
     const auto transaction = std::string(slots.target().counter) + " 0\n";
@@ -205,12 +211,20 @@ inline disarm::Receipt apply(const journal::Journal& owner, int lease, const nat
         [&](const auto& request, const auto& boot) {
             proposal = guarded_proposal(request, boot, before, slots);
             need(prepare(proposal->after) == journal::DisarmBegin::write_required, "disarm fresh durable intent");
-        }, check);
+        }, check, std::move(deadline));
     const auto observed = nor::stamp(result.sector, slots);
-    const auto receipt = owner.complete_disarm(proposed.generation, proposed.boot, proposed.source, observed, true, result.exit != 0);
+    const auto receipt = owner->complete_disarm(proposed.generation, proposed.boot, proposed.source, observed, true, result.exit != 0);
     need(proposal && result.sector == proposal->after_sector && result.exit == 0 && receipt.outcome == disarm::DisarmReadback::disabled,
          "disarm writer result; inspect durable journal");
     return receipt;
+}
+
+template<class Check>
+inline disarm::Receipt apply(const journal::Journal& owner, int lease, const native::NorBootPolicy& policy,
+                             layout::SlotRoles slots, install::Intent& proposed, std::string_view confirmation,
+                             std::string_view before, Check check) {
+    return apply_with_journal(lease,policy,slots,proposed,confirmation,before,
+        [&](const auto&) -> const journal::Journal& { return owner; },std::move(check));
 }
 
 }  // namespace sbk::edge::rauc_install_guard

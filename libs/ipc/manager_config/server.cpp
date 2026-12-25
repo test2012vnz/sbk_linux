@@ -36,6 +36,12 @@ struct CompletedCredentialAck {
 bool has(const Peer& p, Role role) { return (p.roles & static_cast<unsigned>(role)) != 0; }
 struct Access { bool allowed; std::string_view feature; std::string_view additional_feature{}; };
 Access access(const Peer& p, const Payload& body) {
+    if (std::holds_alternative<WanOperationRequest>(body)) { return {has(p, Role::wan_writer), wan_operation_v1}; }
+    if (std::holds_alternative<GetNetworkObservation>(body)) { return {has(p, Role::network_reader), network_observed_v1}; }
+    if (std::holds_alternative<PublishNetworkObservation>(body)) { return {has(p, Role::network_owner), network_observed_v1}; }
+    if (std::holds_alternative<PublishNetworkPolicyProof>(body)) { return {has(p, Role::network_owner), network_policy_proof_v1}; }
+    if (std::holds_alternative<GetAlarmView>(body)) { return {has(p, Role::alarm_reader), mx05_alarms_v1}; }
+    if (std::holds_alternative<AlarmAckRequest>(body)) { return {has(p, Role::alarm_acknowledger), mx05_alarms_v1}; }
     if (const auto* branch=std::get_if<BranchRequest>(&body)) {
         return source_maintenance_action(branch->action)?Access{has(p,Role::source_maintenance_operator),source_maintenance_v1,config_branches_v1}:
             Access{has(p,Role::branch_operator),config_branches_v1};
@@ -59,7 +65,7 @@ Access access(const Peer& p, const Payload& body) {
     if (std::holds_alternative<GetOwnerStatus>(body)) { return {has(p, Role::status_reader), features[0]}; }
     if (const auto* desired = std::get_if<GetDesired>(&body)) {
         return desired->kind == ProjectionKind::site ? Access{has(p, Role::site_reader), features[1]} :
-            Access{has(p, Role::network_owner), features[2]};
+            Access{has(p, Role::network_owner) || has(p, Role::network_reader) || has(p, Role::wan_writer), features[2]};
     }
     return {has(p, Role::network_owner), features[3]};
 }
@@ -180,8 +186,12 @@ private:
             return false;
         }
     }
+    [[nodiscard]] std::uint32_t request_receive_cap() const noexcept {
+        if (options.enable_config_branches) { return branch_request_cap; }
+        return options.enable_network_observation ? network_observation_message_cap : request_cap;
+    }
     void receive(zmq::socket_t& socket, std::int64_t now) {
-        const auto receive_cap=options.enable_config_branches?branch_request_cap:request_cap;
+        const auto receive_cap = request_receive_cap();
         Credit scratch(process_budget(), receive_cap);
         if (!scratch) { return; }
         zmq::message_t route, body;
@@ -215,7 +225,12 @@ private:
                 options.enable_time_policy_catalog && has(*who, Role::catalog_reader),
                 options.enable_storage_inventory && has(*who, Role::catalog_reader),
                 options.enable_config_branches && (has(*who, Role::branch_operator)||has(*who,Role::source_maintenance_operator)),
-                options.enable_source_maintenance&&has(*who,Role::source_maintenance_operator));
+                options.enable_source_maintenance&&has(*who,Role::source_maintenance_operator),
+                options.require_polling_v2 && has(*who, Role::runtime_owner),
+                options.enable_mx05_alarms && (has(*who, Role::alarm_reader) || has(*who, Role::alarm_acknowledger)),
+                options.enable_network_observation && (has(*who, Role::network_owner) || has(*who, Role::network_reader)),
+                options.enable_wan_operation && has(*who, Role::wan_writer),
+                options.enable_network_policy_proof && has(*who, Role::network_owner));
             if (!choice) { send(socket, address, req, Error{ErrorCode::unsupported_feature}, {}); return; }
             if (low_memory_profile && !selected(*choice, credential_delivery_v1)) {
                 choice->limits.reply = std::min(choice->limits.reply, low_memory::regular_reply_bytes);
@@ -244,10 +259,14 @@ private:
         const auto permission = access(*who, req.payload);
         if (!permission.allowed) { send(socket, address, req, Error{ErrorCode::forbidden}, session->hello.limits); return; }
         if (!selected(session->hello, permission.feature) ||
+            (options.require_polling_v2 && permission.feature == polling_v1 && !selected(session->hello, polling_v2)) ||
             (!permission.additional_feature.empty() && !selected(session->hello, permission.additional_feature))) {
             send(socket, address, req, Error{ErrorCode::unsupported_feature}, session->hello.limits); return;
         }
-        if (body.size() > session->hello.limits.request) {
+        const auto admitted_cap = (std::holds_alternative<PublishNetworkObservation>(req.payload) ||
+            std::holds_alternative<PublishNetworkPolicyProof>(req.payload))
+            ? network_observation_message_cap : session->hello.limits.request;
+        if (body.size() > admitted_cap) {
             send(socket, address, req, Error{ErrorCode::resource_limit}, session->hello.limits); return;
         }
         if (const auto* credential = std::get_if<CredentialBundleRequest>(&req.payload)) {
@@ -285,7 +304,9 @@ private:
                 static_cast<unsigned>(Role::site_reader) | static_cast<unsigned>(Role::network_owner) |
                 static_cast<unsigned>(Role::credential_consumer) | static_cast<unsigned>(Role::runtime_owner) |
                 static_cast<unsigned>(Role::time_reader) | static_cast<unsigned>(Role::catalog_reader) | static_cast<unsigned>(Role::archive_publisher) |
-                static_cast<unsigned>(Role::branch_operator)|static_cast<unsigned>(Role::source_maintenance_operator);
+                static_cast<unsigned>(Role::branch_operator)|static_cast<unsigned>(Role::source_maintenance_operator) |
+                static_cast<unsigned>(Role::alarm_reader) | static_cast<unsigned>(Role::alarm_acknowledger) |
+                static_cast<unsigned>(Role::network_reader) | static_cast<unsigned>(Role::wan_writer);
             for (const auto& p : options.peers) {
                 if (!p.roles || (p.roles & ~known_roles)) { throw std::invalid_argument("manager_ipc_role"); }
                 keys.push_back({p.public_key, p.principal, true});
@@ -295,7 +316,7 @@ private:
             platform::linux::IpcEndpoint endpoint(options.directory);
             Zap zap(*context, peers, std::string_view(manager_domain));
             ReadListeners listener(*context, endpoint, options.secret_key, manager_domain,
-                4,options.enable_config_branches?branch_request_cap:request_cap);
+                4, request_receive_cap());
             instance = uuid();
             if (!clock.check()) { throw std::runtime_error("manager_ipc_clock"); }
             ready.set_value(); signaled = true;

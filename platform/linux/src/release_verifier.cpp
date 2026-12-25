@@ -14,6 +14,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdexcept>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -36,6 +37,7 @@ public:
         if (this != &x) { if (value_ >= 0) { (void)::close(value_); } value_ = std::exchange(x.value_, -1); } return *this;
     }
     int get() const { return value_; }
+    int release() { return std::exchange(value_, -1); }
 private: int value_{-1};
 };
 bool equal(const struct stat& a, const struct stat& b) {
@@ -115,9 +117,9 @@ struct Child {
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     }
 };
-struct Run { Error error{Error::io}; std::string bytes; int exit_code{}; };
-Run run(const Input& program, const Input& target, int bundle, int keyring, int owner_lock, bool manifest,
-        std::string_view library, const Budget& budget, std::size_t maximum) {
+struct Run { Error error{Error::io}; std::string bytes; int exit_code{}; std::size_t output_bytes{}; };
+Run run(const Input& program, const Input& target, int bundle, int keyring, int owner_lock, const char* mode,
+        std::string_view library, const Budget& budget, std::size_t maximum, int destination = -1) {
     if (!budget.live()) { return {Error::window_closed, {}, 0}; }
     int output[2], errors[2];
     if (::pipe2(output, O_CLOEXEC)) { return {}; }
@@ -148,12 +150,12 @@ Run run(const Input& program, const Input& target, int bundle, int keyring, int 
     std::array<char*, 5> environment{const_cast<char*>("PATH=/usr/bin:/bin"), const_cast<char*>("LC_ALL=C"),
         const_cast<char*>("LANG=C"), library.empty() ? nullptr : libraries.data(), nullptr};
     auto parent_pid = std::to_string(::getpid());
-    std::array<char*, 4> args{const_cast<char*>("sbk-ota-reader"), manifest ? const_cast<char*>("manifest") : const_cast<char*>("signature"),
+    std::array<char*, 4> args{const_cast<char*>("sbk-ota-reader"), const_cast<char*>(mode),
         parent_pid.data(), nullptr};
     Child child;
     if (::posix_spawn(&child.pid, "/proc/self/fd/6", &actions, &attributes, args.data(), environment.data())) { child.pid = -1; return {}; }
     out_write = Fd{}; err_write = Fd{}; out = Fd{}; err = Fd{};
-    std::string result; std::size_t stderr_bytes = 0;
+    std::string result; std::size_t stderr_bytes = 0, output_bytes = 0;
     bool stdout_closed = false, stderr_closed = false;
     for (;;) {
         if (!budget.live()) { return {Error::window_closed, {}, 0}; }
@@ -166,7 +168,22 @@ Run run(const Input& program, const Input& target, int bundle, int keyring, int 
             else if (count > 0) {
                 const auto size = static_cast<std::size_t>(count);
                 if (which) { if (size > 16384 - stderr_bytes) { return {Error::output_limit, {}, 0}; } stderr_bytes += size; }
-                else { if (size > maximum - result.size()) { return {Error::output_limit, {}, 0}; } result.append(buffer.data(), size); }
+                else {
+                    if (size > maximum - output_bytes) { return {Error::output_limit, {}, 0}; }
+                    if (destination < 0) {
+                        result.append(buffer.data(), size);
+                    } else {
+                        std::size_t written{};
+                        while (written < size) {
+                            if (!budget.live()) { return {Error::window_closed, {}, 0}; }
+                            const auto amount = ::write(destination, buffer.data() + written, size - written);
+                            if (amount < 0 && errno == EINTR) { continue; }
+                            if (amount <= 0) { return {}; }
+                            written += static_cast<std::size_t>(amount);
+                        }
+                    }
+                    output_bytes += size;
+                }
             } else if (errno != EINTR && errno != EAGAIN) { return {}; }
         }
         siginfo_t status{};
@@ -179,7 +196,7 @@ Run run(const Input& program, const Input& target, int bundle, int keyring, int 
             if (status.si_code != CLD_EXITED || status.si_status != 0) { return {Error::child_failed, {}, status.si_code == CLD_EXITED ? status.si_status : -1}; }
             // Also terminate descendants that might keep a pipe open after exit.
             (void)::kill(-child.pid, SIGKILL);
-            if (stdout_closed && stderr_closed) { return {Error::none, std::move(result), 0}; }
+            if (stdout_closed && stderr_closed) { return {Error::none, std::move(result), 0, output_bytes}; }
         }
         std::array<pollfd, 2> poll{{{stdout_closed ? -1 : out_read.get(), POLLIN, 0}, {stderr_closed ? -1 : err_read.get(), POLLIN, 0}}};
         (void)::poll(poll.data(), poll.size(), 5);
@@ -202,8 +219,9 @@ struct Signed {
     update::Digest product{}, manifest{};
     std::string compatible, version;
     std::int64_t begin{}, end{};
+    std::optional<HorusSignedPayloads> horus;
 };
-Signed metadata(std::string_view text) {
+Signed metadata(std::string_view text, bool retained) {
     using Json = nlohmann::json;
     std::set<std::string> keys;
     const auto json = Json::parse(text, [&](int depth, Json::parse_event_t event, Json& value) {
@@ -211,32 +229,111 @@ Signed metadata(std::string_view text) {
         if (event == Json::parse_event_t::key && !keys.insert(value.get<std::string>()).second) { throw std::runtime_error("protocol"); }
         return true;
     });
-    if (!json.is_object() || json.size() != 7 || keys != std::set<std::string>{"protocol", "manifest_sha256", "rauc_manifest_sha256", "compatible", "version", "valid_from_utc_ms", "valid_until_utc_ms"} || json.at("protocol") != "sbk.edge.rauc-reader.v2") { throw std::runtime_error("protocol"); }
+    const bool horus = json.at("compatible") == "sbk.edge.horus-r1.ota-bench";
+    std::set<std::string> expected{"protocol", "manifest_sha256", "rauc_manifest_sha256", "compatible", "version",
+        "valid_from_utc_ms", "valid_until_utc_ms"};
+    if (horus) {
+        expected.insert({"target_bootname", "fit_sha256", "fit_bytes", "rootfs_sha256", "rootfs_bytes"});
+    }
+    if (!json.is_object() || keys != expected || (retained && !horus) || json.at("protocol") !=
+        (retained ? "sbk.edge.horus-retained-reader.v1" :
+                   (horus ? "sbk.edge.rauc-reader.v3" : "sbk.edge.rauc-reader.v2"))) { throw std::runtime_error("protocol"); }
     auto integer = [&](const char* key) {
         const auto& value = json.at(key);
         if (!value.is_number_integer() || (value.is_number_unsigned() && value.get<std::uint64_t>() > static_cast<std::uint64_t>(INT64_MAX))) { throw std::runtime_error("protocol"); }
         return value.get<std::int64_t>();
     };
     Signed result{digest(json.at("manifest_sha256").get<std::string>()), digest(json.at("rauc_manifest_sha256").get<std::string>()),
-        json.at("compatible").get<std::string>(), json.at("version").get<std::string>(), integer("valid_from_utc_ms"), integer("valid_until_utc_ms")};
+        json.at("compatible").get<std::string>(), json.at("version").get<std::string>(), integer("valid_from_utc_ms"), integer("valid_until_utc_ms"), {}};
     if (result.compatible.empty() || result.compatible.size() > 64 || result.version.empty() || result.version.size() > 64 || result.begin >= result.end) { throw std::runtime_error("protocol"); }
+    if (horus) {
+        const auto& slot = json.at("target_bootname");
+        const auto fit_bytes = integer("fit_bytes");
+        const auto rootfs_bytes = integer("rootfs_bytes");
+        if ((slot != "A" && slot != "B") || fit_bytes <= 0 || fit_bytes > 24LL * 1024 * 1024 ||
+            rootfs_bytes <= 0 || rootfs_bytes > 32LL * 1024 * 1024) { throw std::runtime_error("protocol"); }
+        result.horus = HorusSignedPayloads{slot == "A" ? EmmcBootSlot::a : EmmcBootSlot::b,
+            {digest(json.at("fit_sha256").get<std::string>()), static_cast<std::uint64_t>(fit_bytes)},
+            {digest(json.at("rootfs_sha256").get<std::string>()), static_cast<std::uint64_t>(rootfs_bytes)}};
+    }
     return result;
+}
+constexpr std::uint64_t cms_limit = 64 * 1024;
+std::optional<std::string> read_bytes(int fd, std::uint64_t offset, std::size_t size, const Window& window) {
+    std::string result(size, '\0');
+    for (std::size_t done = 0; done != size;) {
+        if (!window.live()) { return {}; }
+        const auto count = ::pread(fd, result.data() + done, size - done, static_cast<off_t>(offset + done));
+        if (count < 0 && errno == EINTR) { continue; }
+        if (count <= 0) { return {}; }
+        done += static_cast<std::size_t>(count);
+    }
+    return result;
+}
+std::uint64_t big_endian(std::string_view bytes) {
+    std::uint64_t value{};
+    for (const auto byte : bytes) { value = (value << 8) | static_cast<unsigned char>(byte); }
+    return value;
+}
+std::string retained_binding(const ArtifactIdentity& id) {
+    const auto hex = [](const auto& value) {
+        constexpr std::string_view alphabet = "0123456789abcdef";
+        std::string encoded;
+        encoded.reserve(2 * value.size());
+        for (const auto byte : value) {
+            encoded += alphabet[byte >> 4];
+            encoded += alphabet[byte & 15U];
+        }
+        return encoded;
+    };
+    return "\nsbk.edge.horus-retained-evidence.v1 " + hex(id.job) + ' ' + hex(id.sha256) + ' ' + std::to_string(id.bytes) + '\n';
 }
 }
 struct SignatureVerifiedRelease::Impl {
     std::shared_ptr<const StagedArtifact> artifact;
+    std::optional<ArtifactIdentity> retained_bundle;
     std::shared_ptr<const update::ReleaseDocument> document;
     std::array<Input, 4> inputs;
     Signed signed_meta;
+    std::string library, product_bytes;
     update::ClockPair issued;
     std::int64_t deadline{}, suspend{};
     std::stop_token original_stop;
 };
+HorusExtractedImages::~HorusExtractedImages() {
+    (void)::close(fit_);
+    (void)::close(rootfs_);
+}
+int HorusExtractedImages::fit_fd() const noexcept { return fit_; }
+int HorusExtractedImages::rootfs_fd() const noexcept { return rootfs_; }
 SignatureVerifiedRelease::SignatureVerifiedRelease(std::unique_ptr<Impl> p) : impl_(std::move(p)) {}
 SignatureVerifiedRelease::~SignatureVerifiedRelease() = default;
 const update::ReleaseDocument& SignatureVerifiedRelease::document() const noexcept { return *impl_->document; }
 const update::Digest& SignatureVerifiedRelease::rauc_manifest_sha256() const noexcept { return impl_->signed_meta.manifest; }
+const std::optional<HorusSignedPayloads>& SignatureVerifiedRelease::horus_payloads() const noexcept { return impl_->signed_meta.horus; }
 const std::shared_ptr<const StagedArtifact>& SignatureVerifiedRelease::artifact() const noexcept { return impl_->artifact; }
+const ArtifactIdentity& SignatureVerifiedRelease::bundle_identity() const noexcept {
+    return impl_->retained_bundle ? *impl_->retained_bundle : impl_->artifact->identity();
+}
+bool SignatureVerifiedRelease::retained_horus_evidence() const noexcept { return impl_->retained_bundle.has_value(); }
+std::optional<std::string> SignatureVerifiedRelease::make_horus_evidence(const Window& window) const {
+    if (retained_horus_evidence() || !horus_payloads() || check(window) != Error::none) { return {}; }
+    const auto size = bundle_identity().bytes;
+    if (size <= 8) { return {}; }
+    const auto fd = impl_->artifact->borrow_native_fd();
+    const auto footer = read_bytes(fd, size - 8, 8, window);
+    if (!footer) { return {}; }
+    const auto cms_size = big_endian(*footer);
+    if (!cms_size || cms_size > cms_limit || cms_size >= size - 8) { return {}; }
+    auto cms = read_bytes(fd, size - 8 - cms_size, static_cast<std::size_t>(cms_size), window);
+    if (!cms || check(window) != Error::none) { return {}; }
+    std::string result = footer->substr(4);
+    result += *cms;
+    result += retained_binding(bundle_identity());
+    result += impl_->product_bytes;
+    if (result.size() > horus_retained_evidence_max_bytes) { return {}; }
+    return result;
+}
 Error SignatureVerifiedRelease::check(const Window& window) const {
     if (!window.live() || !Window{window.clock, impl_->issued, impl_->deadline, impl_->suspend, impl_->original_stop}.live()) { return Error::window_closed; }
     const auto now = utc();
@@ -247,7 +344,78 @@ Error SignatureVerifiedRelease::check(const Window& window) const {
     if (!final_now || *final_now < impl_->signed_meta.begin || *final_now >= impl_->signed_meta.end) { return Error::certificate_time; }
     return window.live() && Window{window.clock, impl_->issued, impl_->deadline, impl_->suspend, impl_->original_stop}.live() ? Error::none : Error::window_closed;
 }
+HorusExtractionResult SignatureVerifiedRelease::with_horus_image(HorusImage image, const Window& window,
+        const std::function<void(int)>& consumer) const {
+    const auto& payloads = horus_payloads();
+    if (!payloads || !consumer || retained_horus_evidence() || (image != HorusImage::fit && image != HorusImage::rootfs)) {
+        return {Error::invalid_policy, {}, 0};
+    }
+    if (const auto error = check(window); error != Error::none) { return {error, {}, 0}; }
+    Budget budget{window, Steady::now() + std::chrono::seconds(30)};
+    const auto extract = [&](const char* mode, SignedImageDigest expected, Fd& output) -> HorusExtractionResult {
+        Fd writable(::memfd_create(mode, MFD_CLOEXEC | MFD_ALLOW_SEALING));
+        if (writable.get() < 0) { return {Error::io, {}, 0}; }
+        auto result = run(impl_->inputs[1], impl_->inputs[2], impl_->artifact->borrow_native_fd(), -1,
+            impl_->artifact->borrow_owner_lock_fd(), mode, impl_->library, budget,
+            static_cast<std::size_t>(expected.bytes), writable.get());
+        if (result.error != Error::none) { return {result.error, {}, result.exit_code}; }
+        if (result.output_bytes != expected.bytes) { return {Error::metadata_mismatch, {}, 0}; }
+        if (::fcntl(writable.get(), F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)) {
+            return {Error::io, {}, 0};
+        }
+        std::unique_ptr<EVP_MD_CTX, decltype(&::EVP_MD_CTX_free)> hash(::EVP_MD_CTX_new(), &::EVP_MD_CTX_free);
+        if (!hash || ::EVP_DigestInit_ex(hash.get(), ::EVP_sha256(), nullptr) != 1) { return {Error::io, {}, 0}; }
+        std::array<char, 65536> buffer{};
+        for (std::uint64_t offset = 0; offset < expected.bytes;) {
+            if (!budget.live()) { return {Error::window_closed, {}, 0}; }
+            const auto size = static_cast<std::size_t>(std::min<std::uint64_t>(expected.bytes - offset, buffer.size()));
+            const auto count = ::pread(writable.get(), buffer.data(), size, static_cast<off_t>(offset));
+            if (count < 0 && errno == EINTR) { continue; }
+            if (count <= 0 || ::EVP_DigestUpdate(hash.get(), buffer.data(), static_cast<std::size_t>(count)) != 1) {
+                return {Error::io, {}, 0};
+            }
+            offset += static_cast<std::uint64_t>(count);
+        }
+        update::Digest actual{};
+        unsigned length{};
+        if (::EVP_DigestFinal_ex(hash.get(), actual.data(), &length) != 1 || length != actual.size()) { return {Error::io, {}, 0}; }
+        if (actual != expected.sha256) { return {Error::metadata_mismatch, {}, 0}; }
+        const auto path = "/proc/self/fd/" + std::to_string(writable.get());
+        output = Fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+        struct stat original{}, reopened{};
+        if (output.get() < 0 || ::fstat(writable.get(), &original) || ::fstat(output.get(), &reopened) || !equal(original, reopened)) {
+            return {Error::io, {}, 0};
+        }
+        return {};
+    };
+    Fd output;
+    const bool fit = image == HorusImage::fit;
+    if (auto result = extract(fit ? "horus-fit" : "horus-rootfs", fit ? payloads->fit : payloads->rootfs, output);
+        result.error != Error::none) { return result; }
+    if (const auto error = check(window); error != Error::none) { return {error, {}, 0}; }
+    consumer(output.get());
+    return {check(window), {}, 0};
+}
+HorusExtractionResult SignatureVerifiedRelease::extract_horus_images(const Window& window) const {
+    Fd fit, rootfs;
+    auto duplicate = [](int fd, Fd& result) { result = Fd(::fcntl(fd, F_DUPFD_CLOEXEC, 3)); };
+    if (auto result = with_horus_image(HorusImage::fit, window, [&](int fd) { duplicate(fd, fit); });
+        result.error != Error::none) { return result; }
+    if (auto result = with_horus_image(HorusImage::rootfs, window, [&](int fd) { duplicate(fd, rootfs); });
+        result.error != Error::none) { return result; }
+    if (fit.get() < 0 || rootfs.get() < 0) { return {Error::io, {}, 0}; }
+    if (const auto error = check(window); error != Error::none) { return {error, {}, 0}; }
+    return {Error::none, std::unique_ptr<HorusExtractedImages>(new HorusExtractedImages(fit.release(), rootfs.release())), 0};
+}
 ReleaseVerifyResult LinuxReleaseVerifier::verify(std::shared_ptr<const StagedArtifact> artifact, const Window& window) const {
+    return verify_impl(std::move(artifact), nullptr, window);
+}
+ReleaseVerifyResult LinuxReleaseVerifier::verify_horus_evidence(std::shared_ptr<const StagedArtifact> artifact,
+        const ArtifactIdentity& expected, const Window& window) const {
+    return verify_impl(std::move(artifact), &expected, window);
+}
+ReleaseVerifyResult LinuxReleaseVerifier::verify_impl(std::shared_ptr<const StagedArtifact> artifact,
+        const ArtifactIdentity* retained, const Window& window) const {
     if (!artifact || policy_.maximum_wall_ms <= 0 || policy_.maximum_wall_ms > 30000) { return {Error::invalid_policy, {}, 0}; }
     if (!window.live()) { return {Error::window_closed, {}, 0}; }
     Budget budget{window, Steady::now() + std::chrono::milliseconds(policy_.maximum_wall_ms)};
@@ -263,15 +431,37 @@ ReleaseVerifyResult LinuxReleaseVerifier::verify(std::shared_ptr<const StagedArt
         auto [input, error] = pin_file(policies[i], i != 3, budget);
         if (error != Error::none) { return {error, {}, 0}; } impl->inputs[i] = std::move(input);
     }
-    const auto library = policy_.library_directory.string();
-    auto signed_bytes = run(impl->inputs[1], impl->inputs[0], artifact->borrow_native_fd(), impl->inputs[3].fd.get(), artifact->borrow_owner_lock_fd(), false, library, budget, 4096);
+    impl->library = policy_.library_directory.string();
+    std::string product_bytes;
+    if (retained) {
+        const auto& proof = artifact->identity();
+        if (proof.job != retained->job || !nonzero(retained->sha256) || !retained->bytes || proof.bytes < 5 ||
+            proof.bytes > horus_retained_evidence_max_bytes) { return {Error::metadata_mismatch, {}, 0}; }
+        const auto data = read_bytes(artifact->borrow_native_fd(), 0, static_cast<std::size_t>(proof.bytes), window);
+        if (!data) { return {Error::io, {}, 0}; }
+        const auto cms_size = big_endian(std::string_view(*data).substr(0, 4));
+        if (!cms_size || cms_size > cms_limit || cms_size >= data->size() - 4) { return {Error::reader_protocol, {}, 0}; }
+        auto body = std::string_view(*data).substr(4 + static_cast<std::size_t>(cms_size));
+        const auto binding = retained_binding(*retained);
+        if (!body.starts_with(binding)) { return {Error::metadata_mismatch, {}, 0}; }
+        body.remove_prefix(binding.size());
+        if (body.empty() || body.size() > update::release_manifest_max_bytes) { return {Error::invalid_manifest, {}, 0}; }
+        product_bytes = body;
+        impl->retained_bundle = *retained;
+    }
+    auto signed_bytes = run(impl->inputs[1], impl->inputs[0], artifact->borrow_native_fd(), impl->inputs[3].fd.get(),
+        artifact->borrow_owner_lock_fd(), retained ? "retained-signature" : "signature", impl->library, budget, 4096);
     if (signed_bytes.error != Error::none) { return {signed_bytes.error, {}, signed_bytes.exit_code}; }
-    try { impl->signed_meta = metadata(signed_bytes.bytes); } catch (...) { return {Error::reader_protocol, {}, 0}; }
+    try { impl->signed_meta = metadata(signed_bytes.bytes, retained != nullptr); } catch (...) { return {Error::reader_protocol, {}, 0}; }
     const auto now = utc();
     if (!now || *now < impl->signed_meta.begin || *now >= impl->signed_meta.end) { return {Error::certificate_time, {}, 0}; }
-    auto product = run(impl->inputs[1], impl->inputs[2], artifact->borrow_native_fd(), -1, artifact->borrow_owner_lock_fd(), true, library, budget, update::release_manifest_max_bytes);
-    if (product.error != Error::none) { return {product.error, {}, product.exit_code}; }
-    auto parsed = update::parse_release_manifest(product.bytes);
+    if (!retained) {
+        auto product = run(impl->inputs[1], impl->inputs[2], artifact->borrow_native_fd(), -1, artifact->borrow_owner_lock_fd(),
+            "manifest", impl->library, budget, update::release_manifest_max_bytes);
+        if (product.error != Error::none) { return {product.error, {}, product.exit_code}; }
+        product_bytes = std::move(product.bytes);
+    }
+    auto parsed = update::parse_release_manifest(product_bytes);
     if (!parsed.document) { return {Error::invalid_manifest, {}, 0}; }
     if (parsed.document->sha256() != impl->signed_meta.product) { return {Error::manifest_hash, {}, 0}; }
     const auto& release = parsed.document->manifest();
@@ -279,6 +469,7 @@ ReleaseVerifyResult LinuxReleaseVerifier::verify(std::shared_ptr<const StagedArt
     if (release.platform.compatible != impl->signed_meta.compatible || version != impl->signed_meta.version) { return {Error::metadata_mismatch, {}, 0}; }
     if (!budget.live()) { return {Error::window_closed, {}, 0}; }
     impl->artifact = std::move(artifact); impl->document = std::move(parsed.document);
+    if (impl->signed_meta.horus && !retained) { impl->product_bytes = std::move(product_bytes); }
     const auto sampled = window.clock.now();
     if (!sampled || sampled->monotonic_ms > INT64_MAX - policy_.maximum_wall_ms) { return {Error::window_closed, {}, 0}; }
     impl->issued = window.issued; impl->deadline = std::min(window.deadline_ms, sampled->monotonic_ms + policy_.maximum_wall_ms);

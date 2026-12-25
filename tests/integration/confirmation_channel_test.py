@@ -102,6 +102,11 @@ class Bridge(UpdateClient):
                     if self.state.get('confirmation_delay_ms'):
                         time.sleep(self.state['confirmation_delay_ms'] / 1000)
                         assert time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000 < request['deadline_ms']
+                    if self.state.get('post_effect_reply_delay_ms'):
+                        # Synthetic effect/receipt above happened in the original
+                        # window. Only its reply is delayed; no deadline renewal.
+                        time.sleep(self.state['post_effect_reply_delay_ms'] / 1000)
+                        assert time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000 >= request['deadline_ms']
                     if self.state.get('drop_reply'):
                         self.server.shutdown(socket.SHUT_RDWR)
                         break
@@ -167,6 +172,27 @@ class ConfirmationChannelProcess(unittest.TestCase):
         result = self.until(client, lambda x: x['phase'] == 3)
         self.assertEqual((self.state['confirms'], result['confirm_calls']), (1, 1))
         self.assertIn(1000, self.state['request_budgets'])
+
+    def test_late_ack_reconciles_fresh_receipt_without_reconnect_or_second_confirm(self):
+        self.state.update(operation_budget_ms=1000, post_effect_reply_delay_ms=1800, require_full_confirm_window=True)
+        client = self.start()
+        result = self.until(client, lambda x: x['phase'] == 3)
+        self.assertIsNone(client.child.poll())
+        self.assertEqual((self.state['confirms'], result['confirm_calls'], result['journal_phase']), (1, 1, 3))
+        self.assertEqual(client.journal_record()['trial']['operation'], self.state['operation'])
+        self.assertIn(1000, self.state['request_budgets'])
+
+    def test_late_accepted_ack_alone_leaves_intent_pending(self):
+        self.state.update(operation_budget_ms=1000, post_effect_reply_delay_ms=1800,
+                          require_full_confirm_window=True, confirm_receipt=False)
+        client = self.start()
+        pending = self.until(client, lambda _: self.state['confirms'] == 1)
+        self.assertIsNone(client.child.poll())
+        self.assertNotEqual(pending['phase'], 3)
+        self.assertEqual(client.journal_record()['trial']['phase'], 2)
+        self.state['receipt'] = True
+        result = self.until(client, lambda x: x['phase'] == 3)
+        self.assertEqual((self.state['confirms'], result['confirm_calls']), (1, 1))
 
     def test_out_of_contract_request_budget_is_rejected_before_dispatch(self):
         for value in (9, 1001):

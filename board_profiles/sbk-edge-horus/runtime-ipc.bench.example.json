@@ -1,0 +1,7 @@
+{
+  "schema_version": 2,
+  "endpoint_directory": "/data/horus-pl10-private/rpc",
+  "secret_key_file": "/data/horus-pl10-private/keys/runtime.secret",
+  "manager_public_key_file": "/data/horus-pl10-private/keys/manager.public",
+  "resource_profile": "low_memory_256_mib"
+}

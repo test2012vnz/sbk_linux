@@ -16,7 +16,7 @@ using Json = nlohmann::json;
 constexpr std::array names{"manager", "runtime", "connector"};
 constexpr std::array scope_fields{"config_epoch", "config_generation", "revision", "site_epoch", "site_generation", "site_revision",
     "hardware_sha256", "runtime_epoch", "time_epoch", "time_generation", "archive_schema", "archive_identity", "archive_address", "archive_profile",
-    "time_policy_store", "time_policy_epoch", "time_policy_generation", "time_policy_revision"};
+    "time_policy_store", "time_policy_epoch", "time_policy_generation", "time_policy_revision", "held_source_plan"};
 constexpr std::array time_policy_fields{"time_policy_store", "time_policy_epoch", "time_policy_generation", "time_policy_revision"};
 constexpr auto max_tick = INT64_MAX / 4;
 void require(bool ok) { if (!ok) { throw std::invalid_argument("service_health_snapshot"); } }
@@ -51,7 +51,7 @@ struct Parsed {
     std::array<Digest, 3> frame{};
     bool available{true}, config{true}, io{true}, storage{}, time{}, maintenance{};
 };
-Parsed parse(std::string_view bytes) {
+Parsed parse(std::string_view bytes, const std::optional<Digest>& fallback_source_plan = {}) {
     require(!bytes.empty() && bytes.size() <= 16 * 1024);
     std::vector<std::set<std::string>> keys;
     const auto x = Json::parse(bytes, [&](int depth, Json::parse_event_t event, Json& value) {
@@ -67,6 +67,7 @@ Parsed parse(std::string_view bytes) {
     const auto& services = x.at("services"); require(services.is_object() && services.size() <= 8);
     std::array<Json, 3> scopes, checks;
     Json graph = Json::array({"sbk.edge.ota-service-graph.v1", x.at("supervisor_instance")});
+    bool held_source_available = false;
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& service = services.at(names[i]); const auto& h = service.at("health");
         require(h.at("component") == names[i]);
@@ -78,6 +79,11 @@ Parsed parse(std::string_view bytes) {
         p.available = p.available && flag(service, "ready") && !flag(service, "paused") && state != "unavailable";
         scopes[i] = h.at("scope"); checks[i] = h.at("checks");
         require(scopes[i].is_object() && scopes[i].size() <= 16 && checks[i].is_object() && checks[i].size() <= 16);
+        if (scopes[i].contains("held_source_plan")) {
+            require(i == 0 && !flag(checks[i], "owner_available"));
+            const auto held = hex<Digest>(scopes[i].at("held_source_plan"));
+            held_source_available = fallback_source_plan == held && state == "degraded" && flag(checks[i], "reset_idle");
+        }
         bool any_failed = false;
         for (const auto& [key, value] : checks[i].items()) {
             require(!key.empty() && key.size() <= 32 && value.is_boolean());
@@ -85,14 +91,15 @@ Parsed parse(std::string_view bytes) {
                 any_failed = true;
                 // Even future checks must revoke health. Only the two explicit
                 // UTC checks are delegated to TrialPolicy.require_time.
-                if (key != "time_valid" && key != "time_ready") { p.available = false; }
+                if (key != "time_valid" && key != "time_ready" &&
+                    !(i == 0 && key == "owner_available" && held_source_available)) { p.available = false; }
             }
         }
         if (state == "degraded" && !any_failed) { p.available = false; }
         for (const auto& [key, value] : scopes[i].items()) {
             require(std::find(scope_fields.begin(), scope_fields.end(), key) != scope_fields.end());
             if (key == "archive_profile") { require(value == "evn.legacy-v1" || value == "evn.2026-v1"); }
-            else if (key == "hardware_sha256") { (void)hex<Digest>(value); }
+            else if (key == "hardware_sha256" || key == "held_source_plan") { (void)hex<Digest>(value); }
             else if (key == "revision" || key == "site_revision" || key == "time_generation" || key == "time_policy_revision") { (void)number(value); }
             else if (key == "archive_schema") { (void)number(value, 1); }
             else if (key == "archive_address") { (void)number(value, 65534); }
@@ -126,7 +133,8 @@ Parsed parse(std::string_view bytes) {
     require(c.at("archive_profile") == "evn.legacy-v1" || c.at("archive_profile") == "evn.2026-v1");
     p.context.data = digest(Json::array({"sbk.edge.ota-service-data.v1", c.at("archive_schema"), c.at("archive_identity"),
                                        c.at("archive_address"), c.at("archive_profile")}));
-    p.available = p.available && flag(checks[0], "owner_available") && flag(checks[1], "manager_connected") && flag(checks[2], "runtime_connected");
+    p.available = p.available && (flag(checks[0], "owner_available") || held_source_available) &&
+                  flag(checks[1], "manager_connected") && flag(checks[2], "runtime_connected");
     p.config = flag(checks[0], "polling_available") && flag(checks[0], "reset_idle") && flag(checks[1], "config_current");
     p.io = flag(checks[1], "polling_running") && flag(checks[1], "telemetry_fresh") && flag(checks[1], "telemetry_good") &&
            flag(checks[2], "telemetry_fresh") && flag(checks[2], "telemetry_good");
@@ -146,9 +154,15 @@ std::optional<ServiceContext> service_context(std::string_view bytes) {
     catch (const std::invalid_argument&) { return {}; }
     catch (const std::runtime_error&) { return {}; }
 }
+std::optional<Digest> decode_health_plan_digest(std::string_view value) {
+    if (value.size() != 64) { return {}; }
+    try { return hex<Digest>(Json(value)); }
+    catch (const std::invalid_argument&) { return {}; }
+}
 class ServiceHealthAdapter::Impl {
 public:
-    Impl(TrialBinding b, TrialPolicy p) : binding(std::move(b)), policy(p) { const TrialHealthGate valid(binding, policy, {0, 0}); }
+    Impl(TrialBinding b, TrialPolicy p, std::optional<Digest> fallback) : binding(std::move(b)), policy(p),
+        fallback_source_plan(fallback) { const TrialHealthGate valid(binding, policy, {0, 0}); }
     ServiceProjection negative(ServiceProjectionState state, ClockPair now) {
         // Negative evidence can revoke, never grant health or renew a permit.
         return {state, TrialHealthProof{binding, {}, {}, next(), now.monotonic_ms, false, false, false, false, false}};
@@ -156,7 +170,7 @@ public:
     std::uint64_t next() { if (sequence == UINT64_MAX) { return 0; } return ++sequence; }
     ServiceProjection capture(std::string_view bytes, ClockPair now) {
         Parsed p;
-        try { p = parse(bytes); }
+        try { p = parse(bytes, fallback_source_plan); }
         catch (const Json::exception&) { return negative(ServiceProjectionState::invalid, now); }
         catch (const std::invalid_argument&) { return negative(ServiceProjectionState::invalid, now); }
         catch (const std::runtime_error&) { return negative(ServiceProjectionState::invalid, now); }
@@ -187,10 +201,12 @@ public:
     }
     TrialBinding binding;
     TrialPolicy policy;
+    std::optional<Digest> fallback_source_plan;
     std::optional<Parsed> previous, emitted;
     std::uint64_t sequence{};
 };
-ServiceHealthAdapter::ServiceHealthAdapter(TrialBinding b, TrialPolicy p) : impl_(std::make_unique<Impl>(std::move(b), p)) {}
+ServiceHealthAdapter::ServiceHealthAdapter(TrialBinding b, TrialPolicy p, std::optional<Digest> fallback)
+    : impl_(std::make_unique<Impl>(std::move(b), p, fallback)) {}
 ServiceHealthAdapter::~ServiceHealthAdapter() = default;
 ServiceProjection ServiceHealthAdapter::capture(std::string_view bytes, ClockPair now) { return impl_->capture(bytes, now); }
 }

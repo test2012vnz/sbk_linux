@@ -3,6 +3,7 @@
 #include <sbk_edge/profiles/modbus_read_profile.hpp>
 
 #include "device-snapshot-lab.hpp"
+#include "profiles/mx02_golden.hpp"
 #include "profiles/pm5300_golden.hpp"
 #include "profiles/sg33cx_golden.hpp"
 #include "site-power-projection-lab.hpp"
@@ -27,8 +28,10 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <fcntl.h>
+#include <poll.h>
 #include <pty.h>
 #include <sys/file.h>
 #include <termios.h>
@@ -129,7 +132,7 @@ struct Simulator {
         return static_cast<std::uint16_t>((static_cast<unsigned>(request[2]) << 8U) | request[3]);
     }
 
-    void reply(bool exception = false) {
+    void reply(bool exception = false, std::optional<bool> inverter_invalid = {}) {
         const auto address = request_address();
         if (is_meter(kind) && address == gold::frequency_address) {
             exception = fail_frequency;
@@ -145,15 +148,16 @@ struct Simulator {
             wrong_identity = false;
         } else if (kind == DeviceFixture::inverter && address == solar::telemetry_address) {
             auto* const words = values->tab_input_registers + (solar::telemetry_address - solar::identity_address);
-            words[16] = invalid_inverter_values ? 0xffff : solar::telemetry[16];
-            words[28] = invalid_inverter_values ? 0xffff : solar::telemetry[28];
-            words[29] = invalid_inverter_values ? 0xffff : solar::telemetry[29];
-            if (dynamic_power && !invalid_inverter_values) {
+            const bool invalid = inverter_invalid.value_or(invalid_inverter_values);
+            words[16] = invalid ? 0xffff : solar::telemetry[16];
+            words[28] = invalid ? 0xffff : solar::telemetry[28];
+            words[29] = invalid ? 0xffff : solar::telemetry[29];
+            if (dynamic_power && !invalid) {
                 const auto watts = static_cast<std::uint32_t>(active_power_w.load());
                 words[28] = static_cast<std::uint16_t>(watts);
                 words[29] = static_cast<std::uint16_t>(watts >> 16U);
             }
-            invalid_inverter_values = !invalid_inverter_values;
+            if (!inverter_invalid) { invalid_inverter_values = !invalid_inverter_values; }
         }
         const int sent = exception ? modbus_reply_exception(context.get(), request.data(), MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS)
                                    : modbus_reply(context.get(), request.data(), 8, values.get());
@@ -166,11 +170,13 @@ struct Fixture {
     std::vector<modbus::PtyBinding> bindings;
     platform::SteadyClock clock;
 
-    explicit Fixture(const domain::HardwareProfile& profile, bool meter = false, bool inverter = false, bool dynamic = false) {
+    explicit Fixture(const domain::HardwareProfile& profile, bool meter = false, bool inverter = false,
+        bool dynamic = false, bool variable_pv = false) {
         for (const auto& port : profile.inventory().rs485_ports) {
             const auto kind = dynamic && port.id == branch_bus_id ? DeviceFixture::branch : meter && port.id == meter_bus_id ? DeviceFixture::meter :
                 (inverter && port.id == inverter_bus_id ? DeviceFixture::inverter : DeviceFixture::mock);
-            auto simulator = std::make_unique<Simulator>(simulators.size(), kind, dynamic);
+            auto simulator = std::make_unique<Simulator>(simulators.size(), kind,
+                dynamic || (variable_pv && kind == DeviceFixture::inverter));
             bindings.push_back({port.id, simulator->path});
             simulators.push_back(std::move(simulator));
         }
@@ -236,6 +242,10 @@ void check(const domain::HardwareProfile& profile, const Fixture& fixture) {
         "pre-cancelled read changed state");
     require(fixture.read(pool, 0, output, 0ms) == ReadStatus::timeout && output == untouched,
         "expired read changed state");
+    require(fixture.read(pool, 0, output, 5ms) == ReadStatus::timeout && output == untouched &&
+        !pool.quarantined(fixture.bindings.front().port_id), "insufficient wire time changed bus state");
+    pollfd unsent{fixture.simulators.front()->master.value, POLLIN, 0};
+    require(::poll(&unsent, 1, 0) == 0, "insufficient wire time transmitted a request");
     for (std::size_t index = 0; index < fixture.bindings.size(); ++index) {
         fixture.reply_once(pool, index);
         fixture.reply_once(pool, index, true);
@@ -251,9 +261,410 @@ void check(const domain::HardwareProfile& profile, const Fixture& fixture) {
         require(blocked.wait_for(0ms) == std::future_status::timeout, "healthy bus did not complete during silent bus read");
     }
     require(blocked.get() == ReadStatus::timeout && output == untouched, "silent bus did not time out safely");
-    fixture.simulators.front()->reply();
+    auto& old = *fixture.simulators.front();
+    old.reply();
     require(fixture.read(pool, 0, output) == ReadStatus::quarantined && output == untouched, "late response could be reused");
-    emit({{"event", "rtu_check"}, {"buses", fixture.bindings.size()}, {"isolated_timeout", true}});
+    const auto& bus = fixture.bindings.front().port_id;
+    auto recover = [&] { return pool.try_recover(bus, {fixture.clock, fixture.clock.now() + 100ms, {}}); };
+    require(!recover() && pool.quarantined(bus), "recovery reopened the old live PTY");
+    require(::close(std::exchange(old.master.value, -1)) == 0 &&
+        ::close(std::exchange(old.slave.value, -1)) == 0, "close old simulator pair");
+    std::this_thread::sleep_for(510ms);
+    require(!recover() && pool.quarantined(bus), "missing replacement recovered the bus");
+    require(!std::filesystem::exists(old.path), "old endpoint still present");
+    Simulator fresh(50, DeviceFixture::mock, false);
+    require(fresh.path == old.path, "fixture did not provision the same devpts endpoint");
+    require(!recover() && pool.quarantined(bus), "recovery skipped its backoff");
+    std::this_thread::sleep_for(510ms);
+    require(recover() && !pool.quarantined(bus), "fresh PTY did not recover the bus");
+    auto reply = std::async(std::launch::async, [&] {
+        require(fresh.receive(), "replacement did not receive a request");
+        fresh.reply();
+    });
+    require(fixture.read(pool, 0, output) == ReadStatus::ok && output == fresh.registers,
+        "recovered bus did not return the replacement data");
+    reply.get();
+    emit({{"event", "rtu_check"}, {"buses", fixture.bindings.size()}, {"isolated_timeout", true},
+        {"late_reply_blocked", true}, {"same_owner_fresh_pty", true}, {"short_budget_not_sent", true}});
+}
+
+struct FleetValues {
+    std::uint32_t power_w;
+    std::uint32_t daily_wh;
+    std::uint32_t total_wh;
+};
+
+constexpr FleetValues fleet_values(std::uint8_t station, bool reopened) {
+    const auto offset = static_cast<std::uint32_t>(station) + (reopened ? 100U : 0U);
+    return {station == 1 ? 0U : 70'000U + 101U * offset, 100U * (12U + offset), 1'000U * (70'000U + 289U * offset)};
+}
+
+constexpr auto fleet_identity(std::uint8_t station) {
+    auto identity = solar::identity;
+    identity[5] = station;
+    return identity;
+}
+
+// libmodbus's server receive filters a single slave. The PTY peer checks and
+// routes the fixed FC04 query itself, then uses libmodbus to send the reply.
+using FleetRequest = std::array<std::uint8_t, 8>;
+
+std::uint16_t fleet_crc(std::span<const std::uint8_t> bytes) {
+    std::uint16_t crc = 0xffff;
+    for (const auto byte : bytes) {
+        crc ^= byte;
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            crc = static_cast<std::uint16_t>((crc >> 1U) ^ ((crc & 1U) != 0U ? 0xa001U : 0U));
+        }
+    }
+    return crc;
+}
+
+class FleetPeer {
+public:
+    const std::filesystem::path& path() const noexcept { return serial_.path; }
+
+    FleetRequest receive() const {
+        FleetRequest request{};
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        std::size_t offset = 0;
+        while (offset < request.size()) {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now());
+            require(remaining > 0ms, "fleet request incomplete");
+            pollfd ready{serial_.master.value, POLLIN, 0};
+            const int events = ::poll(&ready, 1, static_cast<int>(remaining.count()));
+            if (events < 0 && errno == EINTR) { continue; }
+            require(events == 1 && (ready.revents & POLLIN) != 0, "fleet peer did not receive FC04 request");
+            const auto count = ::read(serial_.master.value, request.data() + offset, request.size() - offset);
+            if (count < 0 && errno == EINTR) { continue; }
+            require(count > 0, "read fleet PTY request");
+            offset += static_cast<std::size_t>(count);
+        }
+        const auto word = [&](std::size_t index) {
+            return (static_cast<unsigned>(request[index]) << 8U) | request[index + 1];
+        };
+        const auto crc = static_cast<unsigned>(request[6]) | (static_cast<unsigned>(request[7]) << 8U);
+        const auto address = static_cast<std::uint16_t>(word(2));
+        require(crc == fleet_crc(std::span(request).first<6>()), "fleet request CRC");
+        require(request[0] >= 1 && request[0] <= 60 && request[1] == MODBUS_FC_READ_INPUT_REGISTERS &&
+            word(4) != 0 && word(4) == solar::words_at(address).size(), "fleet request unit or register range");
+        return request;
+    }
+
+    FleetRequest receive(std::uint8_t station, std::uint16_t address) const {
+        const auto request = receive();
+        const auto requested_address = (static_cast<unsigned>(request[2]) << 8U) | request[3];
+        require(request[0] == station && requested_address == address, "fleet request order");
+        return request;
+    }
+
+    void reply(const FleetRequest& request, bool reopened, bool exception = false) {
+        require(modbus_set_slave(serial_.context.get(), request[0]) == 0, "set fleet reply unit");
+        if (exception) {
+            require(modbus_reply_exception(serial_.context.get(), request.data(), MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS) > 0,
+                "send fleet exception");
+            return;
+        }
+        const auto address = (static_cast<unsigned>(request[2]) << 8U) | request[3];
+        if (address == solar::identity_address) {
+            std::ranges::copy(fleet_identity(request[0]), serial_.values->tab_input_registers);
+        } else {
+            auto words = solar::telemetry;
+            const auto expected = fleet_values(request[0], reopened);
+            const auto meter_units = expected.total_wh / 1'000U;
+            words[0] = static_cast<std::uint16_t>(expected.daily_wh / 100U);
+            words[1] = static_cast<std::uint16_t>(meter_units);
+            words[2] = static_cast<std::uint16_t>(meter_units >> 16U);
+            words[28] = static_cast<std::uint16_t>(expected.power_w);
+            words[29] = static_cast<std::uint16_t>(expected.power_w >> 16U);
+            std::ranges::copy(words, serial_.values->tab_input_registers + (solar::telemetry_address - solar::identity_address));
+        }
+        require(modbus_reply(serial_.context.get(), request.data(), static_cast<int>(request.size()), serial_.values.get()) > 0,
+            "send fleet read reply");
+    }
+
+    bool reply_mx02(const FleetRequest& request, std::atomic_bool& wrong_identity) {
+        require(request[0] == unit, "MX02 expected one inverter");
+        const auto address = (static_cast<unsigned>(request[2]) << 8U) | request[3];
+        const bool identity = address == solar::identity_address;
+        auto code = solar::identity;
+        if (identity && wrong_identity.exchange(false)) { code[10] = 1; }
+        std::ranges::copy(code, serial_.values->tab_input_registers);
+        std::ranges::copy(fixtures::mx02::telemetry,
+            serial_.values->tab_input_registers + (solar::telemetry_address - solar::identity_address));
+        require(modbus_set_slave(serial_.context.get(), unit) == 0 &&
+            modbus_reply(serial_.context.get(), request.data(), static_cast<int>(request.size()), serial_.values.get()) > 0,
+            "send MX02 simulator reply");
+        return identity;
+    }
+
+    bool received_unexpected_request() const {
+        pollfd ready{serial_.master.value, POLLIN, 0};
+        const int events = ::poll(&ready, 1, 20);
+        require(events >= 0, "check quarantined fleet bus");
+        return events != 0;
+    }
+
+private:
+    Simulator serial_{0, DeviceFixture::inverter, false};
+};
+
+void serve_mx02(const domain::HardwareProfile& hardware) {
+    require(hardware.inventory().rs485_ports.size() == 1, "MX02 expects one lab RS485 bus");
+    FleetPeer peer;
+    std::atomic_bool wrong_identity{}, failed{};
+    std::atomic<unsigned> identities{}, telemetry{};
+    std::jthread worker([&](std::stop_token stop) {
+        try {
+            while (!stop.stop_requested()) {
+                if (!peer.received_unexpected_request()) { continue; }
+                if (peer.reply_mx02(peer.receive(), wrong_identity)) { ++identities; }
+                else { ++telemetry; }
+            }
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            failed = true;
+        }
+    });
+    emit({{"event", "ready"}, {"pty", peer.path().string()}});
+    for (std::string command; std::getline(std::cin, command);) {
+        if (command == "quit") { break; }
+        if (command == "wrong-identity") { wrong_identity = true; }
+        else { require(command == "stats", "invalid MX02 simulator command"); }
+        emit({{"event", "stats"}, {"identities", identities.load()}, {"telemetry", telemetry.load()}, {"failed", failed.load()}});
+    }
+    worker.request_stop();
+    worker.join();
+    require(!failed, "MX02 simulator failed");
+}
+
+void serve_fleet(const domain::HardwareProfile& hardware) {
+    const auto& ports = hardware.inventory().rs485_ports;
+    require(!ports.empty() && ports.size() <= 2, "fleet simulator needs one or two RS485 buses");
+    std::array<FleetPeer, 2> peers;
+    std::array<std::array<std::atomic<unsigned>, 60>, 2> telemetry{};
+    std::atomic_bool silent{}, send_late{}, failed{};
+    std::atomic<unsigned> late_replies{}, suppressed{};
+    std::vector<std::jthread> workers;
+    Json bindings = Json::array();
+    for (std::size_t bus = 0; bus < ports.size(); ++bus) {
+        bindings.push_back({{"port_id", ports[bus].id}, {"path", peers[bus].path().string()}});
+        workers.emplace_back([&, bus](std::stop_token stop) {
+            try {
+                std::optional<FleetRequest> withheld;
+                while (!stop.stop_requested()) {
+                    if (bus == 0 && withheld && send_late.exchange(false)) {
+                        peers[bus].reply(*withheld, false);
+                        withheld.reset();
+                        ++late_replies;
+                    }
+                    if (!peers[bus].received_unexpected_request()) { continue; }
+                    const auto request = peers[bus].receive();
+                    if (bus == 0 && silent && request[0] == 30) {
+                        withheld = request;
+                        ++suppressed;
+                        continue;
+                    }
+                    peers[bus].reply(request, false);
+                    const auto address = (static_cast<unsigned>(request[2]) << 8U) | request[3];
+                    if (address == solar::telemetry_address) { ++telemetry[bus][static_cast<std::size_t>(request[0] - 1)]; }
+                }
+            } catch (const std::exception& error) {
+                std::cerr << error.what() << '\n';
+                failed = true;
+            }
+        });
+    }
+    emit({{"event", "rtu_simulators_ready"}, {"bindings", bindings}});
+    for (std::string command; std::getline(std::cin, command);) {
+        if (command == "quit") { break; }
+        if (command == "stats") {
+            Json rows = Json::array();
+            for (std::size_t bus = 0; bus < ports.size(); ++bus) {
+                Json counts = Json::array();
+                for (const auto& count : telemetry[bus]) { counts.push_back(count.load()); }
+                rows.push_back({{"port_id", ports[bus].id}, {"telemetry_replies", std::move(counts)}});
+            }
+            emit({{"event", "fleet_simulator_stats"}, {"ports", std::move(rows)}, {"suppressed", suppressed.load()},
+                {"late", late_replies.load()}, {"failed", failed.load()}});
+        } else {
+            require(command == "silence" || command == "late" || command == "restore", "invalid fleet simulator command");
+            if (command == "late") { send_late = true; }
+            else { silent = command == "silence"; }
+            emit({{"event", "simulator_changed"}});
+        }
+    }
+    for (auto& worker : workers) { worker.request_stop(); }
+    workers.clear();
+    require(!failed, "fleet simulator failed");
+    emit({{"event", "rtu_simulators_stopped"}});
+}
+
+std::shared_ptr<const domain::DeviceSnapshot> publish_fleet_block(const profiles::ModbusReadProfile& profile,
+    lab::DeviceSnapshotProbe& probe, profiles::BlockRead result, std::span<const std::uint16_t> words,
+    domain::DeviceSnapshot::TimePoint sampled_at) {
+    std::vector<domain::PointSample> samples(profile.point_count());
+    require(profile.decode_block(0, result, words, sampled_at, samples) == samples.size(), "decode fleet block");
+    return probe.publish(sampled_at, std::move(samples));
+}
+
+domain::DeviceSnapshot::TimePoint poll_fleet_inverter(modbus::PtyRtuPool& pool, std::string_view bus,
+    const platform::SteadyClock& clock, const profiles::ModbusReadProfile& profile, std::uint8_t station, bool reopened,
+    lab::DeviceSnapshotProbe& probe) {
+    const platform::ResourceOperation op{clock, clock.now() + 700ms, {}};
+    const auto expected_identity = fleet_identity(station);
+    std::array<std::uint16_t, solar::identity.size()> identity{};
+    require(pool.read_input(bus, station, solar::identity_address, identity, op) == ReadStatus::ok &&
+        profile.matches_device(identity) && identity == expected_identity, "fleet identity mismatch");
+    std::array<std::uint16_t, solar::telemetry.size()> words{};
+    require(pool.read_input(bus, station, solar::telemetry_address, words, op) == ReadStatus::ok, "fleet telemetry read failed");
+    const auto sampled_at = clock.now();
+    const auto view = publish_fleet_block(profile, probe, profiles::BlockRead::received, words, sampled_at);
+    const auto expected = fleet_values(station, reopened);
+    const auto expect = [&](domain::PointId id, double value) {
+        const auto actual = view->read({id, 0}, sampled_at, 1s);
+        require(actual && actual->quality == domain::PointQuality::good && actual->value == value &&
+            actual->sampled_at == sampled_at, "fleet decoded value, timestamp or quality mismatch");
+    };
+    expect(domain::PointId::active_power_total, expected.power_w);
+    expect(domain::PointId::daily_energy_generated, expected.daily_wh);
+    expect(domain::PointId::total_energy_generated, expected.total_wh);
+    require(view->stamp().binding.device_id == station && view->quality(sampled_at, 1s) == domain::SnapshotQuality::good,
+        "fleet snapshot binding or quality");
+    const auto stale = view->read({domain::PointId::active_power_total, 0}, sampled_at + 2s, 1s);
+    require(stale && stale->quality == domain::PointQuality::stale && !stale->value && stale->sampled_at == sampled_at,
+        "fleet expired value was usable");
+    return sampled_at;
+}
+
+void sweep_fleet(FleetPeer& peer, modbus::PtyRtuPool& pool, std::string_view bus, const platform::SteadyClock& clock,
+    const profiles::ModbusReadProfile& profile, std::uint8_t size, bool reopened = false) {
+    constexpr unsigned measured_sweeps = 5;
+    auto server = std::async(std::launch::async, [&] {
+        for (unsigned sweep = 0; sweep <= measured_sweeps; ++sweep) {
+            for (std::uint8_t station = 1; station <= size; ++station) {
+                peer.reply(peer.receive(station, solar::identity_address), reopened);
+                peer.reply(peer.receive(station, solar::telemetry_address), reopened);
+            }
+        }
+    });
+    std::vector<std::unique_ptr<lab::DeviceSnapshotProbe>> probes;
+    for (std::uint8_t station = 1; station <= size; ++station) {
+        probes.push_back(std::make_unique<lab::DeviceSnapshotProbe>(station));
+    }
+    std::vector<domain::DeviceSnapshot::TimePoint> previous(size);
+    using Microseconds = std::chrono::microseconds;
+    const auto elapsed_us = [](auto duration) { return std::chrono::duration_cast<Microseconds>(duration).count(); };
+    std::vector<Microseconds::rep> sweep_times, observation_intervals;
+    for (unsigned sweep = 0; sweep <= measured_sweeps; ++sweep) {
+        const auto start = clock.now();
+        for (std::uint8_t station = 1; station <= size; ++station) {
+            const auto index = static_cast<std::size_t>(station - 1);
+            const auto sampled_at = poll_fleet_inverter(pool, bus, clock, profile, station, reopened, *probes[index]);
+            if (sweep != 0) { observation_intervals.push_back(elapsed_us(sampled_at - previous[index])); }
+            previous[index] = sampled_at;
+        }
+        if (sweep != 0) { sweep_times.push_back(elapsed_us(clock.now() - start)); }
+    }
+    server.get();
+    Json readings = Json::array();
+    for (std::uint8_t station = 1; station <= size; ++station) {
+        const auto expected = fleet_values(station, reopened);
+        readings.push_back({{"unit_id", station}, {"active_power_w", expected.power_w},
+            {"generated_daily_wh", expected.daily_wh}, {"generated_total_wh", expected.total_wh}});
+    }
+    std::ranges::sort(observation_intervals);
+    const auto nearest_rank = [&](std::size_t percent) {
+        return observation_intervals[(observation_intervals.size() * percent + 99) / 100 - 1];
+    };
+    emit({{"event", "rtu_fleet_sweeps"}, {"devices", size}, {"reopened", reopened}, {"warmup_sweeps", 1},
+        {"measured_sweeps", measured_sweeps}, {"passed_reads", 2U * size * (measured_sweeps + 1)},
+        {"sweep_us", sweep_times}, {"observation_interval_samples", observation_intervals.size()},
+        {"interval_p50_us", nearest_rank(50)}, {"interval_p95_us", nearest_rank(95)},
+        {"interval_max_us", observation_intervals.back()}, {"verified_readings", readings}});
+}
+
+void check_fleet_faults(FleetPeer& peer, modbus::PtyRtuPool& pool, std::string_view bus, const platform::SteadyClock& clock,
+    const profiles::ModbusReadProfile& profile) {
+    constexpr std::uint8_t fault_station = 30;
+    constexpr std::uint8_t next_station = fault_station + 1;
+    static constexpr std::uint16_t untouched_word = 0xaaaa;
+    auto test_failed_read = [&](ReadStatus expected, profiles::BlockRead result, domain::PointQuality quality) {
+        std::array<std::uint16_t, solar::telemetry.size()> words;
+        words.fill(untouched_word);
+        require(pool.read_input(bus, fault_station, solar::telemetry_address, words, {clock, clock.now() + 700ms, {}}) == expected &&
+            std::ranges::all_of(words, [](auto word) { return word == untouched_word; }), "fleet failed read changed output");
+        lab::DeviceSnapshotProbe probe(fault_station);
+        const auto now = clock.now();
+        const auto view = publish_fleet_block(profile, probe, result, words, now);
+        const auto power = view->read({domain::PointId::active_power_total, 0}, now, 1s);
+        require(power && power->quality == quality && !power->value &&
+            view->quality(now, 1s) == domain::SnapshotQuality::unavailable, "fleet failed read produced usable data");
+    };
+
+    auto healthy_after_exception = std::async(std::launch::async, [&] {
+        peer.reply(peer.receive(fault_station, solar::telemetry_address), false, true);
+        peer.reply(peer.receive(next_station, solar::identity_address), false);
+        peer.reply(peer.receive(next_station, solar::telemetry_address), false);
+    });
+    test_failed_read(ReadStatus::exception, profiles::BlockRead::configuration_error, domain::PointQuality::configuration_error);
+    lab::DeviceSnapshotProbe next(next_station);
+    (void)poll_fleet_inverter(pool, bus, clock, profile, next_station, false, next);
+    healthy_after_exception.get();
+
+    std::promise<void> timed_out;
+    auto release = timed_out.get_future();
+    auto late_reply = std::async(std::launch::async, [&] {
+        const auto request = peer.receive(fault_station, solar::telemetry_address);
+        require(release.wait_for(2s) == std::future_status::ready, "fleet timeout was not observed");
+        peer.reply(request, false);
+    });
+    const auto timeout_start = clock.now();
+    test_failed_read(ReadStatus::timeout, profiles::BlockRead::communication_error, domain::PointQuality::communication_error);
+    const auto timeout_ms = std::chrono::duration_cast<std::chrono::milliseconds>(clock.now() - timeout_start).count();
+    timed_out.set_value();
+    late_reply.get();
+    std::array<std::uint16_t, solar::identity.size()> words;
+    words.fill(untouched_word);
+    require(pool.read_input(bus, next_station, solar::identity_address, words, {clock, clock.now() + 700ms, {}}) == ReadStatus::quarantined &&
+        std::ranges::all_of(words, [](auto word) { return word == untouched_word; }) && !peer.received_unexpected_request(),
+        "late fleet response allowed a transaction on a quarantined bus");
+    emit({{"event", "rtu_fleet_faults"}, {"exception_unit", fault_station}, {"good_after_exception_unit", next_station},
+        {"timeout_unit", fault_station}, {"timeout_ms", timeout_ms}, {"late_reply_sent", true}, {"quarantine_blocked_tx", true}});
+}
+
+void check_fleet(const domain::HardwareProfile& hardware, const profiles::ModbusReadProfile& profile) {
+    const auto& ports = hardware.inventory().rs485_ports;
+    require(ports.size() == 1, "fleet fixture needs one RS485 bus");
+    const auto& bus = ports.front().id;
+    const auto identity = profile.identity();
+    require(profile.function() == profiles::ReadFunction::input_registers && profile.transport() == profiles::ReadTransport::rtu &&
+        profile.id() == "sungrow.string-inverter" && profile.variant() == "sg33cx" &&
+        identity && identity->address == solar::identity_address && identity->count == solar::identity.size() &&
+        profile.blocks().size() == 1 && profile.blocks().front().address == solar::telemetry_address &&
+        profile.blocks().front().count == solar::telemetry.size() && profile.point_count() == 5, "invalid fleet SG33CX profile");
+
+    platform::SteadyClock clock;
+    FleetPeer peer;
+    const std::array bindings{modbus::PtyBinding{bus, peer.path()}};
+    {
+        modbus::PtyRtuPool pool(hardware, bindings);
+        for (const auto size : std::array<std::uint8_t, 4>{1, 32, 33, 60}) {
+            sweep_fleet(peer, pool, bus, clock, profile, size);
+        }
+        check_fleet_faults(peer, pool, bus, clock, profile);
+    }
+    {
+        Descriptor released{::open(peer.path().c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC)};
+        require(released.value >= 0 && ::flock(released.value, LOCK_EX | LOCK_NB) == 0, "fleet owner did not release the old PTY");
+    }
+    FleetPeer reopened;
+    require(reopened.path() != peer.path(), "fleet did not open a fresh PTY");
+    const std::array new_binding{modbus::PtyBinding{bus, reopened.path()}};
+    modbus::PtyRtuPool new_pool(hardware, new_binding);
+    sweep_fleet(reopened, new_pool, bus, clock, profile, 60, true);
+    emit({{"event", "rtu_fleet_recovered"}, {"old_owner_released", true}, {"fresh_pty", true}, {"devices", 60}});
 }
 
 void verify_inverter_identity(const Fixture& fixture, modbus::PtyRtuPool& pool, std::size_t index,
@@ -343,8 +754,13 @@ std::optional<domain::SnapshotQuality> poll_profile(const Fixture& fixture, modb
     return quality;
 }
 
-void serve_simulators(const Fixture& fixture) {
-    std::atomic_bool failed{}, pcc_fault{}, pcc_silent{};
+void serve_simulators(const Fixture& fixture, bool alarm_mode) {
+    std::atomic_bool failed{}, pcc_fault{}, pcc_silent{}, pv_invalid{};
+    std::atomic_bool pcc_slow{};
+    std::atomic_uint slow_replies{};
+    if (alarm_mode) {
+        for (const auto& simulator : fixture.simulators) { simulator->wrong_identity = false; }
+    }
     std::vector<std::jthread> peers;
     for (std::size_t index = 0; index < fixture.bindings.size(); ++index) {
         peers.emplace_back([&, index](std::stop_token stop) {
@@ -352,7 +768,11 @@ void serve_simulators(const Fixture& fixture) {
                 auto& simulator = *fixture.simulators[index];
                 while (!stop.stop_requested()) {
                     if (simulator.receive() && !(is_meter(simulator.kind) && pcc_silent.load())) {
-                        simulator.reply(is_meter(simulator.kind) && pcc_fault.load());
+                        const bool slow = simulator.kind == DeviceFixture::meter && pcc_slow.load();
+                        if (slow) { std::this_thread::sleep_for(325ms); }
+                        simulator.reply(is_meter(simulator.kind) && pcc_fault.load(),
+                            alarm_mode ? std::optional{pv_invalid.load()} : std::nullopt);
+                        if (slow) { ++slow_replies; }
                     }
                 }
             } catch (const std::exception& error) { std::cerr << error.what() << '\n'; failed = true; }
@@ -363,9 +783,29 @@ void serve_simulators(const Fixture& fixture) {
     emit({{"event", "rtu_simulators_ready"}, {"bindings", bindings}});
     for (std::string command; std::getline(std::cin, command);) {
         if (command == "quit") { break; }
+        if (command == "pcc-slow" || command == "pcc-timing") {
+            if (command == "pcc-slow") { pcc_slow = true; }
+            emit({{"event", "simulator_timing"}, {"slow_replies", slow_replies.load()}});
+            continue;
+        }
+        if (alarm_mode && command.starts_with("pv-load ")) {
+            const auto value = Json::parse(command.substr(8));
+            require(value.is_number_integer() && value >= 0 && value <= 100000, "invalid PV watts");
+            for (const auto& simulator : fixture.simulators) {
+                if (simulator->kind == DeviceFixture::inverter) { simulator->active_power_w = value.get<std::int32_t>(); }
+            }
+            emit({{"event", "simulator_changed"}, {"pv_w", value}});
+            continue;
+        }
+        if (alarm_mode && (command == "pv-invalid" || command == "pv-restore")) {
+            pv_invalid = command == "pv-invalid";
+            emit({{"event", "simulator_changed"}, {"pv_invalid", pv_invalid.load()}});
+            continue;
+        }
         require(command == "pcc-fault" || command == "pcc-restore" || command == "pcc-silence", "invalid simulator command");
         pcc_fault = command == "pcc-fault";
         pcc_silent = command == "pcc-silence";
+        pcc_slow = false;
         emit({{"event", "simulator_changed"}, {"pcc_fault", pcc_fault.load()}, {"pcc_silent", pcc_silent.load()}});
     }
     for (auto& peer : peers) { peer.request_stop(); }
@@ -521,9 +961,26 @@ int main(int argc, char** argv) {
     try {
         require(argc >= 3, "usage: sbk-edge-dv01-rtu-lab MODE HARDWARE_JSON [METER_PROFILE [INVERTER_PROFILE]]");
         const std::string_view mode = argv[1];
+        if (mode == "serve-fleet" || mode == "serve-mx02") {
+            require(argc == 3, "usage: sbk-edge-dv01-rtu-lab serve-fleet HARDWARE_JSON");
+            const auto hardware = config::HardwareConfigLoader{config::HardwareCapacityProfile::low_memory_256_mib}.load_profile_file(argv[2]);
+            require(hardware.valid(), "invalid fleet hardware profile");
+            if (mode == "serve-mx02") { serve_mx02(*hardware.profile); }
+            else { serve_fleet(*hardware.profile); }
+            return 0;
+        }
+        if (mode == "check-fleet") {
+            require(argc == 4, "usage: sbk-edge-dv01-rtu-lab check-fleet HARDWARE_JSON INVERTER_PROFILE");
+            const auto hardware = config::HardwareConfigLoader{config::HardwareCapacityProfile::low_memory_256_mib}.load_profile_file(argv[2]);
+            const auto inverter = profiles::load_modbus_read_profile_file(argv[3]);
+            require(hardware.valid() && inverter.profile, "invalid fleet hardware or inverter profile");
+            check_fleet(*hardware.profile, *inverter.profile);
+            return 0;
+        }
         const bool dynamic = mode == "serve-control-limits";
         const bool site_power = mode == "serve-site-power" || dynamic;
-        const bool use_inverter = mode == "serve-profiles" || mode == "serve-simulators" || site_power;
+        const bool alarm_mode = mode == "serve-alarm-simulators";
+        const bool use_inverter = mode == "serve-profiles" || mode == "serve-simulators" || alarm_mode || site_power;
         const bool use_meter = mode == "serve-meter" || use_inverter;
         require(argc == 3 + static_cast<int>(use_meter) + static_cast<int>(use_inverter), "unexpected DV01 fixture arguments");
         const auto profile = config::HardwareConfigLoader{config::HardwareCapacityProfile::low_memory_256_mib}.load_profile_file(argv[2]);
@@ -535,9 +992,9 @@ int main(int argc, char** argv) {
         require(!use_inverter || (inverter.profile && inverter.profile->id() == "sungrow.string-inverter" &&
             inverter.profile->variant() == "sg33cx" && inverter.profile->function() == profiles::ReadFunction::input_registers),
             "invalid SG33CX profile");
-        const Fixture fixture(*profile.profile, use_meter, use_inverter, dynamic);
+        const Fixture fixture(*profile.profile, use_meter, use_inverter, dynamic, alarm_mode);
         if (mode == "check") { check(*profile.profile, fixture); }
-        else if (mode == "serve-simulators") { serve_simulators(fixture); }
+        else if (mode == "serve-simulators" || alarm_mode) { serve_simulators(fixture, alarm_mode); }
         else if (mode == "serve" || mode == "serve-snapshot" || use_meter) {
             serve(*profile.profile, fixture, mode != "serve", meter.profile.get(), inverter.profile.get(), site_power, dynamic);
         }

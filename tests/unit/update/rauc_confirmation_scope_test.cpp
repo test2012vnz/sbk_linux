@@ -167,4 +167,37 @@ TEST(RaucConfirmationScope, V5CannotReachDeviceOrJournalWithoutBothDurablePlanHo
     try { (void)exercise(-1,-1,clock,policy,"02000000-0000-0000-0000-000000000000","lost-ack",&binding); FAIL()<<"unplanned v5 accepted"; }
     catch(const std::runtime_error& error) { EXPECT_STREQ(error.what(),"planned health journal required"); }
 }
+TEST(RaucConfirmationScope, NativeReobservationKeepsOriginalIssuedTimeAndDeadline) {
+    using namespace sbk::edge::boot_effect_lab;
+    Clock clock; const auto now=clock.now(); ASSERT_TRUE(now);
+    LabBinding binding; binding.context=context("B"); binding.issued=*now; binding.deadline_ms=now->monotonic_ms+1000;
+    const auto first=confirmation_source_window(clock,&binding);
+    clock.offset=700;
+    const auto later=confirmation_source_window(clock,&binding);
+    EXPECT_EQ(&later.clock,&clock); EXPECT_EQ(later.issued.monotonic_ms,first.issued.monotonic_ms);
+    EXPECT_EQ(later.issued.boottime_ms,first.issued.boottime_ms); EXPECT_EQ(later.deadline_ms,binding.deadline_ms);
+    EXPECT_TRUE(later.live());
+    clock.offset=1100;
+    const auto expired=confirmation_source_window(clock,&binding);
+    EXPECT_EQ(expired.deadline_ms,binding.deadline_ms); EXPECT_FALSE(expired.live());
+    const auto unscoped=confirmation_source_window(clock,nullptr);
+    EXPECT_EQ(unscoped.deadline_ms-unscoped.issued.monotonic_ms,500);
+}
+TEST(RaucConfirmationScope, FreshNativeSampleCannotChangeBootRootNorLayoutOrVariables) {
+    using Facts=sbk::edge::platform::linux::LinuxBootFacts;
+    Facts before; before.boot={1}; before.current_slot="slot-b"; before.current_bootname="B"; before.root_serial="SBKLAB-B";
+    before.mtd_name="NOR"; before.root_major=252; before.root_minor=32; before.mtd_major=90; before.mtd_minor=0;
+    before.mtd_bytes=16U*1024U*1024U; before.erase_bytes=256U*1024U; before.environment_bytes=64U*1024U;
+    before.environment_offset=0; before.sampled_ms=100; before.order={"B","A"}; before.attempts={{"A",2},{"B",0}};
+    auto fresh=before; fresh.sampled_ms=800;
+    EXPECT_TRUE(sbk::edge::boot_effect_lab::same_confirmation_boot(before,fresh));
+    const std::array<std::function<void(Facts&)>,17> changes{
+        [](Facts& x){x.boot[0]=2;},[](Facts& x){x.current_slot="slot-a";},[](Facts& x){x.current_bootname="A";},
+        [](Facts& x){x.root_serial="other";},[](Facts& x){x.mtd_name="other";},[](Facts& x){++x.root_major;},
+        [](Facts& x){++x.root_minor;},[](Facts& x){++x.mtd_major;},[](Facts& x){++x.mtd_minor;},
+        [](Facts& x){++x.mtd_bytes;},[](Facts& x){++x.erase_bytes;},[](Facts& x){++x.environment_bytes;},
+        [](Facts& x){++x.environment_offset;},[](Facts& x){std::reverse(x.order.begin(),x.order.end());},
+        [](Facts& x){++x.attempts[0].remaining;},[](Facts& x){x.attempts[0].bootname="other";},[](Facts& x){x.sampled_ms=99;}};
+    for(const auto& change:changes){auto wrong=fresh;change(wrong);EXPECT_FALSE(sbk::edge::boot_effect_lab::same_confirmation_boot(before,wrong));}
+}
 }

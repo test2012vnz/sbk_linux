@@ -57,8 +57,12 @@ if [ -f /etc/sbk-env-tools-required ]; then
     expected_order='B A'
     if [ -f /etc/sbk-nor-guard-lab ] && [ "$slot" = A ]; then expected_order='A B'; fi
     [ "$(/bin/fw_printenv -c /etc/fw_env.config -l /run -n BOOT_ORDER)" = "$expected_order" ]
+    environment=$(/bin/fw_printenv -c /etc/fw_env.config -l /run)
+    trial=false
+    if printf '%s\n' "$environment" | $b grep -q '^SBK_TRIAL_GENERATION='; then trial=true; fi
+    unset environment
     wrote=false
-    if [ "$slot" = B ]; then
+    if [ "$slot" = B ] && [ "$trial" = false ]; then
         printf 'SBK_LAB_MARKER %s\n' "$boot" > /run/marker.transaction
         /bin/fw_setenv -c /etc/fw_env.config -l /run -s /run/marker.transaction
         wrote=true
@@ -66,7 +70,7 @@ if [ -f /etc/sbk-env-tools-required ]; then
     marker=$(/bin/fw_printenv -c /etc/fw_env.config -l /run -n SBK_LAB_MARKER)
     [ "${#marker}" -eq 36 ]
     case "$marker" in *[!0-9a-f-]*) exit 2 ;; esac
-    if [ "$slot" = B ]; then [ "$marker" = "$boot" ]; fi
+    if [ "$wrote" = true ]; then [ "$marker" = "$boot" ]; fi
     /bin/boot-source-probe /etc/sbk-boot-source.json > /run/post-reader.json
     printf '{"event":"uboot_env_tools","slot":"%s","marker":"%s","wrote":%s,"post_reader_verified":true,"counter_write":false,"install_authority":false}\n' "$slot" "$marker" "$wrote"
 fi

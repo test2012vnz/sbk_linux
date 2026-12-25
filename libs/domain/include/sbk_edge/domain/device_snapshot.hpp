@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -90,6 +91,7 @@ public:
     [[nodiscard]] const DeviceSnapshotStamp& stamp() const noexcept { return stamp_; }
     [[nodiscard]] TimePoint received_at() const noexcept { return received_at_; }
     [[nodiscard]] std::size_t size() const noexcept { return samples_.size(); }
+    [[nodiscard]] std::span<const PointSample> samples() const noexcept { return samples_; }
     // A missing key has no reading. An expired good sample has a stale reading
     // with its timestamp and without its old value.
     [[nodiscard]] std::optional<PointReading> read(PointKey, TimePoint now, Duration max_age) const noexcept;

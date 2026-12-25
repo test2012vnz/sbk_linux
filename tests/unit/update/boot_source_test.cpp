@@ -103,6 +103,118 @@ TEST(NorBootPolicyTest, RequiresAlignedBoundedUniqueTopology) {
         EXPECT_FALSE(valid_nor_boot_policy(wrong)) << fault;
     }
 }
+
+EmmcBootPolicy horus_policy() {
+    return {{3, 0x8000, 0x2000}, {{{"slot-a", {4, 0xa000, 0xc000}, {5, 0x16000, 0x10000}},
+        {"slot-b", {6, 0x26000, 0xc000}, {7, 0x32000, 0x10000}}}}};
+}
+
+TEST(EmmcBootPolicyTest, RejectsOverlapsDuplicatePartitionsAndJournalOutsideMisc) {
+    const auto base = horus_policy();
+    ASSERT_TRUE(valid_emmc_boot_policy(base));
+    auto policy = base;
+    --policy.slots[1].rootfs.start_sector;
+    EXPECT_FALSE(valid_emmc_boot_policy(policy));
+    policy = base;
+    policy.slots[1].fit.number = policy.misc.number;
+    EXPECT_FALSE(valid_emmc_boot_policy(policy));
+    policy = base;
+    policy.slots[1].id = policy.slots[0].id;
+    EXPECT_FALSE(valid_emmc_boot_policy(policy));
+    policy = base;
+    policy.misc.sectors = emmc_boot_record_count * emmc_boot_record_spacing / emmc_boot_sector_bytes;
+    EXPECT_FALSE(valid_emmc_boot_policy(policy));
+}
+
+TEST(EmmcBootJournalTest, MatchesExistingHorusSeedAndRejectsNoncanonicalRecords) {
+    const auto stable = encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::a, 1});
+    ASSERT_TRUE(stable);
+    const auto expected = seal({"sbk_kind=stable", "sbk_slot=A", "sbk_seq=1"}, emmc_boot_sector_bytes);
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(stable->data()), stable->size()), expected);
+    EXPECT_FALSE(encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::a, 0}));
+    EXPECT_FALSE(encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::a, emmc_boot_max_generation + 1}));
+    EXPECT_FALSE(decode_emmc_boot_record(EmmcBootRecordKind::trial, *stable));
+    auto torn = *stable;
+    torn.back() ^= std::byte{1};
+    EXPECT_FALSE(decode_emmc_boot_record(EmmcBootRecordKind::stable, torn));
+}
+
+TEST(EmmcBootJournalTest, FencesAmbiguityAndCountsOnlyCurrentGenerationTickets) {
+    constexpr EmmcBootRecord a{EmmcBootSlot::a, 19};
+    constexpr EmmcBootRecord b{EmmcBootSlot::b, 19};
+    const auto stable = encode_emmc_boot_record(EmmcBootRecordKind::stable, a).value();
+    const auto ticket = encode_emmc_boot_record(EmmcBootRecordKind::trial, b).value();
+    EmmcBootJournal journal{stable, stable, ticket, ticket};
+    const EmmcBootSelection trial{EmmcBootSlot::b, true};
+    const EmmcBootSelection fallback{EmmcBootSlot::a, false};
+    auto state = decode_emmc_boot_journal(journal);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->remaining_trials, 2U);
+    EXPECT_FALSE(emmc_boot_selection_matches(trial, *state));
+    journal[2] = {};
+    state = decode_emmc_boot_journal(journal);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->remaining_trials, 1U);
+    EXPECT_TRUE(emmc_boot_selection_matches(trial, *state));
+    journal[3] = {};
+    state = decode_emmc_boot_journal(journal);
+    ASSERT_TRUE(state);
+    EXPECT_TRUE(emmc_boot_selection_matches(fallback, *state));
+    journal[1] = encode_emmc_boot_record(EmmcBootRecordKind::stable, b).value();
+    EXPECT_FALSE(decode_emmc_boot_journal(journal));
+    journal[1] = encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::b, 20}).value();
+    journal[3] = ticket;
+    state = decode_emmc_boot_journal(journal);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->stable_record, 1U);
+    EXPECT_EQ(state->remaining_trials, 0U);
+    EXPECT_FALSE(emmc_boot_selection_matches(fallback, *state));
+}
+
+TEST(EmmcBootSelectionTest, RequiresSingleSlotAndTrialFromKernel) {
+    EXPECT_EQ(parse_emmc_boot_selection("root=PARTUUID=abcd sbk.slot=B sbk.trial=1\n"),
+        (EmmcBootSelection{EmmcBootSlot::b, true}));
+    for (const auto* line : {"sbk.slot=A", "sbk.trial=0", "sbk.slot=B sbk.trial=",
+         "sbk.slot=A sbk.trial=0 sbk.slot=B", "sbk.slot=A sbk.trial=0 sbk.trial=0"}) {
+        EXPECT_FALSE(parse_emmc_boot_selection(line)) << line;
+    }
+}
+
+TEST(EmmcBootJournalTest, PlansOnlyBootTicketAndAlternateStableSectorChanges) {
+    constexpr EmmcBootSelection stable_a{EmmcBootSlot::a, false};
+    constexpr EmmcBootSelection trial_b{EmmcBootSlot::b, true};
+    const auto old = encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::a, 1}).value();
+    EmmcBootJournal journal{old, old, {}, {}};
+    EXPECT_FALSE(plan_emmc_trial_arm(journal, stable_a, EmmcBootSlot::a));
+    EXPECT_FALSE(plan_emmc_trial_arm(journal, trial_b, EmmcBootSlot::a));
+    const auto arm = plan_emmc_trial_arm(journal, stable_a, EmmcBootSlot::b);
+    ASSERT_TRUE(arm);
+    ASSERT_EQ((*arm)[0].index, 2U);
+    ASSERT_EQ((*arm)[1].index, 3U);
+    journal[(*arm)[0].index] = (*arm)[0].value;
+    EXPECT_FALSE(plan_emmc_trial_arm(journal, stable_a, EmmcBootSlot::b));
+    journal[(*arm)[1].index] = (*arm)[1].value;
+    EXPECT_FALSE(plan_emmc_trial_confirm(journal, trial_b));
+    journal[2] = {};
+    EXPECT_FALSE(plan_emmc_trial_confirm(journal, stable_a));
+    const auto confirm = plan_emmc_trial_confirm(journal, trial_b);
+    ASSERT_TRUE(confirm);
+    ASSERT_EQ(confirm->index, 1U);
+    auto torn = confirm->value;
+    torn.back() ^= std::byte{1};
+    journal[confirm->index] = torn;
+    ASSERT_EQ(decode_emmc_boot_journal(journal)->stable.slot, EmmcBootSlot::a);
+    journal[confirm->index] = confirm->value;
+    const auto state = decode_emmc_boot_journal(journal);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(journal[0], old);
+    EXPECT_EQ(state->stable, (EmmcBootRecord{EmmcBootSlot::b, 2}));
+    EXPECT_EQ(state->remaining_trials, 0U);
+    EXPECT_FALSE(plan_emmc_trial_confirm(journal, trial_b));
+    journal[0] = encode_emmc_boot_record(EmmcBootRecordKind::stable, {EmmcBootSlot::b, emmc_boot_max_generation}).value();
+    EXPECT_FALSE(plan_emmc_trial_arm(journal, {EmmcBootSlot::b, false}, EmmcBootSlot::a));
+}
+
 class NativeClock final : public update::UpdateClock {
 public:
     std::optional<update::ClockPair> now() const noexcept override {
@@ -114,6 +226,12 @@ TEST(NorBootCaptureTest, CancelledWindowCannotReachADevice) {
     NativeClock clock; const auto now = clock.now(); ASSERT_TRUE(now); std::stop_source stop; stop.request_stop();
     const auto result = capture_linux_nor_boot(policy(), {clock, *now, now->monotonic_ms + 500, 5, stop.get_token()});
     EXPECT_EQ(result.error, ReleaseFilesError::window_closed); EXPECT_FALSE(result.boot);
+}
+TEST(EmmcBootCaptureTest, CancelledWindowCannotReachADevice) {
+    NativeClock clock; const auto now = clock.now(); ASSERT_TRUE(now); std::stop_source stop; stop.request_stop();
+    const auto result = capture_linux_emmc_boot(horus_policy(), {clock, *now, now->monotonic_ms + 500, 5, stop.get_token()});
+    EXPECT_EQ(result.error, ReleaseFilesError::window_closed);
+    EXPECT_FALSE(result.boot);
 }
 TEST(NorBootCaptureTest, MissingKernelMTDDoesNotBecomeARegularFileModel) {
     NativeClock clock; const auto now = clock.now(); ASSERT_TRUE(now); auto value = policy(); value.mtd_name = "sbk_missing_nor_device";

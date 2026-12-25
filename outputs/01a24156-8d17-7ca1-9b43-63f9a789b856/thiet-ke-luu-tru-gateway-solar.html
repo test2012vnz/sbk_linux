@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thiết kế lưu trữ dữ liệu Gateway Solar</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f5ef;
+      --white: #fffefa;
+      --ink: #182a24;
+      --muted: #485b51;
+      --line: #d9ded4;
+      --green: #1e6049;
+      --green-soft: #e9f3ec;
+      --blue: #24577a;
+      --blue-soft: #eaf1f8;
+      --amber: #80511c;
+      --amber-soft: #faf0dc;
+      --night: #142f25;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      line-height: 1.55;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--green); text-underline-offset: .17em; }
+    a:focus-visible, summary:focus-visible { outline: 3px solid #ad6b24; outline-offset: 3px; }
+    h1, h2, h3, h4, p { margin-block: 0; }
+    h1 { font-size: clamp(2.1rem, 5vw, 4.2rem); line-height: 1.07; letter-spacing: -.052em; max-width: 19ch; }
+    h2 { font-size: clamp(1.6rem, 3vw, 2.5rem); line-height: 1.14; letter-spacing: -.036em; }
+    h3 { font-size: 1.19rem; line-height: 1.32; }
+    h4 { font-size: 1rem; }
+    p + p { margin-top: .65rem; }
+    code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .9em; overflow-wrap: anywhere; }
+    .wrap { width: min(1160px, 100% - 2.5rem); margin-inline: auto; }
+    header { background: var(--night); color: #f7fff6; border-bottom: 5px solid #c5ad67; }
+    header .wrap { padding-block: 3.25rem 2.8rem; }
+    .kicker { color: #c9e5d4; font-size: .87rem; font-weight: 700; margin-bottom: .7rem; }
+    header p:last-child { color: #e1ede4; max-width: 65ch; margin-top: 1rem; font-size: 1.1rem; }
+    nav { background: var(--white); border-bottom: 1px solid var(--line); }
+    nav .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.3rem; padding-block: .8rem; }
+    nav a { font-size: .92rem; font-weight: 650; }
+    main { padding-block: 2.35rem 3.25rem; }
+    section + section { margin-top: 3rem; padding-top: 2rem; border-top: 1px solid var(--line); }
+    .lead { margin: .65rem 0 1.15rem; max-width: 83ch; color: var(--muted); }
+    .grid, .steps { display: grid; gap: .9rem; margin-block: 1rem; }
+    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .card, .step, .note { padding: 1rem 1.05rem; min-width: 0; }
+    .card, .step { background: var(--white); border: 1px solid var(--line); border-radius: .75rem; }
+    .card { border-top: 4px solid var(--green); }
+    .card.device { border-top-color: var(--blue); }
+    .card.event { border-top-color: var(--amber); }
+    .card p, .step p { margin-top: .5rem; }
+    .card .where { font-size: .9rem; font-weight: 650; color: var(--muted); }
+    .note { background: var(--green-soft); border-left: 4px solid var(--green); border-radius: .2rem .65rem .65rem .2rem; margin-block: 1rem; }
+    .note.blue { background: var(--blue-soft); border-left-color: var(--blue); }
+    .note.amber { background: var(--amber-soft); border-left-color: var(--amber); }
+    .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .step { border-top: 3px solid #8eb6a3; }
+    .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: .65rem; background: var(--white); margin-block: .8rem 1.1rem; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: .96rem; }
+    .wide table { min-width: 650px; }
+    th, td { padding: .65rem .83rem; vertical-align: top; border-bottom: 1px solid var(--line); }
+    thead { background: #e5ede6; }
+    tbody tr:nth-child(even) { background: #f7f8f3; }
+    tbody tr:last-child td { border-bottom: 0; }
+    details { background: var(--white); border: 1px solid var(--line); border-radius: .64rem; margin-block: .55rem; }
+    summary { cursor: pointer; padding: .75rem .95rem; font-weight: 700; }
+    details > div { padding: 0 .95rem .8rem; }
+    details p { color: var(--muted); }
+    dl { margin-block: .65rem 0; display: grid; grid-template-columns: minmax(8rem, .82fr) 1.8fr; border-top: 1px solid var(--line); }
+    dt, dd { margin: 0; padding: .45rem .55rem; border-bottom: 1px solid var(--line); }
+    dt { background: #f2f6f0; }
+    ol, ul { padding-left: 1.35rem; }
+    li + li { margin-top: .5rem; }
+    footer { background: #e9eee6; border-top: 1px solid var(--line); }
+    footer .wrap { padding-block: 1.35rem; }
+    .small { font-size: .9rem; color: var(--muted); }
+    @media (max-width: 810px) { .grid, .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 540px) {
+      .wrap { width: calc(100% - 1.45rem); }
+      header .wrap { padding-block: 2.15rem 1.75rem; }
+      .grid, .steps { grid-template-columns: 1fr; }
+      dl { grid-template-columns: 1fr; }
+      dt { padding-bottom: .25rem; border-bottom: 0; }
+      dd { padding-top: .25rem; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media print {
+      :root { background: white; }
+      header { background: white; color: var(--ink); }
+      header .kicker, header p:last-child { color: var(--ink); }
+      nav { display: none; }
+      .card, .step { break-inside: avoid; }
+      .scroll { overflow: visible; }
+      .wide table { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="kicker">Đề xuất kiến trúc · 10/12/2026</p>
+      <h1>Hệ thống lưu dữ liệu Gateway Solar</h1>
+      <p>Đo sức khỏe của gateway, lưu dữ liệu thiết bị được giám sát và ghi lại những sự kiện cần truy vết. Thêm thiết bị hoặc điểm đo qua cấu hình, profile và danh mục điểm.</p>
+    </div>
+  </header>
+  <nav aria-label="Nội dung báo cáo">
+    <div class="wrap">
+      <a href="#du-lieu">Dữ liệu</a>
+      <a href="#luong-ghi-doc">Luồng ghi và đọc</a>
+      <a href="#cac-bang">Bảng và cột</a>
+      <a href="#mo-rong">Thêm thiết bị và trường</a>
+      <a href="#vi-du">Ví dụ 60 inverter</a>
+      <a href="#luu-ben">Lưu bền, quota và OTA</a>
+      <a href="#kiem-thu">Kiểm thử</a>
+    </div>
+  </nav>
+  <main class="wrap">
+    <section id="du-lieu">
+      <h2>Gateway lưu những dữ liệu nào?</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Vận hành gateway</h3>
+          <p>CPU, RAM, dung lượng trống, nhiệt độ gateway và các chỉ số lỗi giao tiếp. Web dùng giá trị hiện tại để xem sức khỏe, dùng lịch sử để xem xu hướng.</p>
+          <p class="where">Nguồn logic gateway · Kho lịch sử OP01</p>
+        </article>
+        <article class="card device">
+          <h3>Thiết bị được giám sát</h3>
+          <p>Công suất, điện năng, điện áp và trạng thái inverter. Điện nhập/xuất của meter. Bức xạ hay nhiệt độ của sensor. Cùng cách lưu cho thiết bị bổ sung như BMS.</p>
+          <p class="where">Nguồn logic thiết bị · Kho lịch sử OP01</p>
+        </article>
+        <article class="card event">
+          <h3>Sự kiện gateway</h3>
+          <p>Ví dụ mất WAN, mạng phục hồi, đồng bộ giờ, đổi cấu hình, khởi động lại, OTA và cảnh báo. Mỗi dòng cho biết việc gì xảy ra, lúc nào, từ thành phần nào.</p>
+          <p class="where">Journal Manager · OP02</p>
+        </article>
+      </div>
+      <div class="note">
+        <strong>Cùng một cơ chế lưu cho mọi điểm đo.</strong>
+        <p>Mỗi chuỗi đại diện cho một điểm của một nguồn, ví dụ công suất AC tổng của INV-017, điện năng nhập của meter lưới, hoặc dung lượng trống của gateway. Thêm một meter hoặc thêm nhiệt độ bộ tản nhiệt tạo chuỗi mới với định nghĩa rõ ràng.</p>
+      </div>
+      <p class="small">Phạm vi cài đặt. Đây là phương án thiết kế. Journal OP02 đã có baseline được nghiệm thu. Những ví dụ sự kiện ngoài danh sách mã hiện có cần bổ sung nguồn phát và contract khi triển khai. OP01 và outbox NB02 có phạm vi nghiệm thu riêng.</p>
+    </section>
+
+    <section id="luong-ghi-doc">
+      <h2>Đọc ở đâu, ghi vào đâu?</h2>
+      <div class="steps">
+        <article class="step">
+          <h3>Thu thập</h3>
+          <p>Runtime là owner RS485 và các transport thiết bị. Tác nhân hệ thống cung cấp chỉ số vận hành gateway. Mỗi lần thu có định danh, số thứ tự nguồn, thời điểm và chất lượng.</p>
+        </article>
+        <article class="step">
+          <h3>Chuẩn hóa</h3>
+          <p>Adapter đọc thanh ghi, giải mã kiểu, đổi đơn vị và áp quy ước dấu theo profile. Snapshot bất biến được công bố để Web, Connector và các consumer đọc.</p>
+        </article>
+        <article class="step">
+          <h3>Lưu bền</h3>
+          <p>Worker của Manager nhận điểm được bật lưu và ghi theo lô vào History. Worker journal nhận sự kiện. Cấu hình gốc vẫn thuộc Manager. Việc ghi SQLite chạy ngoài vòng đọc RS485 và điều khiển.</p>
+        </article>
+        <article class="step">
+          <h3>Tra cứu và xuất</h3>
+          <p>Web đọc trạng thái mới nhất từ snapshot, lịch sử từ History và sự kiện từ journal. Connector ghi hàng chờ riêng khi tính năng gửi bù được triển khai.</p>
+        </article>
+      </div>
+      <div class="scroll wide" tabindex="0" aria-label="Cách đọc từng loại dữ liệu">
+        <table>
+          <thead><tr><th scope="col">Câu hỏi</th><th scope="col">Nguồn đọc</th><th scope="col">Kết quả trả về</th></tr></thead>
+          <tbody>
+            <tr><td>Inverter đang phát bao nhiêu?</td><td>Snapshot của Runtime.</td><td>Giá trị mới nhất, thời điểm đo, tuổi mẫu và quality.</td></tr>
+            <tr><td>Hôm nay gateway có cạn đĩa hoặc inverter giảm công suất lúc nào?</td><td>History theo nguồn, điểm, kênh và khoảng thời gian.</td><td>Cửa sổ số liệu, độ phủ và khoảng thiếu. API phân trang theo thời gian và số thứ tự.</td></tr>
+            <tr><td>Lần mất WAN gần nhất và hành động xung quanh sự cố?</td><td>Journal theo nguồn phát, mã, mức độ và cursor.</td><td>Sự kiện theo sequence của journal, kèm UTC tin cậy khi ghi và revision nếu có.</td></tr>
+            <tr><td>Gói nào cần gửi bù?</td><td>Outbox của Connector, khi NB02 được triển khai.</td><td>Gói gốc và tiến độ đã commit của luồng gửi. Giữ nguyên ID, byte nội dung và cấu hình định tuyến đã pin cho mỗi retry.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note blue">Đường ghi cần bền vững dùng truyền có giới hạn và xác nhận theo kết quả commit của writer. Nếu quá tải hoặc IPC gián đoạn, nguồn và writer ghi nhận phần thiếu có thể đối chiếu. Snapshot dùng cho trạng thái hiện tại có vòng đời và cơ chế đồng bộ riêng.</div>
+    </section>
+
+    <section id="cac-bang">
+      <h2>Định nghĩa bảng và cột</h2>
+      <p class="lead">Tên History dưới đây là schema logic đề xuất. Một bộ bảng dùng cho cả gateway và thiết bị. Mở từng mục để xem ý nghĩa các cột và quy tắc khóa.</p>
+      <div class="scroll wide" tabindex="0" aria-label="Tổng quan bảng dữ liệu">
+        <table>
+          <thead><tr><th scope="col">Bảng</th><th scope="col">Một dòng đại diện cho</th><th scope="col">Khi nào ghi</th></tr></thead>
+          <tbody>
+            <tr><td><code>store_meta</code></td><td>Danh tính và tiến độ kho History.</td><td>Tạo kho, tăng mốc đã commit theo giao dịch.</td></tr>
+            <tr><td><code>series</code></td><td>Một điểm đo, kênh, phiên bản định nghĩa và thế hệ nguồn.</td><td>Khi bật lưu một chuỗi mới.</td></tr>
+            <tr><td><code>series_segments</code></td><td>Một đoạn của chuỗi dùng chung bối cảnh nguồn, profile và chính sách.</td><td>Khi bắt đầu ghi hoặc bối cảnh thay đổi.</td></tr>
+            <tr><td><code>metric_windows</code></td><td>Thống kê của một đại lượng tức thời trong một cửa sổ.</td><td>Khi đóng cửa sổ của chuỗi có lịch sử.</td></tr>
+            <tr><td><code>counter_samples</code></td><td>Một lần đọc chỉ số bộ đếm hợp lệ tại thời điểm xác định.</td><td>Mỗi lần nhận một mẫu bộ đếm được chọn lưu.</td></tr>
+            <tr><td><code>state_changes</code></td><td>Một mốc trạng thái thiết bị hoặc trạng thái đo được đã xác nhận.</td><td>Khi quan sát baseline hoặc có chuyển trạng thái, nếu chính sách chuỗi bật lưu.</td></tr>
+            <tr><td><code>history_gaps</code></td><td>Một khoảng thiếu đã nhận diện của kho, nguồn hoặc chuỗi.</td><td>Khi có lỗi lấy mẫu, clock, writer hoặc vùng lịch sử bị cắt đã nhận diện được.</td></tr>
+            <tr><td><code>op02_event</code></td><td>Một sự kiện đã commit vào journal OP02 hiện có.</td><td>Khi nhận sự kiện thuộc danh mục mã và qua điều kiện xác nhận.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <details>
+        <summary><code>store_meta</code> · Nhận diện kho</summary>
+        <div>
+          <dl>
+            <dt><code>site_id, store_id</code></dt><dd>Mã công trình và mã kho.</dd>
+            <dt><code>store_generation</code></dt><dd>Vòng đời của kho. Reader dùng cùng cursor để phát hiện trỏ sang kho được tạo lại.</dd>
+            <dt><code>schema_version</code></dt><dd>Phiên bản cấu trúc mà writer và reader phải kiểm khi mở.</dd>
+            <dt><code>last_record_seq</code></dt><dd>Mốc sequence History đã commit, dùng cùng định danh kho cho truy vấn và đối soát.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>series</code> · Định nghĩa chuỗi lưu</summary>
+        <div>
+          <p>Trong một site, khóa nghiệp vụ là <code>source_kind + source_id + identity_generation + point_key + descriptor_version + instance</code>. Đổi tên hiển thị giữ chuỗi. Thay thiết bị vật lý trên cùng vị trí logic cấp thế hệ mới.</p>
+          <dl>
+            <dt><code>series_id</code></dt><dd>Khóa số gọn để các bảng lưu bản ghi tham chiếu.</dd>
+            <dt><code>source_kind, source_id</code></dt><dd><code>gateway</code> hoặc <code>device</code>, kèm ID logic ổn định từ owner. Địa chỉ RS485 và vị trí trong danh sách thuộc binding nguồn.</dd>
+            <dt><code>identity_generation</code></dt><dd>Thế hệ nguồn vật lý hoặc nguồn đo. Tách lịch sử khi thay nguồn dù giữ tên.</dd>
+            <dt><code>point_key, descriptor_version</code></dt><dd>Mã ý nghĩa chuẩn và phiên bản định nghĩa, ví dụ <code>ac.active_power.total</code> phiên bản 1.</dd>
+            <dt><code>instance</code></dt><dd>Kênh của cùng điểm, ví dụ MPPT 2. Mặc định 0 cho điểm đơn.</dd>
+            <dt><code>unit, kind</code></dt><dd>Đơn vị chuẩn, kèm kiểu nghiệp vụ <code>gauge</code>, <code>counter</code> hoặc <code>state</code>. Phiên bản định nghĩa giữ kiểu biểu diễn, dấu, độ phân giải và miền hợp lệ.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>series_segments</code> · Bối cảnh và điểm cắt của chuỗi</summary>
+        <div>
+          <p>Khóa <code>segment_id</code> thuộc đúng một <code>series_id</code>. Các bản ghi History dùng đoạn này để tìm nguồn tại thời điểm đã ghi. File cấu hình gốc vẫn thuộc Manager.</p>
+          <dl>
+            <dt><code>segment_id, series_id</code></dt><dd>ID đoạn và chuỗi cha.</dd>
+            <dt><code>source_binding_id</code></dt><dd>Tham chiếu binding đọc lúc đó, gồm định danh đường đo và quy ước hướng nếu áp dụng.</dd>
+            <dt><code>source_epoch, clock_epoch</code></dt><dd>Phiên nguồn và phiên đồng hồ, dùng để tách khởi động lại hoặc thay đổi tính liên tục thời gian.</dd>
+            <dt><code>config_revision</code></dt><dd>Bản cấu hình đã áp dụng.</dd>
+            <dt><code>profile_id, profile_version</code></dt><dd>Tham chiếu profile bất biến đã giải mã dữ liệu. Với số đo vận hành, tham chiếu định nghĩa nguồn hệ thống tương đương.</dd>
+            <dt><code>policy_version, window_ms</code></dt><dd>Phiên bản chính sách nhịp lưu, tuổi hợp lệ, tổng hợp và retention. <code>window_ms</code> dùng cho gauge.</dd>
+            <dt><code>opened_utc_ms, closed_utc_ms</code></dt><dd>Mốc mở/đóng đoạn khi UTC tin cậy. Ô đóng còn trống khi đoạn đang mở.</dd>
+            <dt><code>last_source_seq</code></dt><dd>Mốc nguồn đã xử lý bền vững của đoạn. Cập nhật cùng bản ghi đã ghi hoặc khoảng thiếu đã xác nhận.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>metric_windows</code> · Công suất, nhiệt độ, bức xạ và chỉ số vận hành</summary>
+        <div>
+          <p>Khóa duy nhất <code>series_id + segment_id + window_start_utc_ms</code>. Chuỗi dùng một độ rộng cửa sổ tại một thời điểm, lấy từ đoạn. Khi đổi policy, tách đoạn. Reader ghép phần thời gian theo biên đoạn và cửa sổ. Khi clock epoch chồng mốc UTC, kết quả thể hiện sự gián đoạn và tránh cộng trùng.</p>
+          <dl>
+            <dt><code>record_seq, series_id, segment_id</code></dt><dd>Khóa bản ghi và tham chiếu chuỗi/đoạn đã ghi.</dd>
+            <dt><code>window_start_utc_ms</code></dt><dd>Mốc đầu cửa sổ UTC. Ví dụ cửa sổ năm phút bắt đầu 08:00 bao phủ đến trước 08:05 theo giờ địa phương.</dd>
+            <dt><code>last_observed_utc_ms</code></dt><dd>Thời điểm đo của giá trị cuối có thật trong thống kê nếu có.</dd>
+            <dt><code>valid_ms</code></dt><dd>Thời lượng có giá trị hợp lệ theo quality và tuổi mẫu. Độ phủ lấy từ phần cửa sổ có hiệu lực và thời lượng này.</dd>
+            <dt><code>last, min, max</code></dt><dd>Giá trị cuối, thấp nhất, cao nhất có căn cứ từ quan sát hợp lệ. Cửa sổ thiếu dữ liệu có thể để trống.</dd>
+            <dt><code>weighted_value_ms</code></dt><dd>Tổng giá trị nhân thời lượng hợp lệ. Trung bình tính khi đọc bằng phép chia cho <code>valid_ms</code> nếu mẫu số dương.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>counter_samples</code> · Chỉ số công tơ và điện năng tích lũy</summary>
+        <div>
+          <p>Mỗi mẫu lưu chỉ số gốc theo đơn vị chuẩn và thời điểm đọc thật. Dùng cặp mẫu liên tục trong cùng đoạn để trả phần tăng có căn cứ. Qua reset, thay nguồn, đổi đơn vị hoặc quá giới hạn continuity, bắt đầu baseline mới. Rollover chỉ được tính khi profile có modulus và đủ căn cứ.</p>
+          <dl>
+            <dt><code>record_seq, series_id, segment_id</code></dt><dd>Khóa bản ghi và chuỗi/đoạn của bộ đếm.</dd>
+            <dt><code>source_seq</code></dt><dd>Sequence quan sát trong phiên nguồn. Khóa chống trùng theo <code>segment_id + source_seq</code>.</dd>
+            <dt><code>observed_utc_ms</code></dt><dd>Mốc đọc chỉ số đã xác minh UTC.</dd>
+            <dt><code>counter_value</code></dt><dd>Chỉ số nguyên theo độ phân giải chuẩn của chuỗi, ví dụ Wh. Kiểm tra miền biểu diễn trước khi ghi.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>state_changes</code> · Tiến trình trạng thái được đo</summary>
+        <div>
+          <p>Ví dụ inverter chạy, dừng, lỗi hoặc một word trạng thái đổi giá trị. Mẫu đầu sau khi đổi đoạn là baseline. Nếu mất liên lạc, dùng quality của snapshot và <code>history_gaps</code>. Khôi phục liên lạc phải quan sát lại trước khi xác nhận trạng thái.</p>
+          <dl>
+            <dt><code>record_seq, series_id, segment_id</code></dt><dd>Khóa bản ghi và chuỗi trạng thái.</dd>
+            <dt><code>source_seq, observed_utc_ms</code></dt><dd>Định danh lần quan sát và thời điểm UTC. Khóa chống trùng theo <code>segment_id + source_seq</code>.</dd>
+            <dt><code>state_code, is_baseline</code></dt><dd>Mã trạng thái hoặc bitmask theo descriptor, kèm cờ cho lần thiết lập mốc ban đầu.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>history_gaps</code> · Khoảng thiếu dữ liệu</summary>
+        <div>
+          <dl>
+            <dt><code>record_seq, scope</code></dt><dd>Số thứ tự và phạm vi <code>store</code>, <code>source</code> hoặc <code>series</code>.</dd>
+            <dt><code>source_kind, source_id, identity_generation, series_id</code></dt><dd>Phạm vi source dùng định danh nguồn. Phạm vi series dùng ID chuỗi. Phạm vi store để trống các tham chiếu này.</dd>
+            <dt><code>from_utc_ms, to_utc_ms</code></dt><dd>Biên khoảng thiếu nếu xác minh được. Biên chưa biết để trống.</dd>
+            <dt><code>reason, missing_count</code></dt><dd>Mã lý do và số mẫu thiếu nếu đếm được. Ví dụ nguồn timeout, clock chưa tin cậy hoặc writer đầy.</dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary><code>op02_event</code> · Journal sự kiện hiện có</summary>
+        <div>
+          <p>Bảng hiện tại dùng danh sách mã hữu hạn và giới hạn dung lượng/lịch sử theo cấu hình của owner. Mở rộng mã, trường hoặc audit cần kiểm reader tương thích. Chi tiết chẩn đoán dùng định nghĩa có kiểm soát và lọc thông tin nhạy cảm.</p>
+          <dl>
+            <dt><code>seq</code></dt><dd>Sequence của journal, dùng đọc tiếp ổn định kể cả khi UTC đổi.</dd>
+            <dt><code>source, code, severity</code></dt><dd>Thành phần phát, mã sự kiện và mức độ theo contract OP02.</dd>
+            <dt><code>utc_ms</code></dt><dd>UTC mili giây được nguồn có authority xác nhận trước khi ghi theo contract v1.</dd>
+            <dt><code>revision, generation</code></dt><dd>Context cấu hình nếu có, theo kiểu dữ liệu của EventJournal.</dd>
+            <dt><code>alarm_condition</code></dt><dd>Mã điều kiện của những event raise/clear theo schema hiện hành.</dd>
+          </dl>
+        </div>
+      </details>
+      <div class="note amber">
+        <strong>Outbox là phần giao nhận của NB02.</strong>
+        <p>Khi triển khai, Connector lưu luồng/phiên bản đích, gói chờ, tiến độ ACK và khoảng gửi bị bỏ. Mỗi gói giữ byte payload gốc và ID bền vững. Phần này có quota và chính sách ACK riêng để thời gian mất WAN không lấn ngân sách của lịch sử hay journal.</p>
+      </div>
+    </section>
+
+    <section id="mo-rong">
+      <h2>Thêm thiết bị và trường theo yêu cầu</h2>
+      <p class="lead">Model thiết bị quyết định cách đọc. Danh mục điểm chuẩn quyết định ý nghĩa. Chính sách lưu quyết định điểm nào cần ghi, độ phân giải nào và giữ bao lâu.</p>
+      <div class="scroll wide" tabindex="0" aria-label="Các cách mở rộng">
+        <table>
+          <thead><tr><th scope="col">Yêu cầu</th><th scope="col">Thay đổi cần làm</th><th scope="col">Dữ liệu được ghi</th></tr></thead>
+          <tbody>
+            <tr><td>Thêm inverter cùng model</td><td>Đăng ký ID, bus/địa chỉ và binding profile đã có. Kiểm tài nguyên và giới hạn lịch đọc.</td><td>Mở chuỗi cho những điểm được policy chọn ở thiết bị mới.</td></tr>
+            <tr><td>Thêm meter hãng khác</td><td>Thêm profile có phiên bản và fixture kiểm register, scale, kiểu và dấu. Map vào điểm chuẩn đã có nếu cùng nghĩa.</td><td>Cùng schema và API truy vấn. Profile có thể ánh xạ các thanh ghi khác sang cùng khóa năng lượng chuẩn.</td></tr>
+            <tr><td>Thêm nhiệt độ tản nhiệt hoặc bức xạ</td><td>Đăng ký descriptor với đơn vị, kiểu, kênh, dấu và quality. Bổ sung mapping trong profile và bật policy lưu nếu cần.</td><td>Thêm chuỗi mới. Với điểm ngoài catalog hiện tại, đăng ký đúng quy trình PointId hoặc namespace mở rộng đã chốt.</td></tr>
+            <tr><td>Thêm BMS hoặc sensor dùng giao thức khác</td><td>Reuse adapter khi hợp đồng phù hợp. Thêm adapter tại tầng giao thức khi cần và xuất snapshot chuẩn.</td><td>Lịch sử dùng chung mô hình cho SoC, điện áp, nhiệt độ hoặc trạng thái.</td></tr>
+            <tr><td>Thay định nghĩa, nguồn hoặc cách đọc</td><td>Giữ phiên bản descriptor/profile cũ khi lịch sử còn tham chiếu. Đổi thế hệ khi thay nguồn vật lý và tách đoạn khi đổi binding hoặc policy.</td><td>Đọc đúng đơn vị và bối cảnh cũ. Đổi ý nghĩa để lại chuỗi định nghĩa cũ và tạo phiên bản phù hợp.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">
+        <strong>Ví dụ một trường đi qua ba lớp.</strong>
+        <p>Profile inverter model 103 đọc <code>A11</code>. Adapter xuất <code>ac.active_power.total</code> theo W. Policy có thể hiển thị live và lưu cửa sổ năm phút. Web tra tên điểm và History qua <code>series_id</code>. Từ điển profile giữ nghĩa của <code>A11</code>, nên các bảng lưu trị đo có thể dùng chung cho mọi model.</p>
+      </div>
+      <p>Khi cần chẩn đoán sâu, có thể bật lưu mẫu thô của thiết bị đã chọn với thời hạn và quota riêng. Bản chụp cần mang mã và phiên bản profile, thời điểm, mã trường nguồn và quality. Archive giữ định nghĩa profile bất biến đến khi bản ghi cuối tham chiếu hết hạn.</p>
+    </section>
+
+    <section id="vi-du">
+      <h2>Ví dụ một vòng quét 60 inverter</h2>
+      <p class="lead">Giả sử một lượt đọc trọn bộ mất khoảng 5 giây cho mỗi inverter trên một bus. Một vòng danh nghĩa mất 5 phút trước khi cộng thời gian chờ và thử lại. Cửa sổ History chọn theo nhịp đo thực tế và mục đích báo cáo.</p>
+      <div class="scroll wide" tabindex="0" aria-label="Ví dụ ghi dữ liệu theo dòng thời gian">
+        <table>
+          <thead><tr><th scope="col">Điều xảy ra</th><th scope="col">Lấy hoặc ghi ở đâu</th><th scope="col">Cách đọc lại</th></tr></thead>
+          <tbody>
+            <tr><td>08:00:05 · INV-001 đọc công suất 20.000 W và bộ đếm 12.345.600 Wh.</td><td>Runtime công bố snapshot ngay. Công suất vào cửa sổ của <code>metric_windows</code> khi chốt. Chỉ số vào <code>counter_samples</code>.</td><td>Web xem 20.000 W với tuổi mẫu. Khi xem lịch sử, phân biệt giá trị đo và độ phủ của cửa sổ.</td></tr>
+            <tr><td>08:02 · WAN mất kết nối.</td><td>Nếu sự kiện này đã được tích hợp, journal nhận mã tương ứng. Việc đọc RS485 tiếp tục. Connector giữ các gói tới kỳ nếu NB02 được bật.</td><td>Thấy thời điểm mất mạng trên timeline. Các bản ghi thiết bị vẫn có thời điểm đo riêng.</td></tr>
+            <tr><td>08:05:09 · INV-001 đọc bộ đếm 12.345.900 Wh.</td><td>Ghi lần đọc thứ hai. Khi continuity được xác nhận, kết quả giữa hai lần đọc là 300 Wh.</td><td>Gắn 300 Wh với khoảng 08:00:05–08:05:09. Nếu báo cáo cắt ngang khoảng đó, trả phần đã xác định và phần chưa phân bổ được.</td></tr>
+            <tr><td>Đến lượt INV-018 nhưng thiết bị không phản hồi.</td><td>Runtime đánh dấu quality lỗi. Ghi <code>history_gaps</code> nếu xác nhận kỳ đọc đã bỏ lỡ.</td><td>UI hiển thị mất dữ liệu hoặc mẫu cũ theo tuổi. Giá trị 0 chỉ xuất hiện khi có phép đo 0 hợp lệ.</td></tr>
+            <tr><td>08:09 · WAN phục hồi.</td><td>Journal ghi sự kiện khi nguồn phát tương ứng có mặt. Connector thử lại gói cũ theo ACK policy.</td><td>Gói gửi bù mang ID và thời điểm thu ban đầu. Lịch sử giữ nguyên thời điểm đo của thiết bị.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note blue">Ở nhịp danh nghĩa 5 phút, có khoảng <strong>17.280 lượt đọc thiết bị/ngày</strong>. Chọn 3 điểm cho mỗi lượt tương ứng khoảng <strong>51.840 giá trị/ngày</strong> đưa vào luồng History. Số dòng lưu phụ thuộc vào độ rộng cửa sổ, mẫu bộ đếm, chuyển trạng thái và khoảng thiếu. Dung lượng thực phải đo cùng chỉ mục và WAL.</div>
+    </section>
+
+    <section id="luu-ben">
+      <h2>Lưu bền, retention và phục hồi</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Ghi và đọc có giới hạn</h3>
+          <p>SQLite History có một writer, ghi theo lô và xác nhận sau commit. Chỉ mục theo chuỗi và mốc thời gian, đọc phân trang. Khóa ổn định đối soát lần ghi lại sau reboot hoặc mất phản hồi.</p>
+        </article>
+        <article class="card device">
+          <h3>Đĩa đầy và retention</h3>
+          <p>History, journal và outbox có ngân sách riêng theo chính sách owner. Tính cả DB, WAL và SHM. Dọn dữ liệu theo lô, giữ descriptor/profile trong khi còn bản ghi tham chiếu.</p>
+        </article>
+        <article class="card event">
+          <h3>Thời gian và OTA</h3>
+          <p>Dùng monotonic cho deadline và tuổi mẫu. UTC tin cậy dùng cho thời điểm lịch sử. Dùng sequence và epoch để nhận diện rewind hoặc gián đoạn. Giữ dữ liệu đọc được sau rollback theo phiên bản schema tương thích.</p>
+        </article>
+      </div>
+      <ul>
+        <li>Khi không còn chỗ ghi, History báo trạng thái và đối chiếu khoảng ảnh hưởng khi có thể. Runtime và điều khiển tiếp tục theo chính sách tính hợp lệ của dữ liệu. Giới hạn tốc độ theo nguồn, tận dụng debounce và rate limit của cảnh báo OP02.</li>
+        <li>Phân biệt thời điểm quan sát, mốc cửa sổ và thời điểm gửi. Một mẫu hết tuổi được đánh dấu stale. UTC chưa xác minh không được gán thay bằng thời điểm mất mạng, khởi động hay lúc xuất dữ liệu.</li>
+        <li>Đối với sự kiện ngay sau khởi động, nguồn phát có thể giữ boot ID, trình tự và monotonic trong bộ đệm giới hạn nếu có contract tương ứng. Journal OP02 v1 chỉ nhận bản ghi có UTC xác thực. Nếu cần tra cứu bền vững khi UTC chưa xác định, triển khai contract có epoch và trạng thái thời gian riêng, kèm kiểm tra reader khi nâng schema.</li>
+        <li>Khi xóa mẫu bộ đếm cũ, giữ mốc liền trước biên lưu nếu còn cần tạo cặp liên tục. Nếu mốc đã bị dọn hoặc chuỗi gián đoạn, biểu thị biên thiếu trong kết quả báo cáo.</li>
+        <li>Đóng bản ghi và tiến độ nguồn trong cùng giao dịch. Với kết quả commit chưa rõ, đối soát khóa và nội dung trước khi thử lại. Metadata và History thuộc cùng giao dịch cần bảo toàn qua mất nguồn.</li>
+        <li>Checkpoint và backup dùng API owner. Reader giữ transaction hữu hạn để WAL có thể thu gọn. Bản sao vận hành phải bao gồm trạng thái SQLite nhất quán, ví dụ snapshot qua Online Backup API.</li>
+      </ul>
+      <p class="small">Tài liệu kỹ thuật SQLite. <a href="https://sqlite.org/wal.html">WAL và checkpoint</a> · <a href="https://sqlite.org/backup.html">Online Backup API</a>.</p>
+    </section>
+
+    <section id="kiem-thu">
+      <h2>Đưa vào thử nghiệm trên Ubuntu VMware</h2>
+      <div class="scroll wide" tabindex="0" aria-label="Các checkpoint kiểm thử">
+        <table>
+          <thead><tr><th scope="col">Checkpoint</th><th scope="col">Việc kiểm</th><th scope="col">Điều kiện đạt</th></tr></thead>
+          <tbody>
+            <tr><td>CP0 · Hợp đồng và fixture</td><td>Định nghĩa trường và kiểu, khóa, policy tốc độ, mã quality, cơ chế truy vết profile. Fixture có hai inverter, meter sản lượng, meter lưới, cảm biến và chỉ số gateway.</td><td>Thêm một model hoặc điểm mới bằng định nghĩa và fixture. Fixture chứng minh dữ liệu cũ đọc đúng phiên bản. Chốt phạm vi code trước triển khai.</td></tr>
+            <tr><td>CP1 · History native</td><td>Kiểm gauge, counter, reset, giá trị 0, thiếu mẫu, ghi lặp, reader chạy song song và đổi nguồn. Benchmark writer với tải 60 inverter từ fixture có nhịp thực.</td><td>Đúng dữ liệu và khóa. Ghi được bằng chứng p95 ghi/đọc, RSS, dung lượng, peak WAL và mức mẫu bị bỏ. Dùng số đo để chốt quota và retention.</td></tr>
+            <tr><td>CP2 · Tích hợp và phục hồi</td><td>Runtime → Manager → Web hoặc công cụ đọc. Kiểm IPC ngắt, reboot, hết chỗ ext4, clock nhảy, quota và đọc qua ranh giới OTA. Giữ regression OP02.</td><td>Mở lại đọc đúng dữ liệu đã commit, nhận diện được phần thiếu, giữ tách owner và quyền đọc. Kiểm NB02 theo gate riêng khi có contract ACK.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small">Báo cáo định nghĩa phương án và tiêu chí nghiệm thu. Kết quả kiểm thử triển khai sẽ được ghi theo từng checkpoint.</p>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <h3>Tài liệu nền của dự án</h3>
+      <p><a href="../../KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md">Roadmap và ownership</a> ·
+        <a href="../../docs/architecture/device-snapshot.md">Canonical point và snapshot</a> ·
+        <a href="../../docs/development/op01-history-writer-plan.md">Kế hoạch OP01</a> ·
+        <a href="../../libs/observability/README.md">EventJournal OP02</a> ·
+        <a href="../../docs/architecture/telemetry-record-schema-proposal.md">Thiết kế History và Delivery trước đó</a></p>
+    </div>
+  </footer>
+</body>
+</html>

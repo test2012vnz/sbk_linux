@@ -1,4 +1,5 @@
 #include <sbk_edge/net_agent/linux_network_backend.hpp>
+#include "production_ethernet.hpp"
 
 #ifdef SBK_EDGE_ENABLE_IPSEC_LAB
 #include "linux_ipsec_backend.hpp"
@@ -240,6 +241,27 @@ ResolverState lease_resolver(const dh::Parameters& parameters) {
     if (parameters.dns.empty()) { return {}; }
     return {resolver_contents(parameters.dns)};
 }
+
+std::optional<std::vector<ln::Ipv4>> parse_resolver(const ResolverState& state) {
+    std::vector<ln::Ipv4> result;
+    if (!state.bytes) { return result; }
+    std::string_view rest = *state.bytes;
+    constexpr std::string_view nameserver = "nameserver ";
+    while (!rest.empty()) {
+        const auto end = rest.find('\n');
+        if (end == std::string_view::npos || !rest.starts_with(nameserver) || end <= nameserver.size() ||
+            result.size() == 4) { return {}; }
+        const auto server = dh::ip(rest.substr(nameserver.size(), end - nameserver.size()));
+        if (!server) { return {}; }
+        result.push_back(*server);
+        rest.remove_prefix(end + 1);
+    }
+    return result;
+}
+
+std::int64_t monotonic_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
 }  // namespace
 
 struct LinuxNetworkBackend::Impl {
@@ -248,6 +270,9 @@ struct LinuxNetworkBackend::Impl {
         : scope(std::move(value)), hooks(std::move(callbacks)), netlink(scope.target), dhcp(std::move(config)) {
         if (!valid_namespace(scope)) { throw std::runtime_error("netns_scope"); }
         const bool direct = scope.link_mode == LabLinkMode::qemu_virtio;
+        if (scope.physical && (direct || !scope.physical->writable() || !dhcp || !ipsec_config)) {
+            throw std::runtime_error("physical_wan_scope");
+        }
         if (direct && (ipsec_config || firewall_config)) { throw std::runtime_error("virtio_lab_policy"); }
         if (ipsec_config) {
 #ifdef SBK_EDGE_ENABLE_IPSEC_LAB
@@ -263,9 +288,9 @@ struct LinuxNetworkBackend::Impl {
             if (!dhcp->client.is_absolute() || !dhcp->hook.is_absolute()) {
                 throw std::runtime_error("dhcp_scope");
             }
-            if (direct) {
+            if (direct || scope.physical) {
                 if (dhcp->upstream_namespace_fd != -1 || dhcp->upstream_link_index != 0) {
-                    throw std::runtime_error("virtio_lab_peer");
+                    throw std::runtime_error("unexpected_dhcp_peer");
                 }
             } else {
                 const auto id = ln::namespace_of_fd(dhcp->upstream_namespace_fd);
@@ -275,7 +300,7 @@ struct LinuxNetworkBackend::Impl {
             auto opened = platform::linux::open_durable_files(dhcp->resolver_directory);
             if (!opened.ok()) { throw std::runtime_error("dhcp_resolver_scope"); }
             resolver = std::move(opened.files);
-            if (!direct) {
+            if (!direct && !scope.physical) {
                 upstream = ::fcntl(dhcp->upstream_namespace_fd, F_DUPFD_CLOEXEC, 0);
                 if (upstream < 0) { throw std::runtime_error("dhcp_peer_descriptor"); }
             }
@@ -772,7 +797,9 @@ struct LinuxNetworkBackend::Impl {
 
     std::optional<ln::NetworkState> capture(const ln::Continue& live) const {
         if (hooks.snapshot_read) { hooks.snapshot_read(); }
-        return netlink.read(live);
+        auto snapshot = netlink.read(live);
+        if (scope.physical && snapshot && !scope.physical->ready(*snapshot)) { return {}; }
+        return snapshot;
     }
 
     bool conflict(const ln::NetworkState& snapshot, const Binding& binding, const State& goal) const {
@@ -797,6 +824,10 @@ struct LinuxNetworkBackend::Impl {
     }
 
     bool mutate(const Binding& binding, const State& before, const State& after, const ln::Continue& live) const {
+        if (scope.physical) {
+            const auto fresh = capture(live);
+            if (!fresh || !pinned(*fresh, binding)) { return false; }
+        }
         const auto index = binding.link.index;
         if (before.gateway != after.gateway) {
             return netlink.default_route(index, after.gateway ? *after.gateway : *before.gateway, after.gateway.has_value(),
@@ -1215,6 +1246,70 @@ void LinuxNetworkBackend::maintain(const OperationWindow& window) {
     if (impl_->ipsec && Clock::now() >= impl_->ipsec->maintenance_deadline()) { impl_->ipsec->maintain(window); }
 #endif
 }
+mc::NetworkObservation LinuxNetworkBackend::observe_ipv4(const OperationWindow& window) {
+    auto& backend = *impl_;
+    mc::NetworkObservation sample;
+    // Stamp the start of the Netlink dump so slow readback cannot extend age.
+    sample.sampled_ns = monotonic_ns();
+    const auto live = [&] { return window.live(); };
+    const auto snapshot = live() && valid_namespace(backend.scope) ? backend.capture(live) : std::nullopt;
+    if (!snapshot || !live()) { return sample; }
+    const auto verified_defaults = backend.defaults_owned(*snapshot);
+    std::optional<std::string> dns_source;
+    for (const auto& [id, port] : backend.ownership) {
+        if (!live()) { return mc::NetworkObservation{{}, {}, 0, sample.sampled_ns, {}, {}}; }
+        if (port.unverified || !matches(*snapshot, port.binding, port.state)) { continue; }
+        if (port.binding.link.peer_namespace &&
+            backend.netlink.peer_namespace(backend.upstream, live) != port.binding.link.peer_namespace) { continue; }
+        mc::ObservedIpv4Port observed{id, {}, {}, {}, {}};
+        if (port.state.expires) {
+            if (&port != backend.client_port || !backend.lease || backend.lease_lost || backend.pending_cleanup ||
+                backend.lease->parameters.address != port.state.address ||
+                backend.lease->parameters.gateway != port.state.gateway) { continue; }
+            const auto expiry = std::min(*port.state.expires, backend.lease->deadline);
+            if (dh::remaining(expiry) <= 1U) { continue; }
+            observed.lease_until_boot_ns = expiry.count();
+        }
+        const auto address = std::find_if(snapshot->addresses.begin(), snapshot->addresses.end(), [&](const auto& entry) {
+            return entry.index == port.binding.link.index && entry.ipv4.has_value();
+        });
+        if (address != snapshot->addresses.end()) {
+            observed.address = address->ipv4->address;
+            observed.prefix = address->ipv4->length;
+        }
+        if (verified_defaults) {
+            const auto route = std::find_if(snapshot->routes.begin(), snapshot->routes.end(), [&](const auto& entry) {
+                return owned_default(entry, port.binding.link.index, port.state);
+            });
+            if (route != snapshot->routes.end()) { observed.gateway = route->gateway; }
+        } else if (port.state.gateway) {
+            // A competing default makes the verified gateway ambiguous for this port.
+            continue;
+        }
+        if (&port == backend.committed_wan) { dns_source = id; }
+        sample.ports.push_back(std::move(observed));
+    }
+    if (backend.resolver && !backend.unverified_resolver && live() &&
+        (!backend.client_port || backend.lease_dns == backend.owned_resolver) && (!backend.committed_wan || dns_source)) {
+        const auto state = backend.get_resolver();
+        if (state && *state == backend.owned_resolver && live()) {
+            auto servers = parse_resolver(*state);
+            if (servers && (servers->empty() || dns_source)) {
+                sample.dns = mc::ObservedNetworkDns{std::move(dns_source), std::move(*servers), monotonic_ns()};
+            }
+        }
+    }
+    return sample;
+}
+std::optional<bool> LinuxNetworkBackend::observe_policy(const mc::Version& version, const OperationWindow& window) {
+#ifdef SBK_EDGE_ENABLE_IPSEC_LAB
+    if (impl_->ipsec) { return impl_->ipsec->observe_committed(version, window); }
+#else
+    (void)version;
+    (void)window;
+#endif
+    return {};
+}
 Clock::time_point LinuxNetworkBackend::maintenance_deadline() const noexcept {
     auto due = impl_->maintenance_deadline();
 #ifdef SBK_EDGE_ENABLE_IPSEC_LAB
@@ -1279,6 +1374,8 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
     auto& backend = *impl_;
     if (!valid_namespace(backend.scope)) { return backend.reject("netns_scope"); }
     const auto live = [&] { return window.live(); };
+    const auto& physical = backend.scope.physical;
+    if (physical && !physical->admits(plan)) { return backend.reject("physical_wan_roles"); }
     if (backend.dhcp) {
         if (backend.maintenance_deadline() != Clock::time_point::max()) {
             // A committed lease remains the local executor's responsibility
@@ -1291,8 +1388,9 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
         }
     }
     const bool direct = backend.scope.link_mode == LabLinkMode::qemu_virtio;
-    const auto remote = backend.dhcp && !direct ? backend.netlink.peer_namespace(backend.upstream, live) : std::nullopt;
-    if (backend.dhcp && !direct && !remote) { return backend.reject("dhcp_peer_namespace"); }
+    const bool needs_peer = !direct && !physical;
+    const auto remote = backend.dhcp && needs_peer ? backend.netlink.peer_namespace(backend.upstream, live) : std::nullopt;
+    if (backend.dhcp && needs_peer && !remote) { return backend.reject("dhcp_peer_namespace"); }
     const auto snapshot = backend.capture(live);
     if (!snapshot) { return backend.reject("kernel_snapshot"); }
     if (direct && (plan.empty() || plan.size() > 2 || snapshot->links.size() != plan.size() + 1 ||
@@ -1314,7 +1412,7 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
     for (const auto& entry : plan) {
         if (!window.live()) { return {}; }
         const auto selector_kind = direct ? domain::SelectorKind::mac_address : domain::SelectorKind::interface_name;
-        if (entry.binding.selector_kind != selector_kind) {
+        if (!physical && entry.binding.selector_kind != selector_kind) {
             return backend.reject("unsupported_selector");
         }
         auto policy = entry.desired;
@@ -1335,10 +1433,16 @@ std::optional<NetworkChanges> LinuxNetworkBackend::prepare(const NetworkPlan& pl
         }
         const auto goal = acquire && backend.dhcp && wan ? std::optional{State{true, {}, {}, {}}} : desired_state(policy);
         if (!goal) { return backend.reject("unsupported_ipv4_policy"); }
-        const auto binding = direct ? resolve_virtio(*snapshot, entry.binding.selector, backend.scope.tag)
-            : resolve(*snapshot, entry.binding.selector, backend.scope.tag, remote,
-                      backend.dhcp ? backend.dhcp->upstream_link_index : 0);
-        if (!binding || (acquire && !direct && !binding->link.peer_namespace) ||
+        std::optional<Binding> binding;
+        if (physical) {
+            if (const auto* link = physical->resolve(*snapshot, entry.binding)) { binding = Binding{link->identity, {}}; }
+        } else if (direct) {
+            binding = resolve_virtio(*snapshot, entry.binding.selector, backend.scope.tag);
+        } else {
+            binding = resolve(*snapshot, entry.binding.selector, backend.scope.tag, remote,
+                              backend.dhcp ? backend.dhcp->upstream_link_index : 0);
+        }
+        if (!binding || (acquire && needs_peer && !binding->link.peer_namespace) ||
             (binding->link.peer_namespace && policy.role == mc::EthernetRole::lan)) {
             return backend.reject("missing_or_unowned_link");
         }

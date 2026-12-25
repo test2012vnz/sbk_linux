@@ -1,12 +1,18 @@
 #pragma once
 #include "rauc_install_policy.hpp"
 #include <map>
+#include <string_view>
 
 namespace sbk::edge::rauc_image_lab {
 using Json = nlohmann::json;
 inline const std::map<std::string, std::string> applications{
     {"runtime", "bin/sbk-edge-runtime-service"}, {"manager", "bin/sbk-edge-manager-config-lab"},
     {"connector", "bin/sbk-edge-connector"}, {"updater", "bin/sbk-edge-update-lab"}};
+// The gateway image calls this service "updater"; signed release manifests
+// publish the same executable under the component ID "update-agent".
+inline std::string_view release_component_id_for_application(std::string_view application_id) noexcept {
+    return application_id == "updater" ? "update-agent" : application_id;
+}
 inline std::optional<Json> manifest(std::string_view bytes) noexcept {
     try {
         using namespace boot_effect_record; require(!bytes.empty() && bytes.size() <= 8192); std::vector<std::set<std::string>> keys; unsigned events{};

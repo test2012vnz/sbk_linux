@@ -26,6 +26,7 @@ public:
         if (client_) { client_->stop(); client_.reset(); }
     }
     bool archive_pending() const noexcept { return publisher_ && publisher_->pending(); }
+    [[nodiscard]] bool recovery_exhausted() const noexcept { return exhausted_; }
     nlohmann::json archive_status() const {
         return {{"enabled", archive_enabled_}, {"published_sequence", publisher_ ? publisher_->published() : 0},
             {"failures", publisher_ ? publisher_->failures() : 0}, {"clock_failed", publisher_ && publisher_->clock_failed()},
@@ -51,7 +52,7 @@ public:
         due_ = Clock::now() + std::chrono::milliseconds(250);
         const auto* reply = result.value ? std::get_if<ipc::manager_config::TimeStatus>(&result.value->payload) : nullptr;
         reply_received_ = reply != nullptr;
-        if (!recover()) { return; }
+        if (!recover(result.error == ipc::CodecError::clock_unavailable)) { return; }
         if (!reply) { view_.store(nullptr); return; }
         const auto& s = reply->snapshot;
         const auto stamp = milliseconds();
@@ -77,14 +78,16 @@ private:
         if (client_ && client_->clock_failure() != ipc::ClockFailure::none) { return client_->clock_failure(); }
         return publisher_ ? publisher_->clock_failure() : ipc::ClockFailure::none;
     }
-    bool recover() {
+    bool recover(bool transport_unavailable = false) {
         if (stopped_ || exhausted_) { return false; }
         const auto fault = failure();
-        if (fault != ipc::ClockFailure::none) {
-            last_failure_ = fault; view_.store(nullptr);
+        if (fault != ipc::ClockFailure::none || transport_unavailable) {
+            if (fault != ipc::ClockFailure::none) { last_failure_ = fault; }
+            view_.store(nullptr); reply_received_ = false;
             // No control requests use this client. Retire its socket owner before
             // creating a new session, preserving latest_ and the TimeClock anchor.
-            if (fault != ipc::ClockFailure::sample_unavailable && fault != ipc::ClockFailure::bracket_too_wide) {
+            if (fault != ipc::ClockFailure::none && fault != ipc::ClockFailure::sample_unavailable &&
+                fault != ipc::ClockFailure::bracket_too_wide) {
                 exhausted_ = true;
             } else if (!restart_pending_) {
                 if (consecutive_restarts_ >= 4) { exhausted_ = true; }

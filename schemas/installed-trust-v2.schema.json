@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sbk-edge.local/schemas/installed-trust-v2.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "format_version", "revision", "verifier", "platform", "candidate_stage", "slots", "limits"],
+  "properties": {
+    "format": {"const": "sbk.edge.installed-trust"}, "format_version": {"const": 2},
+    "revision": {"$ref": "#/definitions/positive"},
+    "verifier": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reader", "sandbox", "unsquashfs", "keyring", "library_directory"],
+      "properties": {"reader": {"$ref": "#/definitions/verifier_file"}, "sandbox": {"$ref": "#/definitions/verifier_file"},
+        "unsquashfs": {"$ref": "#/definitions/verifier_file"}, "keyring": {"$ref": "#/definitions/verifier_file"},
+        "library_directory": {"anyOf": [{"const": ""}, {"type": "string", "maxLength": 1024, "pattern": "^/[^:]*$"}]}}
+    },
+    "platform": {"$ref": "#/definitions/location"}, "candidate_stage": {"$ref": "#/definitions/absolute"},
+    "slots": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+      "items": {"type": "object", "additionalProperties": false,
+        "required": ["slot", "component_root", "record_root", "retained_stage_root"],
+        "properties": {
+          "slot": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+          "component_root": {"$ref": "#/definitions/absolute"}, "record_root": {"$ref": "#/definitions/absolute"},
+          "retained_stage_root": {"$ref": "#/definitions/absolute"}
+        }
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "required": ["artifact_bytes", "stage_quota_bytes", "reserve_free_bytes", "component_bytes", "total_component_bytes", "prepare_timeout_ms"],
+      "properties": {"artifact_bytes": {"$ref": "#/definitions/positive"}, "stage_quota_bytes": {"$ref": "#/definitions/positive"},
+        "reserve_free_bytes": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"}, "component_bytes": {"$ref": "#/definitions/positive"},
+        "total_component_bytes": {"$ref": "#/definitions/positive"}, "prepare_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000}}
+    }
+  },
+  "definitions": {
+    "positive": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+    "absolute": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^/"},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "not": {"const": "0000000000000000000000000000000000000000000000000000000000000000"}},
+    "verifier_file": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+      "properties": {"path": {"$ref": "#/definitions/absolute"}, "sha256": {"$ref": "#/definitions/digest"}}},
+    "location": {"type": "object", "additionalProperties": false, "required": ["root", "path"],
+      "properties": {"root": {"$ref": "#/definitions/absolute"}, "path": {"type": "string", "minLength": 1, "maxLength": 1024,
+        "pattern": "^(?!\\.{1,2}(?:/|$))[A-Za-z0-9_.+-]{1,255}(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9_.+-]{1,255})*$"}}}
+  }
+}

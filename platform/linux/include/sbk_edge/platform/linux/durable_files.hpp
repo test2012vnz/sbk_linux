@@ -4,8 +4,28 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+
+namespace sbk::edge::update { struct UpdateWindow; }
 
 namespace sbk::edge::platform::linux {
+class ObservedLinuxBoot;
+struct EmmcStorageVolume;
+
+class EmmcArchiveIdentity final {
+public:
+    [[nodiscard]] const std::filesystem::path& mount() const noexcept { return mount_; }
+    [[nodiscard]] std::uint64_t mount_id() const noexcept { return mount_id_; }
+    [[nodiscard]] std::uint64_t device() const noexcept { return device_; }
+    [[nodiscard]] std::uint64_t persistent_device() const noexcept { return persistent_device_; }
+
+private:
+    EmmcArchiveIdentity() = default;
+    friend std::optional<EmmcArchiveIdentity> capture_emmc_archive_identity(const ObservedLinuxBoot&,
+        const EmmcStorageVolume&, std::string_view, const update::UpdateWindow&) noexcept;
+    std::filesystem::path mount_;
+    std::uint64_t mount_id_{}, device_{}, persistent_device_{};
+};
 
 // Syscall seam for deterministic short-I/O/EINTR/sync/close tests. A close
 // override must consume the descriptor even when reporting an error, as Linux
@@ -40,4 +60,7 @@ struct DurableFilesOpen {
 // Does not create either; incomplete existing stores must remain unchanged.
 [[nodiscard]] DurableFilesOpen open_existing_durable_files(
     const std::filesystem::path& root, std::shared_ptr<LinuxFileIo> io = {});
+// The scope must come from a verified Horus archive mount. Live checks still
+// use the kernel mount identity; persistent records use its archive namespace.
+[[nodiscard]] DurableFilesOpen open_emmc_archive_owner(const EmmcArchiveIdentity&, std::string_view owner);
 }  // namespace sbk::edge::platform::linux

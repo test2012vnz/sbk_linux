@@ -137,10 +137,12 @@ Json installed_report(const InstalledCatalogResult& captured, std::uint64_t sequ
 int boot_confirmation_main(int argc, char** argv) {
     // This mode cannot own Root resources. Its inherited channel is supplied by
     // the privileged launcher; stdin is the separately trusted health source.
-    if (argc < 4 || argc > 7 || ::geteuid() == 0 || ::getegid() == 0) { return 2; }
+    if (argc < 4 || argc > 8 || ::geteuid() == 0 || ::getegid() == 0) { return 2; }
     bool enroll{}, budget_set{};
     ConfirmationOptions options;
+    std::optional<Digest> fallback_source_plan;
     constexpr std::string_view budget_option = "--operation-budget-ms=";
+    constexpr std::string_view fallback_option = "--fallback-source-plan=";
     for (int index = 4; index < argc; ++index) {
         const std::string_view argument(argv[index]);
         if (argument == "--enroll" && !enroll) { enroll = true; }
@@ -152,6 +154,9 @@ int boot_confirmation_main(int argc, char** argv) {
             budget_set = true;
         } else if (argument == "--require-full-confirm-window" && !options.require_full_confirm_window) {
             options.require_full_confirm_window = true;
+        } else if (argument.starts_with(fallback_option) && !fallback_source_plan) {
+            fallback_source_plan = decode_health_plan_digest(argument.substr(fallback_option.size()));
+            if (!fallback_source_plan) { return 2; }
         } else { return 2; }
     }
     int descriptor{-1}; const std::string_view text(argv[2]);
@@ -175,7 +180,7 @@ int boot_confirmation_main(int argc, char** argv) {
     }
     TrialJournal journal(files(argv[3]));
     ConfirmationOwner owner(journal, backend, clock, ids, options, signals.cancellation());
-    ServiceHealthAdapter adapter(admitted.binding, admitted.policy);
+    ServiceHealthAdapter adapter(admitted.binding, admitted.policy, fallback_source_plan);
     const auto initial = enroll ? owner.enroll(true) : owner.resume();
     if (initial.phase != ConfirmationPhase::waiting_health && initial.phase != ConfirmationPhase::confirmed && initial.phase != ConfirmationPhase::not_applied) {
         std::fprintf(stderr, "boot confirmation journal failed: phase=%d reason=%d journal=%d available=%d\n",

@@ -40,6 +40,15 @@ struct RuntimeReadSource {
     std::function<std::shared_ptr<const platform::HardwareViewEnvelope>()> view;
     std::function<runtime::RuntimeDiagnostics()> diagnostics;
     std::function<std::shared_ptr<const TelemetrySnapshot>()> telemetry{};
+    struct PortObservation {
+        Snapshot snapshot;
+        domain::MonotonicTime observed_at;
+    };
+    std::function<std::shared_ptr<const PortObservation>()> linux_ports{};
+    // A revoked or not-yet-ready source returns null. The transport also
+    // checks this immediately before sending an already prepared reply.
+    std::function<std::shared_ptr<const platform::HardwareViewEnvelope>()> production_ports{};
+    bool production_uart{};
 };
 struct PeerPermission {
     std::filesystem::path public_key_file;
@@ -63,6 +72,9 @@ struct QueryClientOptions {
     bool status_subscription{false};
     ResourceProfile resource_profile{ResourceProfile::standard};
     bool require_telemetry{};
+    bool require_linux_ports{};
+    bool require_production_ports{};
+    bool require_production_uart{};
 };
 struct QueryMetrics {
     std::uint64_t received{}, replied{}, denied{}, busy{}, expired{}, malformed{}, resets{}, captures{};

@@ -14,6 +14,18 @@ Logical config lưu ID cổng/endpoint, device ID, unit, role, point, profile ID
 
 Catalog deployment version 1 chứa danh sách `profiles` với `{id, revision, path}`, tối đa 32 entry. Profile file phải khớp identity/revision. Decoder immutable pin trong process; đổi file không thay âm thầm decoder đang chạy. Đổi catalog cần restart. Catalog Manager/Runtime phải được provision tương thích; test cố tình tạo profile chỉ Manager hỗ trợ để kiểm rollback.
 
+Mỗi lượt đọc RTU có deadline riêng gồm 700 ms dành cho phản hồi và thời
+gian trên dây tính theo số thanh ghi ở 9600 baud 8N1. Một lượt polling của
+device bị giới hạn bởi số probe và block trong profile. Chu kỳ quét cả bus
+phụ thuộc số device và thời gian phản hồi thực tế. Tuổi từng mẫu vẫn được
+đối chiếu theo `max_age_ms`. Đọc identity lỗi là `communication_error`.
+Identity đọc thành công nhưng sai là `configuration_error` và bỏ qua các block.
+
+Khi phiên PTY bị cách ly, snapshot của các thiết bị cùng bus không còn
+được dùng để chiếu telemetry. Worker buông snapshot cũ trước khi thử mở
+phiên mới theo [contract DV01](dv01-rs485-transport-plan.md). Bus khác tiếp
+tục polling theo lịch riêng.
+
 Physical binding là input riêng `{"schema_version":1,"rs485":[{"port_id":"rs485_1","path":"/dev/pts/0"}, ...]}`. Composition cấp lại PTY mỗi boot. Runtime kiểm đủ mapping inventory, không default cổng thiếu. Materialize thêm binding và config revision vào DevicePolling; persistent config vẫn giữ logical IDs.
 
 ## IPC, apply và recovery
@@ -52,6 +64,35 @@ cmake --install BUILD --prefix STAGE --component Connector
 ```
 
 Endpoint/key/store được provision private, absolute path. Sockets/status ở `/run`, store ở volume data. Config mẫu phải materialize theo target, không mặc định đã có driver/khóa. Credential lab/sản phẩm tách riêng.
+
+## Polling v2 cho DV01 LAB
+
+`run-config manager.json` và `sbk-edge-runtime-service runtime.json` cùng
+chọn `polling_version` bằng `2`. Dùng root riêng có tên `polling-v2` và bộ
+endpoint/key riêng. Mode mặc định vẫn là v1. V2 dành cho hardware LAB và
+đường startup foreground với kho riêng. Thành phần COW, reset và catalog
+bảo vệ tiếp tục dùng contract hiện hành.
+
+[Schema v2](../../schemas/polling-v2.schema.json) giữ cấu trúc trường của
+v1 và cho phép tối đa 60 thiết bị, giới hạn tiếp theo inventory và
+projector. Config v2 lưu metadata `sbk.polling` version `2`, binding
+`polling-v2`. `FileConfigStore` ghi JSON thụt lề theo định dạng hiện có.
+File vật lý v2 dùng ngân sách generation 32 KiB. Manager validate và giữ
+bản compact immutable trong publish view. Tài liệu logic và payload
+document vẫn tối đa 16 KiB, frame IPC của profile 256 MiB tối đa 32 KiB.
+
+Cặp v2 thương lượng `manager.polling.v1` và `manager.polling.v2` trên cùng
+schema Protobuf. Endpoint v2 chỉ cấp Get/receipt polling cho session có v2
+và role Runtime. Runtime còn kiểm binding theo mode trước apply. V1 dùng
+kho, file metadata và luồng IPC v1. Chuyển về binary cũ chọn lại v1 trên
+cùng volume data. Hai root lưu riêng nên phép thử này không cần migration
+hoặc chép lại generation.
+
+`polling_lab_probe: true` bật báo cáo JSON theo từng inverter từ
+snapshot của Runtime, theo trang tối đa 12 dòng và tối đa 48 lượt trên
+mỗi process. Báo cáo có Runtime epoch, config generation, logical ID,
+Unit ID, sequence, công suất, tuổi mẫu và quality. Probe dành cho
+foreground LAB và được dùng trong [DV01 CP2](dv01-rs485-60-cp2-plan.md).
 
 ## Kiểm thử và giới hạn
 

@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OP03 launcher Manager startup v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "hardware_config", "store", "binding", "board_id", "socket", "web_uid"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "hardware_config": {"$ref": "#/definitions/path"},
+    "store": {"$ref": "#/definitions/path"},
+    "binding": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"},
+    "board_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "not": {"const": "00000000000000000000000000000000"}},
+    "socket": {"$ref": "#/definitions/path", "maxLength": 107},
+    "web_uid": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+  },
+  "definitions": {"path": {"type": "string", "pattern": "^/", "minLength": 2}}
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare SBK OS state directories on userdata
+Requires=data.mount
+After=data.mount
+Before=NetworkManager.service chrony.service sshd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sbk-edge/prepare-data.sh
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

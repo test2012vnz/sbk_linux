@@ -45,13 +45,6 @@ template<std::size_t N> std::array<std::uint8_t, N> unhex(std::string_view text)
 mc::Version version(const storage::ConfigVersion& value) {
     return {unhex<16>(value.store_id), value.binding_id, unhex<16>(value.config_epoch), value.revision, unhex<16>(value.generation_id)};
 }
-const std::string& document(const storage::FileConfigSnapshot& snapshot) {
-    if (snapshot.files.size() != 1 || snapshot.files.front().name != "devices.json" ||
-        snapshot.files.front().schema_id != "sbk.polling" || snapshot.files.front().schema_version != "1") {
-        throw std::runtime_error("polling_owner_schema");
-    }
-    return snapshot.files.front().bytes;
-}
 Clock::time_point time_at(std::int64_t ns) { return Clock::time_point{std::chrono::nanoseconds{ns}}; }
 storage::StoreResult outcome(storage::StoreOutcome value) { return {value, platform::FileError::none, {}, {}}; }
 }
@@ -60,6 +53,12 @@ class PollingConfigOwner::Impl {
 public:
     struct View {
         std::shared_ptr<const storage::FileConfigSnapshot> desired, confirmed;
+        std::string desired_compact, confirmed_compact;
+
+        const std::string& wire_document(bool last_good) const {
+            const auto& compact = last_good ? confirmed_compact : desired_compact;
+            return compact.empty() ? (last_good ? confirmed : desired)->files.front().bytes : compact;
+        }
     };
     struct Slot {
         mc::DeliveryKey key;
@@ -77,6 +76,7 @@ public:
     std::unique_ptr<storage::FileConfigStore> store;
     std::shared_ptr<const domain::HardwareProfile> hardware;
     std::shared_ptr<const config::PollingProfileCatalog> catalog;
+    const config::PollingFormat format;
     std::atomic<std::shared_ptr<const View>> view;
     std::mutex mutex;
     std::condition_variable wake;
@@ -97,18 +97,22 @@ public:
     bool quiesced{};
 
     Impl(std::unique_ptr<storage::FileConfigStore> backend, std::shared_ptr<const domain::HardwareProfile> hw,
-        std::shared_ptr<const config::PollingProfileCatalog> profiles, std::optional<std::string> factory, bool held)
-        : store(std::move(backend)), hardware(std::move(hw)), catalog(std::move(profiles)), reset_fenced(held) {
+        std::shared_ptr<const config::PollingProfileCatalog> profiles, std::optional<std::string> factory, bool held,
+        config::PollingFormat selected)
+        : store(std::move(backend)), hardware(std::move(hw)), catalog(std::move(profiles)), format(selected), reset_fenced(held) {
         if (!store || !hardware || !catalog) { throw std::invalid_argument("polling_owner_dependencies"); }
+        (void)config::polling_device_limit(*hardware, format);
+        if (held && format != config::PollingFormat::v1) { throw std::invalid_argument("polling_owner_v2_reset"); }
         if (factory) { defaults = validated(*factory); }
         std::promise<void> ready;
         auto initialized = ready.get_future();
         worker = std::jthread([this, factory = std::move(factory), ready = std::move(ready)]() mutable {
             try {
-                auto result = store->open("polling-v1");
+                const std::string binding(config::polling_binding(format));
+                auto result = store->open(binding);
                 if (result.outcome == storage::StoreOutcome::not_initialized && factory) {
                     const auto candidate = validated(*factory);
-                    result = store->initialize_audited("polling-v1", hex(identity()), hex(identity()), candidate, hex(identity()),
+                    result = store->initialize_audited(binding, hex(identity()), hex(identity()), candidate, hex(identity()),
                         {hex(instance), storage::ChangeSource::provisioner, hex(identity())}, {Clock::now() + 5s, {}});
                 }
                 if (result.outcome != storage::StoreOutcome::loaded && result.outcome != storage::StoreOutcome::saved && result.outcome != storage::StoreOutcome::maintenance) {
@@ -139,24 +143,40 @@ public:
         wake.notify_all();
         if (worker.joinable()) { worker.join(); }
     }
+    const char* schema_version() const noexcept { return format == config::PollingFormat::v2_lab ? "2" : "1"; }
+    std::string validate_snapshot(const storage::FileConfigSnapshot& snapshot) const {
+        if (snapshot.version.binding_id != config::polling_binding(format) || snapshot.files.size() != 1 ||
+            snapshot.files.front().name != "devices.json" || snapshot.files.front().schema_id != "sbk.polling" ||
+            snapshot.files.front().schema_version != schema_version()) {
+            throw std::runtime_error("polling_owner_schema");
+        }
+        const auto& stored = snapshot.files.front().bytes;
+        if (format == config::PollingFormat::v1) {
+            (void)validated(stored);
+            return {};
+        }
+        // The store verifies its canonical, indented bytes and manifest before publication.
+        return config::validate_stored_polling_v2(stored, *hardware, *catalog);
+    }
     storage::FileConfigCandidate validated(std::string_view bytes) const {
-        return {hardware->sha256(), {{"devices.json", "sbk.polling", "1",
-            config::validate_polling_document(bytes, *hardware, *catalog)}}};
+        return {hardware->sha256(), {{"devices.json", "sbk.polling", schema_version(),
+            config::validate_polling_document(bytes, *hardware, *catalog, format)}}};
     }
     void publish() {
         const auto current = store->current();
         if (store->state() != storage::StoreState::ready || !current || current->hardware_profile_digest != hardware->sha256()) {
             view.store(nullptr); throw std::runtime_error("polling_owner_not_authoritative");
         }
-        (void)validated(document(*current));
+        auto desired_compact = validate_snapshot(*current);
+        std::string confirmed_compact;
         std::shared_ptr<const storage::FileConfigSnapshot> confirmed;
         if (const auto retention = store->retention_view(); retention && retention->confirmed) {
             auto result = store->load_confirmed(current->version, *retention->confirmed, {Clock::now() + 5s, {}});
             if (!result.confirmed) { view.store(nullptr); throw std::runtime_error("polling_owner_confirmed"); }
-            (void)validated(document(*result.confirmed));
+            confirmed_compact = validate_snapshot(*result.confirmed);
             confirmed = std::move(result.confirmed);
         }
-        view.store(std::make_shared<const View>(View{current, std::move(confirmed)}));
+        view.store(std::make_shared<const View>(View{current, std::move(confirmed), std::move(desired_compact), std::move(confirmed_compact)}));
     }
     template<class Work> std::future<storage::StoreResult> enqueue(Work work) {
         auto promise = std::make_shared<std::promise<storage::StoreResult>>();
@@ -261,7 +281,7 @@ public:
             if (!slot || slot->key.version != desired_version || slot->key.session.epoch != request->runtime ||
                 slot->transport != context.transport_session || slot->principal != context.principal ||
                 slot->phase == mc::ApplyPhase::unavailable) {
-                const auto digest = mc::polling_document_digest(document(*current->desired));
+                const auto digest = mc::polling_document_digest(current->wire_document(false));
                 if (!digest.value) { return mc::Error{ipc::ErrorCode::internal}; }
                 slot = Slot{{{instance, request->runtime}, identity(), desired_version, *digest.value, context.now_ns + 30'000'000'000LL},
                     std::string(context.principal), context.transport_session, mc::ApplyPhase::pending, {}, {}, context.now_ns};
@@ -272,10 +292,11 @@ public:
             if (!selected) { return mc::Error{ipc::ErrorCode::view_unavailable}; }
             auto key = slot->key;
             key.version = version(selected->version);
-            const auto digest = mc::polling_document_digest(document(*selected));
+            const auto& document = current->wire_document(request->confirmed);
+            const auto digest = mc::polling_document_digest(document);
             if (!digest.value) { return mc::Error{ipc::ErrorCode::internal}; }
             key.digest = *digest.value;
-            return mc::PollingConfig{key, unhex<32>(hardware->sha256()), document(*selected), slot->phase, request->confirmed};
+            return mc::PollingConfig{key, unhex<32>(hardware->sha256()), document, slot->phase, request->confirmed};
         }
         const auto* request = std::get_if<mc::SubmitPollingReceipt>(&payload);
         if (!request || !slot || request->receipt.key != slot->key || slot->principal != context.principal ||
@@ -420,8 +441,8 @@ public:
 
 PollingConfigOwner::PollingConfigOwner(std::unique_ptr<storage::FileConfigStore> store,
     std::shared_ptr<const domain::HardwareProfile> hardware, std::shared_ptr<const config::PollingProfileCatalog> catalog,
-    std::optional<std::string> factory, bool maintenance_fenced)
-    : impl_(std::make_unique<Impl>(std::move(store), std::move(hardware), std::move(catalog), std::move(factory), maintenance_fenced)) {}
+    std::optional<std::string> factory, bool maintenance_fenced, config::PollingFormat format)
+    : impl_(std::make_unique<Impl>(std::move(store), std::move(hardware), std::move(catalog), std::move(factory), maintenance_fenced, format)) {}
 PollingConfigOwner::~PollingConfigOwner() = default;
 std::future<OwnerResult> PollingConfigOwner::inspect_storage(Clock::time_point deadline, std::optional<storage::ConfigVersion> expected, bool storage_inventory) {
     return impl_->inspect_storage(deadline, std::move(expected), storage_inventory);
@@ -453,7 +474,10 @@ void PollingConfigOwner::tick(std::int64_t now) {
 }
 void PollingConfigOwner::closed() noexcept { impl_->slot.reset(); }
 OwnerId PollingConfigOwner::session_epoch() const noexcept { return impl_->reset_session; }
-std::optional<ResetStepReceipt> PollingConfigOwner::step(const ResetStepRequest& request) const { return impl_->reset_step(request); }
+std::optional<ResetStepReceipt> PollingConfigOwner::step(const ResetStepRequest& request) const {
+    if (impl_->format != config::PollingFormat::v1) { return std::nullopt; }
+    return impl_->reset_step(request);
+}
 void PollingConfigOwner::finish_attempt(ResetDisposition disposition) const noexcept {
     impl_->finish(disposition);
 }

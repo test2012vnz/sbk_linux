@@ -84,6 +84,30 @@ exit
             for value in values:
                 text = text.replace('setenv ' + key + ' ' + value, key + '=' + value)
         text = text.replace('setenv sbk_selected', 'sbk_selected=')
+        # A saved legacy environment can contain the old scratch names. Hush
+        # gives environment variables precedence over same-named locals.
+        for key in ('sbk_selected','sbk_root','sbk_kernel_device'):
+            text = text.replace(key,key.replace('sbk_','sbk_local_',1))
+        text = text.replace('for slot in ', 'for sbk_local_slot in ')
+        text = text.replace('${slot}', '${sbk_local_slot}')
+        if paired_kernel:
+            bootargs_line = next(line for line in text.splitlines() if line.startswith('      setenv bootargs '))
+            text = text.replace(bootargs_line + '\n', '')
+            # A failed attempt may fall through to another saveenv. Restore
+            # bootargs if booti returns, and leave it alone if load fails.
+            boot = '        booti ${kernel_addr_r} - ${fdtcontroladdr}'
+            text = text.replace(boot, '\n'.join((
+                '        sbk_local_saved_bootargs="${bootargs}"',
+                '        sbk_local_had_bootargs=',
+                '        if env exists bootargs; then sbk_local_had_bootargs=1; fi',
+                '  ' + bootargs_line,
+                boot,
+                '        if test "${sbk_local_had_bootargs}" = "1"; then',
+                '          setenv bootargs "${sbk_local_saved_bootargs}"',
+                '        else',
+                '          setenv bootargs',
+                '        fi',
+            )))
     return text
 
 
@@ -286,9 +310,12 @@ def exercise(output, prepared, initialize):
         '-cpu', 'cortex-a53', '-smp', '2', '-m', '256', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
         '-bios', prepared['firmware'], '-drive', 'if=pflash,format=raw,index=1,file=' + prepared['envstore'],
         '-device', 'virtio-rng-pci,addr=0x7']
+    if prepared.get('gateway_clock_model') == 'instruction':
+        sleep = 'on' if prepared.get('gateway_clock_sleep', False) else 'off'
+        args += ['-icount', 'shift=0,sleep='+sleep]
     for index, disk in enumerate(prepared['disks']):
         readonly = 'on' if disk.get('readonly', True) else 'off'
-        address = 4 + index if index < 3 else 8
+        address = 4 + index if index < 3 else 5 + index
         args += ['-drive', f"file={disk['file']},format=raw,if=none,id=disk{index},readonly={readonly}",
             '-device', f"virtio-blk-pci,drive=disk{index},addr={hex(address)},serial={disk['serial']}"]
     for index, mac in enumerate(MACS):
@@ -317,6 +344,7 @@ def exercise(output, prepared, initialize):
                     if not chunk: break
                     log.write(chunk); log.flush(); pending.extend(chunk); total += len(chunk)
                     if total > 2 * MIB: raise ValueError('bounded boot console exceeded')
+                    if b'Kernel panic -' in pending: raise ValueError('guest kernel panic; inspect ' + str(log.name))
                     if b'"event":"uboot_rauc_failure"' in pending: raise ValueError('guest RAUC check failed; inspect ' + str(log.name))
                     if b'"event":"uboot_guard_failure"' in pending: raise ValueError('guest NOR guard failed; inspect ' + str(log.name))
                     if b'"event":"uboot_rauc_effect_failure"' in pending: raise ValueError('guest RAUC effect failed; inspect ' + str(log.name))

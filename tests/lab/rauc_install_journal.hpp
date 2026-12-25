@@ -33,6 +33,8 @@
 #include <unistd.h>
 
 namespace sbk::edge::rauc_health_capacity {class Bank;}
+namespace sbk::edge::rauc_health_checkpoint {class Verified;}
+namespace sbk::edge::rauc_health_window {class Verified;}
 namespace sbk::edge::rauc_install_journal {
 namespace install = rauc_install_record;
 namespace disarm = rauc_disarm_record;
@@ -114,6 +116,32 @@ struct State {
     std::size_t durable_entries() const { return entries - (staging ? 1U : 0U); }
 };
 
+class HistoryIndex;
+class CheckpointBoundary final {
+public:
+    [[nodiscard]] const State& state() const noexcept { return state_; }
+private:
+    friend class HistoryIndex;
+    explicit CheckpointBoundary(State state) : state_(std::move(state)) {}
+    State state_;
+};
+class HealthCheckpointBoundary final {
+public:
+    const State& state() const noexcept { return state_; }
+    const rauc_record_publication::Records& witnesses() const noexcept { return witnesses_; }
+    const std::string& sha256() const noexcept { return sha256_; }
+    std::uint64_t revision() const noexcept { return revision_; }
+private:
+    friend class sbk::edge::rauc_health_checkpoint::Verified;
+    friend class sbk::edge::rauc_health_window::Verified;
+    HealthCheckpointBoundary(State state, rauc_record_publication::Records witnesses, std::string sha256, std::uint64_t revision)
+        : state_(std::move(state)), witnesses_(std::move(witnesses)), sha256_(std::move(sha256)), revision_(revision) {}
+    State state_;
+    rauc_record_publication::Records witnesses_;
+    std::string sha256_;
+    std::uint64_t revision_;
+};
+
 inline std::uint32_t next_generation(const State& state) {
     need(!state.fallback_pending, "install journal fallback health still pending");
     const auto current = state.latest ? state.latest->intent.generation : 0U;
@@ -170,15 +198,71 @@ public:
 
     template<class Read>
     State verify(Read&& read) const {
-        State state;
+        return verify_impl(std::forward<Read>(read), {}, {});
+    }
+
+    // Verification of the exact predecessor generation carried by a checkpoint.
+    // Ordinary journal scans always start at generation 1 or a verified boundary.
+    template<class Read>
+    CheckpointBoundary verify_checkpoint_generation(std::uint32_t generation, Read&& read) const {
+        need(disarm_ == DisarmPolicy::required && fallback_ == FallbackPolicy::supported,
+            "checkpoint requires guarded journal reader");
+        if (generation == 0) {
+            need(entries_ == 0, "archive-only checkpoint cannot contain journal witnesses");
+            return CheckpointBoundary(State{});
+        }
+        need(
+             generations_.size() == 1 && generations_.contains(generation), "checkpoint has exactly one predecessor generation");
+        auto state = verify_impl(std::forward<Read>(read), generation, {});
+        need(state.latest && state.latest->receipt && state.latest->receipt->outcome == install::Readback::installed &&
+             state.latest_disarm && state.latest_disarm->receipt && state.latest_activation && state.latest_activation->receipt &&
+             state.latest_good && !state.staging && !state.fallback_pending, "checkpoint predecessor must have terminal health");
+        return CheckpointBoundary(std::move(state));
+    }
+
+    static CheckpointBoundary verified_health_predecessor(const HealthCheckpointBoundary& boundary) {
+        const auto& state = boundary.state();
+        need(state.latest && state.latest->receipt && state.latest->receipt->outcome == install::Readback::installed &&
+             state.latest_disarm && state.latest_disarm->receipt && state.latest_activation && state.latest_activation->receipt &&
+             state.latest_good && !state.staging && !state.fallback_pending,
+             "lineage predecessor requires closed health");
+        return CheckpointBoundary(state);
+    }
+
+    template<class Read>
+    State verify_after_checkpoint(const CheckpointBoundary& boundary, Read&& read) const {
+        need(disarm_ == DisarmPolicy::required && fallback_ == FallbackPolicy::supported, "checkpoint requires guarded journal reader");
+        return verify_impl(std::forward<Read>(read), {}, &boundary.state());
+    }
+
+    template<class Read>
+    State verify_after_health_checkpoint(const HealthCheckpointBoundary& boundary, Read&& read) const {
+        need(disarm_ == DisarmPolicy::required && fallback_ == FallbackPolicy::supported,
+             "health checkpoint requires guarded fallback reader");
+        const auto& checkpoint_state = boundary.state();
+        if (!checkpoint_state.latest) { throw std::runtime_error("health checkpoint requires an installation predecessor"); }
+        auto suffix = *this;
+        const auto generation = checkpoint_state.latest->intent.generation;
+        suffix.generations_.try_emplace(generation, 0U);
+        need(suffix.generations_.begin()->first == generation, "health checkpoint cannot replay an older generation");
+        return suffix.verify_impl(std::forward<Read>(read), {}, &checkpoint_state, generation);
+    }
+
+private:
+    template<class Read>
+    State verify_impl(Read&& read, std::optional<std::uint32_t> checkpoint_generation, const State* boundary,
+                      std::optional<std::uint32_t> health_generation = {}) const {
+        State state = boundary ? *boundary : State{};
         state.staging = staging_;
-        state.entries = entries_;
+        state.entries = entries_ + (health_generation ? state.entries : 0U);
         std::map<std::string, fallback::Record> observations;
         std::map<std::string, std::set<std::uint32_t>> source_counts;
         for (const auto& name : fallback_names_) {
             const auto value = fallback::decode(read(name));
-            need(value && fallback::name(value->generation, value->boot) == name && revisions_.contains(value->generation) &&
-                 revisions_.at(value->generation).contains(value->previous_revision), "fallback observation filename and revision");
+            need(value && fallback::name(value->generation, value->boot) == name &&
+                 ((revisions_.contains(value->generation) && revisions_.at(value->generation).contains(value->previous_revision)) ||
+                  (health_generation == value->generation && boundary && boundary->latest_good &&
+                   boundary->latest_good->value.revision == value->previous_revision)), "fallback observation filename and revision");
             const auto reference = fallback_reference(*value, read);
             need(fallback::bound(*value, reference.evidence()) &&
                  source_counts[value->previous_sha256].insert(value->before.source_attempts).second &&
@@ -187,9 +271,14 @@ public:
         }
         for (const auto& [generation, mask] : generations_) {
             const auto predecessor = state.latest_good;
-            need(generation == next_generation(state) && (!state.latest || state.latest->receipt) &&
+            const bool continued = health_generation == generation;
+            if (continued) {
+                need((mask & ~bit_for(Kind::last_good)) == 0, "health checkpoint suffix repeats immutable installation");
+            } else {
+            const bool checkpoint_start = !state.latest && checkpoint_generation == generation;
+            need((checkpoint_start || generation == next_generation(state)) && (!state.latest || state.latest->receipt) &&
                  (!state.latest_activation || predecessor) &&
-                 (generation == 1 || disarm_ == DisarmPolicy::model_only || predecessor),
+                 (checkpoint_start || generation == 1 || disarm_ == DisarmPolicy::model_only || predecessor),
                  "install journal incomplete or discontinuous history");
             state.latest_activation.reset();
             state.latest_good.reset();
@@ -259,6 +348,7 @@ public:
                 state.activation_max_version=std::max(state.activation_max_version,version);
                 state.activation_present = true;
                 state.activation_receipt_present = state.activation_receipt_present || state.latest_activation->receipt.has_value();
+            }
             }
             if (mask & bit_for(Kind::last_good)) {
                 need(state.latest_activation && state.latest_activation->receipt &&
@@ -352,7 +442,6 @@ public:
         return state;
     }
 
-private:
     static constexpr unsigned bit_for(Kind kind) { return 1U << static_cast<unsigned>(kind); }
 
     static Leaf parse_good_leaf(std::string_view name) {
@@ -438,6 +527,11 @@ public:
           uid_(uid), gid_(gid), disarm_(disarm), cut_(std::move(cut)), fallback_(policy),publication_(publication) {
         check_lease();
         if(publication_){publication_->check_owner(directory_.get(),lease_.get(),uid_,gid_);}
+    }
+    Journal(int directory,int lease,DisarmPolicy disarm,unsigned uid,unsigned gid,Cut cut,
+            FallbackPolicy policy,std::shared_ptr<rauc_record_publication::Publisher> publication)
+        : Journal(directory,lease,disarm,uid,gid,std::move(cut),policy,publication.get()) {
+        publication_owner_=std::move(publication);
     }
 
     // One verified value view for consecutive reads under the same owner lease.
@@ -668,6 +762,32 @@ public:
         return Begin::published;
     }
 
+    // Read-only check for the serial coordinator while its sole writer still
+    // awaits the first grant. This does not prove absence of a prior effect
+    // after restart, and must never be used as a recovery retry decision.
+    void check_pending_activation_dispatch(const DispatchReservation& capacity,rauc_record_publication::Work work={}) const {
+        const auto state=scan();
+        check_pending_activation_dispatch(capacity,state,work);
+    }
+    // Caller has just obtained this snapshot under the same owner; no
+    // publication, callback or effect may intervene before this check.
+    void check_pending_activation_dispatch(const DispatchReservation& capacity,const State& state,
+                                            rauc_record_publication::Work work={}) const {
+        need(state.latest_activation&&!state.latest_activation->receipt&&state.latest_activation->intent.version==2&&
+             state.staging&&*state.staging==Leaf{state.latest_activation->intent.generation,Kind::activation_receipt}&&
+             capacity.published()&&!capacity.consumed(),"pending dispatch concrete scope");
+        const auto& bytes=state.latest_activation->bytes;
+        if(capacity.mapped_){
+            need(publication_&&publication_->logical_dispatch(),"pending mapped dispatch owner");
+            // scan() already validated the bound marker bytes and original
+            // session inventory. Keep the concrete resource on that publisher.
+            capacity.mapped_->check_pinned_owner(*publication_,directory_.get(),lease_.get(),uid_,gid_,bytes,work);
+        }else{
+            check_dispatch_identity(capacity,bytes,state.staging->name(true));
+            need(activation::matches_dispatch(bytes,read(state.staging->name(true),true)),"pending dispatch marker changed");
+        }
+    }
+
     activation::Receipt complete_activation(std::uint32_t generation, std::string_view boot, install::Slot running,
                                             const install::NorStamp& observed, bool quiesced, bool recovered,const DispatchReservation* capacity=nullptr,
                                             rauc_record_publication::Work work={}) const {
@@ -740,6 +860,7 @@ public:
                  intent.source_confirmation_sha256 == good::record::sha(state.latest_good->bytes) &&
                  good::matches_boot(state.latest_good->value, intent.boot, intent.source, preimage), "disarm current last-good scope");
         }
+        if(publication_){publication_->check_fixed_health_install();}
         publish({intent.generation, Kind::disarm_intent}, bytes, state,
                 [&](std::string_view staging) { return bytes.starts_with(staging); });
         return intent.before.target_attempts ? DisarmBegin::write_required : DisarmBegin::already_disabled;
@@ -790,6 +911,7 @@ public:
              "install journal next generation or capacity");
         need(intent.boot == preimage.boot && install::classify(intent, preimage, true) == install::Readback::unchanged,
              "install journal live preimage");
+        if(publication_){publication_->check_fixed_health_install();}
         const Leaf leaf{intent.generation, Kind::intent};
         publish(leaf, bytes, state, [&](std::string_view staging) { return replaceable_staging(leaf, bytes, staging, state, preimage); });
         return Begin::published;
@@ -936,11 +1058,29 @@ private:
         // One owned logical view for this serial scan. Re-reading the entire
         // pool for every cross-reference made one history scan quadratic.
         const auto logical=publication_&&publication_->logical_storage()?publication_->logical_records():rauc_record_publication::Records{};
+        std::optional<rauc_record_publication::HealthCheckpointView> health;
+        if(publication_){
+            const auto committed=publication_->committed_health_checkpoint();
+            if(committed){health.emplace(*committed);}
+        }
+        if(health){
+            need(publication_->logical_storage(),"health checkpoint requires logical storage");
+            for(const auto& [name,bytes]:health->boundary.witnesses()){
+                need(logical.contains(name)&&logical.at(name)==bytes,"health checkpoint journal witness changed");
+            }
+        }
         for(const auto& name:names){need(!logical.contains(name),"duplicate logical/physical install record");index.add(name);}
-        for(const auto& [name,bytes]:logical){(void)bytes;index.add(name);}
-        return index.verify([&](const std::string& name) {
+        for(const auto& [name,bytes]:logical){(void)bytes;if(!health||!health->boundary.witnesses().contains(name)){index.add(name);}}
+        const auto lookup = [&](const std::string& name) {
             const auto found=logical.find(name);return found!=logical.end()?found->second:read_physical(name);
-        });
+        };
+        const auto checkpoint = publication_ ? publication_->committed_checkpoint() : std::nullopt;
+        if(health){
+            need(!checkpoint||health->boundary.state().latest->intent.generation>checkpoint->generation,
+                 "health checkpoint overlaps retired lineage");
+            return index.verify_after_health_checkpoint(health->boundary,lookup);
+        }
+        return checkpoint ? index.verify_after_checkpoint(checkpoint->boundary, lookup) : index.verify(lookup);
     }
 
     bool exists(const std::string& name) const {
@@ -1045,6 +1185,7 @@ private:
     Cut cut_;
     FallbackPolicy fallback_;
     rauc_record_publication::Publisher* publication_{};
+    std::shared_ptr<rauc_record_publication::Publisher> publication_owner_;
 };
 
 }  // namespace sbk::edge::rauc_install_journal

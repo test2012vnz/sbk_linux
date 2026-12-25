@@ -74,6 +74,13 @@ content của exact declared files tại thời điểm đọc. **Chưa chứng 
 capability, semantic reader conformance của build hoặc khả năng rollback thực.
 Target assembly phải kiểm thêm những nguồn đó trước compatibility/admission.
 
+`VerifiedReleaseFiles::check_config_branch_reader` kiểm capability reader
+trên exact Manager ELF đã đối chiếu signed hash. Đọc PT_NOTE với giới hạn
+128 program header và tổng 64 KiB note, không thực thi binary. Từ chối
+note thiếu, lặp, body sai, ELF sai định dạng hoặc file pin thay đổi. Issuer
+Manager boot kiểm thêm actual executable identity và slot/NOR trước khi
+cho phép mở branch. Check ELF này chỉ xác nhận tập format được đo.
+
 ## Lifetime và tương thích
 
 Cùng serial owner cho capture/check; UpdateClock phải sống lâu hơn views. Guard

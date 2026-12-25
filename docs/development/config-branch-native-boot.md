@@ -1,9 +1,9 @@
 # Native boot issuer cho Manager config branches
 
 Triển khai sau [startup resolver](config-branch-startup.md), theo
-[kế hoạch](ota-config-cow-native-boot-plan.md). Đây là issuer implementation;
-Root publisher và privileged foreground composition vẫn phải được nối trước
-bật production feature. Không nhận context JSON là actual boot proof.
+[kế hoạch](ota-config-cow-native-boot-plan.md). [Manager foreground](config-branch-startup.md#manager-foreground-trên-linux)
+gọi issuer này khi khởi động COW. Issuer xác minh actual kernel boot,
+signed executable và protected metadata.
 
 ## Root install context
 
@@ -43,7 +43,9 @@ Linux này link NOR boot/release verifier. `capture_config_branch_native_boot`
 nhận actual `ObservedLinuxBoot` và `VerifiedReleaseFiles` private-constructor,
 tự capture kernel/self system và so executable identity với component signed
 `manager`. Current reference slot/role, boot UUID, actual slot và release manifest
-digest phải đồng nhất. Protected context và protected selection là hai root
+digest phải đồng nhất. Issuer đọc PT_NOTE từ descriptor đã đối chiếu khớp
+digest của Manager. Chỉ nhận capability chính xác cho branch registry 1–2,
+boot selection 1 và committed install context 1. Protected context và protected selection là hai root
 riêng, lock theo thứ tự context→selection, đọc pinned existing và đối chiếu exact
 generation/op/job/release. Parse selection tính raw SHA, không normalize.
 
@@ -57,10 +59,13 @@ start/handoff để Root publisher có thể tiếp tục, không giữ như aut
 lifetime của service. Root writers phải tôn trọng cùng locks; privileged bypass
 hoặc Root metadata tampering ngoài owner contract không được coi là supported.
 
-Kết quả có authority và immutable selection document để gọi startup resolver;
-không cấp BranchPreparationLease/install activation và không sửa defaults.
-Quy trình privileged entry/drop UID hiện chưa nối vào foreground; context
-publisher, reader floor/global reset/reservation và QEMU COW vẫn là gate mở.
+Kết quả có authority và immutable selection document để gọi startup resolver.
+Entrypoint tường minh giữ authority qua handoff sau khi drop UID/GID. Rollout
+reader floor, global reset/reservation và privileged writer authority còn mở.
+Linux bootstrap đặt no_new_privs, xóa ambient capabilities và supplementary
+groups, chuyển cả real/effective/saved UID và GID, rồi để trống các tập
+capabilities. Hàm này chỉ chạy trước khi có worker. Lỗi ở bất kỳ bước nào bắt
+caller kết thúc tiến trình trước khi mở IPC.
 
 ## Kiểm thử
 
@@ -72,6 +77,11 @@ Host không có actual NOR boot nên chưa kiểm positive authority issuance; c
 QEMU/target cùng signed Manager executable và committed producer mới chứng minh
 được luồng này. Kết quả thực tế ghi SESSION/evidence, không suy native parser
 pass thành actual boot/production pass.
+
+Checkpoint VMware ngày 05/12/2026 chạy riêng drop UID/GID với đúng
+CAP_SETUID và CAP_SETGID trong sandbox, source bind read-only. Tiến trình con
+xác nhận UID/GID dịch vụ, no_new_privs, cả ba tập capabilities trống và các
+lệnh đổi lại UID/GID 0 bị kernel từ chối.
 
 CP1 ngày04/12/2026:17/17 native (Root/context và negative issuer10, startup7),
 Root-positive chạy UID0 không skip. Rerun3 negative case UID65534 đạt, không
@@ -87,3 +97,30 @@ proof artifacts và verifier/keyring phải được giữ theo OTA retention/qu
 khi release không còn là boot/recovery reference. Wiring/measurement của nguồn
 proof offline này nằm trong gate foreground/QEMU tiếp theo, chưa nghiệm thu ở
 component checkpoint hiện tại.
+
+Đợt QEMU trên VMware ngày 05/12/2026 bổ sung capture NOR mới sau khi xác minh
+chữ ký và hash component. Với trust v2, mẫu NOR đầu chỉ chọn archive theo slot;
+mẫu cuối được issuer đối chiếu lại với signed current reference trước handoff.
+Không kéo dài freshness 500 ms hoặc tái sử dụng grant đã hết hạn. Diagnostic
+`manager_branch_boot_authority_<code>` giữ mã `ReleaseFilesError` khi issuer từ
+chối. Ba boot B → A → cold A trên VMware đã cấp grant thật, hạ UID/GID21001,
+mở revision1 và giữ identity/credential. Dùng instruction clock với sleep
+pacing, không suy timing vật lý. Xem
+[báo cáo](../../build/evidence/qemu-vmware-rl09-cow-startup/startup-report.json).
+
+Manager `run-config-cow` nhận startup schema1 và2, dùng chung parser hiện có
+với `run-config`. Schema2 cần `time_store` hợp lệ và không nhận `time_policy`
+legacy; store không được overlap site/polling. Boot grant, signed executable,
+branch selection và bước hạ UID/GID giữ nguyên. Thay đổi chỉ nối managed
+time-policy persistent vào composition COW; không tự migrate hoặc thay store.
+Supervisor giữ schema/version trong receipt ở mọi phase. Positive boot schema2
+và full health catalog phải ghi evidence riêng, không suy từ test actor.
+
+LAB Manager sau native COW handoff bổ sung `listening.config_branch` gồm
+branch ID và toàn bộ ConfigVersion đã được owner kiểm khớp. Đây là quan sát,
+không phải startup grant hoặc nguồn selection mới. QEMU target-boot probe
+đối chiếu với committed selection, plan, installed reference và NOR trial
+counter qua reboot; revision đơn lẻ không thay bằng chứng đúng fork. Probe
+không confirm health, không ghi lại counter. Đang triển khai, chưa có kết quả
+positive cho target fork sau activation; ba startup factory của signed
+cohort chứa Manager mới đã đạt, xem checkpoint QEMU tương ứng.

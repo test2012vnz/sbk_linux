@@ -3,8 +3,9 @@
 #include <sys/prctl.h>
 
 namespace sbk::edge::boot_effect_lab {
-inline Fd owner_lease(int journal) {
-    auto value = high(::openat(journal, "owner.lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)); struct stat stamp{};
+inline Fd owner_lease(int journal, bool already_provisioned = false) {
+    const auto flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW | (already_provisioned ? 0 : O_CREAT);
+    auto value = high(::openat(journal, "owner.lock", flags, 0600)); struct stat stamp{};
     need(!::fstat(value.get(), &stamp) && S_ISREG(stamp.st_mode) && stamp.st_uid == 0 && !(stamp.st_mode & 077) && stamp.st_nlink == 1 && !::flock(value.get(), LOCK_EX | LOCK_NB), "one protected owner"); return value;
 }
 inline int reap(pid_t pid) {
@@ -41,15 +42,15 @@ inline void orphan_lease(int journal) {
     { auto available_lease = owner_lease(journal); }
     need(environment() == before, "orphan changed NOR");
 }
-inline Json reconcile(int journal, const std::string& prefix, std::string_view boot) {
-    const auto intent = load_record(journal, prefix + "intent.json", boot_effect_record::Kind::intent);
+inline Json reconcile(int journal, const std::string& prefix, std::string_view boot,
+                      const rauc_record_publication::Publisher* publisher = nullptr) {
+    const auto intent = load_record(journal, prefix + "intent.json", boot_effect_record::Kind::intent, publisher);
     const auto bytes = environment(); need(intent.at("boot") == boot && hs(hash(bytes.data(), bytes.size())) == intent.at("after").get_ref<const std::string&>(), "unresolved boot/postimage; no grant");
-    struct stat stamp{};
-    if (!::fstatat(journal, (prefix + "receipt.json").c_str(), &stamp, AT_SYMLINK_NOFOLLOW)) {
-        const auto value = load_record(journal, prefix + "receipt.json", boot_effect_record::Kind::receipt); need(boot_effect_record::same_operation(intent, value), "existing receipt mismatch"); return value;
+    if (record_exists(journal, prefix + "receipt.json", publisher)) {
+        const auto value = load_record(journal, prefix + "receipt.json", boot_effect_record::Kind::receipt, publisher);
+        need(boot_effect_record::same_operation(intent, value), "existing receipt mismatch"); return value;
     }
-    need(errno == ENOENT, "receipt lookup");
-    need(intent.at("version") != 5, "planned health requires plan-bound receipt recovery");
+    need(!publisher && intent.at("version") != 5, "planned health requires plan-bound receipt recovery");
     Json value{{"format", "sbk.edge.nor-guard-lab-receipt"}, {"version", intent.at("version")}, {"action", intent.at("action")}, {"operation", intent.at("operation")}, {"boot", intent.at("boot")}, {"after", intent.at("after")},
         {"resolved_by_readback", true}, {"child_quiesced", true}, {"completion_ack_used", false}, {"effect_dispatches", 1}, {"observed_exit", nullptr}, {"reconciled", true}, {"install_authority", false}};
     if (intent.at("version") >= 4) { value["context"] = intent.at("context"); }

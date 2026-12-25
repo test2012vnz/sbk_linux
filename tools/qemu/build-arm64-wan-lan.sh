@@ -2,6 +2,8 @@
 set -euo pipefail
 
 dv01=0
+dv01_manager_fleet=0
+mx02=0
 dv02=0
 dv06=0
 ct01=0
@@ -9,6 +11,8 @@ iec104=0
 iec104_archive=0
 case "${1:-}" in
     --dv01) dv01=1; shift ;;
+    --dv01-manager-fleet) dv01=1; dv01_manager_fleet=1; shift ;;
+    --mx02-profile-package) dv01=1; mx02=1; shift ;;
     --dv02|--dv03|--dv04|--dv04-sg33cx|--dv05) dv01=1; dv02=1; shift ;;
     --dv06) dv01=1; dv02=1; dv06=1; shift ;;
     --ct01|--ct02|--ct03|--ct04|--nb03|--nb03-control|--nb03-solarbk) dv01=1; dv02=1; ct01=1; shift ;;
@@ -68,6 +72,10 @@ if (( dv01 )); then
     )
     rtu_options=(-DSBK_EDGE_ENABLE_RTU_LAB=ON "-DSBK_EDGE_RTU_LAB_DEPENDENCY_ROOT=$rtu")
     targets+=(sbk-edge-dv01-rtu-lab)
+fi
+if (( dv01_manager_fleet )); then targets+=(sbk-edge-runtime-service); fi
+if (( mx02 )); then
+    targets=(sbk-edge-runtime sbk-edge-dv01-rtu-lab sbk-edge-mx02-profile-package-lab sbk-edge-modbus-profile-package-tests)
 fi
 tcp_option=-DSBK_EDGE_ENABLE_TCP_LAB=OFF
 if (( dv02 )); then

@@ -124,7 +124,7 @@ Giả lập Wi-Fi/4G ở cấp link/route, độ trễ, mất packet, NAT và tr
 
 | Mức | Phương pháp | Bằng chứng thu được |
 | --- | --- | --- |
-| OTA logic | FakeUpdateBackend trên host hoặc trong guest, slot thử bằng file/thư mục | Job, chữ ký, compatibility, download/resume, maintenance, migration và state machine |
+| OTA logic | FakeUpdateBackend trên host hoặc trong guest, slot thử bằng file/thư mục | Job, chữ ký, compatibility, lỗi truyền gói và tải lại từ đầu, maintenance, migration và state machine |
 | OTA boot end-to-end trong QEMU | Bootloader cho board ảo, disk có slot group, boot state lưu bền và health service | Cài inactive slot, thực sự boot A/B, confirm, boot-attempt failure và trở về last-good qua reboot |
 
 Đánh giá U-Boot trên QEMU ARM `virt` hoặc backend bootloader phù hợp lab. U-Boot có hỗ trợ QEMU ARM và cơ chế boot-count/fallback khi được cấu hình; integration phải kiểm boot state vẫn còn sau khi tắt/mở lại VM [R18][R19].
@@ -712,7 +712,7 @@ Khung kế hoạch cơ sở là 28–32 tuần với hai kỹ sư phát triển 
 | G4 WAN LAN và IPsec | 3 tuần | Net-agent, firewall, route, credential, VPN UI, NAT-T và failover | Peer thật liên thông hai chiều; VPN down không rò plaintext; LAN/control không gián đoạn |
 | G5 Cloud và SCADA | 2 tuần | MQTT contract, provisioning, outbox; IEC104/Modbus theo công trình | Backend/master xác nhận, reconnect và command expiry đạt |
 | G6 Vận hành và lịch sử | 3 tuần | History, alarm, backup/restore, diagnostic, role và commissioning | Quota, quyền, restore và truy vấn không ảnh hưởng control |
-| G7a Hoàn thiện OTA | 3 tuần | Server/job contract, download/resume, maintenance, install, credential, migration và OTA lab A/B | Job/boot/rollback end-to-end có evidence QEMU; platform tham chiếu có gate HIL riêng, software/profile/data khớp |
+| G7a Hoàn thiện OTA | 3 tuần | Server/job contract, nhận gói qua HTTPS và Web local, maintenance, install, credential, migration và OTA lab A/B | Job/boot/rollback end-to-end có evidence QEMU; platform tham chiếu có gate HIL riêng, software/profile/data khớp |
 | G7b Độ bền và phát hành | 3 tuần | OTA fault matrix, power-cut, watchdog, stress, security và ma trận board | Có evidence phát hành, chống gửi sai board và image recovery dùng được |
 | G8 Pilot | 3–5 tuần | Shadow, control giới hạn, theo dõi dài ngày và sửa lỗi | Đạt gate công trình, đóng lỗi và bàn giao vận hành |
 
@@ -727,6 +727,25 @@ G0/G1 ưu tiên phần mềm trên host và không bị chặn bởi SDK/BSP. Th
 | M4 | Hết tuần 25 | Bản ứng viên phát hành, qua ma trận đa profile và OTA fault test trên bench |
 | M5 | Tuần 28–32 | Bản pilot được nghiệm thu và hồ sơ vận hành |
 
+### 10.1 Rà các mốc lớn sau lưu trữ Horus A2 r29
+
+Ngày 24/12/2026. Chốt lưu trữ Horus r29 trong phạm vi bench gồm history
+và outbox trên SD, journal trên eMMC, gửi bù MQTT qua LAN và phục hồi
+sau unmount/mount qua COM9. Ca rút/gắn SD vật lý chờ hiện trường. OP01,
+NB01 và NB02 vẫn theo tiêu chí đầy đủ ở mục 11.
+[Biên bản và ca HIL SD](build/evidence/horus-r29-sd-board/report.md#chốt-lưu-trữ-bench-a2-r29).
+
+| Nhóm còn mở | Việc cần chốt |
+| --- | --- |
+| G7a · OTA trên Horus sau khi A2 r29 đã confirm | Chuỗi OTA/B8 dựng trong VMware đã qua cài gói B ký, confirm B generation 4 và hết hai vé về A generation 3, giữ 256 mẫu IEC104 và B8. COM9 chỉ đọc xác nhận p10 Horus còn đủ hai archive B0/B1. Cần đường thu hồi B0 qua OTA owner đã kiểm trên Horus trước khi cài gói B. [Hồ sơ VMware và COM9](build/evidence/horus-r29-signed-root-rollback/report.md) |
+| PL10/G4 · WAN/IPsec trên Horus | Backend Ethernet vật lý đã đóng gói, rollback WAN qua HTTPS đã đạt trên VMware. Cần mạng thử riêng cho RJ45 1 và giữ RJ45 2 quản trị HTTPS để kiểm đổi cấu hình và rollback đúng nhánh trên board. [Hồ sơ r28](build/evidence/horus-r28-wan-physical-vmware/report.md) |
+| G2–G3 · Thiết bị và điều khiển | Hoàn tất HIL RS485 theo tải/profile, thử meter/inverter/PCS thật và đo write/readback. Nghiệm thu anti-export, Solar ceiling, BESS/TOU và fail-safe trên bench trước pilot. [Thiết bị](docs/development/dv01-mx02-mx05-closure-checkpoints.md) · [CT03](docs/development/ct03-anti-export-solar-ceiling-plan.md) |
+| G5–G6 · Cloud, SCADA và vận hành | Chốt provisioning và contract với backend MQTT, IEC104/Modbus với master công trình. Hoàn tất backup/restore qua ConfigOwner, quyền và commissioning, retention/quota theo tải đích và lưu bền cảnh báo theo phạm vi đã chọn. [Tiêu chí mục 11](#11-danh-sách-công-việc) |
+| G7b–G8 · Phát hành và pilot | Hoàn thành power-cut, watchdog, storage fault và factory recovery trên target, OTA fault matrix với backend phát hành, soak 72 giờ và pilot. Gate footprint giữ 256.000.000 byte flash và 256 MiB RAM. [Ma trận mục 12](#12-ma-trận-kiểm-thử-và-tiêu-chí-phát-hành) |
+
+Ưu tiên khi làm từ xa là kiểm đường bảo trì archive cho Horus, giữ B1 và B8.
+Ca WAN vật lý và tháo/gắn SD chờ điều kiện tại hiện trường.
+
 ## 11 Danh sách công việc
 
 Đợt G0.1 đã triển khai phần native/baseline/schema của PL03/PL04/PL07/PL08; trạng thái và phần còn lại ở mục 20.8. Không coi các story đã hoàn tất toàn bộ chỉ vì phần native pass; các item chưa bắt đầu vẫn ở trạng thái Sắp làm. Tổng 49 item có 329 SP gợi ý, tương đương khoảng 1.316 giờ làm việc hiệu quả theo quy ước 1 SP khoảng 4 giờ. Ước lượng chưa tính thời gian chờ thiết bị/peer/hiện trường; backlog MX ở mục 17.5 được ước lượng riêng. Item vượt 8 SP phải tách trước triển khai; bug phát sinh được tạo item riêng.
@@ -735,19 +754,41 @@ Vai trò: LX = Linux/C++; INT = tích hợp thiết bị; FE = Web; NET = mạng
 
 Gạch ngang riêng giá trị ở cột ID khi hạng mục đã đạt tiêu chí trong phạm vi được ghi ở [SESSION.md](SESSION.md), ví dụ `~~PL05~~`. Các hạng mục mới hoàn thành một phần hoặc còn thiếu nghiệm thu board, HIL hay production giữ nguyên ID.
 
+PL01 đã chốt hồ sơ ABI/toolchain/image Horus R1 eMMC LAB ngày 10/12/2026.
+Manifest, checksum, hướng dẫn build/nạp và các phép kiểm còn chờ board
+được tổng hợp trong [biên bản sau CP2](docs/development/horus-r1-app-vmware.md#rà-roadmap-sau-cp2).
+
+PL03 đã chốt baseline/golden P0 ngày 11/12/2026, gồm ba profile thiết bị,
+map northbound kế thừa, kết quả native/ARM64 và danh sách HIL.
+[Ma trận và bằng chứng PL03](docs/development/aster-baseline.md#pl03--ma-trận-baseline-p0).
+
+PL04 đã chốt native build/lifecycle và preset `horus-r1-lab-release`.
+CP3 đã kiểm build từ cây trống, staging, native Debug/Release/sanitizer
+và QEMU ARM64 dùng SDK/rootfs R1. [Biên bản CP3](docs/development/horus-r1-app-vmware.md#nghiệm-thu-cp3-ngày-11122026).
+
+PL10 đã chốt phần mềm lab/native ngày 10/12/2026: profile matrix, Web/HTTPS,
+phân quyền và TSan theo [biên bản](docs/development/pl10-tsan-closeout.md).
+Gói đọc cổng Horus R1 ARM64 đã qua CP0–CP2 trên VMware.
+ID PL10 giữ mở để nghiệm thu board/HIL và deployment target.
+[Kết quả và gói bench](docs/development/horus-r1-app-vmware.md#kết-quả-pl10-arm64-trên-ubuntu-vmware).
+
 Horus R1 `full-gpt-r2` đã boot A/p5 và B/p7, tự rollback B → B → A và
 gắn lại `/data` ext4 `rw` từ p8 trên board thật ngày 11/12/2026. PL02
 đã kiểm ping gateway trên hai interface Ethernet và RTC giữ giờ qua mất
 nguồn. Còn hồ sơ ánh xạ jack, RS485 và watchdog. PL10 chờ đối chiếu
-trạng thái cổng thật, quyền HTTPS và phục hồi Runtime qua Web.
+trạng thái cổng thật, quyền HTTPS và phục hồi Runtime qua Web khi truy
+cập từ máy tính vào IP LAN của board. API bench đã được kiểm qua
+loopback. HTTPS LAN đã đạt trên Ubuntu VMware. Còn đóng gói bản
+Manager ARM64 đã cập nhật và nghiệm thu đường truy cập trực tiếp
+trên Horus. [Kết quả HTTPS LAN](build/evidence/pl10-https-lan-vmware-20261215-r1/report.md).
 [Biên bản và checklist Horus](docs/boards/sbk-edge-horus/compact-ab.md#bàn-giao-một-lượt-kiểm-horus).
 
 | ID | Epic | Loại | Công việc và mục đích | Tiêu chí hoàn thành | Vai trò | SP |
 | --- | --- | --- | --- | --- | --- | --- |
-| PL01 | Nền tảng | Spike/research | Xác minh ABI/toolchain/image khi bắt đầu tích hợp board; không chặn phát triển host | Manifest target có version/hash, hướng dẫn deploy/build và blocker | LX/HW | 3 |
+| ~~PL01~~ | Nền tảng | Spike/research | Xác minh ABI/toolchain/image khi bắt đầu tích hợp board; không chặn phát triển host | Manifest target có version/hash, hướng dẫn deploy/build và blocker | LX/HW | 3 |
 | PL02 | Nền tảng | Spike/research | Kiểm tra RS485/WAN/LAN/RTC/watchdog ở luồng B trước HIL | Ma trận thiết bị thật và log cho từng IO, tách kết quả mock | LX/HW | 5 |
-| PL03 | Nền tảng | Spike/research | Đóng baseline Aster và ma trận chức năng/profile P0 | Snapshot nguồn, golden set và danh sách HIL cần làm | LX/INT/PO | 3 |
-| PL04 | Nền tảng | Story back-end | Dựng native build/lifecycle trước; bổ sung target preset trong luồng B | Host build và restart/stop có test; cross-build được xác nhận khi target có sẵn | LX | 8 |
+| ~~PL03~~ | Nền tảng | Spike/research | Đóng baseline Aster và ma trận chức năng/profile P0 | Snapshot nguồn, golden set và danh sách HIL cần làm | LX/INT/PO | 3 |
+| ~~PL04~~ | Nền tảng | Story back-end | Dựng native build/lifecycle trước; bổ sung target preset trong luồng B | Host build và restart/stop có test; cross-build được xác nhận khi target có sẵn | LX | 8 |
 | ~~PL05~~ | Nền tảng | Story back-end | Xây IPC có version, deadline và queue bounded | Test reconnect, message sai/quá lớn và consumer chậm đạt | LX | 5 |
 | ~~PL06~~ | Nền tảng | Story back-end | Xây owner cấu hình file JSON với atomic commit/recovery, revision và applied state | Round-trip, CAS conflict, commit/apply lỗi có kết quả xác định | LX | 8 |
 | ~~PL07~~ | Nền tảng | Story back-end | Thiết lập CI, dependency lock và manifest artifact | Build/test tự động, version và checksum truy vết được | LX/QA | 5 |
@@ -778,8 +819,8 @@ trạng thái cổng thật, quyền HTTPS và phục hồi Runtime qua Web.
 | NB02 | Kết nối | Story back-end | Xây outbox bền vững và retry | ACK, duplicate, quota, reboot và offline/reconnect đạt | LX/QA | 8 |
 | NB03 | Kết nối | Story tích hợp thiết bị – nền tảng | Tích hợp IEC104/Modbus server theo contract | Master thật xác nhận telemetry/quality/control và bind zone | LX/INT | 8 |
 | OP01 | Vận hành | Story back-end | Xây history writer, aggregate và retention | Benchmark storage, quota/full disk và reboot đạt | LX/QA | 8 |
-| OP02 | Vận hành | Story back-end | Xây journal, cảnh báo và diagnostic export | Event storm bounded, trace revision, không lộ secret | LX | 5 |
-| OP03 | Vận hành | Story back-end | Xây backup/restore qua Config owner | Preview/validate, sai board/schema và fault recovery đạt | LX/QA | 8 |
+| ~~OP02~~ | Vận hành | Story back-end | Xây journal, cảnh báo và diagnostic export | Event storm bounded, trace revision, không lộ secret | LX | 5 |
+| OP03 | Vận hành | Story back-end và Web | Backup/restore qua ConfigOwner và Web HTTPS LAN 443 đã kiểm với launcher production tách UID trên Ubuntu VMware. Scope v1 phục hồi site và storage. | Admin, preview/validate, từ chối sai board/schema, giữ network và phục hồi khi ghi gián đoạn. [Biên nhận launcher](build/evidence/op03-production-launcher-vmware/receipt.md). | LX/QA | 8 |
 | OP04 | Vận hành | Story full-stack | Xây account/session/role và HTTPS | Kiểm quyền từng API ghi, session expiry và đổi credential | LX/FE/QA | 8 |
 | OP05 | Vận hành | Story front-end | Port dashboard, device/control/history UI | End-to-end với API Linux, stale/applied state và pagination đạt | FE | 8 |
 | OP06 | Vận hành | Story full-stack | Xây commissioning và scan có giới hạn | Cancel/rate limit, trùng ID/endpoint và đủ capacity được xử lý | LX/FE | 8 |
@@ -788,11 +829,32 @@ trạng thái cổng thật, quyền HTTPS và phục hồi Runtime qua Web.
 | RL03 | Phát hành | Story tích hợp thiết bị – nền tảng | Thử power-cut, watchdog và storage fault | Có log recovery và không phục hồi lệnh đã hết hạn | LX/HW/QA | 8 |
 | RL04 | Phát hành | Story tích hợp thiết bị – nền tảng | Chạy stress/soak gồm IPsec và toàn bộ nghiệp vụ | 72 giờ bench đạt, không leak/queue tăng vô hạn hoặc deadline lỗi chưa giải thích | QA/LX/NET | 8 |
 | RL05 | Phát hành | Story tích hợp thiết bị – nền tảng | Pilot và đóng gói tài liệu vận hành | Gate công trình đạt, image/checksum/recovery và lỗi tồn được bàn giao | INT/QA/PO | 8 |
-| RL06 | OTA | Story back-end | Xây downloader, staging, quota và resume có định danh | Range/ETag/hash, mất mạng/reboot, đổi nội dung và cleanup đạt | LX/QA | 8 |
+| RL06 | OTA | Story back-end | Xây downloader, staging, quota và dọn gói dở | HTTPS/Web local có giới hạn, định danh và hash; mất kết nối giữa chừng báo lỗi và thử lại từ đầu | LX/QA | 8 |
 | RL07 | OTA | Story full-stack | Xây job API/UI và maintenance handshake với Runtime | Một install owner, idempotency, deferred/cancel và truy vấn sau reboot đúng stage | LX/FE | 5 |
 | RL08 | OTA | Story back-end | Xây release manifest, compatibility và signing policy | Từ chối sai board/ABI/layout/schema; dev/release key, rotation và version policy đạt | LX/QA | 5 |
-| RL09 | OTA | Story back-end | Xây migration và bảo toàn hardware config/data/credential qua slot | Cặp software/profile/data hợp lệ sau confirm/rollback; không ghi đè identity/secret | LX/QA | 8 |
+| ~~RL09~~ | OTA | Story back-end | Xây migration và bảo toàn hardware config/data/credential qua slot | Cặp software/profile/data hợp lệ sau confirm/rollback; không ghi đè identity/secret | LX/QA | 8 |
 | RL10 | OTA | Story tích hợp thiết bị – nền tảng | Chạy OTA fault matrix và xác nhận backend phát hành | OTA-T01 đến OTA-T16 có evidence; server nhận confirmed/rollback idempotent | LX/HW/QA | 5 |
+
+RL09 đã nghiệm thu phạm vi back-end trên QEMU ARM64 trong Ubuntu VMware
+ngày 09/12/2026. [Bảng đối chiếu tiêu chí và bằng chứng RL09](docs/development/rl09-remaining-integrated-gates-plan.md#nghiệm-thu-rl09-trên-ubuntu-vmware).
+
+RL10 đã chốt phần LAB trên Ubuntu VMware ngày 10/12/2026 sau khi rà đủ
+OTA-T01–T16. RL10 toàn phần còn mở cho backend phát hành và board/HIL,
+gồm factory recovery của T16. [Ma trận và bằng chứng RL10 LAB](docs/development/rl10-ota-transfer-interruption-plan.md#nghiệm-thu-rl10-lab-trên-ubuntu-vmware).
+
+RL10 áp dụng chính sách lỗi truyền gói và tải lại từ đầu đã duyệt.
+CP2 LAB cho HTTPS và Web local đã đạt trên QEMU ARM64 trong Ubuntu VMware
+ngày 09/12/2026. OTA-T15 LAB đã đạt mất WAN, reboot và gửi trùng qua
+staging trên VMware. Checkpoint native bổ sung xác minh chữ ký, chuyển CA
+LAB, phục hồi process nhận gói và tranh quyền staging. T04 reboot giữa
+lúc truyền đạt LAB cho cả HTTPS và Web local. T10 đạt LAB qua CLI Root,
+gồm cài một lần từ HTTPS và hủy khi đang ghi từ Web. T11 đạt LAB với
+Runtime, gồm deferred khi transport còn lệnh và cài sau ACK. T14 đạt
+LAB đọc receipt `installed`, `confirmed`, `rolled_back` qua Web. T07 đạt
+ca Runtime treo trên QEMU. T08 đạt LAB trên QEMU cho WAN, Cloud, IPsec
+và peer Modbus tùy chọn. RL10 còn mở cho các ca còn lại trong ma trận,
+backend phát hành và board/HIL.
+[Kết quả và bằng chứng RL10](docs/development/rl10-ota-transfer-interruption-plan.md#đối-chiếu-ma-trận-đóng-rl10).
 
 Nhóm bắt đầu trong hai tuần đầu là PL03, PL04 native, thiết kế PL05/PL06/PL08 và platform/control/protocol/OTA contract. G1 triển khai PL08/PL09 với fixture/mock, IPC/config/API và RL02 test backend. PL01/PL02 cùng phần bootloader/layout thật của RL01 chuyển sang luồng B khi có target; không là dependency chặn nhóm phần mềm.
 
@@ -856,8 +918,8 @@ Kiểm thử từ core/golden → simulator qua protocol production → HIL benc
 | OTA-T01 | System update A sang B và B sang A | Cài đúng inactive slot, boot trial và confirmed đúng job/release |
 | OTA-T02 | Bundle chưa ký, bị sửa, hash sai hoặc signed bởi dev key | Production từ chối trước khi cho slot mới boot |
 | OTA-T03 | Bundle đúng chữ ký nhưng sai board/ABI/layout/profile/schema | Reject preflight; không đổi active/boot slot |
-| OTA-T04 | Mất mạng và reboot trong lúc download | Resume đúng định danh hoặc restart rõ ràng; không trộn nội dung |
-| OTA-T05 | Server không có Range, ETag thay đổi, URL/token hết hạn | Không nối file sai; có lỗi/retry/refresh theo contract |
+| OTA-T04 | Đứt kết nối hoặc reboot giữa lúc tải HTTPS hay upload qua Web local | Báo lỗi truyền, dọn gói dở, giữ slot hiện hành. Lần thử mới bắt đầu từ byte 0 |
+| OTA-T05 | Tải toàn gói từ server không có Range, nội dung đổi hoặc URL/token hết hạn | Mỗi lần tải dùng định danh/kích thước/hash của job. Nội dung sai hoặc URL/token hết hạn báo lỗi rõ; lần thử lại tải toàn gói |
 | OTA-T06 | Mất nguồn lúc download, verify, install, đổi boot state, trial và confirm | Sau boot có slot cũ hoặc mới hợp lệ/recovery; không báo confirmed sai |
 | OTA-T07 | Image mới không boot, service treo hoặc thiếu driver required | Hết attempt/deadline thì về last-good; báo lý do khi online |
 | OTA-T08 | WAN/VPN/Cloud hoặc thiết bị hiện trường offline sau boot | Không đánh dấu image lỗi chỉ vì phụ thuộc ngoài; local health vẫn được kiểm tra |
@@ -866,7 +928,7 @@ Kiểm thử từ core/golden → simulator qua protocol production → HIL benc
 | OTA-T11 | Runtime không xác nhận maintenance hoặc còn lệnh pending | Job deferred; không reboot ngoài gate; lệnh hết hạn không replay |
 | OTA-T12 | Software rollback sau migration/profile update | Schema/profile/data đúng generation; cấu hình cũ phục hồi nhất quán |
 | OTA-T13 | Credential/trust-store rotation, policy downgrade và last-good | Khóa đúng được chấp nhận; rollback trial hợp lệ; không lộ/mất Cloud/VPN identity |
-| OTA-T14 | Bundle upload LAN/VPN và download WAN/4G | Cùng validation/install pipeline; không có đường bỏ chữ ký |
+| OTA-T14 | Tải HTTPS từ server và upload qua Web local | Hai đường dùng cùng validation/install pipeline. Sau khi bắt đầu cài hoặc boot thử, đứt kết nối nguồn không dừng OTA; Web local đọc lại được kết quả của job |
 | OTA-T15 | Mất mạng khi báo installed/confirmed/rollback | Job bền vững và server nhận kết quả đúng sau retry/reboot |
 | OTA-T16 | Cả hai slot lỗi hoặc cấu hình hardware không dùng được | Đường factory recovery đã thử; không phụ thuộc Cloud/VPN đang chạy |
 
@@ -955,8 +1017,8 @@ G0 định nghĩa slot/layout contract và ràng buộc dung lượng; số/kíc
 - MQTT chỉ thông báo release/job/URL và nhận trạng thái nếu backend cần. Không tái sử dụng OTA chunk protocol ESP32 như cơ chế cài Linux mặc định.
 - URL/token có quyền hạn và thời hạn; kiểm TLS, timeout, redirect policy, size limit, free-space và quota trước tải. Token không đi vào log hoặc diagnostic.
 - Download có thể chạy khi Runtime đang điều khiển, với giới hạn CPU/IO/network; install/reboot cần maintenance gate.
-- Resume là trách nhiệm có contract của downloader: checkpoint theo khối, gắn release ID, expected hash/size và ETag hoặc định danh bất biến tương đương. HTTP Range không được hỗ trợ hoặc nội dung thay đổi thì restart/abort rõ ràng; không nối hai release vào một file.
-- Sau reboot chỉ resume job có metadata nhất quán và đủ quota. Tải hoàn tất phải xác minh toàn bộ hash/chữ ký trước cài; resume không làm giảm kiểm tra cuối.
+- Nếu HTTPS tải xuống hoặc Web local upload bị ngắt giữa chừng, hết thời hạn hoặc bị gián đoạn khi reboot, updater ghi lỗi truyền và dọn gói chưa hoàn tất trước khi nhận lần thử mới. Mỗi lần thử lấy toàn gói từ byte 0, gắn với release ID, hash và kích thước dự kiến của job. Không nối dữ liệu từ lần trước.
+- Cả hai đường phải qua xác minh toàn bộ hash/chữ ký, tương thích và maintenance gate trước cài. Khi đã bắt đầu cài hoặc boot thử, updater tiếp tục theo trạng thái bền vững và kiểm tra tại chỗ dù mất kết nối nguồn. Kết quả vẫn đọc được qua Web local sau reconnect; báo cáo từ xa thực hiện khi kết nối lại theo contract backend.
 - Chỉ một job được install tại một thời điểm. Request lặp có idempotency key; phân biệt pending, deferred, rejected và failed. Cleanup file tạm không xóa bundle đang cài hoặc bản recovery cần giữ.
 
 ### 13.5 State machine và maintenance
@@ -1141,7 +1203,7 @@ Hardware config đa board, WAN/LAN, IPsec, OTA A/B, store-and-forward, local con
 | ID | Khả năng cần bổ sung hoặc làm rõ | Trạng thái trong kế hoạch cơ sở | Ưu tiên và đầu ra |
 | --- | --- | --- | --- |
 | GAP01 | Commissioning wizard và báo cáo nghiệm thu | OP06 mới mô tả scan/thêm thiết bị | P0 mở rộng trình tự hardware → mạng/giờ → bus → identity → meter role/dấu/CT ratio → topology → shadow → enable control; xuất báo cáo có config/profile hash |
-| GAP02 | Device profile dạng dữ liệu | Có profile C++ và hardware config; chưa có profile register do người dùng nhập | P0 thiết kế contract; P1 engine chỉ đọc cho Modbus đơn giản, import/export, preview, golden và rollback profile |
+| GAP02 | Device profile dạng dữ liệu | P0 đã chốt contract và PoC gói profile Modbus chỉ đọc qua MX02. | P1 còn nhập/xuất gói, xác thực nguồn phát hành, tích hợp Manager/Runtime, preview Web và hồi quy triển khai. [Ước lượng 9–14 ngày công](docs/development/mx02-read-profile-package-plan.md#ước-lượng-triển-khai-sau-poc). |
 | GAP03 | DI/DO/AI/CAN theo hardware config | Có GPIO/relay trong platform và một số interlock; inventory chưa đầy đủ | P0 reserve schema/ownership; P1 adapter theo board, debounce, scale, output safe state, pulse counter và protocol CAN theo nhu cầu |
 | GAP04 | Điều khiển Q/PF tại PCC | Chủ yếu P, anti-export và BESS; chưa có epic Q/PF riêng | P0 giữ contract P/Q/capability; P1 setpoint Q/PF sau spike; Q(V)/Q(P) khi công trình yêu cầu |
 | GAP05 | Lifecycle cảnh báo | OP02 có journal, debounce và rate limit | P0 thêm ngưỡng/hysteresis/delay, active/cleared/ack, source/quality; P1 escalation, maintenance suppression và notification connector |
@@ -1203,10 +1265,10 @@ Tối ưu kinh tế dùng biểu giá công trình, battery cycle cost/reserve S
 | ID | Loại | Công việc bổ sung và liên kết | Tiêu chí hoàn thành | Vai trò | SP |
 | --- | --- | --- | --- | --- | --- |
 | MX01 | Story full-stack | Mở rộng OP06 thành commissioning wizard/report, GAP01 | Preflight, shadow gate và report có hash; đổi binding làm gate liên quan hết hiệu lực | LX/FE/INT | 8 |
-| MX02 | Spike/research | Thiết kế engine/package device profile chỉ đọc, GAP02 | Schema/PoC decoder, golden, version/rollback và estimate cho implementation | LX/INT | 5 |
+| ~~MX02~~ | Spike/research | Thiết kế engine/package device profile chỉ đọc, GAP02 | [CP3 đạt 10/12/2026](docs/development/mx02-read-profile-package-plan.md#biên-bản-chốt-cp3). Schema/PoC, tương thích v1–v3 và hai ca rollback đạt native và ARM64 QEMU. Ước lượng GAP02 P1 là 9–14 ngày công. | LX/INT | 5 |
 | MX03 | Story back-end | Mở rộng PL08/PL09 cho inventory DI/DO/AI/CAN, GAP03 | Schema/resolver/API cho collection rỗng/không rỗng; driver/protocol capability có trạng thái rõ | LX/HW | 5 |
 | MX04 | Spike/research | Thiết kế Q/PF tại PCC và phối hợp P/Q, GAP04 | Có device/meter map, sign/unit, saturation/fallback, simulator PoC và HIL plan | LX/INT | 5 |
-| MX05 | Story full-stack | Mở rộng OP02 bằng alarm lifecycle và rule ngưỡng tối thiểu, GAP05 | Hysteresis/delay/ack/clear/maintenance/data-quality và event storm có test | LX/FE/QA | 8 |
+| MX05 | Story full-stack | Mở rộng OP02 bằng alarm lifecycle và rule ngưỡng tối thiểu, GAP05 | **Đã đóng phần mềm trên Ubuntu VMware.** Lifecycle, quyền ACK, lưu bền qua restart, kho đầy và hồi quy OP02/PL10 đạt. Runtime production đọc Modbus TCP, tạo EVN và đã kiểm MX05 qua HTTPS LAN bằng ELF ARM64. Nghiệm thu firmware và dữ liệu thiết bị trên Horus theo mốc riêng. [Lưu bền](build/evidence/mx05-durable-web-vmware/final/receipt.md) · [Launcher production](build/evidence/mx05-production-vmware/report.md) · [EVN và LAN ARM64](build/evidence/mx05-evn-arm64-vmware/report.md). | LX/FE/QA | 8 |
 | MX06 | Story back-end | Phân tích PV theo rule cho một nhóm inverter được chọn, GAP07 | Normalization, peer grouping, curtailment/stale suppression và fixture sai lệch đạt | LX/INT/QA | 8 |
 | MX07 | Spike/research | Thiết kế fleet desired/reported, template và config job, GAP08 | Gateway/backend contract, override/CAS, drift, identity exclusion và estimate riêng | LX/NET | 5 |
 | MX08 | Spike/research | Đánh giá OPC UA snapshot connector, GAP10 | Chọn stack/license, namespace/quality/certificate, PoC client và đánh giá tải | LX/INT | 3 |
@@ -1335,7 +1397,7 @@ Backend mạng mặc định có thể được thay bằng adapter đáp ứng 
 
 chrony là owner NTP mặc định. Clock coordinator chốt authority RTC/NTP/SCADA và quyền áp dụng time-sync, báo trạng thái hợp lệ/không hợp lệ; không để nhiều daemon/handler tự chỉnh clock độc lập. Control TTL và deadline vẫn dùng steady clock.
 
-RAUC là backend system OTA được chọn; UpdateBackend giữ abstraction cho lab và board. libcurl stream tải bundle vào staging với quota, deadline, identity/resume và TLS verification. Backend RAUC kiểm chữ ký/compatible cùng preflight semantic của sản phẩm; updater không tự viết lại engine ghi partition. QEMU và từng board có boot/layout config riêng, không dùng bundle lab để cập nhật board.
+RAUC là backend system OTA được chọn; UpdateBackend giữ abstraction cho lab và board. Thiết kế dùng libcurl để tải toàn gói HTTPS vào staging với quota, deadline, định danh và TLS verification. Tải bị ngắt thì dọn gói dở và lần sau tải lại từ byte 0. Backend RAUC kiểm chữ ký/compatible cùng preflight semantic của sản phẩm; updater không tự viết lại engine ghi partition. QEMU và từng board có boot/layout config riêng, không dùng bundle lab để cập nhật board.
 
 OpenSSL chọn dòng 3.5 LTS, khóa patch được hỗ trợ tại thời điểm build; dự án OpenSSL công bố hỗ trợ dòng này đến 08/04/2030 [T9]. Không bật PQC/cipher hoặc đổi proposal IPsec chỉ vì thư viện có tính năng mới; handshake phải khớp peer và policy đã nghiệm thu. Tham số Argon2id được đo theo RAM/time budget, giới hạn login concurrency để không ảnh hưởng control.
 

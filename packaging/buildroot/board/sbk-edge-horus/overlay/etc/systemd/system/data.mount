@@ -1,0 +1,11 @@
+[Unit]
+Description=SBK persistent userdata filesystem
+Before=local-fs.target
+[Mount]
+What=/dev/disk/by-partlabel/userdata
+Where=/data
+Type=ext4
+Options=rw,nosuid,nodev,noexec,noatime,errors=remount-ro
+TimeoutSec=30s
+[Install]
+RequiredBy=local-fs.target

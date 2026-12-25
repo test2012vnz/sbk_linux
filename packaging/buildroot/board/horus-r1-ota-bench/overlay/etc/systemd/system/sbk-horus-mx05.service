@@ -1,0 +1,27 @@
+[Unit]
+Description=SBK Edge Horus durable alarm Manager
+ConditionPathExists=/data/horus-mx05/manager.json
+Requires=sbk-horus-ota-provision.service
+Wants=sbk-horus-ota-supervisor.service
+After=sbk-horus-ota-provision.service sbk-horus-ota-supervisor.service
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+RuntimeDirectory=sbk-horus-mx05
+RuntimeDirectoryMode=0755
+ExecStartPre=+/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-horus-mx05-guard.py
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/sbk-edge/sbk-horus-mx05-guard.py --serve
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP
+ProtectSystem=strict
+ReadWritePaths=/data/horus-mx05/store /run/sbk-horus-mx05
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

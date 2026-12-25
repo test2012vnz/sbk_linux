@@ -3,7 +3,6 @@
 #include "transport_support.hpp"
 #include <condition_variable>
 #include <deque>
-#include <future>
 
 namespace sbk::edge::ipc::manager_config {
 namespace {
@@ -14,10 +13,23 @@ using CallResult = std::variant<Result<Message>, Result<CredentialBundleDelivery
 CallResult fail_call(CodecError error, bool credential) {
     return credential ? CallResult{Result<CredentialBundleDelivery>{{}, error}} : CallResult{fail(error)};
 }
+struct Completion {
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::optional<CallResult> result;
+
+    void finish(CallResult value) {
+        {
+            std::lock_guard lock(mutex);
+            result.emplace(std::move(value));
+        }
+        ready.notify_one();
+    }
+};
 struct Call {
     Payload payload;
     Steady::time_point deadline;
-    std::promise<CallResult> completion;
+    std::shared_ptr<Completion> completion;
     bool liveness{};
     bool credential{};
 };
@@ -61,15 +73,18 @@ public:
         const bool branch=std::holds_alternative<BranchRequest>(payload);
         const bool regular = (index < 14 && index % 2 == 0) || std::holds_alternative<GetPollingConfig>(payload) ||
             std::holds_alternative<SubmitPollingReceipt>(payload) || std::holds_alternative<GetTimeStatus>(payload) ||
-            std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ArchiveCatalogQuery>(payload) || branch;
+            std::holds_alternative<GetConfigCatalog>(payload) || std::holds_alternative<ArchiveCatalogQuery>(payload) || branch ||
+            std::holds_alternative<GetAlarmView>(payload) || std::holds_alternative<AlarmAckRequest>(payload) ||
+            std::holds_alternative<PublishNetworkObservation>(payload) || std::holds_alternative<GetNetworkObservation>(payload) ||
+            std::holds_alternative<WanOperationRequest>(payload) || std::holds_alternative<PublishNetworkPolicyProof>(payload);
         const bool credential_ack = std::holds_alternative<CredentialBundleAckRequest>(payload);
         const bool credential_request = std::holds_alternative<CredentialBundleRequest>(payload);
         if ((!regular && !credential_ack && !credential_request) || credential != credential_request) {
             return fail_call(CodecError::invalid_message, credential);
         }
-        Call job{std::move(payload), (credential || branch) ? deadline : std::min(deadline, now + 500ms), {}, liveness, credential};
+        const auto completion = std::make_shared<Completion>();
+        Call job{std::move(payload), (credential || branch) ? deadline : std::min(deadline, now + 500ms), completion, liveness, credential};
         const auto expiry = job.deadline;
-        auto result = job.completion.get_future();
         {
             std::lock_guard lock(mutex);
             if (closed) { return fail_call(CodecError::clock_unavailable, credential); }
@@ -81,8 +96,11 @@ public:
             ++credits;
         }
         changed.notify_one();
-        if (result.wait_until(expiry) != std::future_status::ready) { return fail_call(CodecError::deadline_expired, credential); }
-        return result.get();
+        std::unique_lock completion_lock(completion->mutex);
+        if (!completion->ready.wait_until(completion_lock, expiry, [&] { return completion->result.has_value(); })) {
+            return fail_call(CodecError::deadline_expired, credential);
+        }
+        return std::move(*completion->result);
     }
 
 private:
@@ -235,8 +253,13 @@ private:
                                 offer.supported.emplace_back(credential_delivery_v1);
                             }
                             if (options.offer_polling) { offer.supported.emplace_back(polling_v1); }
+                            if (options.offer_polling && options.offer_polling_v2) { offer.supported.emplace_back(polling_v2); }
                             if (options.offer_time) { offer.supported.emplace_back(time_read_v1); }
                             if (options.offer_archive_catalog) { offer.supported.emplace_back(archive_catalog_v1); }
+                            if (options.offer_mx05_alarms) { offer.supported.emplace_back(mx05_alarms_v1); }
+                            if (options.offer_network_observation) { offer.supported.emplace_back(network_observed_v1); }
+                            if (options.offer_wan_operation) { offer.supported.emplace_back(wan_operation_v1); }
+                            if (options.offer_network_policy_proof) { offer.supported.emplace_back(network_policy_proof_v1); }
                             if (options.offer_config_catalog) { offer.supported.emplace_back(config_catalog_read_v1); }
                             if (options.offer_time_policy_catalog) { offer.supported.emplace_back(time_policy_catalog_v1); }
                             if (options.offer_storage_inventory) { offer.supported.emplace_back(storage_inventory_v1); }
@@ -265,7 +288,16 @@ private:
                         if (negotiated) {
                             const auto* catalog = std::get_if<GetConfigCatalog>(&job->payload);
                             const auto* branch=std::get_if<BranchRequest>(&job->payload);
-                            if ((std::holds_alternative<BranchRequest>(job->payload) &&
+                            if (((std::holds_alternative<GetAlarmView>(job->payload) || std::holds_alternative<AlarmAckRequest>(job->payload)) &&
+                                std::find(negotiated_features.begin(), negotiated_features.end(), mx05_alarms_v1) == negotiated_features.end()) ||
+                                ((std::holds_alternative<PublishNetworkObservation>(job->payload) ||
+                                  std::holds_alternative<GetNetworkObservation>(job->payload)) &&
+                                 std::find(negotiated_features.begin(), negotiated_features.end(), network_observed_v1) == negotiated_features.end()) ||
+                                (std::holds_alternative<WanOperationRequest>(job->payload) &&
+                                std::find(negotiated_features.begin(), negotiated_features.end(), wan_operation_v1) == negotiated_features.end()) ||
+                                (std::holds_alternative<PublishNetworkPolicyProof>(job->payload) &&
+                                std::ranges::find(negotiated_features, network_policy_proof_v1) == negotiated_features.end()) ||
+                                (std::holds_alternative<BranchRequest>(job->payload) &&
                                 std::find(negotiated_features.begin(),negotiated_features.end(),config_branches_v1)==negotiated_features.end()) ||
                                 (branch&&source_maintenance_action(branch->action)&&
                                 std::find(negotiated_features.begin(),negotiated_features.end(),source_maintenance_v1)==negotiated_features.end()) ||
@@ -275,8 +307,13 @@ private:
                                 local_feature_rejected = true;
                                 result = fail(CodecError::unsupported_feature);
                             } else {
+                                auto call_limits = effective;
+                                if (std::holds_alternative<PublishNetworkObservation>(job->payload) ||
+                                    std::holds_alternative<PublishNetworkPolicyProof>(job->payload)) {
+                                    call_limits.request = network_observation_message_cap;
+                                }
                                 result = exchange(*socket, std::move(job->payload), job->deadline, client, server,
-                                    effective, stop, job->credential ? &credential_delivery : nullptr);
+                                    call_limits, stop, job->credential ? &credential_delivery : nullptr);
                             }
                         }
                         if (result.successful()) {
@@ -303,15 +340,15 @@ private:
                     --credits; if (internal) { liveness_credit = false; }
                 }
                 if (job->credential && credential_delivery) {
-                    job->completion.set_value(Result<CredentialBundleDelivery>{std::move(credential_delivery), {}});
+                    job->completion->finish(Result<CredentialBundleDelivery>{std::move(credential_delivery), {}});
                 } else {
-                    job->completion.set_value(std::move(result));
+                    job->completion->finish(std::move(result));
                 }
             }
         } catch (...) {}
         std::lock_guard lock(mutex);
         closed = true;
-        for (auto& job : queue) { job.completion.set_value(fail_call(CodecError::clock_unavailable, job.credential)); }
+        for (auto& job : queue) { job.completion->finish(fail_call(CodecError::clock_unavailable, job.credential)); }
         queue.clear();
     }
 };

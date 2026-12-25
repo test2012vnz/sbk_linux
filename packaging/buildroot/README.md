@@ -1,6 +1,25 @@
 # Buildroot packaging
 
-BR2_EXTERNAL tree/package/patch cho image dự án quản lý khi được triển khai. Recipe image sở hữu version/runtime library và tạo manifest tái lập. Không dùng sự hiện diện của thư mục này làm bằng chứng đã có image boot được.
+BR2_EXTERNAL dùng profile `sbk_edge_horus_dev_defconfig` cho SBK Edge Horus,
+dựa trên phần cứng Forlinx OK3562-C và BSP R2 đã dùng ở B2.1:
+headless/systemd, rootfs chỉ đọc, persistent OS state trên userdata, mạng/
+IPsec/chrony và recipe thư viện đã pin. Recipe image sở hữu version/runtime
+library; SDK xuất từ cùng build. Đây chưa là image ứng dụng hoặc bằng chứng
+boot board. Xem [quy trình và cấu hình B2.1](../../docs/boards/sbk-edge-horus/sbk-image-build.md).
+
+Scope sửa boot/console lab bổ sung stat, mode overlay, enrollment mật khẩu
+cục bộ và xuất rootfs riêng giữ userdata.
+[Cấu hình, build và nạp rootfs](../../docs/boards/sbk-edge-horus/console-lab-rootfs.md).
+
+Bước 1 DHCP/SSH lab đã duyệt bổ sung input port/CIDR/public key, bootstrap
+NetworkManager, binding SSH theo IP active và sửa `/var/empty` trong seed.
+Full build xuất cả rootfs riêng và firmware tổng. [Cấu hình và giới hạn
+kiểm chứng](../../docs/boards/sbk-edge-horus/lab-network-ssh.md).
+
+Chỉnh config/fragment/overlay tại repo Windows rồi dùng runner profile
+`sbk-dev`. Không chỉnh cây build VM làm nguồn chính. Thay toolchain/init
+hoặc thêm/bỏ package phải dùng output sạch; runner kiểm baseline vendor và
+snapshot recipe của mỗi attempt. Tích hợp application package thuộc B2.2.
 
 ## Profile RAM 256 MiB
 

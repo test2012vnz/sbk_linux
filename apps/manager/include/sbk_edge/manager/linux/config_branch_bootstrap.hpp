@@ -4,6 +4,7 @@
 #include <sbk_edge/storage/config_install_context.hpp>
 #include <sbk_edge/platform/linux/boot_source.hpp>
 #include <span>
+#include <sys/types.h>
 
 namespace sbk::edge::manager::linux {
 using RootInstalledSlot=storage::ConfigInstalledSlot;
@@ -46,4 +47,8 @@ struct ConfigBranchNativeBootResult {
 [[nodiscard]] ConfigBranchNativeBootResult capture_config_branch_native_boot(
     const ConfigBranchNativeBootPaths&,std::shared_ptr<const platform::linux::ObservedLinuxBoot>,
     std::shared_ptr<const platform::linux::VerifiedReleaseFiles>,const update::UpdateWindow&) noexcept;
+
+// Terminal transition for the single-threaded privileged bootstrap. A failure
+// may occur after a partial drop, so the caller exits before starting services.
+[[nodiscard]] bool drop_config_branch_privileges(uid_t service_uid, gid_t service_gid) noexcept;
 } // namespace sbk::edge::manager::linux

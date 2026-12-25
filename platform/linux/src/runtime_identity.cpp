@@ -1,6 +1,9 @@
 #include <sbk_edge/platform/linux/runtime_identity.hpp>
 
+#include <algorithm>
 #include <cerrno>
+#include <condition_variable>
+#include <mutex>
 #include <sys/random.h>
 
 namespace sbk::edge::platform::linux {
@@ -21,20 +24,37 @@ EpochResult interrupted(domain::ResourceErrorCode error) {
 }
 }  // namespace
 
-LinuxRuntimeEpochProvider::LinuxRuntimeEpochProvider() : source_(std::make_shared<OsEntropySource>()) {}
-LinuxRuntimeEpochProvider::LinuxRuntimeEpochProvider(std::shared_ptr<const EntropySource> source) : source_(std::move(source)) {}
+LinuxRuntimeEpochProvider::LinuxRuntimeEpochProvider(EntropyWaitMode mode)
+    : LinuxRuntimeEpochProvider(std::make_shared<OsEntropySource>(), mode) {}
+LinuxRuntimeEpochProvider::LinuxRuntimeEpochProvider(std::shared_ptr<const EntropySource> source, EntropyWaitMode mode)
+    : source_(std::move(source)), mode_(mode) {}
 
 EpochResult LinuxRuntimeEpochProvider::create(const ResourceOperation& operation) const {
     if (!source_) { return {std::nullopt, EpochError::entropy_unavailable}; }
     domain::RuntimeEpoch epoch;
     std::size_t filled = 0;
-    constexpr unsigned max_entropy_calls = 32;
+    const unsigned max_entropy_calls = mode_ == EntropyWaitMode::retry_until_deadline ? 64 : 32;
+    using namespace std::chrono_literals;
+    auto retry_delay = 10ms;
+    std::mutex mutex;
+    std::condition_variable_any wake;
     for (unsigned attempt = 0; attempt < max_entropy_calls && filled < epoch.bytes.size(); ++attempt) {
         if (const auto error = operation.interruption()) { return interrupted(*error); }
         const auto result = source_->read(std::span(epoch.bytes).subspan(filled));
         const auto count = result.bytes;
         if (count < 0) {
             if (result.error_number == EINTR) { continue; }
+            if (result.error_number == EAGAIN && mode_ == EntropyWaitMode::retry_until_deadline) {
+                const auto remaining = operation.deadline - operation.clock.now();
+                using Duration = std::chrono::steady_clock::duration;
+                if (remaining > Duration::zero()) {
+                    std::unique_lock lock(mutex);
+                    wake.wait_for(lock, operation.cancellation, std::min(Duration(retry_delay), remaining),
+                                  [] { return false; });
+                }
+                retry_delay = std::min(100ms, 2 * retry_delay);
+                continue;
+            }
             return {std::nullopt, EpochError::entropy_unavailable};
         }
         if (count == 0) { return {std::nullopt, EpochError::entropy_unavailable}; }

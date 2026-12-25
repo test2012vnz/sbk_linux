@@ -3,8 +3,12 @@
 #include "rauc_health_plan_record.hpp"
 #include "rauc_install_journal.hpp"
 
+#include <chrono>
+#include <cstdio>
+#include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +19,7 @@ namespace plans = rauc_health_plan_record;
 namespace install = rauc_install_journal;
 namespace record = boot_effect_record;
 namespace files = root_reader_source;
+namespace publication = rauc_record_publication;
 using boot_effect_lab::Fd;
 using boot_effect_lab::need;
 using plans::Json;
@@ -38,13 +43,43 @@ public:
     std::optional<Json> outcome(std::string_view operation) const { return terminal(operation, record::Kind::no_effect); }
 
     install::Begin publish_intent(const Json& intent) const {
+        return with_read_phase([&](const Journal& scoped) { return scoped.publish_intent_impl(intent); });
+    }
+    install::Begin publish_receipt(const Json& value) const {
+        return with_read_phase([&](const Journal& scoped) { return scoped.publish_receipt_impl(value); });
+    }
+    install::Begin prepare_native(const Json& intent, const plans::NorStamp& before,
+                                   const plans::NorStamp& after, plans::Slot running) const {
+        return with_read_phase([&](const Journal& scoped) { return scoped.prepare_native_impl(intent,before,after,running); });
+    }
+
+private:
+    class NativePlanDiagnostic final {
+    public:
+        explicit NativePlanDiagnostic(bool rolling) noexcept :rolling_(rolling) {}
+        void checking(const char* phase) noexcept { phase_=phase; }
+        ~NativePlanDiagnostic() noexcept {
+            if(!rolling_ || std::uncaught_exceptions()<=exceptions_ || failures_>=16U){return;}
+            ++failures_;
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started_).count();
+            (void)std::fprintf(stderr,"rolling health plan failed phase=%s elapsed_us=%lld\n",phase_,static_cast<long long>(elapsed));
+        }
+    private:
+        const bool rolling_;
+        const int exceptions_=std::uncaught_exceptions();
+        const std::chrono::steady_clock::time_point started_=std::chrono::steady_clock::now();
+        const char* phase_="intent_read";
+        inline static thread_local unsigned failures_{};
+    };
+
+    install::Begin publish_intent_impl(const Json& intent) const {
         need(record::parse(intent.dump(), record::Kind::intent) && intent.at("version") == 5, "planned health intent version");
         const auto operation = intent.at("operation").get<std::string>();
         need(!receipt(operation) && !outcome(operation), "health intent already terminal");
         return publish(prefix(operation) + "intent", intent.dump() + '\n');
     }
 
-    install::Begin publish_receipt(const Json& value) const {
+    install::Begin publish_receipt_impl(const Json& value) const {
         need(record::parse(value.dump(), record::Kind::receipt) && value.at("version") == 5, "planned health receipt version");
         const auto operation = value.at("operation").get<std::string>();
         const auto plan = load(operation);
@@ -53,21 +88,28 @@ public:
         return publish(prefix(operation) + "receipt", value.dump() + '\n');
     }
 
-    install::Begin prepare_native(const Json& intent, const plans::NorStamp& before,
+    install::Begin prepare_native_impl(const Json& intent, const plans::NorStamp& before,
                                    const plans::NorStamp& after, plans::Slot running) const {
+        NativePlanDiagnostic diagnostic(publication_&&publication_->health_window_storage());
         const auto operation = intent.at("operation").get<std::string>();
         const auto raw_intent = intent_bytes(operation);
+        diagnostic.checking("intent_binding");
         need(intent.at("version") == 5 && raw_intent == intent.dump() + '\n', "prepared native exact intent");
+        diagnostic.checking("journal_history");
         const auto owner = history_owner();
         const auto history = owner.snapshot();
         const auto& installed = history.latest; const auto& active = history.latest_activation; const auto& previous = history.latest_good;
         need(installed && active && (!previous || previous->value.revision < UINT32_MAX), "prepared native generation");
+        diagnostic.checking("install_receipt");
         const auto installed_receipt = read(install::Leaf{installed->intent.generation, install::Kind::receipt}.name());
+        diagnostic.checking("plan_binding");
         const auto plan = plans::make({installed->bytes, installed_receipt, active->bytes, raw_intent, {}}, running, before, after,
             previous ? previous->value.revision + 1U : 1U, previous ? record::sha(previous->bytes) : "");
+        diagnostic.checking("plan_publish");
         return prepare(plan, history);
     }
 
+public:
     Json recover(std::string_view operation, const plans::Observation& actual, bool child_quiesced) const {
         check_lease();
         const auto raw_intent = intent_bytes(operation);
@@ -144,13 +186,56 @@ public:
 
     // A plan is a prerequisite for one original grant, never a fresh grant.
     install::Begin prepare(const plans::Plan& plan) const {
-        check_lease();
-        const auto owner = history_owner();
-        const auto history = owner.snapshot();
-        return prepare(plan, history);
+        return with_read_phase([&](const Journal& scoped) {
+            scoped.check_lease();
+            const auto owner = scoped.history_owner();
+            return scoped.prepare(plan,owner.snapshot());
+        });
     }
 
 private:
+    // Borrowed only for one serial journal call under the existing owner lease.
+    // Reads share an immutable view; capacity and publication always revalidate
+    // through the concrete publisher. A write invalidates the view on both paths.
+    class ReadPhase final : public publication::Publisher {
+    public:
+        explicit ReadPhase(publication::Publisher& source) : source_(source) {}
+        void check_owner(int directory,int lease,unsigned uid,unsigned gid) const override { source_.check_owner(directory,lease,uid,gid); }
+        void check_completion_capacity() const override { source_.check_completion_capacity(); }
+        void check_health_completion_capacity(std::string_view operation) const override { source_.check_health_completion_capacity(operation); }
+        bool logical_storage() const noexcept override { return source_.logical_storage(); }
+        bool logical_dispatch() const noexcept override { return source_.logical_dispatch(); }
+        bool fixed_health_storage() const noexcept override { return source_.fixed_health_storage(); }
+        bool health_window_storage() const noexcept override { return source_.health_window_storage(); }
+        void check_fixed_health_install() const override { source_.check_fixed_health_install(); }
+        publication::Records logical_records() const override {
+            if (!records_) { records_=source_.logical_records(); }
+            return *records_;
+        }
+        std::optional<publication::CheckpointView> committed_checkpoint() const override { return source_.committed_checkpoint(); }
+        std::optional<publication::HealthCheckpointView> committed_health_checkpoint() const override { return source_.committed_health_checkpoint(); }
+        bool publish(const std::string& target,const std::string& bytes,const publication::CanReplace& replace,const publication::Cut& cut) override {
+            struct Reset { std::optional<publication::Records>& view; ~Reset() { view.reset(); } } reset{records_};
+            records_.reset();
+            return source_.publish(target,bytes,replace,cut);
+        }
+        bool publish_health_plan(std::string_view operation,const std::string& target,const std::string& bytes,
+                const publication::CanReplace& replace,const publication::Cut& cut) override {
+            records_.reset();
+            return source_.publish_health_plan(operation,target,bytes,replace,cut);
+        }
+    private:
+        publication::Publisher& source_;
+        mutable std::optional<publication::Records> records_;
+    };
+    template<class Operation>
+    install::Begin with_read_phase(Operation&& operation) const {
+        if (!publication_ || !publication_->logical_storage()) { return operation(*this); }
+        ReadPhase view(*publication_);
+        const Journal scoped(directory_.get(),lease_.get(),uid_,gid_,cut_,fallback_,&view);
+        return operation(scoped);
+    }
+
     // Only reuse the snapshot captured under this journal's owner lease in the
     // same call. It is never supplied by a caller or retained across operations.
     install::Begin prepare(const plans::Plan& plan, const install::State& history) const {
@@ -175,8 +260,9 @@ private:
         need(entries - (staged ? 1U : 0U) <= install::native_journal_entries - 3,
              "health plan must reserve receipt and last-good entries");
         if(publication_){
-            publication_->check_owner(directory_.get(),lease_.get(),uid_,gid_);publication_->check_completion_capacity();
-            return publication_->publish(leaf,bytes,[&](std::string_view old){return bytes.starts_with(old);},cut_)?install::Begin::published:install::Begin::already_recorded;
+            publication_->check_owner(directory_.get(),lease_.get(),uid_,gid_);
+            return publication_->publish_health_plan(plan.expected.operation,leaf,bytes,
+                [&](std::string_view old){return bytes.starts_with(old);},cut_)?install::Begin::published:install::Begin::already_recorded;
         }
         if (staged) {
             need(bytes.starts_with(read(stage, true)), "health plan foreign staging");
@@ -290,7 +376,11 @@ private:
             !active_receipt || active_receipt->outcome!=rauc_activation_record::Readback::activated ||
             !rauc_activation_record::matches(active,*active_receipt)) { return false; }
         const auto health_intent = read("healthy-" + plan.expected.operation + "-intent.json");
-        if (plan.expected.revision > 1) {
+        const auto health=publication_?publication_->committed_health_checkpoint():std::nullopt;
+        const bool anchored=health&&health->boundary.witnesses().contains(name(plan.expected.operation));
+        if(anchored&&(!plans::matches_completed(plan,health->boundary.state().latest_good->value)||
+            health->boundary.witnesses().at(name(plan.expected.operation))!=plans::encode(plan))){return false;}
+        if (plan.expected.revision > 1 && !anchored) {
             const auto previous_bytes = read(install::Leaf{generation, install::Kind::last_good, plan.expected.revision - 1U}.name());
             if (fallback_ == install::FallbackPolicy::supported) {
                 const auto leaf = rauc_fallback_record::name(generation, plan.expected.boot);

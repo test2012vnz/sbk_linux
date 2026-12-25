@@ -23,7 +23,7 @@ enum class ResourceKind { rs485, ethernet, wifi, bluetooth, cellular, rtc, watch
 }
 enum class ResourceSelectorKind { device_path, interface_name, mac_address, device_tree_path };
 enum class ResolutionOutcome { resolved, unresolved, not_declared };
-enum class SimulationProvenance { inventory_model, explicit_catalog };
+enum class SimulationProvenance { inventory_model, explicit_catalog, none };
 enum class LinkState { unknown, up, down };
 enum class ResourceStage { validation, resolution, conflict_check, initialization, runtime, shutdown };
 enum class ResourceErrorCode {
@@ -59,6 +59,7 @@ enum class ResourceErrorCode {
     switch (value) {
         case SimulationProvenance::inventory_model: return "simulated_from_inventory";
         case SimulationProvenance::explicit_catalog: return "simulated_catalog";
+        case SimulationProvenance::none: return "not_simulated";
     }
     return "unknown";
 }
@@ -82,6 +83,36 @@ struct PhysicalResourceId {
     auto operator<=>(const PhysicalResourceId&) const = default;
 };
 
+inline constexpr std::string_view linux_ethernet_adapter = "linux_ethernet";
+inline constexpr std::string_view linux_uart_adapter = "linux_termios";
+
+struct LinuxUartIdentity {
+    std::uint64_t node_device{}, node_inode{}, character_device{}, parent_device{}, parent_inode{};
+    bool operator==(const LinuxUartIdentity&) const = default;
+
+    [[nodiscard]] PhysicalResourceId physical_id() const {
+        return {"linux:uart:" + std::to_string(character_device)};
+    }
+};
+
+struct LinuxEthernetIdentity {
+    std::uint64_t namespace_device{}, namespace_inode{};
+    int interface_index{};
+    std::string mac;
+    bool operator==(const LinuxEthernetIdentity&) const = default;
+
+    [[nodiscard]] PhysicalResourceId physical_id() const {
+        return {"linux:ethernet:" + std::to_string(namespace_device) + ":" +
+                std::to_string(namespace_inode) + ":" + std::to_string(interface_index)};
+    }
+};
+
+struct EthernetObservation {
+    bool admin_up{};
+    LinkState carrier{LinkState::unknown};
+    bool operator==(const EthernetObservation&) const = default;
+};
+
 // Context IDs are process-local catalog instance identifiers, not runtime epochs,
 // trusted board identities or permissions. Bindings contain values, never handles.
 struct ResourceBinding {
@@ -92,6 +123,8 @@ struct ResourceBinding {
     std::uint64_t backend_context_id{};
     SimulationProvenance provenance{SimulationProvenance::explicit_catalog};
     std::optional<LinkState> simulated_link;
+    std::optional<LinuxEthernetIdentity> linux_ethernet{};
+    std::optional<LinuxUartIdentity> linux_uart{};
 };
 
 struct ResourceResolution {

@@ -1,0 +1,11 @@
+[Unit]
+Description=Provision explicit SBK lab network defaults
+Requires=sbk-data.service
+After=sbk-data.service
+Before=NetworkManager.service
+ConditionPathExists=/etc/sbk-edge/lab-network.policy
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sbk-edge/lab-network-prepare.sh
+RemainAfterExit=yes
+TimeoutStartSec=20s

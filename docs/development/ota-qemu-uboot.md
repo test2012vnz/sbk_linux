@@ -7,6 +7,31 @@ bytes SHA c06841c0f6566f27dac0e71182011216883a30158a2de31614937f73b10ec04c
 được pin riêng. R5 đã boot Linux B→A→A, CRC/counter/tail readback đúng, ba boot ID
 khác nhau trên256MiB/hai NIC. Chỉ bare Linux, chưa signed install/full OTA/board.
 
+## Artefact boot ngoại tuyến trên VMware
+
+Ngày 05/12/2026, recipe `build-qemu-uboot.py` build lại U-Boot 2025.10 trên
+Noble x86_64, dùng đúng 2 archive, 3 gói công cụ, 49 patch distro và 1 patch
+LAB theo lock. Config giữ sector 256 KiB, environment 16 KiB và CFI word
+write. `fw_printenv` và `fw-env-guarded` cùng build từ firmware/config này.
+`stage_executable` kiểm ELF AArch64, interpreter và closure của cả hai helper
+trên sysroot LAB từ các gói đã xác minh. Binary và SHA của checkpoint nằm ở
+[manifest](../../build/evidence/native-arm64-boot-inputs/attempt1/reports.sha256).
+
+Kernel ARM64 `6.8.0-151.151` và BusyBox xác minh bằng chỉ mục APT đã ký. Hai gói
+module đối chiếu SHA theo lock. Helper hiện có xác nhận kernel Image, ABI và
+`vermagic`, dependency order của chín module MTD và ba module cài đặt
+`dm_bufio`, `dm_verity`, `rtc_pl031`. Xem [kiểm kernel và module](../../build/evidence/native-arm64-boot-inputs/attempt1/kernel-static.json).
+Các bước này đọc tệp, build và kiểm tra nội dung ngoại tuyến. Boot, hiệu ứng
+ghi NOR và install/rollback thực tế còn mở trên máy mới.
+
+Cache dùng lại ở `~/work/sbk-arm64-boot-inputs` trên VM, bind vào
+`/var/tmp/boot` để dùng các đường dẫn trong metadata. Cache ARM64 cơ sở bind
+vào `/var/tmp/arm64`. Giữ firmware, `.config`, source/build cache phục vụ
+incremental, gói đã ghim và hai helper. Bản clone riêng khi build guarded
+helper cùng các tệp giải nén phục vụ kiểm kernel đã được dọn.
+
+## Recipe và giới hạn
+
 First boot checkpoint đã fail closed ở stock CFI buffered saveenv; no Linux slot
 pass. Actual emulator8.2.2 Ubuntu1.18 khớp upstream reported issue2343, wall-clock
 control vẫn fail; bỏ icount không là fix. Runner nay fail-fast khi controlled boot
@@ -84,3 +109,20 @@ IDs, actual mount major:minor→sysfs device serial/slot marker/cmdline khớp, 
 process; timeout kills/reaps own group. Stock bootdelay0 được abort bằng queued
 UART key ở setup; restart không inject selection/reset tries. Image files không
 được đổi checksum khi readonly. Chưa full apps/route/firewall/health mark/gate.
+
+## Boot theo cặp slot khi kernel lỗi
+
+Trong script LAB dùng kernel riêng theo slot và biến chọn slot cục bộ,
+`saveenv` lưu bộ đếm trước khi đọc kernel của slot đã chọn. Script chỉ đặt
+`bootargs` sau khi đọc kernel thành công. Nếu `booti` trả về, script khôi
+phục giá trị `bootargs` đã có hoặc xóa biến nếu trước đó chưa đặt, rồi mới
+thử slot tiếp theo. Lần `saveenv` sau giữ nguyên giá trị `bootargs` ban
+đầu, tránh lưu nhầm root device và slot của kernel lỗi. `fileaddr` và
+`filesize` vẫn do U-Boot cập nhật khi lệnh `load` thành công.
+
+Khi hết lượt và không slot nào boot được, script LAB dừng ở
+`SBK_NO_BOOTABLE_SLOT`. Bootloader/BSP của board cần xác minh riêng đường
+factory recovery. Thay đổi script áp dụng cho boot image LAB mới, không
+cần migration dữ liệu hay đổi định dạng NOR. Script legacy và bộ đếm A/B
+giữ hành vi cũ. Hồi quy thuộc `qemu_generation_lab_test.py` và checkpoint
+OTA-T16 trong [ma trận RL10](rl10-ota-transfer-interruption-plan.md#đối-chiếu-ma-trận-đóng-rl10).

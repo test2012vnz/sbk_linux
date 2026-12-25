@@ -64,6 +64,71 @@ TEST(PollingConfig, RejectsMalformedDuplicateUnknownAndPhysicalBinding) {
     candidate = in.logical; candidate["poll_interval_ms"] = true;
     EXPECT_THROW(in.validate(candidate.dump()), std::invalid_argument);
 }
+TEST(PollingConfig, FleetUsesSeparateLogicalStorageAndWireBudgets) {
+    Inputs in;
+    const auto profile = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "configs/device-profiles/sungrow-sg33cx-v1.json";
+    file_test::put(in.root.path / "fleet-catalog.json", Json{{"schema_version", 1}, {"profiles", Json::array({
+        {{"id", "sungrow.string-inverter"}, {"revision", 1}, {"path", profile.string()}}})}}.dump());
+    in.catalog = std::make_shared<const config::PollingProfileCatalog>(in.root.path / "fleet-catalog.json");
+    auto fleet = in.logical;
+    auto& devices = fleet["devices"];
+    devices[0]["profile"]["id"] = "sungrow.string-inverter";
+    devices[0]["role"] = "pv";
+    const auto template_device = devices[0];
+    for (unsigned unit = 2; unit <= 60; ++unit) {
+        auto device = template_device;
+        device["id"] = 100 + unit;
+        device["unit"] = unit;
+        devices.push_back(std::move(device));
+    }
+    const auto full = fleet;
+    devices.erase(devices.begin() + 32, devices.end());
+    EXPECT_NO_THROW(in.validate(fleet.dump()));
+    fleet["devices"].push_back(full["devices"][32]);
+    EXPECT_THROW(in.validate(fleet.dump()), std::invalid_argument);
+    fleet = full;
+    fleet["schema_version"] = 2;
+    const auto input = fleet.dump();
+    ASSERT_LT(input.size(), config::polling_document_max_bytes);
+    ASSERT_GT(fleet.dump(2).size(), config::polling_document_max_bytes);
+    auto restricted = Json::parse(file_test::get(std::filesystem::path(SBK_EDGE_SOURCE_ROOT) /
+        "configs/lab/lab-2rs485-2eth.hardware.json"));
+    restricted["resource_limits"]["max_configured_devices"] = 59;
+    file_test::put(in.root.path / "restricted.json", restricted.dump());
+    const auto lower = config::HardwareConfigLoader{}.load_profile_file(in.root.path / "restricted.json");
+    ASSERT_TRUE(lower.valid());
+    EXPECT_THROW((void)config::validate_polling_document(input, *lower.profile, *in.catalog,
+        config::PollingFormat::v2_lab), std::invalid_argument);
+
+    file_test::TempRoot root;
+    storage::StoreLimits limits;
+    limits.document_bytes = limits.generation_bytes = 32 * 1024;
+    manager::PollingConfigOwner owner(std::make_unique<storage::FileConfigStore>(file_test::files(root.path), limits),
+        in.hardware, in.catalog, input, false, config::PollingFormat::v2_lab);
+    ASSERT_TRUE(owner.current());
+    EXPECT_EQ(owner.current()->version.binding_id, "polling-v2");
+    EXPECT_EQ(owner.current()->files.front().schema_version, "2");
+    EXPECT_GT(owner.current()->files.front().bytes.size(), config::polling_document_max_bytes);
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const auto reply = owner.handle({"runtime", id(1), id(2), now, now + 5'000'000'000LL, false, false},
+        mc::GetPollingConfig{id(3), false});
+    ASSERT_TRUE(reply && std::holds_alternative<mc::PollingConfig>(*reply));
+    const auto& delivery = std::get<mc::PollingConfig>(*reply);
+    EXPECT_EQ(delivery.document, input);
+    ipc::Header header;
+    header.kind = ipc::MessageKind::reply;
+    header.request_id = id(4);
+    header.server_instance = id(5);
+    header.client_instance = id(6);
+    header.host_boot = id(7);
+    header.clock = {ipc::ClockMode::time_namespace, 5, 6};
+    header.sampled_ns = now;
+    header.deadline_ns = now + 5'000'000'000LL;
+    const auto wire = mc::encoded_size({header, *reply}, ipc::MessageKind::reply, {32 * 1024, 32 * 1024});
+    ASSERT_TRUE(wire.value);
+    EXPECT_LT(*wire.value, 32U * 1024U);
+    RecordProperty("fleet_wire_bytes", static_cast<int>(*wire.value));
+}
 TEST(PollingOwner, InvalidInputKeepsAuthorityCasAndExclusiveOwnerSurviveReopen) {
     Inputs in; file_test::TempRoot store;
     auto owner = in.owner(store.path);

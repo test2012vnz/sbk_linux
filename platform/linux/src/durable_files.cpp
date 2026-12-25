@@ -25,9 +25,11 @@ namespace sbk::edge::platform::linux {
 FileResult LinuxFileIo::verify_allocation(int fd, std::uint64_t bytes) {
     constexpr std::uint32_t extent_limit = 128;
     constexpr unsigned retries = 32;
-    if (!bytes || bytes > reserved_record_bytes_limit) { return {FileError::limit}; }
+    if (!bytes || bytes > reserved_bytes_limit) { return {FileError::limit}; }
     alignas(fiemap) std::array<std::byte, sizeof(fiemap) + extent_limit * sizeof(fiemap_extent)> buffer{};
-    fiemap header{}; header.fm_length = bytes; header.fm_extent_count = extent_limit;
+    fiemap header;
+    std::memset(&header, 0, sizeof(header));
+    header.fm_length = bytes; header.fm_extent_count = extent_limit;
     bool mapped = false;
     for (unsigned n = 0; n < retries; ++n) {
         buffer.fill(std::byte{}); std::memcpy(buffer.data(), &header, sizeof(header));
@@ -95,23 +97,31 @@ FileError system_error() {
     default: return FileError::io;
     }
 }
+bool private_directory(const struct stat& st) {
+    return S_ISDIR(st.st_mode) && st.st_uid == ::geteuid() && (st.st_mode & 07777U) == 0700;
+}
 bool private_directory(int fd) {
     struct stat st{};
-    return ::fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == ::geteuid() &&
-           (st.st_mode & 07777U) == 0700;
+    return ::fstat(fd, &st) == 0 && private_directory(st);
+}
+bool regular(const struct stat& st) {
+    return S_ISREG(st.st_mode) && st.st_uid == ::geteuid() && st.st_nlink == 1 && (st.st_mode & 07777U) == 0600;
 }
 bool regular(int fd) {
     struct stat st{};
-    return ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::geteuid() &&
-           st.st_nlink == 1 && (st.st_mode & 07777U) == 0600;
+    return ::fstat(fd, &st) == 0 && regular(st);
+}
+bool same(const struct stat& x, const struct stat& y) {
+    return x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 bool same(int a, int b) {
     struct stat x{}, y{};
-    return ::fstat(a, &x) == 0 && ::fstat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+    return ::fstat(a, &x) == 0 && ::fstat(b, &y) == 0 && same(x, y);
 }
-bool node_id(int fd,FileNodeId& id) {
-    struct stat info{};if(::fstat(fd,&info)!=0){return false;}
-    id={static_cast<std::uint64_t>(info.st_dev),static_cast<std::uint64_t>(info.st_ino)};return true;
+bool same_mount(const EmmcArchiveIdentity& scope, int fd, const char* name = "", int flags = AT_EMPTY_PATH) {
+    struct statx info{};
+    return !::statx(fd, name, flags, STATX_MNT_ID, &info) &&
+        (info.stx_mask & STATX_MNT_ID) && info.stx_mnt_id == scope.mount_id();
 }
 Fd absolute_directory(const std::filesystem::path& path) {
     Fd current(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -149,24 +159,38 @@ bool path_valid(std::string_view path, bool empty = false) {
 class LinuxFiles final : public DurableFiles {
     class Reservation;
 public:
-    LinuxFiles(std::filesystem::path path, Fd root, Fd lock, std::shared_ptr<LinuxFileIo> io)
-        : path_(std::move(path)), root_(std::move(root)), lock_(std::move(lock)), io_(std::move(io)) {}
+    LinuxFiles(std::filesystem::path path, Fd root, Fd lock, std::shared_ptr<LinuxFileIo> io,
+        std::optional<EmmcArchiveIdentity> scope = {})
+        : path_(std::move(path)), root_(std::move(root)), lock_(std::move(lock)), io_(std::move(io)),
+          scope_(std::move(scope)) {}
     FileResult check_root() override {
         Fd actual = absolute_directory(path_);
-        if (actual.get() < 0 || !same(actual.get(), root_.get()) || !private_directory(root_.get())) { return {FileError::unsafe}; }
+        struct stat named_root{}, held_root{};
+        if (actual.get() < 0 || ::fstat(actual.get(), &named_root) != 0 || ::fstat(root_.get(), &held_root) != 0 ||
+            !same(named_root, held_root) || !private_directory(held_root) ||
+            (scope_ && (held_root.st_dev != scope_->device() || !same_mount(*scope_, actual.get()) ||
+                !same_mount(*scope_, root_.get())))) { return {FileError::unsafe}; }
         Fd lock(::openat(root_.get(), "owner.lock", O_PATH | O_NOFOLLOW | O_CLOEXEC));
-        if (lock.get() < 0 || !regular(lock.get()) || !same(lock.get(), lock_.get())) { return {FileError::unsafe}; }
+        struct stat named_lock{}, held_lock{};
+        if (lock.get() < 0 || ::fstat(lock.get(), &named_lock) != 0 || ::fstat(lock_.get(), &held_lock) != 0 ||
+            !regular(named_lock) || !same(named_lock, held_lock) ||
+            (scope_ && (!same_mount(*scope_, lock.get()) || !same_mount(*scope_, lock_.get())))) {
+            return {FileError::unsafe};
+        }
         return {};
     }
     FileRootIdentity root_identity() override {
         if (const auto checked=check_root(); !checked.ok()) { return {{checked.error}, {}}; }
-        struct stat info{};
-        if (::fstat(root_.get(),&info)!=0) { return {{system_error()}, {}}; }
-        return {{}, {static_cast<std::uint64_t>(info.st_dev),static_cast<std::uint64_t>(info.st_ino)}};
+        FileNodeId id;
+        if (!node_id(root_.get(), id)) { return {{FileError::unsafe}, {}}; }
+        return {{}, id};
     }
     FileReservation reserve_new_files(std::span<const FileAllocation>,std::uint64_t,FileWork) override;
     FileRootOpen open_root(std::string_view,FileRootMode) override;
     FileReservation confirm_existing_files(std::span<const FileAllocation>,std::uint64_t,FileWork) override;
+    FileResult verify_allocated_file(const FileEntry&, FileWork) override;
+    FileResult write_allocated_file(const FileEntry&, std::string_view, FileWork) override;
+    FileResult exchange_allocated_files(const FileEntry&, const FileEntry&, FileWork) override;
     FileRecordReservation reserve_records(std::span<const FileAllocation>,std::uint64_t,FileWork) override;
     FileRecordReservation resume_unused_records(const RecordReservationInventory&,std::uint64_t,FileWork) override;
     FileResult verify_unused_records(const RecordReservationInventory&,FileWork) override;
@@ -182,7 +206,8 @@ public:
         Fd created(::openat(p.fd.get(),p.leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
         if (created.get()<0) { return {system_error()}; }
         struct stat info{};
-        if (::fstat(created.get(),&info)!=0 || !S_ISDIR(info.st_mode) || info.st_uid!=::geteuid() || (info.st_mode&0077U)!=0) { return {FileError::unsafe}; }
+        if (::fstat(created.get(),&info)!=0 || !S_ISDIR(info.st_mode) || info.st_uid!=::geteuid() || (info.st_mode&0077U)!=0 ||
+            (scope_ && !same_mount(*scope_, created.get()))) { return {FileError::unsafe}; }
         if ((info.st_mode&07777U)!=0700 && ::fchmod(created.get(),0700)!=0) { return {system_error()}; }
         if (!private_directory(created.get())) { return {FileError::unsafe}; }
         auto current=parent(path);
@@ -197,17 +222,7 @@ public:
         if (p.error != FileError::none) { return {p.error}; }
         Fd fd(::openat(p.fd.get(), p.leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600));
         if (fd.get() < 0) { return {system_error()}; }
-        FileError error = FileError::none;
-        if (!regular(fd.get())) { error = FileError::unsafe; }
-        std::size_t offset = 0;
-        unsigned interrupted = 0;
-        while (error == FileError::none && offset < bytes.size()) {
-            const auto count = io_->write(fd.get(), bytes.data() + offset, bytes.size() - offset);
-            if (count < 0 && errno == EINTR && ++interrupted < interrupted_limit) { continue; }
-            if (count < 0) { error = system_error(); break; }
-            if (count == 0 || static_cast<std::size_t>(count) > bytes.size() - offset) { error = FileError::io; break; }
-            interrupted = 0; offset += static_cast<std::size_t>(count);
-        }
+        auto error = regular(fd.get()) ? write_all(fd.get(), bytes, {}) : FileError::unsafe;
         if (error == FileError::none) { error = sync(fd.get()); }
         if (io_->close(fd.release()) != 0 && error == FileError::none) { error = FileError::io; }
         if (error != FileError::none) { (void)::unlinkat(p.fd.get(), p.leaf.c_str(), 0); }
@@ -312,11 +327,14 @@ public:
             struct stat st{};
             if (::fstatat(::dirfd(dir), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) { result.error = FileError::io; break; }
             const bool is_dir = S_ISDIR(st.st_mode);
-            if ((!is_dir && !S_ISREG(st.st_mode)) || st.st_uid != ::geteuid() ||
+            if ((scope_ && (st.st_dev != scope_->device() ||
+                    !same_mount(*scope_, ::dirfd(dir), name.c_str(), AT_SYMLINK_NOFOLLOW))) ||
+                (!is_dir && !S_ISREG(st.st_mode)) || st.st_uid != ::geteuid() ||
                 (st.st_mode & 07777U) != (is_dir ? 0700U : 0600U) || (!is_dir && st.st_nlink != 1) || st.st_size < 0) {
                 result.error = FileError::unsafe; break;
             }
-            result.entries.push_back({name, is_dir, is_dir ? 0 : static_cast<std::uint64_t>(st.st_size)});
+            result.entries.push_back({name, is_dir, is_dir ? 0 : static_cast<std::uint64_t>(st.st_size),
+                identity(st)});
             errno = 0;
         }
         if (errno != 0 && result.ok()) { result.error = FileError::io; }
@@ -334,11 +352,29 @@ public:
         return {{}, blocks * size};
     }
 private:
+    FileNodeId identity(const struct stat& info) const {
+        return {scope_ ? scope_->persistent_device() : static_cast<std::uint64_t>(info.st_dev),
+            static_cast<std::uint64_t>(info.st_ino)};
+    }
+    bool node_id(int fd, FileNodeId& id) const {
+        struct stat info{};
+        if (::fstat(fd, &info) || (scope_ && (info.st_dev != scope_->device() || !same_mount(*scope_, fd)))) {
+            return false;
+        }
+        id = identity(info);
+        return true;
+    }
+    bool regular(int fd) const {
+        return (!scope_ || same_mount(*scope_, fd)) && linux::regular(fd);
+    }
+    bool regular(const struct stat& info) const {
+        return (!scope_ || info.st_dev == scope_->device()) && linux::regular(info);
+    }
     FileReservation allocate_files(std::span<const FileAllocation>,std::uint64_t,FileWork,bool existing,
                                    bool records=false,const RecordReservationInventory* expected=nullptr,bool strict=false,bool read_only=false);
     FileRecordReservation finish_record_reservation(FileReservation,std::uint64_t,FileWork);
     struct ReadDescriptor { Fd fd; std::size_t size{}; FileError error{FileError::none}; };
-    ReadDescriptor open_read(std::string_view path, std::size_t max_bytes) {
+    ReadDescriptor open_read(std::string_view path, std::size_t max_bytes, bool writable = false) {
         auto p = parent(path);
         if (p.error != FileError::none) { return {{}, 0, p.error}; }
         Fd pin(::openat(p.fd.get(), p.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
@@ -348,9 +384,25 @@ private:
         if (::fstat(pin.get(), &st) != 0 || st.st_size < 0) { return {{}, 0, FileError::io}; }
         if (static_cast<std::uint64_t>(st.st_size) > max_bytes) { return {{}, 0, FileError::limit}; }
         const auto name = "/proc/self/fd/" + std::to_string(pin.get());
-        Fd fd(::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        Fd fd(::open(name.c_str(), (writable ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC));
         if (fd.get() < 0 || !regular(fd.get()) || !same(fd.get(), pin.get())) { return {{}, 0, FileError::unsafe}; }
         return {std::move(fd), static_cast<std::size_t>(st.st_size), FileError::none};
+    }
+    ReadDescriptor open_allocated(const FileEntry&, bool writable, FileWork);
+    static bool admitted(FileWork work) { return !work.admitted || work.admitted(work.context); }
+    FileError write_all(int fd, std::string_view bytes, FileWork work) {
+        std::size_t offset = 0;
+        unsigned interrupted = 0;
+        while (offset < bytes.size()) {
+            if (!admitted(work)) { return FileError::cancelled; }
+            const auto count = io_->write(fd, bytes.data() + offset, bytes.size() - offset);
+            if (count < 0 && errno == EINTR && ++interrupted < interrupted_limit) { continue; }
+            if (count < 0) { return system_error(); }
+            if (count == 0 || static_cast<std::size_t>(count) > bytes.size() - offset) { return FileError::io; }
+            interrupted = 0;
+            offset += static_cast<std::size_t>(count);
+        }
+        return FileError::none;
     }
     struct Parent { Fd fd; std::string leaf; FileError error{FileError::none}; };
     Parent directory(std::string_view path) {
@@ -364,7 +416,9 @@ private:
             const std::string part(path.substr(begin, end == path.npos ? end : end - begin));
             Fd next(::openat(current.get(), part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
             if (next.get() < 0) { return {{}, {}, system_error()}; }
-            if (!private_directory(next.get())) { return {{}, {}, FileError::unsafe}; }
+            if (!private_directory(next.get()) || (scope_ && !same_mount(*scope_, next.get()))) {
+                return {{}, {}, FileError::unsafe};
+            }
             current = std::move(next);
             if (end == path.npos) { break; }
             begin = end + 1;
@@ -389,7 +443,77 @@ private:
     Fd root_;
     Fd lock_;
     std::shared_ptr<LinuxFileIo> io_;
+    std::optional<EmmcArchiveIdentity> scope_;
 };
+
+LinuxFiles::ReadDescriptor LinuxFiles::open_allocated(const FileEntry& expected, bool writable, FileWork work) {
+    if (expected.name == "owner.lock" || expected.name.find('/') != std::string::npos || !path_valid(expected.name) ||
+        expected.directory) { return {{}, 0, FileError::invalid_path}; }
+    if (!expected.bytes || expected.bytes > reserved_bytes_limit) { return {{}, 0, FileError::limit}; }
+    if (!admitted(work)) { return {{}, 0, FileError::cancelled}; }
+    auto opened = open_read(expected.name, static_cast<std::size_t>(expected.bytes), writable);
+    if (opened.error != FileError::none) { return opened; }
+    FileNodeId id;
+    if (!node_id(opened.fd.get(), id)) { return {{}, 0, FileError::io}; }
+    if (id != expected.identity || opened.size != expected.bytes) { return {{}, 0, FileError::unsafe}; }
+    if (const auto result = io_->verify_allocation(opened.fd.get(), expected.bytes); !result.ok()) {
+        return {{}, 0, result.error};
+    }
+    return opened;
+}
+
+FileResult LinuxFiles::verify_allocated_file(const FileEntry& expected, FileWork work) {
+    auto opened = open_allocated(expected, false, work);
+    if (opened.error != FileError::none) { return {opened.error}; }
+    if (io_->close(opened.fd.release()) != 0) { return {FileError::io}; }
+    return {admitted(work) ? FileError::none : FileError::cancelled};
+}
+
+FileResult LinuxFiles::exchange_allocated_files(const FileEntry& left, const FileEntry& right, FileWork work) {
+    if (left.name == right.name || left.identity == right.identity) { return {FileError::invalid_path}; }
+    auto first = open_allocated(left, false, work);
+    if (first.error != FileError::none) { return {first.error}; }
+    auto second = open_allocated(right, false, work);
+    if (second.error != FileError::none) { return {second.error}; }
+    const auto matches = [&](const std::string& name, const FileNodeId& expected) {
+        struct stat info{};
+        return ::fstatat(root_.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(info.st_mode) &&
+            info.st_nlink == 1 && (info.st_mode & 07777U) == 0600U && info.st_uid == ::geteuid() && info.st_gid == ::getegid() &&
+            (!scope_ || (info.st_dev == scope_->device() &&
+                same_mount(*scope_, root_.get(), name.c_str(), AT_SYMLINK_NOFOLLOW))) &&
+            identity(info) == expected;
+    };
+    if (!admitted(work)) { return {FileError::cancelled}; }
+    if (!check_root().ok() || !matches(left.name, left.identity) || !matches(right.name, right.identity)) { return {FileError::unsafe}; }
+    if (::syscall(SYS_renameat2, root_.get(), left.name.c_str(), root_.get(), right.name.c_str(), RENAME_EXCHANGE) != 0) {
+        return {errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP ? FileError::unsupported : system_error()};
+    }
+    const bool valid = check_root().ok() && matches(left.name, right.identity) && matches(right.name, left.identity);
+    const bool first_closed = io_->close(first.fd.release()) == 0;
+    const bool second_closed = io_->close(second.fd.release()) == 0;
+    if (!valid) { return {FileError::unsafe}; }
+    if (!first_closed || !second_closed) { return {FileError::io}; }
+    return {admitted(work) ? FileError::none : FileError::cancelled};
+}
+
+FileResult LinuxFiles::write_allocated_file(const FileEntry& expected, std::string_view bytes, FileWork work) {
+    if (bytes.empty() || bytes.size() > expected.bytes) { return {FileError::limit}; }
+    auto opened = open_allocated(expected, true, work);
+    if (opened.error != FileError::none) { return {opened.error}; }
+    if (const auto error = write_all(opened.fd.get(), bytes, work); error != FileError::none) { return {error}; }
+    if (!admitted(work)) { return {FileError::cancelled}; }
+    if (opened.size != bytes.size()) {
+        unsigned retries = 0;
+        while (io_->truncate(opened.fd.get(), bytes.size()) != 0) {
+            if (errno != EINTR || ++retries >= interrupted_limit) { return {system_error()}; }
+            if (!admitted(work)) { return {FileError::cancelled}; }
+        }
+    }
+    if (const auto error = sync(opened.fd.get()); error != FileError::none) { return {error}; }
+    if (io_->close(opened.fd.release()) != 0) { return {FileError::io}; }
+    const FileEntry written{expected.name, false, bytes.size(), expected.identity};
+    return verify_allocated_file(written, work);
+}
 
 class LinuxFiles::Reservation final : public ReservedFiles, public ReservedRecords {
 public:
@@ -458,14 +582,15 @@ public:
     FileResult prepare_records(std::uint64_t floor,FileWork work) {
         if(!records_){return {FileError::unsupported};}
         if(failure!=FileError::none){return {failure};}
-        if(!node_id(owner_->root_.get(),inventory_.root)||!node_id(owner_->lock_.get(),inventory_.owner_lock)){return fail(FileError::io);}
+        if(!owner_->node_id(owner_->root_.get(),inventory_.root)||
+            !owner_->node_id(owner_->lock_.get(),inventory_.owner_lock)){return fail(FileError::io);}
         if(!admitted(work)){return fail(FileError::cancelled);}
         if(const auto error=owner_->sync(owner_->lock_.get());error!=FileError::none){return fail(error);}
         inventory_.records.reserve(rows.size());std::set<std::pair<std::uint64_t,std::uint64_t>> synced;
         for(const auto& row:rows){
             if(!admitted(work)){return fail(FileError::cancelled);}
             if(const auto error=check(row);error!=FileError::none){return fail(error);}
-            FileNodeId parent;if(!node_id(row.parent.get(),parent)){return fail(FileError::io);}
+            FileNodeId parent;if(!owner_->node_id(row.parent.get(),parent)){return fail(FileError::io);}
             inventory_.records.push_back({row.path,row.bytes,parent,row.identity});
             if(const auto error=owner_->sync(row.fd.get());error!=FileError::none){return fail(error);}
             if(const auto error=check(row);error!=FileError::none){return fail(error);}
@@ -475,7 +600,7 @@ public:
             while(true){
                 if(!admitted(work)){return fail(FileError::cancelled);}
                 auto directory=owner_->directory(prefix);if(directory.error!=FileError::none){return fail(directory.error);}
-                FileNodeId parent;if(!node_id(directory.fd.get(),parent)){return fail(FileError::io);}
+                FileNodeId parent;if(!owner_->node_id(directory.fd.get(),parent)){return fail(FileError::io);}
                 if(synced.emplace(parent.device,parent.inode).second){
                     if(const auto error=owner_->sync(directory.fd.get());error!=FileError::none){return fail(error);}
                 }
@@ -518,7 +643,9 @@ public:
         found->sealed=true;return {};
     }
     FileError untouched(Row& row,FileWork work) {
-        std::array<char,reserved_chunk_bytes> buffer{};std::uint64_t left=row.bytes;unsigned interrupted=0;
+        static constexpr std::array<char,reserved_chunk_bytes> zero_chunk{};
+        std::array<char,reserved_chunk_bytes> buffer;
+        std::uint64_t left=row.bytes;unsigned interrupted=0;
         while(left){
             if(!admitted(work)){return FileError::cancelled;}
             const auto wanted=static_cast<std::size_t>(std::min<std::uint64_t>(left,buffer.size()));
@@ -526,7 +653,7 @@ public:
             if(count<0&&errno==EINTR&&++interrupted<interrupted_limit){continue;}
             if(count<0){return system_error();}
             if(count==0||static_cast<std::size_t>(count)>wanted){return FileError::io;}
-            if(std::any_of(buffer.begin(),buffer.begin()+count,[](char c){return c!='\0';})){return FileError::unsafe;}
+            if(std::memcmp(buffer.data(),zero_chunk.data(),static_cast<std::size_t>(count))!=0){return FileError::unsafe;}
             left-=static_cast<std::uint64_t>(count);interrupted=0;
         }
         if(::lseek(row.fd.get(),0,SEEK_SET)!=0){return FileError::io;}
@@ -536,11 +663,13 @@ public:
         auto parent=owner_->parent(row.path);
         if (parent.error!=FileError::none) { return parent.error; }
         if (!same(parent.fd.get(),row.parent.get())) { return FileError::unsafe; }
-        Fd pin(::openat(parent.fd.get(),parent.leaf.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC));
-        if (pin.get()<0 || !regular(pin.get())) { return FileError::unsafe; }
         struct stat info{};
-        if (::fstat(pin.get(),&info)!=0 || info.st_size<0) { return FileError::io; }
-        if (FileNodeId{static_cast<std::uint64_t>(info.st_dev),static_cast<std::uint64_t>(info.st_ino)}!=row.identity ||
+        if (::fstatat(parent.fd.get(),parent.leaf.c_str(),&info,AT_SYMLINK_NOFOLLOW)!=0 || !owner_->regular(info) ||
+            (owner_->scope_ && !same_mount(*owner_->scope_, parent.fd.get(), parent.leaf.c_str(), AT_SYMLINK_NOFOLLOW))) {
+            return FileError::unsafe;
+        }
+        if (info.st_size<0) { return FileError::io; }
+        if (owner_->identity(info)!=row.identity ||
             (check_size && static_cast<std::uint64_t>(info.st_size)!=row.bytes)) { return FileError::unsafe; }
         return FileError::none;
     }
@@ -667,7 +796,7 @@ FileReservation LinuxFiles::allocate_files(std::span<const FileAllocation> alloc
     }
     Fd root_copy(::fcntl(root_.get(),F_DUPFD_CLOEXEC,0)),lock_copy(::fcntl(lock_.get(),F_DUPFD_CLOEXEC,0));
     if (root_copy.get()<0 || lock_copy.get()<0) { return {{system_error()}, {}}; }
-    auto group=std::make_unique<Reservation>(std::make_unique<LinuxFiles>(path_,std::move(root_copy),std::move(lock_copy),io_),!existing,records);
+    auto group=std::make_unique<Reservation>(std::make_unique<LinuxFiles>(path_,std::move(root_copy),std::move(lock_copy),io_,scope_),!existing,records);
     const auto fail=[&](FileError error)->FileReservation {
         group->failure=error; return {{error},std::move(group)};
     };
@@ -680,21 +809,26 @@ FileReservation LinuxFiles::allocate_files(std::span<const FileAllocation> alloc
             if(wanted->path!=allocation.path||wanted->capacity_bytes!=allocation.bytes||wanted->parent!=parent_id){return fail(FileError::unsafe);}
         }
         Fd fd;
+        struct stat info{};
         if (existing) {
             Fd pin(::openat(p.fd.get(),p.leaf.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC));
             if (pin.get()<0) { return fail(system_error()); }
-            if (!regular(pin.get())) { return fail(FileError::unsafe); }
+            struct stat pinned_info{};
+            if (::fstat(pin.get(),&pinned_info)!=0 || !regular(pinned_info) ||
+                (scope_ && !same_mount(*scope_, pin.get()))) { return fail(FileError::unsafe); }
             const auto pinned="/proc/self/fd/"+std::to_string(pin.get());
             fd=Fd(::open(pinned.c_str(),(read_only?O_RDONLY:O_RDWR)|O_NONBLOCK|O_CLOEXEC));
-            if (fd.get()<0 || !regular(fd.get()) || !same(fd.get(),pin.get())) { return fail(FileError::unsafe); }
-        } else { fd=Fd(io_->create_reserved(p.fd.get(),p.leaf.c_str())); }
-        if (fd.get()<0) { return fail(system_error()); }
-        struct stat info{};
-        if (!regular(fd.get()) || ::fstat(fd.get(),&info)!=0) { return fail(FileError::unsafe); }
+            if (fd.get()<0 || ::fstat(fd.get(),&info)!=0 || !regular(info) || !same(info,pinned_info)) { return fail(FileError::unsafe); }
+        } else {
+            fd=Fd(io_->create_reserved(p.fd.get(),p.leaf.c_str()));
+            if (fd.get()<0) { return fail(system_error()); }
+            if (::fstat(fd.get(),&info)!=0 || !regular(info) ||
+                (scope_ && !same_mount(*scope_, fd.get()))) { return fail(FileError::unsafe); }
+        }
         if (existing && (info.st_size<0 || static_cast<std::uint64_t>(info.st_size)!=allocation.bytes)) { return fail(strict?FileError::unsafe:FileError::limit); }
-        if(wanted&&wanted->file!=FileNodeId{static_cast<std::uint64_t>(info.st_dev),static_cast<std::uint64_t>(info.st_ino)}){return fail(FileError::unsafe);}
+        if(wanted&&wanted->file!=identity(info)){return fail(FileError::unsafe);}
         group->rows.push_back({allocation.path,std::move(p.leaf),std::move(p.fd),std::move(fd),
-            {static_cast<std::uint64_t>(info.st_dev),static_cast<std::uint64_t>(info.st_ino)},allocation.bytes,existing&&!records?allocation.bytes:0,false});
+            identity(info),allocation.bytes,existing&&!records?allocation.bytes:0,false});
         auto& row=group->rows.back();
         if(wanted){if(const auto error=group->untouched(row,work);error!=FileError::none){return fail(error);}}
         if(strict){
@@ -737,17 +871,20 @@ LockResult acquire_owner_lock(int directory,LockMode mode) {
     if (::flock(lock.get(), LOCK_EX | LOCK_NB) != 0) { return {{}, errno == EWOULDBLOCK ? FileError::locked : system_error()}; }
     return {std::move(lock),FileError::none};
 }
-DurableFilesOpen open_files(const std::filesystem::path& root, std::shared_ptr<LinuxFileIo> io, bool create_lock) {
+DurableFilesOpen open_files(const std::filesystem::path& root, std::shared_ptr<LinuxFileIo> io, bool create_lock,
+    std::optional<EmmcArchiveIdentity> scope = {}) {
     if (!root.is_absolute() || root != root.lexically_normal() || root == "/" || root.string().find('\0') != std::string::npos) {
         return {{}, FileError::invalid_path};
     }
     Fd directory = absolute_directory(root);
     if (directory.get() < 0) { return {{}, system_error()}; }
-    if (!private_directory(directory.get())) { return {{}, FileError::unsafe}; }
+    if (!private_directory(directory.get()) || (scope && !same_mount(*scope, directory.get()))) {
+        return {{}, FileError::unsafe};
+    }
     auto owned=acquire_owner_lock(directory.get(),create_lock?LockMode::create_or_open:LockMode::existing);
     if (owned.error!=FileError::none) { return {{},owned.error}; }
     if (!io) { io = std::make_shared<LinuxFileIo>(); }
-    auto result = std::make_unique<LinuxFiles>(root, std::move(directory), std::move(owned.lock), std::move(io));
+    auto result = std::make_unique<LinuxFiles>(root, std::move(directory), std::move(owned.lock), std::move(io), std::move(scope));
     if (auto checked = result->check_root(); !checked.ok()) { return {{}, checked.error}; }
     return {std::move(result), FileError::none};
 }
@@ -761,10 +898,12 @@ FileRootOpen LinuxFiles::open_root(std::string_view name,FileRootMode mode) {
     auto p=parent(name);if(p.error!=FileError::none) {return {{p.error},{}};}
     Fd directory(::openat(p.fd.get(),p.leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
     if (directory.get()<0) {return {{system_error()},{}};}
-    if (!private_directory(directory.get())) {return {{FileError::unsafe},{}};}
+    if (!private_directory(directory.get()) || (scope_ && !same_mount(*scope_, directory.get()))) {
+        return {{FileError::unsafe},{}};
+    }
     auto owned=acquire_owner_lock(directory.get(),mode==FileRootMode::create?LockMode::create:LockMode::existing);
     if (owned.error!=FileError::none) {return {{owned.error},{}};}
-    auto child=std::make_unique<LinuxFiles>(path_/std::string(name),std::move(directory),std::move(owned.lock),io_);
+    auto child=std::make_unique<LinuxFiles>(path_/std::string(name),std::move(directory),std::move(owned.lock),io_,scope_);
     if (const auto checked=check_root();!checked.ok()) {return {{checked.error},{}};}
     if (const auto checked=child->check_root();!checked.ok()) {return {{checked.error},{}};}
     if (mode==FileRootMode::create) {
@@ -783,5 +922,9 @@ DurableFilesOpen open_durable_files(const std::filesystem::path& root, std::shar
 }
 DurableFilesOpen open_existing_durable_files(const std::filesystem::path& root, std::shared_ptr<LinuxFileIo> io) {
     return open_files(root, std::move(io), false);
+}
+DurableFilesOpen open_emmc_archive_owner(const EmmcArchiveIdentity& scope, std::string_view owner) {
+    if (!path_valid(owner) || owner.find('/') != owner.npos) { return {{}, FileError::invalid_path}; }
+    return open_files(scope.mount() / owner, {}, false, scope);
 }
 }  // namespace sbk::edge::platform::linux

@@ -24,8 +24,8 @@ def fixture_profiles():
 
 
 def exercise(manager_binary, runtime_binary, key_binary, connector_binary, rtu_binary, tcp_binary, hardware, root,
-             bootstrap=None, profiles_override=None, site_fixture=None, tcp_port=None, interface="lo", address="127.0.0.1"):
-    source = Path(__file__).resolve().parents[2]
+             bootstrap=None, profiles_override=None, site_fixture=None, tcp_port=None, interface="lo", address="127.0.0.1",
+             simulator_hardware=None):
     profiles = list(profiles_override) if profiles_override else fixture_profiles()
     with ExitStack() as cleanups:
         def start(*args):
@@ -34,15 +34,24 @@ def exercise(manager_binary, runtime_binary, key_binary, connector_binary, rtu_b
             cleanups.callback(cleanup, child)
             return child
 
-        rtu = start(rtu_binary, "serve-simulators", hardware, *profiles[:2])
+        rtu = start(rtu_binary, "serve-simulators", simulator_hardware or hardware, *profiles[:2])
         bindings = event(rtu, "rtu_simulators_ready")["bindings"]
         tcp = start(tcp_binary, "serve-simulator", *(() if tcp_port is None else (tcp_port,)))
         endpoint = event(tcp, "tcp_simulator_ready")["endpoint"]
         fixtures = root / "fixtures"
         fixtures.mkdir(mode=0o700, exist_ok=True)
         shutil.copyfile(hardware, fixtures / "lab-2eth.hardware.json")
-        shutil.copyfile(site_fixture or source / "tests/fixtures/config/site/site.json", fixtures / "site.json")
+        site_source = site_fixture if site_fixture is not None else (
+            Path(__file__).resolve().parents[2] / "tests/fixtures/config/site/site.json")
+        shutil.copyfile(site_source, fixtures / "site.json")
         inventory = json.loads(Path(hardware).read_text())
+        if simulator_hardware is not None:
+            # Explicit LAB server topology may include unused simulated buses.
+            # Runtime only receives bindings declared by its own hardware profile.
+            allowed = {port["id"] for port in inventory["rs485_ports"]}
+            bindings = [binding for binding in bindings if binding["port_id"] in allowed]
+            if {binding["port_id"] for binding in bindings} != allowed:
+                raise ValueError("simulator lacks a declared Runtime bus")
         network = {"schema_version": 1, "ethernet": [
             {"port_id": inventory["ethernet_ports"][0]["id"], "role": "wan", "ipv4": {"mode": "dhcp"}},
             {"port_id": inventory["ethernet_ports"][1]["id"], "role": "lan",

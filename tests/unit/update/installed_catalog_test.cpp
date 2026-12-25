@@ -1,4 +1,5 @@
 #include <sbk_edge/update/development/installed_catalog.hpp>
+#include "support/durable_test_support.hpp"
 #include <nlohmann/json.hpp>
 #include <nlohmann/json-schema.hpp>
 #include <gtest/gtest.h>
@@ -56,6 +57,74 @@ TEST_F(InstalledTrustParser, RejectsDuplicatesDeepOrOversizedDocuments) {
     value["unexpected"] = Json::array(); auto* nested = &value["unexpected"];
     for (unsigned i = 0; i < 15; ++i) { nested->push_back(Json::array()); nested = &nested->at(0); }
     EXPECT_FALSE(parse_installed_trust(value.dump()));
+}
+TEST_F(InstalledTrustParser, V2UsesPhysicalSlotsWithIndependentRootsAndNoFixedRoles) {
+    value = Json::parse(fixture("tests/fixtures/update/installed-trust-v2.json"));
+    const nlohmann::json_schema::json_validator schema(Json::parse(fixture("schemas/installed-trust-v2.schema.json")));
+    EXPECT_NO_THROW(schema.validate(value));
+    auto settings = parse_installed_trust(value.dump());
+    ASSERT_TRUE(settings && settings->slots);
+    EXPECT_TRUE(settings->current.stage_root.empty());
+    EXPECT_EQ(settings->slots->at(0).slot, "rootfs-a");
+    EXPECT_EQ(settings->slots->at(0).record_root, settings->slots->at(1).record_root);
+    std::swap(value["slots"][0], value["slots"][1]);
+    settings = parse_installed_trust(value.dump());
+    ASSERT_TRUE(settings && settings->slots);
+    EXPECT_EQ(settings->slots->at(0).slot, "rootfs-b");
+
+    rejects([](auto& v) { v["slots"].erase(1); });
+    rejects([](auto& v) { v["slots"][0]["role"] = "current"; });
+    rejects([](auto& v) { v["slots"][0]["slot"] = ".."; });
+    rejects([](auto& v) { v["slots"][0]["slot"] = v["slots"][1]["slot"]; });
+    rejects([](auto& v) { v["slots"][0]["component_root"] = v["slots"][1]["component_root"]; });
+    rejects([](auto& v) { v["slots"][0]["record_root"] = v["slots"][1]["component_root"]; });
+    rejects([](auto& v) { v["slots"][0]["retained_stage_root"] = v["candidate_stage"]; });
+    rejects([](auto& v) { v["slots"][0]["retained_stage_root"] = v["slots"][1]["retained_stage_root"]; });
+    value["current"] = Json::object();
+    EXPECT_FALSE(parse_installed_trust(value.dump()));
+    EXPECT_THROW(schema.validate(value), std::exception);
+}
+TEST_F(InstalledTrustParser, V2ResolvesOnlyTheCommittedSlotAndGenerationIntoRetainedStaging) {
+    if (::geteuid() != 0) { GTEST_SKIP() << "requires isolated UID 0 for protected trust"; }
+    using sbk::edge::storage::ConfigInstalledSlot;
+    using sbk::edge::update::InstallationRole;
+    value = Json::parse(fixture("tests/fixtures/update/installed-trust-v2.json"));
+    file_test::TempRoot state;
+    for (auto& slot : value["slots"]) { slot["record_root"] = state.path.string(); }
+    const auto trust_path = state.path / "trust.json";
+    file_test::put(trust_path, value.dump());
+    class Clock final : public sbk::edge::update::UpdateClock {
+        std::optional<sbk::edge::update::ClockPair> now() const noexcept override { return {{1000, 1100}}; }
+    } clock;
+    const sbk::edge::update::UpdateWindow window{clock, {1000, 1100}, 10000, 5, {}};
+    const auto trusted = load_installed_bootstrap(trust_path, window);
+    ASSERT_TRUE(trusted.bootstrap);
+    auto ref = Json::parse(fixture("tests/fixtures/update/installed-reference-v2.json"));
+    const ConfigInstalledSlot committed{"rootfs-a", ref["manifest_sha256"].get<std::string>(), 1,
+        ref["install_operation_id"].get<std::string>(), ref["job_id"].get<std::string>()};
+    const auto paths = installed_slot_paths(trusted.bootstrap->settings(), committed);
+    ASSERT_TRUE(paths);
+    EXPECT_EQ(paths->stage_root.parent_path(), "/var/lib/sbk/update/retained/a");
+    EXPECT_TRUE(paths->stage_root.filename().string().starts_with("rootfs-a-g1-"));
+    EXPECT_NE(paths->stage_root, trusted.bootstrap->settings().candidate_stage);
+    EXPECT_FALSE(resolve_installed_slot_archive(*trusted.bootstrap, committed, InstallationRole::current, window));
+    const auto reference = paths->record.root / paths->record.path;
+    file_test::put(reference, ref.dump());
+    const auto current = resolve_installed_slot_archive(*trusted.bootstrap, committed, InstallationRole::current, window);
+    const auto fallback = resolve_installed_slot_archive(*trusted.bootstrap, committed, InstallationRole::fallback, window);
+    ASSERT_TRUE(current && fallback);
+    EXPECT_EQ(current->stage_root, fallback->stage_root);
+    EXPECT_EQ(current->identity, fallback->identity);
+    EXPECT_EQ(current->files.installed_slot->record_sha256, fallback->files.installed_slot->record_sha256);
+    auto wrong = committed;
+    wrong.generation = 2;
+    EXPECT_FALSE(resolve_installed_slot_archive(*trusted.bootstrap, wrong, InstallationRole::current, window));
+    wrong = committed;
+    wrong.job_id = file_test::identifier(42);
+    EXPECT_FALSE(resolve_installed_slot_archive(*trusted.bootstrap, wrong, InstallationRole::current, window));
+    ref["slot"] = "rootfs-b";
+    file_test::put(reference, ref.dump());
+    EXPECT_FALSE(resolve_installed_slot_archive(*trusted.bootstrap, committed, InstallationRole::current, window));
 }
 TEST(InstalledRequestParser, IdentityOnlyCanonicalAndBounded) {
     const std::string prefix = "installed-catalog " + std::string(32, '1') + ' ' + std::string(64, '2') + ' ';

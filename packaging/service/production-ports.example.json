@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "status_file": "/run/sbk-edge/production/services-status.json",
+  "services": [
+    {
+      "id": "runtime",
+      "command": [
+        "/usr/bin/sbk-edge-runtime-production",
+        "--hardware-config", "/var/lib/sbk-edge/production/runtime/hardware.json",
+        "--ipc-config", "/var/lib/sbk-edge/production/runtime/ports-ipc.json"
+      ],
+      "credentials": {"uid": 23101, "gid": 23110}
+    },
+    {
+      "id": "manager-web",
+      "command": [
+        "/usr/bin/sbk-edge-manager-web",
+        "--config", "/var/lib/sbk-edge/production/manager/https.json"
+      ],
+      "credentials": {"uid": 23102, "gid": 23102, "groups": [23110]}
+    }
+  ]
+}

@@ -26,7 +26,8 @@ std::optional<std::map<ResourceKey, Declaration>> declarations(const HardwareInv
         const auto& port = inventory.ethernet_ports[i];
         const auto kind = port.selector_kind == SelectorKind::interface_name ? ResourceSelectorKind::interface_name :
             port.selector_kind == SelectorKind::mac_address ? ResourceSelectorKind::mac_address : ResourceSelectorKind::device_tree_path;
-        result.emplace(ResourceKey{ResourceKind::ethernet, port.id}, Declaration{true, port.required, "mock_ethernet",
+        const auto adapter = inventory.environment == Environment::production ? linux_ethernet_adapter : "mock_ethernet";
+        result.emplace(ResourceKey{ResourceKind::ethernet, port.id}, Declaration{true, port.required, std::string(adapter),
             ResourceSelector{kind, port.selector}, "/ethernet_ports/" + std::to_string(i)});
     }
     for (const auto& item : inventory.peripherals) {
@@ -39,8 +40,9 @@ std::optional<std::map<ResourceKey, Declaration>> declarations(const HardwareInv
     return result;
 }
 
-bool valid_physical_id(const PhysicalResourceId& identity, ResourceKind kind) {
-    const auto prefix = kind == ResourceKind::rs485 ? std::string_view("mock:rs485:") : std::string_view("mock:ethernet:");
+bool valid_physical_id(const PhysicalResourceId& identity, ResourceKind kind, bool production) {
+    const std::string_view prefix = production ? (kind == ResourceKind::rs485 ? "linux:uart:" : "linux:ethernet:") :
+        kind == ResourceKind::rs485 ? "mock:rs485:" : "mock:ethernet:";
     const auto& value = identity.value;
     return (kind == ResourceKind::rs485 || kind == ResourceKind::ethernet) && value.size() <= 128 &&
         value.size() > prefix.size() && value.starts_with(prefix) &&
@@ -48,6 +50,40 @@ bool valid_physical_id(const PhysicalResourceId& identity, ResourceKind kind) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                 c == ':' || c == '_' || c == '-' || c == '.';
         });
+}
+
+bool valid_linux_binding(const ResourceBinding& binding) {
+    if (binding.key.kind == ResourceKind::rs485) {
+        const auto& uart = binding.linux_uart;
+        return binding.adapter == linux_uart_adapter && binding.provenance == SimulationProvenance::none &&
+            !binding.simulated_link && !binding.linux_ethernet && uart && uart->node_inode &&
+            uart->parent_inode && uart->character_device && uart->physical_id() == binding.physical_id &&
+            binding.selector.kind == ResourceSelectorKind::device_path;
+    }
+    if (binding.key.kind != ResourceKind::ethernet || binding.adapter != linux_ethernet_adapter ||
+        binding.provenance != SimulationProvenance::none || binding.simulated_link || !binding.linux_ethernet ||
+        binding.linux_uart ||
+        (binding.selector.kind != ResourceSelectorKind::interface_name && binding.selector.kind != ResourceSelectorKind::mac_address)) {
+        return false;
+    }
+    const auto& identity = *binding.linux_ethernet;
+    if (!identity.namespace_inode || identity.interface_index <= 0 || identity.mac.size() != 17 ||
+        identity.physical_id() != binding.physical_id ||
+        (binding.selector.kind == ResourceSelectorKind::mac_address && binding.selector.value != identity.mac)) { return false; }
+    for (std::size_t i = 0; i < identity.mac.size(); ++i) {
+        const char c = identity.mac[i];
+        if (i % 3 == 2 ? c != ':' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { return false; }
+    }
+    return true;
+}
+
+bool valid_mock_binding(const ResourceBinding& binding) {
+    if (binding.linux_ethernet || binding.linux_uart || (binding.provenance != SimulationProvenance::inventory_model &&
+                                  binding.provenance != SimulationProvenance::explicit_catalog)) { return false; }
+    if (binding.key.kind == ResourceKind::rs485) { return binding.adapter == "mock_rs485" && !binding.simulated_link; }
+    return binding.key.kind == ResourceKind::ethernet && binding.simulated_link &&
+        (*binding.simulated_link == LinkState::unknown || *binding.simulated_link == LinkState::up ||
+         *binding.simulated_link == LinkState::down);
 }
 
 bool valid_unresolved_reason(ResourceErrorCode code) {
@@ -77,10 +113,11 @@ const ResourceResolution* HardwareRegistry::find_port(std::string_view id) const
 }
 
 RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profile,
-                                  const ResolutionReport& report, RegistryVersion version) {
-    if (!profile || profile->inventory().environment != Environment::lab) {
+                                  const ResolutionReport& report, RegistryVersion version, Environment environment) {
+    if (!profile || profile->inventory().environment != environment) {
         return {nullptr, RegistryError::invalid_profile};
     }
+    const bool production = environment == Environment::production;
     if (!version.epoch.valid() || version.generation != 1) { return {nullptr, RegistryError::registry_version_mismatch}; }
     const auto expected = declarations(profile->inventory());
     if (!expected) { return {nullptr, RegistryError::invalid_profile}; }
@@ -91,6 +128,7 @@ RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profil
     std::set<PhysicalResourceId> physical;
     std::optional<std::uint64_t> context;
     std::optional<SimulationProvenance> provenance;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> network_namespace;
     bool required_missing = false;
     for (const auto& item : report.entries) {
         if (item.key.id.size() > 64 || item.adapter.size() > 32 || item.config_path.size() > 128 ||
@@ -104,33 +142,36 @@ RegistryBuildResult build_registry(std::shared_ptr<const HardwareProfile> profil
             return {nullptr, RegistryError::physical_resource_conflict};
         }
         if (item.observed_physical_id) {
-            if (!valid_physical_id(*item.observed_physical_id, item.key.kind)) { return {nullptr, RegistryError::invalid_resolution}; }
+            if (!valid_physical_id(*item.observed_physical_id, item.key.kind, production)) { return {nullptr, RegistryError::invalid_resolution}; }
             if (!physical.insert(*item.observed_physical_id).second) { return {nullptr, RegistryError::physical_resource_conflict}; }
         }
         switch (item.outcome) {
             case ResolutionOutcome::resolved: {
-                if (!wanted.present || !item.binding || item.reason || !item.selector || !item.observed_physical_id ||
-                    (item.key.kind != ResourceKind::rs485 && item.key.kind != ResourceKind::ethernet) ||
-                    (item.key.kind == ResourceKind::rs485 && item.adapter != "mock_rs485")) {
+                if (!wanted.present || !item.binding || item.reason || !item.selector || !item.observed_physical_id) {
                     return {nullptr, RegistryError::invalid_resolution};
                 }
                 const auto& binding = *item.binding;
                 if (binding.key != item.key || binding.adapter != item.adapter || binding.selector != *item.selector ||
                     binding.physical_id != *item.observed_physical_id || binding.backend_context_id == 0 ||
-                    (binding.provenance != SimulationProvenance::inventory_model && binding.provenance != SimulationProvenance::explicit_catalog) ||
                     (context && *context != binding.backend_context_id) || (provenance && *provenance != binding.provenance) ||
-                    (item.key.kind == ResourceKind::rs485 && binding.simulated_link) ||
-                    (item.key.kind == ResourceKind::ethernet && (!binding.simulated_link ||
-                     (*binding.simulated_link != LinkState::unknown && *binding.simulated_link != LinkState::up && *binding.simulated_link != LinkState::down)))) {
+                    !(production ? valid_linux_binding(binding) : valid_mock_binding(binding))) {
                     return {nullptr, RegistryError::invalid_resolution};
                 }
                 context = binding.backend_context_id;
                 provenance = binding.provenance;
+                if (binding.linux_ethernet) {
+                    const auto& identity = *binding.linux_ethernet;
+                    const auto scope = std::pair{identity.namespace_device, identity.namespace_inode};
+                    if (network_namespace && *network_namespace != scope) { return {nullptr, RegistryError::invalid_resolution}; }
+                    network_namespace = scope;
+                }
                 break;
             }
             case ResolutionOutcome::unresolved:
                 if (!wanted.present || item.binding || !item.reason || !valid_unresolved_reason(*item.reason) ||
-                    (item.reason == ResourceErrorCode::resource_unavailable) != item.observed_physical_id.has_value()) {
+                    (item.observed_physical_id && item.reason != ResourceErrorCode::resource_unavailable) ||
+                    (item.reason == ResourceErrorCode::resource_unavailable && !item.observed_physical_id &&
+                     !(production && item.key.kind == ResourceKind::rs485))) {
                     return {nullptr, RegistryError::invalid_resolution};
                 }
                 required_missing = required_missing || item.required;

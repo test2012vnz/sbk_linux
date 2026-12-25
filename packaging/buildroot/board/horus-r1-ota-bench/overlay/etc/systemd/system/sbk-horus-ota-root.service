@@ -1,0 +1,14 @@
+[Unit]
+Description=SBK Edge Horus OTA health confirmation owner
+Wants=sbk-horus-ota-supervisor.service
+After=sbk-horus-ota-supervisor.service
+OnFailure=sbk-horus-ota-retry.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sbk-edge/sbk-edge-horus-root after-boot
+UMask=0077
+TimeoutStartSec=65s
+
+[Install]
+WantedBy=multi-user.target

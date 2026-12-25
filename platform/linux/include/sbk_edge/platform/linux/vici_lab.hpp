@@ -39,10 +39,14 @@ struct ViciCredentialReply {
     [[nodiscard]] bool ok() const noexcept { return status == ViciCredentialStatus::ok; }
 };
 
-// Executor-owned client for a root-only charon socket in a pinned lab namespace.
+// Root launcher pins the daemon process and verifies its network namespace
+// before handing these values to the unprivileged network owner.
+struct ManagedViciPeer { int pid{}, pidfd{-1}; };
+
+// Executor-owned client for a dedicated charon socket in a pinned namespace.
 class ViciLab final {
 public:
-    ViciLab(NamespaceId, std::filesystem::path socket);
+    ViciLab(NamespaceId, std::filesystem::path socket, ManagedViciPeer = {});
     ~ViciLab();
 
     [[nodiscard]] bool connect(const Continue&);

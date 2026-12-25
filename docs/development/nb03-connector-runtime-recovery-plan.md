@@ -33,3 +33,31 @@ CP0 chạy regression mới trước và sau guard. CP1 chạy nhóm query telem
 - IPC **72/72** mỗi dịch vụ mỗi boot, LAN **3/3** mỗi boot, WAN mất lease và phục hồi. Trong cửa sổ tải được sampler đo, RAM khả dụng thấp nhất **111.028 KiB**, peak PSS Connector **5.882 KiB**. Gói ARM64 **2.650.535 byte**, SHA-256 đã đối chiếu và executable trong gói trùng byte với executable trong guest. Evidence đạt ở `build/evidence/qemu-arm64-iec104-connector-recovery-256mib-r3/`.
 - Lượt QEMU đầu bộc lộ guard cần chấp nhận `degraded`. Lượt thứ hai bộc lộ giả định test giữ P-out **2,5 kW** sau pha điều khiển. Source cuối đối chiếu GI với giá trị projection hiện hành trước crash, rồi dùng giá trị fixture **3,5 kW** sau restart. Giữ nguyên deadline, điều kiện crash, cursor và topology.
 - `source-inputs.sha256` khóa bảy file source/test/runner/dependency của checkpoint, đã xác minh lại sau test. Worktree local trên `e0008b24c57d`, chưa commit/push hoặc chạy hosted CI. Board/HIL, UTC thật, provisioning service và nối publisher từ vòng poll production còn mở.
+
+## B6 · Phục hồi khi worker IPC của Connector dừng
+
+Connector đọc trạng thái worker của Runtime QueryClient. Khi worker chết
+hoặc báo lỗi giao thức/clock, Connector rút snapshot khỏi IEC104, retire
+sở hữu socket cũ và tạo một phiên xác thực mới. Backoff dùng monotonic
+clock ở các mốc 250, 500, 1.000 và 2.000 ms. Một snapshot mới được chấp
+nhận mới reset bộ đếm. Sequence đã công bố vẫn được giữ để phiên mới
+không phát lại mẫu cũ vừa bị rút. Mất peer trong khi worker còn sống tiếp
+tục theo deadline và freshness hiện hành.
+
+Boot identity, time namespace và clock continuity được giữ xuyên các
+lần thay client. Lỗi không thể phục hồi hoặc hết bốn lượt thử liên tiếp
+làm Connector thoát mã 1 để supervisor xử lý. Tạo lại session chỉ dành
+cho query telemetry. Profile 256 MiB của Runtime cấp một session cho mỗi
+principal. Runtime có thể trả `busy` trong lúc session cũ chờ hết hạn
+5 giây. Connector giữ phiên vừa tạo và thử lại theo nhịp đọc.
+Wire, ACL, file config, IEC104 mapping và vòng đời
+archive giữ nguyên. Fixture stdin có thể yêu cầu mô phỏng lỗi lấy mẫu
+clock để kiểm lifecycle và quality qua chính tiến trình Connector.
+
+Native trên Ubuntu VMware đạt ba ca process Connector và IPC. Connector
+trả quality IEC104 `0x80` trong lúc mất clock, giữ INVALID khi chỉ có mẫu cũ
+và trả GOOD khi nhận sequence mới. Sau restart Runtime, cùng một Connector
+nhận epoch mới. Thiếu clock kéo dài thoát mã 1 sau bốn lần tạo lại client.
+Thay đổi time namespace thoát mã 1 ngay, không tạo lại client. Bộ query
+32/32 đạt, gồm peer đã xác thực gửi reply multipart lỗi. Bộ TimeClient
+9/9 đạt. [Bằng chứng native](../../build/evidence/review-b6-b7-20261212/native-evidence.tar.gz).

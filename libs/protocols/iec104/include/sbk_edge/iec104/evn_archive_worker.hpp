@@ -36,6 +36,7 @@ public:
         unsigned faults{};
         bool quota_observed{};
         std::optional<ArchiveLineage> lineage{};
+        bool record_limit_reached{};
     };
 
     explicit EvnArchiveWorker(Config config) : config_(std::move(config)), catalog_(config_.catalog_producer) {
@@ -82,7 +83,7 @@ public:
     [[nodiscard]] bool capture_due(Clock::time_point now) const noexcept override {
         // One producer honors this gate. Keep its previous sample until the
         // worker consumes it, including after a worker stall/process suspend.
-        return config_.record_live && running_.load() && now >= capture_due_ && !capture_.load();
+        return config_.record_live && running_.load() && !record_limit_reached_.load() && now >= capture_due_ && !capture_.load();
     }
 
     void capture(const northbound::EvnProjection& snapshot, Clock::time_point now) override {
@@ -98,7 +99,7 @@ public:
 
     [[nodiscard]] Report report() const {
         const auto view = state_.load();
-        return {view ? *view : iec104::ArchiveState{}, faults_.load(), quota_observed_.load(), lineage_};
+        return {view ? *view : iec104::ArchiveState{}, faults_.load(), quota_observed_.load(), lineage_, record_limit_reached_.load()};
     }
 
 private:
@@ -110,9 +111,17 @@ private:
     }
 
     bool maintain(std::span<const Sample> batch, std::uint64_t before) {
-        const auto result = store_.append(batch, before);
+        bool record_limit = false;
+        const auto result = store_.append(batch, before, &record_limit);
         if (result == Error::quota) { quota_observed_ = true; }
+        if (record_limit) {
+            // Keep the bounded uncommitted batch. The verified catalog and
+            // persisted records remain available for readers and replay.
+            record_limit_reached_ = true;
+            return false;
+        }
         if (result != Error::none) { ++faults_; return false; }
+        if (!batch.empty()) { record_limit_reached_ = false; }
         return update_state();
     }
 
@@ -160,6 +169,7 @@ private:
                 const auto kept = std::remove_if(batch.begin(), batch.begin() + static_cast<std::ptrdiff_t>(queued),
                     [before](const Sample& sample) { return before && sample.utc_milliseconds < *before; });
                 queued = static_cast<std::size_t>(kept - batch.begin());
+                if (!queued) { record_limit_reached_ = false; }
                 if (queued && maintain(std::span(batch).first(queued), before.value_or(0))) {
                     queued = 0;
                     refresh_head();
@@ -191,6 +201,7 @@ private:
     std::atomic<std::uint64_t> receipt_{};
     std::atomic<unsigned> faults_{};
     std::atomic_bool quota_observed_{};
+    std::atomic_bool record_limit_reached_{};
     std::atomic_bool running_{};
     std::jthread worker_;
 };

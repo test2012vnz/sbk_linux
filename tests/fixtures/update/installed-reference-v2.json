@@ -1,0 +1,15 @@
+{
+  "format": "sbk.edge.installed-release",
+  "format_version": 2,
+  "revision": "1",
+  "slot": "rootfs-a",
+  "release_id": "sbk-edge-linux.fixture",
+  "manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "bundle_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "install_generation": "1",
+  "install_operation_id": "11111111111111111111111111111111",
+  "job_id": "22222222222222222222222222222222",
+  "archive_job": "33333333333333333333333333333333",
+  "bundle_bytes": "65536",
+  "components": [{"id": "manager", "path": "bin/sbk-edge-manager-config-lab"}]
+}

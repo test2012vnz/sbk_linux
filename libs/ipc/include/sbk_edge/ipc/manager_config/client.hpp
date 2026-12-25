@@ -24,6 +24,11 @@ struct ClientOptions {
     bool offer_storage_inventory{};
     bool offer_config_branches{};
     bool offer_source_maintenance{};
+    bool offer_polling_v2{};
+    bool offer_mx05_alarms{};
+    bool offer_network_observation{};
+    bool offer_wan_operation{};
+    bool offer_network_policy_proof{};
 };
 class Client final {
 public:

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -20,6 +21,10 @@ constexpr auto poll_period = 250ms;
 constexpr auto rpc_budget = 300ms;
 constexpr auto ipsec_readback_budget = 750ms;
 constexpr auto receipt_retry = 50ms;
+constexpr auto observation_period = 1s;
+constexpr auto observation_read_budget = 100ms;
+constexpr auto policy_read_budget = 600ms;
+constexpr auto observation_publish_budget = 120ms;
 constexpr auto clock_guard = std::chrono::nanoseconds(ipc::limits::age_guard_ns);
 
 enum class Stage { accept, running, report };
@@ -46,6 +51,7 @@ struct Work {
     ApplyResult result;
     std::future<ApplyResult> finished;
     std::future<bool> report_admission;
+    ipc::ProfileHash hardware{};
     std::stop_source cancel;
 };
 
@@ -126,7 +132,10 @@ public:
                 } else {
                     if (now >= next_poll_) { poll(now); }
                     const auto after_poll = Clock::now();
-                    if (work_ && live(after_poll)) { progress(after_poll); }
+                    if (live(after_poll)) {
+                        observe(after_poll);
+                        if (work_ && !observation_.valid() && live(Clock::now())) { progress(Clock::now()); }
+                    }
                 }
                 std::this_thread::sleep_for(10ms);
             }
@@ -186,6 +195,7 @@ private:
         }
         if (work_ && !matches_active(*incoming)) { fence(); return; }
         lease_.store(started + lease_period);
+        observed_owner_version_ = incoming->owner.apply == mc::ApplyPhase::applied ? incoming->owner.current : std::nullopt;
         if (!work_ && incoming->delivery) { admit(*incoming); }
     }
 
@@ -216,6 +226,7 @@ private:
             }
         }
         work_.emplace(delivery.key, std::move(plan));
+        work_->hardware = delivery.projection.hardware;
         next_receipt_ = Clock::now();
         if (!live(next_receipt_)) { fence(); }
     }
@@ -313,6 +324,11 @@ private:
                 result.undo.clear();
                 result.ipsec_undo.reset();
             }).get();
+            observed_delivery_ = work.key;
+            observed_policy_ = work.plan && std::holds_alternative<NetworkV2Plan>(*work.plan);
+            observed_hardware_ = work.hardware;
+        } else {
+            observed_delivery_.reset();
         }
         const auto event = applied ? ParticipantEventKind::applied : ParticipantEventKind::failed;
         notify(event, &work, work.result.restore);
@@ -322,9 +338,64 @@ private:
         if (!still_live) { fence(); }
     }
 
+    void observe(Clock::time_point now) {
+        const auto eligible = [&] {
+            return backend_.observes_ipv4() && observation_supported_ && !work_ &&
+                observed_delivery_ && observed_delivery_->version == observed_owner_version_;
+        };
+        if (observation_.valid()) {
+            if (observation_.wait_for(0ms) != std::future_status::ready) { return; }
+            try {
+                auto sample = observation_.get();
+                if (!eligible() || sample_delivery_ != observed_delivery_ ||
+                    observation_sequence_ == std::numeric_limits<std::uint64_t>::max()) { return; }
+                sample.version = observed_delivery_->version;
+                sample.hardware = observed_hardware_;
+                sample.sequence = ++observation_sequence_;
+                const auto deadline = std::min(Clock::now() + observation_publish_budget, lease_.load());
+                if (sample.policy && policy_proof_supported_) {
+                    const auto result = rpc_(mc::PublishNetworkPolicyProof{*session_, sample}, deadline, false);
+                    if (result.error != ipc::CodecError::unsupported_feature) { return; }
+                    policy_proof_supported_ = false;
+                }
+                sample.policy.reset();
+                const auto reply = rpc_(mc::PublishNetworkObservation{*session_, std::move(sample)}, deadline, false);
+                if (reply.error == ipc::CodecError::unsupported_feature) { observation_supported_ = false; }
+            } catch (...) {
+                // The last published observation expires independently of the apply coordinator.
+            }
+            return;
+        }
+        if (!eligible() || now < next_observation_) { return; }
+        next_observation_ = now + observation_period;
+        sample_delivery_ = observed_delivery_;
+        const bool check_policy = observed_policy_ && policy_proof_supported_;
+        const auto deadline = std::min(now + (check_policy ? policy_read_budget : observation_read_budget), lease_.load());
+        observation_ = worker_.post([this, deadline, delivery = *sample_delivery_, check_policy] {
+            const OperationWindow window{{}, deadline, &lease_, stop_};
+            auto sample = backend_.observe_ipv4(window);
+            if (check_policy && window.live()) {
+                if (const auto open = backend_.observe_policy(delivery.version, window)) {
+                    sample.policy = mc::NetworkPolicyProof{delivery.apply, *open};
+                }
+            }
+            return sample;
+        });
+    }
+
     void fence() {
         if (!session_ && !work_) { return; }
         lease_.store(Clock::time_point{});
+        if (observation_.valid()) {
+            observation_.wait();
+            observation_ = {};
+        }
+        observed_delivery_.reset();
+        sample_delivery_.reset();
+        observed_owner_version_.reset();
+        observation_sequence_ = 0;
+        observation_supported_ = true;
+        policy_proof_supported_ = true;
         const auto previous = std::exchange(session_, std::nullopt);
         auto restore = RestoreStatus::not_needed;
         if (work_) {
@@ -359,6 +430,14 @@ private:
     std::optional<mc::ParticipantSession> session_;
     std::optional<Work> work_;
     std::optional<mc::DeliveryKey> last_;
+    std::optional<mc::DeliveryKey> observed_delivery_, sample_delivery_;
+    std::optional<mc::Version> observed_owner_version_;
+    ipc::ProfileHash observed_hardware_{};
+    std::future<mc::NetworkObservation> observation_;
+    Clock::time_point next_observation_{};
+    std::uint64_t observation_sequence_{};
+    bool observation_supported_{true};
+    bool observed_policy_{}, policy_proof_supported_{true};
     Clock::time_point next_poll_{}, next_receipt_{};
     bool blocked_{};
     BackendExecutor worker_;

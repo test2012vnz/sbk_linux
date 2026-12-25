@@ -89,7 +89,8 @@ public:
     explicit Harness(std::filesystem::path external = {}, std::filesystem::path fixtures =
         std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/config/site",
         config::HardwareCapacityProfile capacity = config::HardwareCapacityProfile::standard)
-        : root(external.empty() ? scratch.path : std::move(external)) {
+        : scratch(external.empty() ? std::optional<file_test::TempRoot>(std::in_place) : std::nullopt),
+          root(scratch ? scratch->path : std::move(external)) {
         auto loaded = config::HardwareConfigLoader{capacity}.load_profile_text(file_test::get(fixtures / "lab-2eth.hardware.json"));
         if (!loaded.valid()) { throw std::runtime_error("hardware fixture failed"); }
         hardware = std::move(loaded.profile);
@@ -97,12 +98,17 @@ public:
         network = Json::parse(file_test::get(fixtures / "network-2eth.json"));
     }
     ~Harness() { stop(); }
-    void make_owner() {
-        auto store = std::make_unique<storage::FileConfigStore>(std::make_unique<file_test::FaultFiles>(file_test::files(root), faults));
+    void make_owner(std::unique_ptr<storage::FileConfigStore> store = {}, std::string binding = "local",
+        std::shared_ptr<const OwnerAuthority> owner_authority = {},
+        std::shared_ptr<OwnerCompletionObserver> completion_observer = {}) {
+        if (!store) {
+            store = std::make_unique<storage::FileConfigStore>(std::make_unique<file_test::FaultFiles>(file_test::files(root), faults));
+        }
         std::unique_ptr<OwnerIdentitySource> source;
         if (!real_identities) { source = std::make_unique<CounterIds>(ids); }
-        owner = std::make_shared<ConfigOwner>(std::move(store), hardware, authority, resources,
-            OwnerOptions{"local", reset_environment, allow_network_v2_lab,branches}, std::move(source));
+        owner = std::make_shared<ConfigOwner>(std::move(store), hardware, owner_authority ? std::move(owner_authority) : authority, resources,
+            OwnerOptions{std::move(binding), reset_environment, allow_network_v2_lab,branches,
+                std::move(completion_observer), cow_wan_write}, std::move(source));
     }
     void start() {
         if (!owner) { make_owner(); }
@@ -168,7 +174,7 @@ public:
         const ApplyReceipt receipt{envelope.manager_instance(), envelope.apply_id(), envelope.version(), envelope.participant(), envelope.session_epoch(), sequence, outcome};
         auto r = request(OwnerAction::receive_receipt, 100 + static_cast<unsigned>(envelope.participant()), peer(envelope.participant())); r.receipt = &receipt; return call(r);
     }
-    file_test::TempRoot scratch;
+    std::optional<file_test::TempRoot> scratch;
     std::filesystem::path root;
     std::shared_ptr<const domain::HardwareProfile> hardware;
     std::shared_ptr<LabAuthority> authority = std::make_shared<LabAuthority>();
@@ -181,6 +187,7 @@ public:
     bool allow_network_v2_lab{};
     std::shared_ptr<const ResetEnvironment> reset_environment;
     std::shared_ptr<ConfigBranchPrepare> branches{};
+    std::optional<CowWanWriteAdmission> cow_wan_write;
 };
 struct BoundaryStop {
     Harness& harness;

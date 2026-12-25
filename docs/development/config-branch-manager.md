@@ -94,6 +94,74 @@ cho receipt/selection cùng toàn job chưa có. Recovery byte-floor của physi
 copy không được gọi là reservation cho registry root khác. Phải giải quyết tại
 đợt install/selection tích hợp trước chốt full reservation gate.
 
+## Rollover registry v3
+
+Manager kiểm quota trước khi ghi `hold_source`. Với registry đủ bốn job,
+hold mới trả `capacity` trước khi đổi bytes trên đĩa. Hold đang có vẫn
+được xử lý qua đường retry/release đúng scope.
+
+Khi reservation B8 LAB có `manager_startup`, Root có thể trả kết quả hết
+quota sớm từ registry Manager. Root pin plan và cấu hình startup, kiểm
+scope metadata và kho B8, rồi đọc quota dưới `owner.lock`. Đường này vẫn
+nhận diện đúng hold hiện có và thực hiện các kiểm tra reservation thông
+thường khi còn chỗ. Nó cho phép tách kết quả hết quota khỏi kiểm tra
+journal cài đặt của một job mới dừng ở prepare.
+
+Registry v3 giữ hai receipt của slot được chọn trong `jobs`. Trường
+`lineage_anchors` cho phép dùng chúng làm gốc xác minh khi một tổ tiên
+đã được thu hồi. Receipt, plan, phiên bản config và reset epoch được
+giữ nguyên. Registry v1/v2 tiếp tục được đọc. V3 giữ tập thư mục
+đang thu hồi, SHA checkpoint Root, SHA selection và identity kho dưới
+cùng transaction. Chỉ Manager UID được cập nhật registry và thư mục
+branch. Manager xác minh lại namespace của từng kho config trước khi
+commit và chặn hold mới cho tới khi đã sync và thu hồi xong.
+
+Stage của rollover dùng tên gắn digest với cả preimage và nội dung sắp
+commit. Sau gián đoạn trước rename, retry chỉ dọn stage đúng payload rồi
+ghi lại. Sau rename, v3 mở lại được hai branch đã chọn trong lúc tiếp tục
+thu hồi. Stage không liên quan, lock đang dùng, reset/hold đang hoạt động
+và inode thay đều làm lệnh dừng. [Vòng đời thư mục](config-branch-directory-factory.md#thu-hồi-branch-theo-checkpoint).
+
+Checkpoint ARM64 ngày 05/12/2026 đã giữ note v3 sau strip trong ba bundle
+LAB current/fallback/candidate. Probe native xác minh cặp đã ký, giữ
+reference khi đổi vai trò slot và từ chối fallback thiếu riêng note v3.
+Bản sao executable của probe có quyền private và SHA khớp ảnh đã ký.
+[Evidence](../../build/evidence/native-arm64-rl09-manager-v3/report.json).
+
+Lượt ASan/UBSan kế tiếp trên VMware kiểm cùng source bằng ba executable
+link cả hai runtime, bật leak detection và halt-on-error. Toàn bộ 155 ca
+đã chọn đều đạt, gồm 77 Manager branch/activation IPC, 24 registry và 54
+Root/journal. Ba ca ngắt rollover vẫn mở lại được hai branch giữ và prepare
+job thứ năm. Kiểm sanitizer dùng fixture native trên ext4.
+[Evidence sanitizer](../../build/evidence/native-cow-manager-rollover-asan/report.json).
+
+## Bảo toàn các bản lưu khác nhau khi rollover
+
+Regression native của job thứ năm được mở rộng ngày 06/12/2026 trong phạm vi
+Manager rollover đã duyệt. Sau mỗi fork, `FileConfigStore::commit_audited`
+ghi payload riêng vào branch trước khi branch đó trở thành source tiếp theo.
+Hai branch được giữ do đó có cả payload và version khác nhau, gồm các bản
+lưu sau initial version của selection. Khi mở lại qua Manager startup, test
+đối chiếu version hiện tại, hardware profile digest, content digest và toàn
+bộ tài liệu của đúng branch, trước và sau recovery/prepare job thứ năm.
+
+Cả ba điểm ngắt process cũ được giữ: registry stage, sau replace trước sync
+parent, và sau detach thư mục retired. Job thứ năm phải kế thừa bản lưu mới
+nhất của source; một commit mới trên target thứ năm không được đổi dữ liệu
+của hai branch đang giữ. Đây là fixture filesystem/Manager startup native
+với boot authority LAB hiện có, không chứng minh boot A/B, Runtime/Connector
+stores, credential hoặc health thật. Không đổi runtime contract, schema hay
+đường đọc registry v1/v2/v3.
+
+Incremental native trên Ubuntu 22.04 VMware đạt hai bước build và **19/19**
+ca trong 1,942 giây: 3 rollover process cuts, 6 directory, 7 startup và
+3 held-startup. Test source SHA-256
+`922510a35564885dcd9569a0e977eb8bb8ffb8b083bb53cd105dd1a6f9f40466`
+khớp mirror đã chạy. Fixture ext4 đã dọn; giữ cache Debug cho lượt tiếp theo.
+[Báo cáo](../../build/evidence/native-cow-saved-data-rollover/report.json)
+và XML/log cùng thư mục lưu kết quả thực tế. Không chạy QEMU, sanitizer,
+full matrix hoặc CI mới cho thay đổi chỉ mở rộng regression này.
+
 ## Factory reset
 
 Khi opted-in, trước source purge phải persist barrier pin operation/expected/
@@ -148,3 +216,81 @@ lease; barrier/counter qua restart và dùng lại epoch không hồi sinh job c
 No production writer-floor implementation, no IPC/boot/QEMU mới; partial
 preparing root chưa có reconcile an toàn, coordinated receipt reservation,
 selected/retained branch reset/GC còn mở. Chưa commit/push/CI mới.
+
+## B8 · Thu hồi job OTA chưa phát effect
+
+Trong composition native bật B8, Root và Manager dùng cùng kho riêng
+`BranchAbandonmentIndex` trên filesystem có khóa owner. Root đọc selection
+của hai slot, install context, ledger và Root job records. Thành phần
+`BranchAbandonmentSources` phải giữ lease của các owner liên quan và chứng
+minh job đã kết thúc trước dispatch. Nó kiểm cả boot/trial/last-good,
+installed reference, archive/draft, reader và phần việc OTA còn mở. Thiếu
+nguồn, reader cũ, reset đang chạy, source hold hoặc còn tham chiếu thì giữ
+job. Xác minh lại context, selection và digest bằng chứng trước khi Root
+trao permit nội bộ, trong cùng deadline và stop token.
+
+1. Manager lưu pin container, khóa và thư mục đích theo inode lúc tạo đích,
+   trước copy. Nếu crash trong lúc ghi pin, `recover()` chỉ settle pin từ
+   đúng digest hai trạng thái, prefix đã ghi và đích đang khóa. Nếu mất tiến
+   trình trước khi có pin hoặc stage kiểm được và vẫn còn đích, hệ thống
+   giữ nguyên thư mục đó để đối chiếu.
+2. Root commit dấu hủy ràng buộc registry, revision, reset, job, plan và
+   digest bằng chứng. Manager kiểm lại nguồn, entry chính xác và receipt
+   `prepared` nếu còn đích. Thư mục đã ghim được đổi tên sang `.retiring`,
+   dọn dưới khóa rồi sync theo cơ chế rollover. Nếu đích vắng, Manager xác
+   minh cả tên gốc lẫn tên `.retiring` dưới khóa container.
+3. Manager chỉ bỏ entry bằng CAS sau khi xác minh đích đã vắng. Khi mở
+   lại, đối chiếu đúng revision hoặc revision kế tiếp đã bỏ entry. Giữ
+   chặn cấp mới đến khi ghi xong trạng thái hoàn tất. Replay theo job ID,
+   operation ID hoặc target branch cũ bị chặn qua restart. Job đã cài vẫn
+   theo rollover và checkpoint retirement.
+
+Mỗi registry giữ giới hạn bốn job. Kho riêng dùng `index.json` format v1,
+giữ tối đa bốn pin cho job đang tồn tại và 32 dấu hủy. Khi đủ 32 dấu hủy,
+B8 trả `capacity`. Việc dọn dấu hủy cần cutoff bền vững bảo đảm chống replay.
+Kho riêng chỉ được mở bởi composition đã bật, còn codec registry v1–v3 và
+IPC duy trì phiên bản hiện hành.
+
+CP2 native dùng các owner filesystem thật cho selection, install context,
+Root job record, registry và branch. Boot, archive, effect và khả năng
+reader được mô phỏng qua `BranchAbandonmentSources`. B8 vẫn chưa bật trong
+OTA triển khai. Việc bật cần nối các nguồn này và xác minh cả hai reader
+đã ký giữ được fence qua rollback. [Kế hoạch và ca kiểm](b8-ota-branch-abandonment-plan.md).
+
+CP3 đã bổ sung lệnh quan sát nguồn `--inspect-b8-sources` cho trial helper
+LAB, dùng actual preimage của reservation, NOR/last-good và archive pin.
+Đường này chỉ đọc, báo riêng cặp reader Root/Manager và cổng archive.
+Startup và thu hồi vẫn cần transaction đóng grant trước effect và kiểm qua
+hai slot. [Kế hoạch và trạng thái CP3](b8-ota-branch-abandonment-cp3-plan.md).
+
+Trong composition native, `run_pre_effect` ghi dấu hủy v2 trước khi đóng
+hai reservation Root theo pin vật lý. Manager xóa source hold của đúng
+job cùng lần CAS bỏ entry. Source hold tiếp tục chặn thay đổi nếu Root còn
+reservation hoặc thu hồi dừng giữa chừng. Root ghi hoàn tất sau khi đối
+chiếu revision và trạng thái Manager đã commit. Readback journal và signed
+startup trên QEMU vẫn cần nghiệm thu trước khi bật chức năng.
+
+Trial helper LAB có đường đóng với receipt hủy trước dispatch của Supervisor.
+Root chuyển bước dọn branch và commit registry cho worker tách UID/GID.
+Root giữ lease, kiểm peer, preimage NOR và trạng thái registry sau khi
+worker đã kết thúc. Manager startup kiểm cùng kho fence trước khi hạ quyền.
+Đường prepare qua broker còn cần cách ghi exact inode từ đúng worker vào
+kho Root trước khi ký reader B8. [Checkpoint CP3](b8-ota-branch-abandonment-cp3-plan.md#bằng-chứng-native-cho-lệnh-đóng-và-startup).
+
+Root kiểm toàn bộ ledger đã finalize theo chuỗi context/selection hiện hành
+trước khi đóng reservation. Ledger đã publish trước đó vẫn được tính đúng
+khi đã qua slot kế tiếp, bằng replay đúng transition và hash preimage.
+Giữ toàn bộ ledger lịch sử và chỉ xử lý hai reservation của job hủy.
+[Kiểm thử lịch sử](b8-ota-branch-abandonment-cp3-plan.md#lịch-sử-ba-job-và-một-reservation-chờ-đóng).
+
+Với LAB bật B8, Manager đưa inode thư mục vừa mở qua kênh riêng sau khi
+hạ quyền. Root ghim và tự xác minh registry, hold, các khóa và thư mục
+trước khi ghi index. Manager kiểm ACK và đo lại đích trước khi chép.
+Recovery từ pin đã commit phân biệt thư mục rỗng đúng inode với thư mục
+đã viết dữ liệu cần kiểm exact bytes. [B8 prepare](b8-ota-branch-abandonment-cp3-plan.md#ghi-pin-từ-manager-qua-tiến-trình-root).
+
+Signed QEMU đã kiểm cả bốn inode ở job B1 thực với UID/GID Manager 21001.
+Sau rollback B → A0, index B8 và registry đọc offline giữ nguyên. Ca
+reader này dùng pin prepare đang tồn tại. Nghiệm thu dấu hủy và chống
+replay qua rollback là bước CP3 tiếp theo.
+[Kết quả B1 → A0](b8-ota-branch-abandonment-cp3-plan.md#rollback-reader-đã-ký-b1--a0).
