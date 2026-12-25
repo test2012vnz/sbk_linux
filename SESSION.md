@@ -8,6 +8,17 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~MX07~~ · Đã chốt spike Fleet Desired/Reported, Template & Config Job trên Ubuntu VMware
+
+Đã duyệt và hoàn tất spike `MX07` (GAP08 / `MKT-T07`) ngày 25/12/2026.
+- **CP0 đạt:** rà `config-backup-v1.schema.json` và `profile_hash.cpp`; chốt allowlist section (`site`, `storage`, `polling`, `alerts`, `control_policy`), denylist cứng chặn mọi trường identity/hardware/secret, canonical SHA-256, CAS revision+hash và vòng đời config job tách khỏi OTA.
+- **CP1 & chốt spike đạt trên Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):** tạo `sbk::edge::fleet_config` (`libs/config/include/sbk_edge/config/fleet_config.hpp`, `libs/config/src/fleet_config.cpp`) và `tests/unit/config/fleet_config_test.cpp` (4 nhóm ca `MKT-T07`).
+  - Kết quả: Debug **4/4** (0,02 s), ASan/UBSan **4/4** (0,08 s), Release **4/4** (0,02 s).
+  - Đã viết đặc tả và estimate GAP08 P1 (**11–14 ngày công**), gạch ngang `~~MX07~~` trên roadmap, đối chiếu SHA-256 Windows ↔ VMware và xóa sạch `/dev/shm/mx07-work` cùng scratch Windows.
+- **Trạng thái commit/CI:** đã commit local trên `main` (chưa push/CI). Kênh truyền backend thật, lưu bền receipt/high-water qua reboot và canary rollout thuộc triển khai GAP08 P1.
+[Đặc tả & estimate](docs/development/mx07-fleet-config-design.md) ·
+[Bằng chứng](build/evidence/mx07-fleet-config-vmware/report.md).
+
 ## ~~MX04~~ · Đã chốt spike Q/PF tại PCC và phối hợp P/Q trên Ubuntu VMware
 
 Đã duyệt và hoàn tất spike `MX04` (GAP04 / `MKT-T04`) ngày 25/12/2026.
