@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## RL02 · Đã đóng phần mềm state machine OTA và test backend trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm `RL02` (`8 SP`, Story back-end) ngày 25/12/2026 trong `libs/update/` (`sbk::edge::update_state`).
+- **Triển khai:** `OtaStateMachine` (`state_machine.{hpp,cpp}`) đơn chủ sở hữu nối `idle -> offered -> downloading -> verified -> preflight_passed -> waiting_maintenance -> installing -> pending_reboot -> boot_trial -> confirmed/rollback -> reported`, cộng `deferred`/`cancelled`/`failed`. Idempotency theo `idempotency_key` (replay, conflict, `busy_other_job_active`, còn replay sau `reset_to_idle` và sau reboot), chặn hủy từ lúc `installing`, mọi lỗi tải/xác minh/preflight/cài giữ `active_slot == last_good_slot`, health gate bỏ qua thiết bị hiện trường và WAN/VPN offline, boot attempts/fallback bootloader dẫn tới `rollback`. Persistence JSON `schema_version: 1` + `state_sha256` (`CRYPTO_memcmp`); mọi sửa một byte và mọi bản cắt cụt đều bị từ chối. Mutex nội bộ cho đọc `snapshot()`/`export_state_json()` đồng thời. Bộ test `tests/unit/update/rl02_state_machine_test.cpp` (`sbk-edge-ota-rl02-tests`, nhãn `rl02;ota_trial;concurrency`, 9 ca) gồm tích hợp `FileTrialBackend` + `ConfirmationOwner` thật cho cả nhánh xác nhận và rollback.
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`, 0 data race) và Release đều **9/9** `rl02`; hồi quy `ota_trial` (127 ở Debug, 126 ở ba biến thể còn lại do ca Python `ota-update-process` chỉ chạy ở Debug), `rl06` 4/4, `rl08` 3/3, `ota_deployment` 11/11; 0 warning first-party; build `production` của `sbk_edge_update_state` đạt. SHA-256 5/5 tệp khớp, đã xóa `/dev/shm/rl02-work` (`VMWARE_RL02_CLEANED`) và scratch Windows.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). **Boot confirmation thật trên bootloader/RAUC của Horus thuộc HIL, chưa chạy.** Runtime chưa gọi state machine, chưa lưu JSON xuống đĩa bằng `DurableFiles`, chưa báo cáo job lên MQTT/Web. `stage_entered_at_ms` của phiên trước chỉ mang tính thông tin sau reboot. Nhãn của các target khác dùng `gtest_discover_tests(... LABELS "a;b")` vẫn chỉ giữ nhãn đầu.
+[Đặc tả kỹ thuật](docs/development/rl02-ota-state-machine.md) ·
+[Bằng chứng](build/evidence/rl02-state-machine-vmware/report.md).
+
 ## OP04 · Đã đóng phần mềm back-end account/session/role, ma trận quyền ghi, đổi credential và xác minh TLS keypair trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm back-end `OP04` (`8 SP`) ngày 25/12/2026 trong `sbk::edge::web_auth`.
