@@ -8,6 +8,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 #include "strict_json.hpp"
@@ -55,17 +56,69 @@ Digest token_digest(std::string_view token) {
     }
     return value;
 }
+std::string hex_encode(const unsigned char* data, std::size_t size) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(size * 2);
+    for (std::size_t i = 0; i < size; ++i) { text.push_back(digits[data[i] >> 4U]); text.push_back(digits[data[i] & 15U]); }
+    return text;
+}
+bool known_role(std::string_view role) {
+    return role == "viewer" || role == "operator" || role == "admin" || role == "restricted";
+}
+// Mật khẩu mới: 12..128 byte, không có ký tự điều khiển.
+bool valid_password_text(std::string_view value) {
+    return value.size() >= 12 && value.size() <= 128 && std::none_of(value.begin(), value.end(), [](char c) {
+        const auto u = static_cast<unsigned char>(c);
+        return u < 0x20U || u == 0x7FU;
+    });
+}
+constexpr int kPbkdf2Iterations = 600000;
+bool pbkdf2(std::string_view password, const std::array<unsigned char, 16>& salt, Digest& out) {
+    return PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()), salt.data(),
+        static_cast<int>(salt.size()), kPbkdf2Iterations, EVP_sha256(), static_cast<int>(out.size()), out.data()) == 1;
+}
 bool token_shape(std::string_view token) {
     return token.size() == 64 && std::all_of(token.begin(), token.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 }  // namespace
 
+bool role_allows_access(std::string_view role, SessionAccess access) noexcept {
+    if (role == "admin") {
+        switch (access) {
+            case SessionAccess::read: case SessionAccess::ota_upload: case SessionAccess::alarm_read:
+            case SessionAccess::alarm_ack: case SessionAccess::wan_write: case SessionAccess::config_backup:
+            case SessionAccess::config_write: case SessionAccess::control_write:
+            case SessionAccess::account_admin: case SessionAccess::password_change:
+                return true;
+        }
+        return false;
+    }
+    if (role == "operator") {
+        return access == SessionAccess::read || access == SessionAccess::alarm_read ||
+               access == SessionAccess::password_change || access == SessionAccess::alarm_ack ||
+               access == SessionAccess::control_write;
+    }
+    if (role == "viewer") {
+        return access == SessionAccess::read || access == SessionAccess::alarm_read ||
+               access == SessionAccess::password_change;
+    }
+    return false;  // restricted, rỗng hoặc role lạ
+}
+
 class SessionAuthority::Impl {
 public:
-    struct Account { std::string user, role; std::array<unsigned char, 16> salt; Digest hash; bool disabled{}; };
+    using Salt = std::array<unsigned char, 16>;
+    struct Account {
+        std::string user, role;
+        Salt salt;
+        Digest hash;
+        bool disabled{};
+        std::uint64_t credential_version{};  // tăng mỗi khi đổi mật khẩu/role/khóa: chống TOCTOU ngoài lock
+    };
     struct Session {
         std::string user;
-        bool read{}, ota_upload{}, alarm_ack{};
+        std::string role;
         Clock::time_point issued, last;
         double credits{2};
         Clock::time_point rate;
@@ -91,6 +144,9 @@ public:
     SupportSessionPolicy support_policy{};
     std::deque<SupportAuditEntry> support_audit;
     std::uint64_t audit_seq{};
+    AccountPolicy account_policy{};
+    std::deque<AccountAuditEntry> account_audit;
+    std::uint64_t account_audit_seq{};
     std::mutex mutex;
     double login_credits{4};
     Clock::time_point login_rate{Clock::now()};
@@ -106,7 +162,7 @@ public:
             if (!item.is_object() || item.size() != 5 || !item.at("disabled").is_boolean()) { throw std::runtime_error("web_auth_invalid"); }
             Account account{item.at("id").get<std::string>(), item.at("role").get<std::string>(),
                 unhex<16>(item.at("salt_hex").get<std::string>()), unhex<32>(item.at("password_hash_hex").get<std::string>()), item.at("disabled").get<bool>()};
-            if (!identifier(account.user) || (account.role != "viewer" && account.role != "operator" && account.role != "admin" && account.role != "restricted") ||
+            if (!identifier(account.user) || !known_role(account.role) ||
                 std::any_of(accounts.begin(), accounts.end(), [&](const auto& a) { return a.user == account.user || a.salt == account.salt; })) {
                 throw std::runtime_error("web_auth_invalid");
             }
@@ -115,7 +171,9 @@ public:
     }
 
     bool expired(const Session& s, Clock::time_point now) const {
-        return now < s.issued || now < s.last || now - s.issued >= ttl || now - s.last >= idle;
+        // `now` do mỗi request tự đọc trước khi vào lock nên có thể cũ hơn `last` do request đồng thời
+        // ghi: lệch đó không được hủy phiên (chỉ `now < issued` mới là bất thường thật sự).
+        return now < s.issued || now - s.issued >= ttl || now - s.last >= idle;
     }
 
     bool support_expired(const SupportSession& s, Clock::time_point now) const {
@@ -184,7 +242,7 @@ public:
             sessions.erase(found);
             return std::nullopt;
         }
-        if (!found->second.ota_upload) {  // admin role flag
+        if (found->second.role != "admin") {
             return std::nullopt;
         }
         return found->second.user;
@@ -195,21 +253,85 @@ public:
         if (found == sessions.end()) { return {}; }
         if (expired(found->second, now)) { sessions.erase(found); return {}; }
         auto& session = found->second;
-        if (!session.read || ((access == SessionAccess::ota_upload || access == SessionAccess::wan_write) && !session.ota_upload) ||
-            (access == SessionAccess::alarm_ack && !session.alarm_ack) ||
+        if (!role_allows_access(session.role, access) ||
             (access == SessionAccess::config_backup && session.backup_session.empty())) { return {ReadPermission::forbidden}; }
         if (consume_rate) {
-            if (now < session.rate) { return {}; }
-            session.credits = std::min(2.0, session.credits + std::chrono::duration<double>(now - session.rate).count() * 2);
-            session.rate = now;
+            // Request đồng thời có `now` cũ hơn lần ghi gần nhất được coi là cùng thời điểm (không hủy phiên).
+            const auto at = std::max(now, session.rate);
+            session.credits = std::min(2.0, session.credits + std::chrono::duration<double>(at - session.rate).count() * 2);
+            session.rate = at;
             if (session.credits < 1) { return {ReadPermission::rate_limited}; }
             session.credits -= 1;
-            if (access != SessionAccess::alarm_ack) { session.last = now; }
+            if (access != SessionAccess::alarm_ack) { session.last = std::max(session.last, now); }
         }
         const auto backup = access == SessionAccess::config_backup;
-        return {ReadPermission::allowed, (access == SessionAccess::alarm_ack || access == SessionAccess::wan_write || backup) ? session.user : std::string{},
-            std::min(session.issued + ttl, session.last + idle), session.alarm_ack,
+        return {ReadPermission::allowed, is_write_access(access) ? session.user : std::string{},
+            std::min(session.issued + ttl, session.last + idle), role_allows_access(session.role, SessionAccess::alarm_ack),
             backup ? session.backup_session : std::string{}, false};
+    }
+
+    // --- OP04 helpers (gọi khi đang giữ mutex) ---
+    Account* find_account_locked(std::string_view user) {
+        const auto it = std::find_if(accounts.begin(), accounts.end(), [&](const auto& a) { return a.user == user; });
+        return it == accounts.end() ? nullptr : &*it;
+    }
+
+    std::size_t active_admin_count_locked() const {
+        return static_cast<std::size_t>(std::count_if(accounts.begin(), accounts.end(),
+            [](const auto& a) { return a.role == "admin" && !a.disabled; }));
+    }
+
+    void revoke_user_sessions_locked(std::string_view user) {
+        std::erase_if(sessions, [&](const auto& entry) { return entry.second.user == user; });
+    }
+
+    bool salt_in_use_locked(const Salt& salt) const {
+        return std::any_of(accounts.begin(), accounts.end(), [&](const auto& a) { return a.salt == salt; });
+    }
+
+    void append_account_audit_locked(AccountAuditKind kind, std::string_view actor, std::string_view target,
+                                     AccessZone zone, Clock::time_point at, std::string_view detail) {
+        if (account_policy.max_audit_entries == 0) { return; }
+        while (account_audit.size() >= account_policy.max_audit_entries) { account_audit.pop_front(); }
+        account_audit.push_back(AccountAuditEntry{++account_audit_seq, kind, std::string(actor), std::string(target),
+            zone, at, std::string(detail)});
+    }
+
+    // Phiên cục bộ còn hạn của `token` (xóa nếu hết hạn); nullptr nếu không có.
+    Session* local_session_locked(const Digest& key, Clock::time_point now) {
+        const auto found = sessions.find(key);
+        if (found == sessions.end()) { return nullptr; }
+        if (expired(found->second, now)) { sessions.erase(found); return nullptr; }
+        return &found->second;
+    }
+
+    // Kiểm tra caller là admin cục bộ trên local_lan cho API quản trị tài khoản.
+    // Trả tên admin, hoặc nullopt kèm 403. Chỉ ghi audit khi biết rõ danh tính bị từ chối.
+    std::optional<std::string> require_admin_locked(std::string_view token, AccessZone zone, Clock::time_point now,
+                                                    std::string_view operation) {
+        if (!token_shape(token)) { return std::nullopt; }
+        const auto key = token_digest(token);
+        if (support_sessions.contains(key)) {
+            append_account_audit_locked(AccountAuditKind::operation_denied, "support_session", "", zone, now,
+                std::string(operation) + ":support_session_forbidden");
+            return std::nullopt;
+        }
+        const Session* session = local_session_locked(key, now);
+        if (session == nullptr) { return std::nullopt; }
+        if (zone != AccessZone::local_lan || !role_allows_access(session->role, SessionAccess::account_admin)) {
+            append_account_audit_locked(AccountAuditKind::operation_denied, session->user, "", zone, now,
+                std::string(operation) + (zone != AccessZone::local_lan ? ":local_lan_required" : ":admin_required"));
+            return std::nullopt;
+        }
+        return session->user;
+    }
+
+    // Phát hành phiên mới cho `account` (đã giữ lock). Trả token.
+    std::string issue_session_locked(const Account& account, Clock::time_point now) {
+        auto token = new_token();
+        auto backup_session = account.role == "admin" ? new_token().substr(0, 32) : std::string{};
+        sessions.emplace(token_digest(token), Session{account.user, account.role, now, now, 2, now, std::move(backup_session)});
+        return token;
     }
 };
 
@@ -230,25 +352,35 @@ bool SessionAuthority::admit_login(Clock::time_point now) {
 LoginResult SessionAuthority::login(std::string_view user, std::string_view password, Clock::time_point deadline) {
     if (Clock::now() >= deadline) { return {504, {}, "request_deadline"}; }
     if (!identifier(user) || password.size() < 12 || password.size() > 128) { return {}; }
-    const auto found = std::find_if(impl_->accounts.begin(), impl_->accounts.end(), [&](const auto& a) { return a.user == user; });
-    const auto& account = found == impl_->accounts.end() ? impl_->accounts.front() : *found;
+    // Chụp snapshot tài khoản dưới lock, chạy PBKDF2 ngoài lock, rồi kiểm lại trước khi cấp phiên.
+    Impl::Account snapshot{};
+    bool known = false;
+    {
+        std::lock_guard lock(impl_->mutex);
+        const auto* account = impl_->find_account_locked(user);
+        known = account != nullptr;
+        snapshot = known ? *account : impl_->accounts.front();  // tài khoản giả để cân bằng thời gian
+    }
     Digest hash{};
-    const auto computed = PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()), account.salt.data(),
-        static_cast<int>(account.salt.size()), 600000, EVP_sha256(), static_cast<int>(hash.size()), hash.data());
-    const bool correct = computed == 1 && CRYPTO_memcmp(hash.data(), account.hash.data(), hash.size()) == 0;
+    const bool computed = pbkdf2(password, snapshot.salt, hash);
+    const bool correct = computed && CRYPTO_memcmp(hash.data(), snapshot.hash.data(), hash.size()) == 0;
     OPENSSL_cleanse(hash.data(), hash.size());
-    if (computed != 1) { return {500, {}, "internal_error"}; }
-    if (!correct || found == impl_->accounts.end() || account.disabled) { return {}; }
+    if (!computed) { return {500, {}, "internal_error"}; }
+    if (!correct || !known || snapshot.disabled) { return {}; }
     auto token = new_token();
-    auto backup_session = account.role == "admin" ? new_token().substr(0, 32) : std::string{};
+    auto backup_session = snapshot.role == "admin" ? new_token().substr(0, 32) : std::string{};
     const auto key = token_digest(token);
     const auto now = Clock::now();
     if (now >= deadline) { return {504, {}, "request_deadline"}; }
     std::lock_guard lock(impl_->mutex);
-    std::erase_if(impl_->sessions, [&](const auto& entry) { return entry.second.user == account.user || impl_->expired(entry.second, now); });
+    const auto* current = impl_->find_account_locked(snapshot.user);
+    if (current == nullptr || current->disabled || current->credential_version != snapshot.credential_version ||
+        current->role != snapshot.role) {
+        return {};  // đổi mật khẩu/role/khóa trong lúc đang băm: không cấp phiên
+    }
+    std::erase_if(impl_->sessions, [&](const auto& entry) { return entry.second.user == snapshot.user || impl_->expired(entry.second, now); });
     if (impl_->sessions.size() >= 16) { return {429, {}, "rate_limited"}; }
-    impl_->sessions.emplace(key, Impl::Session{account.user, account.role != "restricted", account.role == "admin",
-        account.role == "admin" || account.role == "operator", now, now, 2, now, std::move(backup_session)});
+    impl_->sessions.emplace(key, Impl::Session{snapshot.user, snapshot.role, now, now, 2, now, std::move(backup_session)});
     return {200, std::move(token), nullptr};
 }
 
@@ -520,6 +652,233 @@ std::vector<SessionAuthority::SupportSessionInfo> SessionAuthority::list_support
 std::vector<SessionAuthority::SupportAuditEntry> SessionAuthority::support_audit_log() const {
     std::lock_guard lock(impl_->mutex);
     return {impl_->support_audit.begin(), impl_->support_audit.end()};
+}
+
+// ---------------------------------------------------------------------------------------------
+// OP04: vòng đời tài khoản và đổi credential. PBKDF2 luôn chạy NGOÀI lock; mỗi thao tác chụp
+// credential_version dưới lock, băm ngoài lock rồi kiểm lại trước khi commit (409 nếu đã đổi).
+// ---------------------------------------------------------------------------------------------
+
+PasswordChangeResult SessionAuthority::change_password(
+    std::string_view token, AccessZone caller_zone, std::string_view current_password,
+    std::string_view new_password, Clock::time_point now, Clock::time_point deadline) {
+    if (!token_shape(token)) { return {401, {}, "unauthenticated"}; }
+    const auto key = token_digest(token);
+    Impl::Account snapshot{};
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (impl_->support_sessions.contains(key)) {
+            impl_->append_account_audit_locked(AccountAuditKind::operation_denied, "support_session", "", caller_zone,
+                now, "password_change:support_session_forbidden");
+            return {403, {}, "support_session_forbidden"};
+        }
+        const auto* session = impl_->local_session_locked(key, now);
+        if (session == nullptr) { return {401, {}, "unauthenticated"}; }
+        if (caller_zone != AccessZone::local_lan) {
+            impl_->append_account_audit_locked(AccountAuditKind::operation_denied, session->user, session->user,
+                caller_zone, now, "password_change:local_lan_required");
+            return {403, {}, "local_lan_required"};
+        }
+        const auto* account = impl_->find_account_locked(session->user);
+        if (account == nullptr || account->disabled) { return {401, {}, "unauthenticated"}; }
+        if (!role_allows_access(account->role, SessionAccess::password_change)) {
+            impl_->append_account_audit_locked(AccountAuditKind::operation_denied, account->user, account->user,
+                caller_zone, now, "password_change:role_forbidden");
+            return {403, {}, "role_forbidden"};
+        }
+        snapshot = *account;
+    }
+    if (now >= deadline) { return {504, {}, "request_deadline"}; }
+    if (!valid_password_text(new_password)) { return {400, {}, "invalid_new_password"}; }
+    if (new_password == current_password) { return {400, {}, "password_unchanged"}; }
+
+    bool current_ok = false;
+    if (current_password.size() >= 1 && current_password.size() <= 128) {
+        Digest hash{};
+        current_ok = pbkdf2(current_password, snapshot.salt, hash) &&
+                     CRYPTO_memcmp(hash.data(), snapshot.hash.data(), hash.size()) == 0;
+        OPENSSL_cleanse(hash.data(), hash.size());
+    }
+    if (!current_ok) {
+        std::lock_guard lock(impl_->mutex);
+        impl_->append_account_audit_locked(AccountAuditKind::credential_rejected, snapshot.user, snapshot.user,
+            caller_zone, now, "wrong_current_password");
+        return {401, {}, "credential_rejected"};
+    }
+
+    Impl::Salt new_salt{};
+    for (int attempt = 0;; ++attempt) {
+        if (RAND_bytes(new_salt.data(), static_cast<int>(new_salt.size())) != 1) { return {500, {}, "internal_error"}; }
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->salt_in_use_locked(new_salt)) { break; }
+        if (attempt >= 8) { return {500, {}, "internal_error"}; }
+    }
+    Digest new_hash{};
+    const bool hashed = pbkdf2(new_password, new_salt, new_hash);
+    OPENSSL_cleanse(snapshot.hash.data(), snapshot.hash.size());
+    if (!hashed) { OPENSSL_cleanse(new_hash.data(), new_hash.size()); return {500, {}, "internal_error"}; }
+    if (Clock::now() >= deadline) { OPENSSL_cleanse(new_hash.data(), new_hash.size()); return {504, {}, "request_deadline"}; }
+
+    std::lock_guard lock(impl_->mutex);
+    const auto* session = impl_->local_session_locked(key, now);
+    auto* account = impl_->find_account_locked(snapshot.user);
+    if (session == nullptr || session->user != snapshot.user || account == nullptr || account->disabled ||
+        account->credential_version != snapshot.credential_version || account->role != snapshot.role ||
+        impl_->salt_in_use_locked(new_salt)) {
+        OPENSSL_cleanse(new_hash.data(), new_hash.size());
+        return {409, {}, "concurrent_update"};
+    }
+    account->salt = new_salt;
+    account->hash = new_hash;
+    ++account->credential_version;
+    OPENSSL_cleanse(new_hash.data(), new_hash.size());
+    impl_->revoke_user_sessions_locked(account->user);
+    auto rotated = impl_->issue_session_locked(*account, now);
+    impl_->append_account_audit_locked(AccountAuditKind::password_changed, account->user, account->user, caller_zone,
+        now, "self_service");
+    return {200, std::move(rotated), nullptr};
+}
+
+AccountMutationResult SessionAuthority::admin_reset_password(
+    std::string_view admin_token, AccessZone caller_zone, std::string_view target_user,
+    std::string_view new_password, Clock::time_point now, Clock::time_point deadline) {
+    std::string admin;
+    Impl::Account snapshot{};
+    {
+        std::lock_guard lock(impl_->mutex);
+        auto who = impl_->require_admin_locked(admin_token, caller_zone, now, "password_reset");
+        if (!who) { return {403, "local_admin_required"}; }
+        admin = std::move(*who);
+        const auto* target = identifier(target_user) ? impl_->find_account_locked(target_user) : nullptr;
+        if (target == nullptr) { return {404, "unknown_account"}; }
+        snapshot = *target;
+    }
+    if (now >= deadline) { return {504, "request_deadline"}; }
+    if (!valid_password_text(new_password)) { return {400, "invalid_new_password"}; }
+
+    Impl::Salt new_salt{};
+    for (int attempt = 0;; ++attempt) {
+        if (RAND_bytes(new_salt.data(), static_cast<int>(new_salt.size())) != 1) { return {500, "internal_error"}; }
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->salt_in_use_locked(new_salt)) { break; }
+        if (attempt >= 8) { return {500, "internal_error"}; }
+    }
+    Digest new_hash{};
+    const bool hashed = pbkdf2(new_password, new_salt, new_hash);
+    OPENSSL_cleanse(snapshot.hash.data(), snapshot.hash.size());
+    if (!hashed) { OPENSSL_cleanse(new_hash.data(), new_hash.size()); return {500, "internal_error"}; }
+    if (Clock::now() >= deadline) { OPENSSL_cleanse(new_hash.data(), new_hash.size()); return {504, "request_deadline"}; }
+
+    std::lock_guard lock(impl_->mutex);
+    const auto still_admin = impl_->require_admin_locked(admin_token, caller_zone, now, "password_reset");
+    auto* target = impl_->find_account_locked(snapshot.user);
+    if (!still_admin || target == nullptr || target->credential_version != snapshot.credential_version ||
+        impl_->salt_in_use_locked(new_salt)) {
+        OPENSSL_cleanse(new_hash.data(), new_hash.size());
+        return {409, "concurrent_update"};
+    }
+    target->salt = new_salt;
+    target->hash = new_hash;
+    ++target->credential_version;
+    OPENSSL_cleanse(new_hash.data(), new_hash.size());
+    impl_->revoke_user_sessions_locked(target->user);
+    impl_->append_account_audit_locked(AccountAuditKind::password_reset, admin, target->user, caller_zone, now, "admin_reset");
+    return {200, "ok"};
+}
+
+AccountMutationResult SessionAuthority::admin_set_account_disabled(
+    std::string_view admin_token, AccessZone caller_zone, std::string_view target_user, bool disabled,
+    Clock::time_point now) {
+    std::lock_guard lock(impl_->mutex);
+    const auto admin = impl_->require_admin_locked(admin_token, caller_zone, now, "account_disable");
+    if (!admin) { return {403, "local_admin_required"}; }
+    auto* target = identifier(target_user) ? impl_->find_account_locked(target_user) : nullptr;
+    if (target == nullptr) { return {404, "unknown_account"}; }
+    if (target->disabled == disabled) { return {200, "unchanged"}; }
+    if (disabled && target->role == "admin" && impl_->active_admin_count_locked() <= 1) {
+        impl_->append_account_audit_locked(AccountAuditKind::operation_denied, *admin, target->user, caller_zone, now,
+            "account_disable:last_active_admin_protected");
+        return {409, "last_active_admin_protected"};
+    }
+    target->disabled = disabled;
+    ++target->credential_version;
+    if (disabled) { impl_->revoke_user_sessions_locked(target->user); }
+    impl_->append_account_audit_locked(disabled ? AccountAuditKind::account_disabled : AccountAuditKind::account_enabled,
+        *admin, target->user, caller_zone, now, disabled ? "disabled" : "enabled");
+    return {200, "ok"};
+}
+
+AccountMutationResult SessionAuthority::admin_set_account_role(
+    std::string_view admin_token, AccessZone caller_zone, std::string_view target_user, std::string_view new_role,
+    Clock::time_point now) {
+    std::lock_guard lock(impl_->mutex);
+    const auto admin = impl_->require_admin_locked(admin_token, caller_zone, now, "role_change");
+    if (!admin) { return {403, "local_admin_required"}; }
+    if (!known_role(new_role)) { return {400, "invalid_role"}; }
+    auto* target = identifier(target_user) ? impl_->find_account_locked(target_user) : nullptr;
+    if (target == nullptr) { return {404, "unknown_account"}; }
+    if (target->role == new_role) { return {200, "unchanged"}; }
+    if (target->role == "admin" && !target->disabled && impl_->active_admin_count_locked() <= 1) {
+        impl_->append_account_audit_locked(AccountAuditKind::operation_denied, *admin, target->user, caller_zone, now,
+            "role_change:last_active_admin_protected");
+        return {409, "last_active_admin_protected"};
+    }
+    const std::string previous = target->role;
+    target->role = std::string(new_role);
+    ++target->credential_version;
+    impl_->revoke_user_sessions_locked(target->user);  // buộc đăng nhập lại để nhận tập quyền mới
+    impl_->append_account_audit_locked(AccountAuditKind::role_changed, *admin, target->user, caller_zone, now,
+        previous + "->" + std::string(new_role));
+    return {200, "ok"};
+}
+
+std::string SessionAuthority::export_accounts_v1_json() const {
+    std::lock_guard lock(impl_->mutex);
+    Json users = Json::array();
+    for (const auto& a : impl_->accounts) {
+        users.push_back({{"id", a.user}, {"role", a.role}, {"disabled", a.disabled},
+            {"salt_hex", hex_encode(a.salt.data(), a.salt.size())},
+            {"password_hash_hex", hex_encode(a.hash.data(), a.hash.size())}});
+    }
+    return Json{{"schema_version", 1}, {"users", std::move(users)}}.dump();
+}
+
+std::vector<AccountSummary> SessionAuthority::list_accounts(Clock::time_point now) {
+    std::lock_guard lock(impl_->mutex);
+    std::vector<AccountSummary> out;
+    out.reserve(impl_->accounts.size());
+    for (const auto& a : impl_->accounts) {
+        const bool active = std::any_of(impl_->sessions.begin(), impl_->sessions.end(), [&](const auto& entry) {
+            return entry.second.user == a.user && !impl_->expired(entry.second, now);
+        });
+        out.push_back(AccountSummary{a.user, a.role, a.disabled, active});
+    }
+    return out;
+}
+
+void SessionAuthority::configure_account_policy(AccountPolicy policy) {
+    if (policy.max_audit_entries > 1024) { throw std::runtime_error("account_policy_invalid"); }
+    std::lock_guard lock(impl_->mutex);
+    impl_->account_policy = policy;
+    while (impl_->account_audit.size() > policy.max_audit_entries) { impl_->account_audit.pop_front(); }
+}
+
+std::vector<AccountAuditEntry> SessionAuthority::account_audit_log() const {
+    std::lock_guard lock(impl_->mutex);
+    return {impl_->account_audit.begin(), impl_->account_audit.end()};
+}
+
+std::string format_accounts_json(const std::vector<AccountSummary>& accounts, const std::vector<AccountAuditEntry>& audit) {
+    Json list = Json::array();
+    for (const auto& a : accounts) {
+        list.push_back({{"id", a.id}, {"role", a.role}, {"disabled", a.disabled}, {"has_active_session", a.has_active_session}});
+    }
+    Json events = Json::array();
+    for (const auto& e : audit) {
+        events.push_back({{"sequence", e.sequence}, {"kind", std::string(to_string(e.kind))}, {"actor", e.actor},
+            {"target_user", e.target_user}, {"zone", std::string(to_string(e.zone))}, {"detail", e.detail}});
+    }
+    return Json{{"accounts", std::move(list)}, {"audit", std::move(events)}}.dump();
 }
 
 std::string format_support_sessions_json(

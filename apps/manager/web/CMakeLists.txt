@@ -7,7 +7,7 @@ target_link_libraries(sbk_edge_hardware_capabilities PUBLIC sbk::edge::ipc_trans
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json Threads::Threads)
 
 if(NOT TARGET sbk_edge_web_auth)
-  add_library(sbk_edge_web_auth STATIC session_authority.cpp secure_input.cpp)
+  add_library(sbk_edge_web_auth STATIC session_authority.cpp secure_input.cpp tls_credential_check.cpp)
   add_library(sbk::edge::web_auth ALIAS sbk_edge_web_auth)
   target_include_directories(sbk_edge_web_auth PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
   target_link_libraries(sbk_edge_web_auth PUBLIC sbk::edge::platform_linux

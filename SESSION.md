@@ -8,6 +8,16 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## OP04 · Đã đóng phần mềm back-end account/session/role, ma trận quyền ghi, đổi credential và xác minh TLS keypair trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm back-end `OP04` (`8 SP`) ngày 25/12/2026 trong `sbk::edge::web_auth`.
+- **Triển khai:** `SessionAccess` đủ 10 giá trị, `role_allows_access` fail-closed cho `admin/operator/viewer/restricted`; `SessionAuthority` có `change_password`, `admin_reset_password`, `admin_set_account_disabled`, `admin_set_account_role`, `export_accounts_v1_json`, `list_accounts`, `format_accounts_json` và audit có trần (`account_audit_log`). PBKDF2 600.000 vòng chạy ngoài mutex, `credential_version` chống TOCTOU (409 `concurrent_update`), chặn khóa/hạ admin active cuối (409 `last_active_admin_protected`), mọi thao tác thu hồi phiên của target. Thêm `validate_tls_keypair_pem` (`tls_credential_check.{hpp,cpp}`). Bộ test `tests/unit/manager/op04_auth_matrix_test.cpp` (`sbk-edge-op04-auth-tests`, nhãn `op04;web_auth;concurrency`, 8 ca).
+- **Sửa lỗi tiềm ẩn:** ca đồng thời lộ race: `now` đọc trước khi lấy lock có thể cũ hơn `last`/`rate` do luồng khác ghi, làm phiên local bị xóa oan. `expired()` và rate-limit nay dùng `max(now, mốc)`; nhánh support MX10 giữ nguyên.
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`, 0 data race) và Release đều **8/8** `op04`, **8/8** `web_auth`, **4/4** `mx10`, 0 warning; pl10 `session_authority_test` biên dịch ad-hoc 5/5 ở cả 4 biến thể. SHA-256 8/8 tệp khớp, đã xóa `/dev/shm/op04-work` (`VMWARE_OP04_CLEANED`) và scratch Windows.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Web UI, route Drogon mới, việc Manager lưu atomic file tài khoản, build `https_main.cpp`/`config_backup_web.cpp` (cần Drogon) và kiểm thử board thật thuộc bước riêng. Chưa giới hạn tần suất thử sai mật khẩu hiện tại. Nhãn của các target khác dùng `gtest_discover_tests(... LABELS "a;b")` vẫn chỉ giữ nhãn đầu.
+[Đặc tả kỹ thuật](docs/development/op04-web-auth-matrix.md) ·
+[Bằng chứng](build/evidence/op04-web-auth-vmware/report.md).
+
 ## OP06 + MX01 · Đã đóng phần mềm back-end commissioning, scan có giới hạn, gate và báo cáo có hash trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm back-end `OP06` (`8 SP`) + `MX01` (`8 SP`, GAP01) ngày 25/12/2026.

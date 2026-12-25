@@ -650,6 +650,20 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake"
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
   "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake")
 
+add_executable(sbk-edge-op04-auth-tests unit/manager/op04_auth_matrix_test.cpp)
+target_link_libraries(sbk-edge-op04-auth-tests PRIVATE sbk_edge_build_options
+  sbk::edge::web_auth nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)
+target_compile_definitions(sbk-edge-op04-auth-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+# Như sbk-edge-commissioning-tests: gắn đủ nhãn op04, web_auth và concurrency cho từng ca đã phát hiện.
+gtest_discover_tests(sbk-edge-op04-auth-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  TEST_LIST sbk_edge_op04_discovered PROPERTIES TIMEOUT 300 LABELS op04)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-op04-labels.cmake"
+  "foreach(sbk_edge_case IN LISTS sbk_edge_op04_discovered)\n"
+  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"op04;web_auth;concurrency\")\n"
+  "endforeach()\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-op04-labels.cmake")
+
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
 target_link_libraries(sbk-edge-vpn-credential-lab PRIVATE sbk_edge_build_options sbk::edge::vpn
