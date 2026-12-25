@@ -31,5 +31,6 @@ ghi bằng chứng phần mềm riêng với gate board/HIL.
 - [Nghiệm thu G0.1 native](../releases/g0.1-native.md).
 - [MX06 phân tích lệch công suất PV live](mx06-pv-live.md): thư viện `libs/analytics` thuần C++20, capture opt-in `DevicePolling`/`sbk-edge-ipc-lab` và [bằng chứng CP0–CP2 Ubuntu VMware](../../build/evidence/mx06-pv-live-vmware/report.md).
 - [MX09 thiết kế demand window và energy ledger](mx09-demand-energy-ledger.md): spike GAP11/`MKT-T10`, PoC `demand_ledger` trong `libs/analytics`, bảng estimate P1 và [bằng chứng Ubuntu VMware](../../build/evidence/mx09-demand-ledger-vmware/report.md).
+- [MX04 thiết kế Q/PF tại PCC và phối hợp P/Q](mx04-reactive-pq-design.md): spike GAP04/`MKT-T04`, PoC `reactive_pq` trong `libs/control`, kế hoạch HIL, bảng estimate P1 và [bằng chứng Ubuntu VMware](../../build/evidence/mx04-reactive-pq-vmware/report.md).
 
 [PL06.5 Manager config IPC](manager-config-ipc.md) mô tả wire, auth broker, role, projection, delivery và receipt. [Source plan D1–D4](pl06.5-manager-config-ipc-plan.md) ghi phạm vi nghiệm thu native.

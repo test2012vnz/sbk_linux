@@ -8,6 +8,17 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~MX04~~ · Đã chốt spike Q/PF tại PCC và phối hợp P/Q trên Ubuntu VMware
+
+Đã duyệt và hoàn tất spike `MX04` (GAP04 / `MKT-T04`) ngày 25/12/2026.
+- **CP0 đạt:** rà `AntiExportShadow`, `SolarCeilingShadow`, `SiteControlAuthority`, `point_catalog.def` và 3 profile đọc (`PM5300`, `SG33CX`, `EH12`, ghi nhận chưa có map đọc/ghi Q/PF); chốt quy ước dấu IEC/IEEE, capability $P^2+Q^2 \le S_{\max}^2$, ramp và cổng `readback_only` vs `effect_observed`.
+- **CP1 & chốt spike đạt trên Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):** thêm `libs/control/include/sbk_edge/control/reactive_pq.hpp`, `libs/control/src/reactive_pq.cpp` và `tests/unit/control/reactive_pq_test.cpp` (4 nhóm ca `MKT-T04`).
+  - Kết quả: Debug **17/17** (0,05 s), ASan/UBSan **17/17** (0,21 s), Release **17/17** (0,05 s) — gồm 4/4 `mx04` và 13/13 hồi quy `SitePower`/`AntiExport`/`SolarCeiling`.
+  - Đã viết đặc tả dấu/đơn vị, bảng khoảng trống map 3 thiết bị, kế hoạch HIL 4 giai đoạn và estimate GAP04 P1 (**10–13 ngày công**); gạch ngang `~~MX04~~` trên roadmap; đối chiếu SHA-256 Windows ↔ VMware và xóa sạch `/dev/shm/mx04-work` cùng scratch Windows.
+- **Trạng thái commit/CI:** đã commit local trên `main` (chưa push/CI). Mở rộng profile đọc/ghi Q/PF, nối Runtime executor và HIL thiết bị thật thuộc GAP04 P1.
+[Đặc tả & HIL plan](docs/development/mx04-reactive-pq-design.md) ·
+[Bằng chứng](build/evidence/mx04-reactive-pq-vmware/report.md).
+
 ## ~~MX09~~ · Đã chốt spike Demand Window & Energy Ledger trên Ubuntu VMware
 
 Đã duyệt và hoàn tất spike `MX09` (GAP11 / `MKT-T10`) ngày 25/12/2026.
