@@ -1,4 +1,4 @@
-add_library(sbk_edge_analytics STATIC src/pv_deviation.cpp)
+add_library(sbk_edge_analytics STATIC src/pv_deviation.cpp src/demand_ledger.cpp)
 add_library(sbk::edge::analytics ALIAS sbk_edge_analytics)
 target_include_directories(sbk_edge_analytics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(sbk_edge_analytics PUBLIC cxx_std_20)

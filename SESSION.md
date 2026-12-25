@@ -8,6 +8,17 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~MX09~~ · Đã chốt spike Demand Window & Energy Ledger trên Ubuntu VMware
+
+Đã duyệt và hoàn tất spike `MX09` (GAP11 / `MKT-T10`) ngày 25/12/2026.
+- **CP0 đạt:** rà `sbk::edge::time::Snapshot`, `point_catalog.def` (`W`/`Wh`) và profile `PM5300`/`SG33CX`; chốt contract cửa sổ demand UTC cố định, phân loại sự kiện counter (`normal`/`rollover`/`counter_reset`/`discontinuity`) và hàm đối chiếu `reconcile_energy_with_power`.
+- **CP1 & chốt spike đạt trên Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):** thêm `libs/analytics/include/sbk_edge/analytics/demand_ledger.hpp`, `libs/analytics/src/demand_ledger.cpp` và `tests/unit/analytics/demand_ledger_test.cpp` (6 nhóm ca `MKT-T10`).
+  - Kết quả: Debug **13/13** (0,12 s), ASan/UBSan **13/13** (0,41 s), Release **13/13** (0,04 s) — gồm 6/6 `mx09` và 7/7 hồi quy `mx06`.
+  - Đã viết đặc tả và estimate GAP11 P1 (8–10 ngày công), gạch ngang `~~MX09~~` trên roadmap, đối chiếu SHA-256 Windows ↔ VMware, lưu bằng chứng và dọn `/dev/shm/mx09-work` cùng scratch Windows.
+- **Trạng thái commit/CI:** đã commit local trên `main` (chưa push/CI). Lưu bền SQLite, nối `TimeService` thật, API Web và HIL meter thật thuộc phần triển khai GAP11 P1.
+[Đặc tả & estimate](docs/development/mx09-demand-energy-ledger.md) ·
+[Bằng chứng](build/evidence/mx09-demand-ledger-vmware/report.md).
+
 ## MX06 · Đã chốt CP0–CP2 live LAB trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phạm vi CP0–CP2 LAB theo [kế hoạch MX06](docs/development/mx06-pv-live-lab-plan.md).
