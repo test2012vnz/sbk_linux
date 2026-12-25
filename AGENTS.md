@@ -95,7 +95,7 @@
 - Áp dụng [checkpoint kiểm thử](docs/development/testing-checkpoints.md): vòng sửa nhỏ CP0 chỉ incremental build và test trực tiếp; CP1 kiểm component; CP2 kiểm tích hợp; CP3 mới chốt full Debug/Release/ASan/TSan theo phạm vi. Không chạy full matrix sau mỗi chỉnh sửa nhỏ.
 - Dùng lại kết quả khi source/schema/fixture/dependency/toolchain/flags liên quan không đổi. Thay đổi chỉ Markdown kiểm nội dung/link/diff, không tự build/CTest lại. Lỗi memory/race hoặc thay đổi boundary có thể yêu cầu nâng mức kiểm tương ứng.
 - Cuối mỗi checkpoint, sau khi build/test đã kết thúc và bằng chứng đã lưu, dọn tệp rác, tệp tạm và đầu ra bỏ dở do lần chạy tạo ra trên Windows và Linux build mirror nếu có. Xác minh đường dẫn và nguồn gốc trước khi xóa. Giữ bằng chứng nghiệm thu, artifact còn tham chiếu và build/cache còn dùng cho lượt incremental.
-- Cập nhật [SESSION.md](SESSION.md) ở mỗi checkpoint để lưu scope đã duyệt, kết quả, commit/CI và bước tiếp theo; session không thay technical docs hoặc evidence nghiệm thu.
+- Cập nhật [SESSION.md](SESSION.md) ngay theo từng bước triển khai và ở mỗi checkpoint: làm tới bước nào phải cập nhật `SESSION.md` tới đúng bước đó (khi xong từng bước, khi tạm dừng hoặc khi gặp lỗi/blocker) để các thành viên khác và phiên sau nắm rõ tiến độ thực tế. Nội dung cần ghi scope đã duyệt, bước đã xong, kết quả thực tế (tách riêng host/QEMU/board), phần đang dở/blocker, trạng thái commit/CI và bước tiếp theo; không đợi đến cuối toàn bộ đợt mới cập nhật. `SESSION.md` không thay thế technical docs hoặc evidence nghiệm thu.
 
 ### 10.1 Rút ngắn vòng phát triển
 

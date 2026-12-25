@@ -1,0 +1,5 @@
+add_library(sbk_edge_analytics STATIC src/pv_deviation.cpp)
+add_library(sbk::edge::analytics ALIAS sbk_edge_analytics)
+target_include_directories(sbk_edge_analytics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(sbk_edge_analytics PUBLIC cxx_std_20)
+target_link_libraries(sbk_edge_analytics PUBLIC sbk::edge::domain PRIVATE sbk_edge_build_options)

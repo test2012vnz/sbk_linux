@@ -29,5 +29,6 @@ ghi bằng chứng phần mềm riêng với gate board/HIL.
 - [Kế hoạch tách lab/mock, flow và build production](production-build-plan.md): P1–P2 đã có core/variant/CLI; backend thật, pipeline cross-build và packaging thuộc các bước sau.
 - [Baseline Aster ESP32](aster-baseline.md).
 - [Nghiệm thu G0.1 native](../releases/g0.1-native.md).
+- [MX06 phân tích lệch công suất PV live](mx06-pv-live.md): thư viện `libs/analytics` thuần C++20, capture opt-in `DevicePolling`/`sbk-edge-ipc-lab` và [bằng chứng CP0–CP2 Ubuntu VMware](../../build/evidence/mx06-pv-live-vmware/report.md).
 
 [PL06.5 Manager config IPC](manager-config-ipc.md) mô tả wire, auth broker, role, projection, delivery và receipt. [Source plan D1–D4](pl06.5-manager-config-ipc-plan.md) ghi phạm vi nghiệm thu native.

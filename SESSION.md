@@ -8,6 +8,20 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## MX06 · Đã chốt CP0–CP2 live LAB trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phạm vi CP0–CP2 LAB theo [kế hoạch MX06](docs/development/mx06-pv-live-lab-plan.md).
+- **CP0 đạt (25/12/2026):** rà `DeviceSnapshot`, `DevicePolling`, `SG33CX`, `sbk-edge-ipc-lab` và `dv01-rtu-lab.cpp`; chốt contract `libs/analytics` thuần C++20, tách provenance Runtime và fixture suppression LAB.
+- **CP1 đạt trên Ubuntu VMware (25/12/2026):** tạo `libs/analytics/` (`pv_deviation.hpp`, `pv_deviation.cpp`) và `tests/unit/analytics/pv_deviation_test.cpp`; không warning dưới `-Werror`.
+- **CP2 đạt trên Ubuntu VMware (25/12/2026):** bổ sung `DevicePolling::lab_snapshot_capture()`, lệnh opt-in LAB trong `sbk-edge-ipc-lab` (`pv-analytics-load`, `pv-suppression`, `pv-analytics-eval`), lệnh theo Unit ID trong `dv01-rtu-lab.cpp` (`serve-fleet`) và bài kiểm `tests/integration/mx06_pv_live_test.py` (5 Unit ID SG33CX trên 1 bus PTY).
+  - Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, CMake 3.28.3, Ninja 1.11.1): Debug `-L mx06` **8/8** (7 unit + `mx06-pv-live-process` 0,80 s), hồi quy `runtime-device-polling-process` (probe OFF) **1/1** (5,61 s), ASan/UBSan `-L mx06` **7/7** (0,35 s), Release smoke `-L mx06` **7/7** (0,02 s).
+  - Trace PTY xác minh: thiếu suppression → `suppression_unavailable`, baseline chuẩn hóa `0,80 kW/kWp` (E nhóm riêng `insufficient_peers`), lệch Unit 4 `-37,5%` (`below_peer_median`), bật curtailment loại khỏi cả hai phía (`valid_peer_count = 2`), sentinel/exception cô lập, phục hồi `within_threshold` và `SIGKILL`/restart đổi `runtime_epoch` (`bebeaca9...` → `b8db0765...`).
+- **Dọn dẹp & trạng thái:** đã đối chiếu SHA-256 Windows ↔ VMware, lưu bằng chứng và xóa sạch `/dev/shm/mx06-work` trên VMware cùng tệp scratch Windows. Đã commit local tách 2 commit sạch trên `main` (chốt mốc tồn đọng từ `15190ae` tại `57f825f`, sau đó riêng đợt MX06 + rule `AGENTS.md`), chưa push/CI. Horus thật, MPPT thiết bị thật, curtailment production và lưu bền thuộc bước riêng.
+- **Bước tiếp theo:** rà/commit các mốc đã xong hoặc chuyển sang hạng mục tiếp theo người dùng chọn (`MX03`/`MX09`/`VP03.4`/Web UI `OP05`).
+[Bằng chứng CP0–CP2](build/evidence/mx06-pv-live-vmware/report.md) ·
+[Trace PTY](build/evidence/mx06-pv-live-vmware/cp2-trace.json) ·
+[Đặc tả kỹ thuật](docs/development/mx06-pv-live.md).
+
 ## MX05 · Đóng firmware Horus và kiểm eMMC trên Ubuntu VMware
 
 Người dùng duyệt CP0–CP3, giữ API alarm v1 và làm trên bản sao eMMC.

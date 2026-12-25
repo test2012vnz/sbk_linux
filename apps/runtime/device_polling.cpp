@@ -359,4 +359,18 @@ std::vector<DevicePolling::Observation> DevicePolling::lab_observations() const 
     }
     return observations;
 }
+DevicePolling::SnapshotCapture DevicePolling::lab_snapshot_capture() const {
+    SnapshotCapture result;
+    result.runtime_epoch = impl_->epoch;
+    result.config_revision = impl_->revision;
+    result.captured_at = impl_->clock.now();
+    result.max_age = impl_->max_age;
+    result.max_skew = impl_->max_skew;
+    result.devices.reserve(impl_->devices.size());
+    for (const auto& device : impl_->devices) {
+        result.devices.push_back({device->binding, device->role, device->power, device->inverted,
+            impl_->quarantined(*device) ? nullptr : device->latest.load()});
+    }
+    return result;
+}
 }  // namespace sbk::edge::runtime

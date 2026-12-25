@@ -640,6 +640,9 @@ gtest_discover_tests(sbk-edge-tou-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
 add_executable(sbk-edge-bess-dispatch-tests unit/control/bess_dispatch_test.cpp)
 target_link_libraries(sbk-edge-bess-dispatch-tests PRIVATE sbk_edge_build_options sbk::edge::control GTest::gtest_main)
 gtest_discover_tests(sbk-edge-bess-dispatch-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 10)
+add_executable(sbk-edge-pv-deviation-tests unit/analytics/pv_deviation_test.cpp)
+target_link_libraries(sbk-edge-pv-deviation-tests PRIVATE sbk_edge_build_options sbk::edge::analytics GTest::gtest_main)
+gtest_discover_tests(sbk-edge-pv-deviation-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 10 LABELS mx06)
 add_executable(sbk-edge-evn-projection-tests unit/protocols/evn_projection_test.cpp)
 target_link_libraries(sbk-edge-evn-projection-tests PRIVATE sbk_edge_build_options sbk::edge::modbus_evn GTest::gtest_main)
 gtest_discover_tests(sbk-edge-evn-projection-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 10)
@@ -771,6 +774,12 @@ if(SBK_EDGE_ENABLE_IEC104_LAB)
           "$<TARGET_FILE:sbk-edge-dv01-rtu-lab>" "$<TARGET_FILE:sbk-edge-dv02-tcp-lab>"
           "${PROJECT_SOURCE_DIR}/configs/lab/lab-2rs485-2eth.hardware.json")
         set_tests_properties(runtime-device-polling-process PROPERTIES TIMEOUT 45 LABELS runtime_polling
+          ENVIRONMENT "LD_LIBRARY_PATH=${SBK_EDGE_RTU_LAB_DEPENDENCY_ROOT}/usr/lib/${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
+        add_test(NAME mx06-pv-live-process COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/integration/mx06_pv_live_test.py"
+          "$<TARGET_FILE:sbk-edge-ipc-lab>" "$<TARGET_FILE:sbk-edge-dv01-rtu-lab>"
+          "${PROJECT_SOURCE_DIR}/configs/lab/lab-1rs485-1eth.hardware.json")
+        set_tests_properties(mx06-pv-live-process PROPERTIES TIMEOUT 45 LABELS "mx06;runtime_polling"
           ENVIRONMENT "LD_LIBRARY_PATH=${SBK_EDGE_RTU_LAB_DEPENDENCY_ROOT}/usr/lib/${CMAKE_SYSTEM_PROCESSOR}-linux-gnu")
       endif()
     endif()

@@ -3,6 +3,8 @@
 #include <sbk_edge/runtime/evn_telemetry_slot.hpp>
 #include <sbk_edge/ipc/development/evn_fixture_json.hpp>
 #ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+#include <sbk_edge/analytics/pv_deviation.hpp>
+#include <sbk_edge/platform/file_input.hpp>
 #include <sbk_edge/runtime/device_polling.hpp>
 #endif
 #include <sbk_edge/platform/hardware_registry_store.hpp>
@@ -58,6 +60,136 @@ Json consumer_stats(ipc::QueryClient& client) {
     }
     return out;
 }
+#ifdef SBK_EDGE_RUNTIME_POLLING_LAB
+struct PvAnalyticsLabState {
+    struct Entry {
+        std::uint32_t device_id{};
+        std::string group_id;
+        double installed_dc_kwp{};
+    };
+    bool loaded{};
+    analytics::PvDeviationPolicy policy;
+    std::vector<Entry> entries;
+    std::vector<analytics::PvSuppressionEvidence> suppressions;
+
+    bool load_file(const std::filesystem::path& path) {
+        constexpr std::size_t max_bytes = 16 * 1024;
+        const auto raw = platform::read_regular_file(path, max_bytes);
+        if (!raw.successful()) { return false; }
+        const auto doc = Json::parse(raw.bytes);
+        if (!doc.is_object() || doc.at("schema_version").get<std::uint64_t>() != 1U) { return false; }
+        analytics::PvDeviationPolicy next_policy;
+        if (doc.contains("min_peers")) { next_policy.min_peers = doc.at("min_peers").get<std::size_t>(); }
+        if (doc.contains("min_reference_ratio_kw_per_kwp")) {
+            next_policy.min_reference_ratio_kw_per_kwp = doc.at("min_reference_ratio_kw_per_kwp").get<double>();
+        }
+        if (doc.contains("relative_deviation_threshold")) {
+            next_policy.relative_deviation_threshold = doc.at("relative_deviation_threshold").get<double>();
+        }
+        const auto& list = doc.at("devices");
+        if (!list.is_array() || list.empty() || list.size() > analytics::max_pv_analytics_devices) { return false; }
+        std::vector<Entry> next_entries;
+        next_entries.reserve(list.size());
+        for (const auto& item : list) {
+            if (!item.is_object()) { return false; }
+            Entry entry{item.at("device_id").get<std::uint32_t>(), item.at("group_id").get<std::string>(),
+                item.at("installed_dc_kwp").get<double>()};
+            if (entry.device_id == 0 || entry.group_id.empty() ||
+                entry.group_id.size() > analytics::max_pv_group_id_bytes) { return false; }
+            next_entries.push_back(std::move(entry));
+        }
+        policy = next_policy;
+        entries = std::move(next_entries);
+        suppressions.clear();
+        loaded = true;
+        return true;
+    }
+
+    bool set_suppression(const Json& payload, const runtime::DevicePolling::SnapshotCapture& capture) {
+        if (!loaded || !payload.is_object()) { return false; }
+        if (payload.value("clear", false)) { suppressions.clear(); return true; }
+        const auto device_id = payload.at("device_id").get<std::uint32_t>();
+        const auto state_text = payload.at("state").get<std::string>();
+        const auto ttl_ms = payload.value("ttl_ms", 5000LL);
+        if (device_id == 0 || ttl_ms < 0 || ttl_ms > 60000) { return false; }
+        auto state = analytics::PvSuppressionState::unknown;
+        if (state_text == "normal") { state = analytics::PvSuppressionState::normal; }
+        else if (state_text == "curtailed") { state = analytics::PvSuppressionState::curtailed; }
+        else if (state_text == "maintenance") { state = analytics::PvSuppressionState::maintenance; }
+        else if (state_text != "unknown") { return false; }
+        domain::DeviceSnapshotBinding binding{capture.runtime_epoch, device_id, capture.config_revision, 1};
+        for (const auto& device : capture.devices) {
+            if (device.binding.device_id == device_id) { binding = device.binding; break; }
+        }
+        std::erase_if(suppressions, [&](const auto& item) { return item.binding.device_id == device_id; });
+        if (state != analytics::PvSuppressionState::unknown) {
+            suppressions.push_back({state, binding, capture.captured_at,
+                capture.captured_at + std::chrono::milliseconds{ttl_ms}});
+        }
+        return true;
+    }
+
+    Json evaluate(const runtime::DevicePolling::SnapshotCapture& capture) const {
+        analytics::PvDeviationPolicy effective = policy;
+        effective.max_age = capture.max_age;
+        effective.max_sample_skew = capture.max_skew;
+        std::vector<analytics::PvInverterInput> inputs;
+        inputs.reserve(entries.size());
+        for (const auto& entry : entries) {
+            analytics::PvInverterInput item;
+            item.metadata = {entry.device_id, entry.group_id, entry.installed_dc_kwp};
+            item.expected_binding = {capture.runtime_epoch, entry.device_id, capture.config_revision, 1};
+            for (const auto& device : capture.devices) {
+                if (device.binding.device_id == entry.device_id && device.role == northbound::EvnSourceRole::pv) {
+                    item.expected_binding = device.binding;
+                    item.power_point = device.power_point;
+                    item.power_inverted = device.inverted;
+                    item.snapshot = device.snapshot.get();
+                    break;
+                }
+            }
+            for (const auto& supp : suppressions) {
+                if (supp.binding.device_id == entry.device_id) { item.suppression = supp; break; }
+            }
+            inputs.push_back(item);
+        }
+        const auto report = analytics::evaluate_pv_deviation({capture.runtime_epoch, capture.config_revision},
+            capture.captured_at, effective, inputs);
+        Json rows = Json::array();
+        for (const auto& row : report.assessments) {
+            Json out{{"device_id", row.device_id}, {"group_id", row.group_id},
+                {"installed_dc_kwp", row.installed_dc_kwp}, {"status", analytics::to_string(row.status)},
+                {"reason", analytics::to_string(row.reason)}, {"valid_peer_count", row.valid_peer_count},
+                {"sequence", row.snapshot_sequence}};
+            if (row.active_power_kw) { out["active_power_kw"] = *row.active_power_kw; }
+            else { out["active_power_kw"] = nullptr; }
+            if (row.normalized_ratio_kw_per_kwp) { out["ratio"] = *row.normalized_ratio_kw_per_kwp; }
+            else { out["ratio"] = nullptr; }
+            if (row.peer_reference_ratio_kw_per_kwp) { out["reference"] = *row.peer_reference_ratio_kw_per_kwp; }
+            else { out["reference"] = nullptr; }
+            if (row.relative_deviation) { out["relative_deviation"] = *row.relative_deviation; }
+            else { out["relative_deviation"] = nullptr; }
+            rows.push_back(std::move(out));
+        }
+        std::string epoch_hex;
+        epoch_hex.reserve(32);
+        constexpr char hex[] = "0123456789abcdef";
+        for (const auto byte : report.scope.runtime_epoch.bytes) {
+            epoch_hex.push_back(hex[byte >> 4U]);
+            epoch_hex.push_back(hex[byte & 0x0fU]);
+        }
+        Json out{{"event", "pv_analytics"},
+            {"runtime_epoch", std::move(epoch_hex)},
+            {"config_revision", report.scope.config_revision},
+            {"capture_ns", std::chrono::duration_cast<std::chrono::nanoseconds>(
+                report.evaluated_at.time_since_epoch()).count()},
+            {"assessments", std::move(rows)}};
+        if (report.error) { out["error"] = analytics::to_string(*report.error); }
+        else { out["error"] = nullptr; }
+        return out;
+    }
+};
+#endif
 }
 int main(int argc, char** argv) {
     ::umask(0177); // Bootstrap before any Runtime/ZeroMQ thread; never changed later.
@@ -84,6 +216,7 @@ int main(int argc, char** argv) {
             runtime::EvnTelemetrySlot telemetry;
 #ifdef SBK_EDGE_RUNTIME_POLLING_LAB
             std::unique_ptr<runtime::DevicePolling> polling;
+            PvAnalyticsLabState pv_analytics;
 #endif
             auto clock = std::make_shared<LabClock>();
             ipc::QueryServerOptions options; options.endpoint_directory = directory; options.secret_key_file = keys / "server.secret";
@@ -135,6 +268,22 @@ int main(int argc, char** argv) {
                             }
                         } catch (const std::exception&) {}
                         emit({{"event", "polling_started"}, {"started", started}});
+                    }
+                    else if (polling_enabled && running && polling && command.starts_with("pv-analytics-load ")) {
+                        bool loaded = false;
+                        try { loaded = pv_analytics.load_file(command.substr(18)); } catch (const std::exception&) {}
+                        emit({{"event", "pv_analytics_loaded"}, {"loaded", loaded}, {"devices", pv_analytics.entries.size()}});
+                    }
+                    else if (polling_enabled && running && polling && command.starts_with("pv-suppression ")) {
+                        bool updated = false;
+                        try {
+                            updated = pv_analytics.set_suppression(Json::parse(std::string_view(command).substr(15)),
+                                polling->lab_snapshot_capture());
+                        } catch (const std::exception&) {}
+                        emit({{"event", "pv_suppression_set"}, {"updated", updated}});
+                    }
+                    else if (polling_enabled && running && polling && pv_analytics.loaded && command == "pv-analytics-eval") {
+                        emit(pv_analytics.evaluate(polling->lab_snapshot_capture()));
                     }
 #endif
                     else if (command == "stop-ipc") { server.stop(); emit(metrics(server.metrics())); }

@@ -359,7 +359,8 @@ public:
         return request;
     }
 
-    void reply(const FleetRequest& request, bool reopened, bool exception = false) {
+    void reply(const FleetRequest& request, bool reopened, bool exception = false,
+        std::optional<std::uint32_t> power_override = std::nullopt, bool invalid_power = false) {
         require(modbus_set_slave(serial_.context.get(), request[0]) == 0, "set fleet reply unit");
         if (exception) {
             require(modbus_reply_exception(serial_.context.get(), request.data(), MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS) > 0,
@@ -376,8 +377,15 @@ public:
             words[0] = static_cast<std::uint16_t>(expected.daily_wh / 100U);
             words[1] = static_cast<std::uint16_t>(meter_units);
             words[2] = static_cast<std::uint16_t>(meter_units >> 16U);
-            words[28] = static_cast<std::uint16_t>(expected.power_w);
-            words[29] = static_cast<std::uint16_t>(expected.power_w >> 16U);
+            if (invalid_power) {
+                words[16] = 0xffff;
+                words[28] = 0xffff;
+                words[29] = 0xffff;
+            } else {
+                const auto power = power_override.value_or(expected.power_w);
+                words[28] = static_cast<std::uint16_t>(power);
+                words[29] = static_cast<std::uint16_t>(power >> 16U);
+            }
             std::ranges::copy(words, serial_.values->tab_input_registers + (solar::telemetry_address - solar::identity_address));
         }
         require(modbus_reply(serial_.context.get(), request.data(), static_cast<int>(request.size()), serial_.values.get()) > 0,
@@ -444,6 +452,10 @@ void serve_fleet(const domain::HardwareProfile& hardware) {
     require(!ports.empty() && ports.size() <= 2, "fleet simulator needs one or two RS485 buses");
     std::array<FleetPeer, 2> peers;
     std::array<std::array<std::atomic<unsigned>, 60>, 2> telemetry{};
+    std::array<std::atomic<std::int64_t>, 60> power_override{};
+    for (auto& value : power_override) { value.store(-1); }
+    std::array<std::atomic_bool, 60> invalid_override{};
+    std::array<std::atomic_bool, 60> exception_override{};
     std::atomic_bool silent{}, send_late{}, failed{};
     std::atomic<unsigned> late_replies{}, suppressed{};
     std::vector<std::jthread> workers;
@@ -466,9 +478,14 @@ void serve_fleet(const domain::HardwareProfile& hardware) {
                         ++suppressed;
                         continue;
                     }
-                    peers[bus].reply(request, false);
+                    const auto slot = static_cast<std::size_t>(request[0] - 1);
+                    const auto override_w = power_override[slot].load();
                     const auto address = (static_cast<unsigned>(request[2]) << 8U) | request[3];
-                    if (address == solar::telemetry_address) { ++telemetry[bus][static_cast<std::size_t>(request[0] - 1)]; }
+                    const bool exc = address == solar::telemetry_address && exception_override[slot].load();
+                    peers[bus].reply(request, false, exc,
+                        override_w >= 0 ? std::optional{static_cast<std::uint32_t>(override_w)} : std::nullopt,
+                        invalid_override[slot].load());
+                    if (address == solar::telemetry_address) { ++telemetry[bus][slot]; }
                 }
             } catch (const std::exception& error) {
                 std::cerr << error.what() << '\n';
@@ -488,6 +505,33 @@ void serve_fleet(const domain::HardwareProfile& hardware) {
             }
             emit({{"event", "fleet_simulator_stats"}, {"ports", std::move(rows)}, {"suppressed", suppressed.load()},
                 {"late", late_replies.load()}, {"failed", failed.load()}});
+        } else if (command.starts_with("unit-power ")) {
+            const auto payload = Json::parse(std::string_view(command).substr(11));
+            const auto station = payload.at("unit").get<std::uint64_t>();
+            const auto watts = payload.at("watts").get<std::int64_t>();
+            require(station >= 1 && station <= 60 && watts >= 0 && watts <= 100000, "invalid unit-power command");
+            const auto slot = static_cast<std::size_t>(station - 1);
+            power_override[slot].store(watts);
+            invalid_override[slot].store(false);
+            exception_override[slot].store(false);
+            emit({{"event", "simulator_changed"}, {"unit", station}, {"watts", watts}});
+        } else if (command.starts_with("unit-invalid ")) {
+            const auto payload = Json::parse(std::string_view(command).substr(13));
+            const auto station = payload.at("unit").get<std::uint64_t>();
+            const auto active = payload.value("invalid", true);
+            require(station >= 1 && station <= 60, "invalid unit-invalid command");
+            const auto slot = static_cast<std::size_t>(station - 1);
+            invalid_override[slot].store(active);
+            if (active) { exception_override[slot].store(false); }
+            emit({{"event", "simulator_changed"}, {"unit", station}, {"invalid", active}});
+        } else if (command.starts_with("unit-exception ")) {
+            const auto payload = Json::parse(std::string_view(command).substr(15));
+            const auto station = payload.at("unit").get<std::uint64_t>();
+            const auto active = payload.value("exception", true);
+            require(station >= 1 && station <= 60, "invalid unit-exception command");
+            const auto slot = static_cast<std::size_t>(station - 1);
+            exception_override[slot].store(active);
+            emit({{"event", "simulator_changed"}, {"unit", station}, {"exception", active}});
         } else {
             require(command == "silence" || command == "late" || command == "restore", "invalid fleet simulator command");
             if (command == "late") { send_late = true; }
