@@ -8,6 +8,20 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~RL08~~ · Đã chốt release manifest, compatibility và signing policy trên Ubuntu VMware
+
+Đã duyệt và hoàn tất **`RL08`** (`5 SP` · Story back-end) ngày 25/12/2026.
+- **Triển khai:** thêm `libs/update/include/sbk_edge/update/signing_policy.hpp`, `libs/update/src/signing_policy.cpp` (tách kênh `dev`/`lab`/`release`, cấm private key trên gateway, key rotation `active`/`overlap`/`retiring`/`revoked` + thu hồi theo `key_id`/SPKI SHA-256, xác minh OpenSSL ECDSA P-256/P-384 & RSA-PSS có domain prefix, anti-downgrade `VersionPolicy`, cổng admission thống nhất `evaluate_release_admission` kết hợp `assess_release`) và `tests/unit/update/signing_policy_test.cpp` (label `rl08`).
+- **Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **3/3** `rl08` (`0,22 s`), **30/30** `ota_release` + `ota_deployment` (`0,19 s`).
+  - ASan/UBSan: **3/3** `rl08` (`0,62 s`), **30/30** (`2,06 s`).
+  - TSan (`setarch x86_64 -R`): **30/30** `ota_release` + `ota_deployment` (`1,70 s`, 0 data race).
+  - Release: **3/3** `rl08` (`0,16 s`), **30/30** (`0,15 s`).
+  - Đối chiếu SHA-256 3/3 tệp Windows ↔ VMware, xóa sạch `/dev/shm/rl08-work` (`VMWARE_RL08_CLEANED`) cùng scratch Windows, cập nhật tài liệu kỹ thuật và gạch ngang `~~RL08~~` trên roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). `LinuxReleaseVerifier` không đổi (không chạy được nested namespace bên trong `bwrap`, giữ bằng chứng trước đó). HSM/KMS phát hành và keyring trên Horus thuộc phạm vi triển khai đích.
+[Đặc tả kỹ thuật](docs/development/rl08-release-signing-policy.md) ·
+[Bằng chứng](build/evidence/rl08-signing-policy-vmware/report.md).
+
 ## ~~NT05~~ · Đã chốt failover uplink và trạng thái mạng trên Ubuntu VMware
 
 Đã duyệt và hoàn tất **`NT05`** (`5 SP` · Story back-end) ngày 25/12/2026.

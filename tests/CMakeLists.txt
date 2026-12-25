@@ -328,6 +328,12 @@ target_link_libraries(sbk-edge-ota-release-tests PRIVATE sbk_edge_build_options 
   nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)
 target_compile_definitions(sbk-edge-ota-release-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
 gtest_discover_tests(sbk-edge-ota-release-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS ota_release)
+
+add_executable(sbk-edge-release-signing-policy-tests unit/update/signing_policy_test.cpp)
+target_link_libraries(sbk-edge-release-signing-policy-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
+  nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
+target_compile_definitions(sbk-edge-release-signing-policy-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(sbk-edge-release-signing-policy-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS "rl08;ota_release")
 add_executable(sbk-edge-ota-storage-reader-tests unit/update/storage_readers_test.cpp)
 target_link_libraries(sbk-edge-ota-storage-reader-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
   nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator GTest::gtest_main)

@@ -4,7 +4,7 @@ target_include_directories(sbk_edge_update PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/i
 target_link_libraries(sbk_edge_update PRIVATE sbk_edge_build_options)
 
 find_package(OpenSSL ${SBK_EDGE_OPENSSL_MIN_VERSION} REQUIRED COMPONENTS Crypto)
-add_library(sbk_edge_update_release STATIC src/release_manifest.cpp src/storage_readers.cpp src/deployment_catalog.cpp)
+add_library(sbk_edge_update_release STATIC src/release_manifest.cpp src/storage_readers.cpp src/deployment_catalog.cpp src/signing_policy.cpp)
 add_library(sbk::edge::update_release ALIAS sbk_edge_update_release)
 target_link_libraries(sbk_edge_update_release PUBLIC sbk::edge::update
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
