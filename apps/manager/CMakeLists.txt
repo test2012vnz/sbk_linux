@@ -104,3 +104,9 @@ add_library(sbk::edge::credential_owner ALIAS sbk_edge_credential_owner)
 target_include_directories(sbk_edge_credential_owner PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_credential_owner PUBLIC sbk::edge::vpn sbk::edge::config_owner sbk::edge::manager_config_transport
   PRIVATE sbk_edge_build_options OpenSSL::Crypto Threads::Threads)
+
+add_library(sbk_edge_web_auth STATIC web/session_authority.cpp web/secure_input.cpp)
+add_library(sbk::edge::web_auth ALIAS sbk_edge_web_auth)
+target_include_directories(sbk_edge_web_auth PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/web/include")
+target_link_libraries(sbk_edge_web_auth PUBLIC sbk::edge::platform_linux
+  PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)

@@ -8,6 +8,17 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## MX10 · Đã đóng phần mềm back-end phiên support đọc API có TTL qua VPN trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm back-end `MX10` (`5 SP`, GAP09) ngày 25/12/2026.
+- **Triển khai:** mở rộng `apps/manager/web/session_authority.{hpp,cpp}` (`sbk::edge::web_auth`, tách độc lập khỏi Drogon để build/test mọi preset) với `AccessZone` (`local_lan`/`vpn`/`wan_public`), `SupportSessionPolicy`, `create_support_session` (chỉ local `admin`, chặn mọi quyền ghi), `grant_in_zone` (chỉ VPN, chỉ đọc theo scope, TTL tuyệt đối không gia hạn, trả `401 unauthenticated` sau revoke/hết hạn), `revoke_support_session`/`revoke_all_support_sessions`, audit ring buffer bounded, `format_support_sessions_json` (0 rò token) và bộ test `tests/unit/manager/mx10_support_session_test.cpp` (label `mx10;concurrency`).
+- **Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **4/4** (`1,28 s`), ASan/UBSan: **4/4** (`7,78 s`), TSan (`setarch x86_64 -R`): **4/4** (`4,47 s`, 0 data race), Release: **4/4** (`1,28 s`).
+  - Đối chiếu SHA-256 3/3 tệp Windows ↔ VMware, xóa sạch `/dev/shm/mx10-work` (`VMWARE_MX10_CLEANED`) cùng scratch Windows, cập nhật tài liệu kỹ thuật và roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Nối HTTP endpoints/Web UI trong `https_main.cpp` (FE) và kiểm thử trên tunnel VPN thật của Horus thuộc bước riêng trước khi đóng trọn Story full-stack `MX10`.
+[Đặc tả kỹ thuật](docs/development/mx10-support-session.md) ·
+[Bằng chứng](build/evidence/mx10-support-session-vmware/report.md).
+
 ## ~~RL08~~ · Đã chốt release manifest, compatibility và signing policy trên Ubuntu VMware
 
 Đã duyệt và hoàn tất **`RL08`** (`5 SP` · Story back-end) ngày 25/12/2026.

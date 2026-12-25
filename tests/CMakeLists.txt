@@ -625,6 +625,12 @@ target_link_libraries(sbk-edge-uplink-failover-tests PRIVATE sbk_edge_build_opti
 gtest_discover_tests(sbk-edge-uplink-failover-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
   PROPERTIES TIMEOUT 20 LABELS "nt05;net_agent;concurrency")
 
+add_executable(sbk-edge-mx10-support-session-tests unit/manager/mx10_support_session_test.cpp)
+target_link_libraries(sbk-edge-mx10-support-session-tests PRIVATE sbk_edge_build_options
+  sbk::edge::web_auth nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
+gtest_discover_tests(sbk-edge-mx10-support-session-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  PROPERTIES TIMEOUT 30 LABELS "mx10;concurrency")
+
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
 target_link_libraries(sbk-edge-vpn-credential-lab PRIVATE sbk_edge_build_options sbk::edge::vpn

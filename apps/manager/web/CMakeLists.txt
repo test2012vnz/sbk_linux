@@ -1,18 +1,23 @@
 find_package(Threads REQUIRED)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 add_library(sbk_edge_hardware_capabilities STATIC hardware_capabilities.cpp)
 add_library(sbk::edge::hardware_capabilities ALIAS sbk_edge_hardware_capabilities)
 target_include_directories(sbk_edge_hardware_capabilities PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_hardware_capabilities PUBLIC sbk::edge::ipc_transport
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json Threads::Threads)
 
+if(NOT TARGET sbk_edge_web_auth)
+  add_library(sbk_edge_web_auth STATIC session_authority.cpp secure_input.cpp)
+  add_library(sbk::edge::web_auth ALIAS sbk_edge_web_auth)
+  target_include_directories(sbk_edge_web_auth PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(sbk_edge_web_auth PUBLIC sbk::edge::platform_linux
+    PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
+endif()
+
 if(SBK_EDGE_ENABLE_MANAGER_WEB)
   find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)
   include(cmake/HttpDependencies.cmake)
   sbk_edge_http_dependencies()
-  add_library(sbk_edge_web_auth STATIC session_authority.cpp secure_input.cpp)
-  target_include_directories(sbk_edge_web_auth PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(sbk_edge_web_auth PUBLIC sbk::edge::platform_linux
-    PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
   add_executable(sbk-edge-manager-web https_main.cpp mx05_alarms.cpp network_view.cpp wan_view.cpp config_backup_web.cpp)
   target_link_libraries(sbk-edge-manager-web PRIVATE sbk_edge_build_options
     sbk::edge::hardware_capabilities sbk_edge_web_auth sbk::edge::manager_config_transport sbk_edge_config_backup_transport
