@@ -8,6 +8,20 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## ~~RL06~~ · Đã chốt downloader, staging, quota và dọn gói dở trên Ubuntu VMware
+
+Đã duyệt và hoàn tất nghiệm thu đóng **`RL06`** (`8 SP` · Story back-end) ngày 25/12/2026 trên nền `ArtifactStaging` (`platform/linux/ota_staging.{hpp,cpp}`), `ota_ingress.{hpp,cpp}`, `ota_transfer_main.cpp` và bằng chứng HTTPS/Web local T04/T15 QEMU ARM64 đã có ở `RL10` LAB.
+- **Triển khai bổ sung:** thêm bộ ca nghiệm thu `tests/unit/update/rl06_acceptance_test.cpp` (`sbk-edge-ota-rl06-tests`, label `rl06;ota_staging`) phủ chặn quá cỡ/quota/free-space trước ghi byte, `transfer_interrupted` + thử lại từ byte 0 không resume ngầm, `recover()` dọn `incoming` bảo toàn `ready`/`owner.lock` và kiểm biên `transfer_budget`/`staging_reserve`.
+- **Kết quả Ubuntu VMware (Ubuntu Noble `bwrap`, GCC 13.3, `-Werror`):**
+  - Debug: **4/4** `rl06` (`0,04 s`), **61/61** `ota_staging` + `ota_release` + `ota_deployment` (`0,35 s`).
+  - ASan/UBSan: **4/4** `rl06` (`0,15 s`), **61/61** (`1,75 s`).
+  - TSan (`setarch x86_64 -R`): **35/35** `rl06` + `ota_staging` (`0,75 s`, 0 data race).
+  - Release: **4/4** `rl06` (`0,04 s`), **61/61** (`0,24 s`).
+  - Đối chiếu SHA-256 Windows ↔ VMware, xóa sạch `/dev/shm/rl06-work` (`VMWARE_RL06_CLEANED`) cùng scratch Windows, cập nhật tài liệu đối chiếu và gạch ngang `~~RL06~~` trên roadmap.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Backend phát hành production và kiểm thử trên Horus thật thuộc `RL10`.
+[Đối chiếu tiêu chí RL06](docs/development/rl06-ota-staging-acceptance.md) ·
+[Bằng chứng](build/evidence/rl06-staging-vmware/report.md).
+
 ## MX10 · Đã đóng phần mềm back-end phiên support đọc API có TTL qua VPN trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm back-end `MX10` (`5 SP`, GAP09) ngày 25/12/2026.

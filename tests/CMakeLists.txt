@@ -323,6 +323,11 @@ set_tests_properties(ota-boot-handler-contract PROPERTIES TIMEOUT 20 LABELS ota_
 target_include_directories(sbk-edge-ota-staging-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
 target_link_libraries(sbk-edge-ota-staging-tests PRIVATE sbk_edge_build_options sbk::edge::update_staging GTest::gtest_main OpenSSL::Crypto)
 gtest_discover_tests(sbk-edge-ota-staging-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS ota_staging)
+add_executable(sbk-edge-ota-rl06-tests unit/update/rl06_acceptance_test.cpp)
+target_include_directories(sbk-edge-ota-rl06-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit"
+  "${PROJECT_SOURCE_DIR}/apps/update-agent/include")
+target_link_libraries(sbk-edge-ota-rl06-tests PRIVATE sbk_edge_build_options sbk::edge::update_staging GTest::gtest_main OpenSSL::Crypto)
+gtest_discover_tests(sbk-edge-ota-rl06-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS "rl06;ota_staging")
 add_executable(sbk-edge-ota-release-tests unit/update/release_manifest_test.cpp)
 target_link_libraries(sbk-edge-ota-release-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
   nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)
