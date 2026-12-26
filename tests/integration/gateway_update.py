@@ -61,7 +61,7 @@ def admission(services, release, probation=5000):
     return {"format": "sbk.edge.file-backend-admission", "version": 1,
             "binding": {"job": uuid.uuid4().hex, "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-", ""),
                         "release": release, **service_context(services), "attempt": 1, "slot": "lab.file.1"},
-            "policy": {"probation_ms": probation, "deadline_ms": 120000, "max_age_ms": 2000, "max_gap_ms": 1500, "suspend_ms": 5, "require_time": True},
+            "policy": {"probation_ms": probation, "deadline_ms": 180000, "max_age_ms": 2000, "max_gap_ms": 1500, "suspend_ms": 5, "require_time": True},
             "begin": {"monotonic_ms": time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000,
                       "boottime_ms": time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000000}, "fallback": None}
 
@@ -400,12 +400,13 @@ def exercise_update(gateway, info, binary, supervisor, reboot):
                 raise
             observe_archive("time_recovered")
             started = time.monotonic()
+            last = None
             while True:
                 try:
-                    client.send(json.loads(gateway.state.read_text()))
+                    last = client.send(json.loads(gateway.state.read_text()))
                 except EOFError:
                     break
-                assert time.monotonic() - started < 16, "trial did not confirm after recovery"
+                assert time.monotonic() - started < 30, f"trial did not confirm after recovery: last={last}"
                 gateway.drain(0.1)
             assert client.child.returncode == 86, client.child.returncode
             receipt = client.backend_record(); pending = client.journal_record()

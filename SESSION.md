@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI `gateway-startup-reset`: nới timeout `gateway-update-process`
+
+- Trên CI run `51966403084` (`b1d7609`), 6/7 job đã PASS (`web-ui`, `ipsec-lab`, `native (linux-debug)`, `native (linux-release)`, `thread-sanitizer`, `native (linux-asan)`); riêng `gateway-startup-reset` fail flake ở `gateway-update-process` sau 115,47 s (lịch sử 4/6 PASS).
+- `tests/integration/gateway_update.py`: nới fixture `admission()` `deadline_ms` 120000 → 180000 và vòng chờ xác nhận sau hồi phục 16 s → 30 s, kèm in `last` response trong `AssertionError` để chẩn đoán nếu còn quá hạn. Không đổi code C++ hay contract `TrialHealth`.
+- Kiểm tra cục bộ: `py_compile` + `git diff --check` sạch; chờ push lên `origin/main` để CI GitHub xác nhận 7/7.
+
 ## Đường 1 · Mục 2B: OtaUpdateCoordinator
 
 - Thêm `OtaUpdateCoordinator` (`apps/update-agent`): nối `OtaJobService` + `SeqpacketMaintenanceClient` + `ConfirmationOwner`, fail-closed (không `confirmed` khi chưa có receipt `ConfirmationPhase::confirmed`). Không sửa các lớp có sẵn.
