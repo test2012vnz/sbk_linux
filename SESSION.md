@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Đường 1 · Mục 2B: OtaUpdateCoordinator
+
+- Thêm `OtaUpdateCoordinator` (`apps/update-agent`): nối `OtaJobService` + `SeqpacketMaintenanceClient` + `ConfirmationOwner`, fail-closed (không `confirmed` khi chưa có receipt `ConfirmationPhase::confirmed`). Không sửa các lớp có sẵn.
+- Test `sbk-edge-ota-coordinator-e2e-tests` (8 ca) trên `LinuxDurableFiles`, socketpair SEQPACKET, `TrialJournal` và `FileTrialBackend` thật. VM: `ctest -L rl07` + `rl02` Debug/Release/ASan/TSan(gcc, setarch -R) đều 39 test pass, production build 0 warning. Chưa xác minh: Clang 19 TSan, Runtime/bootloader thật, nối vào binary update-agent, CI GitHub.
+- Bằng chứng: `build/evidence/ota-coordinator-e2e-vmware/report.md`.
+
 ## Đường 1 · Mục 2A: BusOwnerScanAdapter và test PTY thật
 
 - Thêm `RegisterBusOwner` + `BusOwnerScanAdapter` (`libs/commissioning`, không phụ thuộc libmodbus): chỉ đọc FC03/FC04, tuần tự hóa theo bus_id, fail-closed với unknown_bus/bus_quarantined/unsupported_transport, tôn trọng timeout_ms và stop_token, bảng ProbeSignature.

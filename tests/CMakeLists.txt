@@ -426,6 +426,13 @@ target_include_directories(sbk-edge-rl07-runtime-ipc-tests PRIVATE "${CMAKE_CURR
 target_link_libraries(sbk-edge-rl07-runtime-ipc-tests PRIVATE sbk_edge_build_options sbk_edge_runtime_maintenance_client
   sbk::edge::update_state sbk::edge::platform_linux nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
 sbk_edge_discover_gtest_labels(TARGET sbk-edge-rl07-runtime-ipc-tests TIMEOUT 30 LABELS rl07 ota_trial concurrency)
+if(TARGET sbk_edge_update_file_backend AND TARGET sbk_edge_ota_update_coordinator)
+  add_executable(sbk-edge-ota-coordinator-e2e-tests unit/update/ota_update_coordinator_e2e_test.cpp)
+  target_include_directories(sbk-edge-ota-coordinator-e2e-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+  target_link_libraries(sbk-edge-ota-coordinator-e2e-tests PRIVATE sbk_edge_build_options sbk::edge::ota_update_coordinator
+    sbk::edge::update_file_backend sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main Threads::Threads)
+  sbk_edge_discover_gtest_labels(TARGET sbk-edge-ota-coordinator-e2e-tests TIMEOUT 60 LABELS rl07 rl02 ota_trial)
+endif()
 add_test(NAME ota-update-process COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/ota_update_test.py"
   "$<TARGET_FILE:sbk-edge-update-lab>")
 set_tests_properties(ota-update-process PROPERTIES TIMEOUT 45 LABELS ota_trial)

@@ -110,6 +110,31 @@ Kết quả 4 biến thể và SHA-256: [bằng chứng](../../build/evidence/rl
 
 **Kiểm thử:** `tests/unit/update/rl07_runtime_maintenance_ipc_test.cpp` (`sbk-edge-rl07-runtime-ipc-tests`, 7 ca, nhãn `rl07;ota_trial;concurrency`) chạy `OtaJobService` + `LinuxDurableFiles` thật với peer giả lập `LabOtaMaintenance` trên `socketpair(AF_UNIX, SOCK_SEQPACKET)` thật. Chưa chạy `runtime-ota-maintenance-process` (Runtime thật) vì cần dependency libmodbus lab không có trong cache offline.
 
+## 7a. `OtaUpdateCoordinator` (Đường 1 · Mục 2B)
+
+`apps/update-agent/ota_update_coordinator.{hpp,cpp}` (target `sbk::edge::ota_update_coordinator`, build ở cả development và production, header không lộ `nlohmann/json` hay OpenSSL) là điểm nối giữa `OtaJobService` (đã gắn `SeqpacketMaintenanceClient`) và `ConfirmationOwner`. Nó không mở socket hay file; các thao tác được tuần tự hóa bằng một mutex. Các hàm `submit_job` … `reset_to_idle` chỉ chuyển tiếp sang `OtaJobService`. Logic mới nằm ở `reconcile_boot_trial` và `request_trial_rollback`.
+
+Job chỉ sang `confirmed` khi `ConfirmationOwner` đã đạt `ConfirmationPhase::confirmed` (receipt thật từ `UpdateBackend`); `TrialHealthGateInput` đạt hoặc backend ACK một mình không đủ.
+
+| `ConfirmationPhase` | Hành vi | `coordinator_detail` |
+|---|---|---|
+| (job không phải `job_id`) | 404, không gọi owner | `job_not_found` |
+| (job không ở `boot_trial`) | 409, không gọi owner | `not_in_boot_trial` |
+| (owner = `nullptr`) | 503, giữ `boot_trial` | `confirmation_owner_unavailable` |
+| `confirmed` | gọi `evaluate_trial_health` với gate của caller; job `confirmed` nếu gate đạt, `backend_confirmed = true` | `confirmed_with_receipt` (hoặc `confirmed_by_backend_gate_pending`) |
+| `rolled_back` | ghi rollback bền (gate có `health_deadline_exceeded = true`), `backend_rolled_back = true` | `rollback_recorded` |
+| `rollback_requested` | có cờ `health_deadline_exceeded`/`required_capability_missing` thì ghi rollback; không thì giữ `boot_trial` | `rollback_recorded` / `rollback_pending_backend_receipt` |
+| `waiting_health`, `waiting_backend` | không bao giờ confirmed, 200 `accepted` và giữ `boot_trial`; có cờ lỗi chết người thì gọi `request_rollback()` rồi ánh xạ kết quả | `waiting_health` / `waiting_backend_receipt` |
+| `not_applied` | 409 `accepted = false` | `confirmation_not_applied` |
+| `needs_reconcile` | 503 `accepted = false` | `confirmation_needs_reconcile` |
+| `cancelled`, `idle` | 409 `accepted = false` | `confirmation_cancelled` / `confirmation_idle` |
+
+`request_trial_rollback` gọi `ConfirmationOwner::request_rollback()`; chỉ khi backend có receipt `rolled_back` mới ghi rollback vào job và đặt `backend_rolled_back`, còn `rollback_requested` giữ `boot_trial`.
+
+**Test:** `sbk-edge-ota-coordinator-e2e-tests` (nhãn `rl07;rl02;ota_trial`) dùng `LinuxDurableFiles` thật, `socketpair(AF_UNIX, SOCK_SEQPACKET)` thật với peer giả lập, `TrialJournal` và `development::FileTrialBackend` thật. 8 ca: vòng đời trọn vẹn qua reboot, không confirmed khi backend chưa có receipt, rollback có receipt, rollback do quá hạn health, fail-closed khi thiếu owner/`needs_reconcile`/`not_applied`, maintenance `denied`/`pending` quá hạn, hủy trước/sau cài, không rò fd/path.
+
+**Giới hạn trung thực:** `FileTrialBackend` là mô hình file marker cho lab, không phải bootloader/RAUC thật; `SeqpacketMaintenanceClient` nói chuyện với peer giả lập, chưa với Runtime thật; coordinator chưa được nối vào binary `update-agent`/Manager. Sau một lần `confirm` không có kết quả (`indeterminate`), owner không tự thử lại trong cùng phiên; phải `resume()` sau restart.
+
 ## 8. Giới hạn và việc còn lại
 
 - **FE/HTTP:** chưa có route `POST/GET/DELETE` trong `https_main.cpp` và chưa có màn hình Web UI; `OtaJobService` là điểm nối duy nhất cho web/mqtt/cloud.

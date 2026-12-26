@@ -4,6 +4,11 @@ add_library(sbk::edge::runtime_maintenance_client ALIAS sbk_edge_runtime_mainten
 target_include_directories(sbk_edge_runtime_maintenance_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(sbk_edge_runtime_maintenance_client PUBLIC sbk::edge::update_state
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto)
+add_library(sbk_edge_ota_update_coordinator STATIC ota_update_coordinator.cpp)
+add_library(sbk::edge::ota_update_coordinator ALIAS sbk_edge_ota_update_coordinator)
+target_include_directories(sbk_edge_ota_update_coordinator PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(sbk_edge_ota_update_coordinator PUBLIC sbk::edge::update_state sbk::edge::runtime_maintenance_client
+  PRIVATE sbk_edge_build_options)
 add_library(sbk_edge_root_job_records STATIC root_job_records.cpp)
 if(SBK_EDGE_ENABLE_OTA_TRANSFER OR (SBK_EDGE_ENABLE_HORUS_OTA_BENCH AND SBK_EDGE_ENABLE_MANAGER_WEB))
   add_library(sbk_edge_ota_ingress STATIC ota_ingress.cpp)
