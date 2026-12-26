@@ -469,7 +469,7 @@ std::optional<EmmcArchiveIdentity> capture_emmc_archive_identity(const ObservedL
             }
             const auto value = digits.find(uuid[i]);
             if (value == digits.npos) { return {}; }
-            expected[nibble / 2] = static_cast<unsigned char>((expected[nibble / 2] << 4U) | value);
+            expected[nibble / 2] = static_cast<unsigned char>((static_cast<std::size_t>(expected[nibble / 2]) << 4U) | value);
             ++nibble;
         }
         if (std::ranges::all_of(expected, [](auto value) { return value == 0; }) ||

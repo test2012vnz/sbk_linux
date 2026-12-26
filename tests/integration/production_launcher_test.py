@@ -84,7 +84,11 @@ class ProductionLauncher(unittest.TestCase):
         self.assertIsNone(self.supervisor.production_startup("manager-config", baseline | {"revision": True}))
 
     def test_guard_refuses_init_network_namespace(self):
-        init = os.stat("/proc/1/ns/net")
+        try:
+            init = os.stat("/proc/1/ns/net")
+        except PermissionError:
+            # Non-root cannot stat PID 1's namespace; any stat result with st_dev/st_ino drives the same guard logic.
+            init = os.stat("/proc/self/ns/net")
         with patch.object(self.supervisor.os, "stat", return_value=init):
             with self.assertRaises(ValueError):
                 self.supervisor.production_guard_namespace({"device": init.st_dev, "inode": init.st_ino})

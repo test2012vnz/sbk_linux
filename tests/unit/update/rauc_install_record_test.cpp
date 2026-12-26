@@ -2992,6 +2992,11 @@ public:
         publisher.reset();scope.reset();peer_broker.reset();root_broker.reset();metadata_owner.reset();record_owner.reset();
     }
 protected:
+    void SetUp() override {
+        // The production root-job broker only accepts a UID/GID 0 supervisor, so these fixtures need real root.
+        if(::getuid()!=0||::getgid()!=0||::geteuid()!=0||::getegid()!=0){GTEST_SKIP()<<"requires an isolated UID/GID 0 broker test";}
+        RaucRollingHealthPublisher::SetUp();
+    }
     file_test::TempRoot context_root,selection_root,jobs_root,records_root,slot_a,slot_b;
     std::shared_ptr<sbk::edge::update::RootConfigPublisher> metadata_owner;
     std::unique_ptr<sbk::edge::update::RootJobRecordStore> record_owner;
@@ -3049,7 +3054,7 @@ protected:
         stage_reader(slot_a.path);stage_reader(slot_b.path);
         a=journal::Fd(::open(slot_a.path.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC));b=journal::Fd(::open(slot_b.path.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC));
         floor=std::make_shared<sbk::edge::root_reader_source::HealthWindowFloor>(a.get(),b.get(),::geteuid(),::getegid(),62);
-        const update::RootJobBrokerPeer self{::getpid(),0,0};const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        const update::RootJobBrokerPeer self{::getpid(),::geteuid(),::getegid()};const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
         auto issuer=std::async(std::launch::async,[&]{return update::issue_root_job_lease(channel[0].get(),self,*metadata_owner,reservation,record_session,deadline);});
         const auto peer=update::request_root_job_lease(channel[1].get(),self,target.prepared->plan_sha256,deadline);
         const auto root=issuer.get();ASSERT_EQ(root.error,update::RootJobBrokerError::none);ASSERT_EQ(peer.error,update::RootJobBrokerError::none);

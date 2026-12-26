@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 import zlib
 
@@ -1331,7 +1332,9 @@ class RollingHealthFixtureContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)/'job-2'
             provision = self.health['cow'].provision_health_root
-            provision(root)
+            # Ownership (root:root) is only assertable as Root; everything else is checked in both modes.
+            with nullcontext() if os.geteuid() == 0 else patch('os.chown'):
+                provision(root)
             lock = root/'owner.lock'
             self.assertEqual(list(root.iterdir()), [lock])
             self.assertEqual(root.stat().st_mode & 0o777, 0o700)
@@ -1341,6 +1344,8 @@ class RollingHealthFixtureContract(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 provision(root)
             self.assertEqual(lock.stat().st_ino, identity)
+            if os.geteuid() == 0:
+                self.assertEqual((root.stat().st_uid, root.stat().st_gid), (0, 0))
 
     def test_successor_install_requires_exact_root_sequence_and_slot_nor_readback(self):
         verify = self.runner['successor_install_result']

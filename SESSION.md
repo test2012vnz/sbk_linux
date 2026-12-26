@@ -8,6 +8,14 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI: sửa lỗi nền Clang 19 `-Wsign-conversion` và runner non-root
+
+- `platform/linux/src/boot_source.cpp`: phép dịch bit `expected[nibble / 2] << 4U | value` trộn `unsigned char` đã promote với `size_t`; nay ép tường minh qua `std::size_t` rồi `static_cast<unsigned char>`. Biên dịch sạch với `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror` (g++; VM không có clang++).
+- `tests/unit/update/rauc_install_record_test.cpp`: peer tự dùng `{getpid(), geteuid(), getegid()}` thay cho `{..., 0, 0}`. Broker thật chỉ nhận supervisor UID/GID 0, nên fixture `RaucHealthWindowRootOwner` (và các lớp con Bootstrap/RollingForeground/Settlement/PreparedGrant) nay `GTEST_SKIP` khi không phải root thay vì dereference con trỏ null và SEGFAULT. Chạy bằng root vẫn giữ nguyên toàn bộ phủ.
+- `tests/unit/update/rl09_cow_runner_test.py`: non-root patch `os.chown`, chỉ khẳng định owner 0:0 khi chạy root. Helper `gateway_cow_rl09.py` không đổi.
+- `tests/integration/production_launcher_test.py`: `test_guard_refuses_init_network_namespace` quay về `/proc/self/ns/net` khi `/proc/1/ns/net` trả `PermissionError`.
+- Bằng chứng VM (user `fancy` UID 1000): 0 SEGFAULT ở Debug và Release; `ota-rl09-cow-runner-guards` và `p3-production-launcher-validation` đạt. 46 ca `Rauc*` còn fail (lỗi `atomic private no-replace link` của VM) fail giống hệt khi chạy giả root nên không do thay đổi này.
+
 ## RL07 · Chặng 2B: đã nối `OtaJobService` với Runtime bằng `SeqpacketMaintenanceClient` (`AF_UNIX`/`SOCK_SEQPACKET`)
 
 Hoàn tất ngày 26/12/2026 trong `apps/update-agent/` (target `sbk_edge_runtime_maintenance_client`).
