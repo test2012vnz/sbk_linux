@@ -1,0 +1,21 @@
+{
+  "name": "sbk-edge-linux-docs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "catalog": "node scripts/generate-catalog.mjs",
+    "docs:dev": "npm run catalog && vitepress dev",
+    "docs:build": "npm run catalog && vitepress build",
+    "docs:preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "mermaid": "11.17.2",
+    "vitepress": "1.6.4",
+    "vitepress-plugin-mermaid": "2.0.17"
+  },
+  "overrides": {
+    "katex": "0.19.2",
+    "vite": "6.4.6"
+  }
+}
