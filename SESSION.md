@@ -8,6 +8,14 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Build · Đã dọn lỗi CMake multi-label `gtest_discover_tests` toàn `tests/CMakeLists.txt`
+
+Hoàn tất ngày 26/12/2026, chỉ sửa `tests/CMakeLists.txt` (không đổi C++).
+- **Thay đổi:** thêm helper `sbk_edge_discover_gtest_labels(TARGET <t> TIMEOUT <s> LABELS <l1> [<l2> ...])` (nhãn đầu cho discovery + file include sinh trong thư mục build gắn lại đủ nhãn qua `TEST_LIST`). Áp dụng cho 9 target từng mất nhãn phụ (`time-owner`, `time-policy-catalog-ipc`, `ota-rl06`, `release-signing-policy`, `vpn-credential-v2`, `credential-owner`, `ipsec-credential-lifecycle`, `uplink-failover`, `mx10-support-session`) và gom 4 target tự viết (`commissioning`, `op04-auth`, `ota-rl02`, `ota-rl07`). Không còn `gtest_discover_tests` nào dùng `LABELS "a;b"`; tên test và timeout giữ nguyên. `config_owner_labels.cmake`, `ipc_query_labels.cmake`, `ipc_status_labels.cmake` không đổi.
+- **Xác minh Ubuntu VMware:** `ctest -N -L` Debug thấy đủ: `ota_staging` 35 (có 4 `rl06`), `ota_release` 22 (có 3 `rl08`), `net_agent` 57 (có `vp03_lifecycle` và `nt05`), `concurrency` 96 (có `time_owner`, `vp03_owner`, `nt05`, `mx10`, `op06/mx01`, `op04`, `rl02`, `rl07`), cùng `vp03_*`, `op04`, `web_auth`, `rl02`, `rl07`, `ota_trial` không hồi quy. TSan (`setarch x86_64 -R`) 40/40 ca nhãn `time_policy_worker|vp03_owner|nt05|mx10`, 0 race; 0 warning first-party. SHA-256 `tests/CMakeLists.txt` khớp; đã xóa `/dev/shm/cmake-labels-work`.
+- **Giới hạn:** commit local trên `main` (chưa push/CI); chỉ build các target bị tác động, không chạy toàn repo.
+[Bằng chứng](build/evidence/cmake-gtest-labels-vmware/report.md).
+
 ## RL07 · Đã đóng phần mềm back-end OTA job service, persistence nguyên tử qua reboot và maintenance handshake trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần back-end `RL07` (`5 SP`, Story full-stack) ngày 26/12/2026 trong `libs/update/`. **Web UI và route HTTP thuộc FE, chưa làm.**

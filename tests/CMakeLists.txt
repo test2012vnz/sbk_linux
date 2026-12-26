@@ -1,3 +1,25 @@
+# gtest_discover_tests(... PROPERTIES LABELS "a;b") làm phẳng danh sách nên chỉ nhãn đầu được giữ. Helper này khai báo nhãn
+# đầu cho discovery, rồi gắn lại đủ mọi nhãn cho từng ca đã phát hiện bằng file include sinh trong thư mục build (TEST_LIST).
+#   sbk_edge_discover_gtest_labels(TARGET <target> TIMEOUT <giây> LABELS <nhãn1> [<nhãn2> ...])
+function(sbk_edge_discover_gtest_labels)
+  cmake_parse_arguments(ARG "" "TARGET;TIMEOUT" "LABELS" ${ARGN})
+  if(NOT ARG_TARGET OR NOT ARG_TIMEOUT OR NOT ARG_LABELS)
+    message(FATAL_ERROR "sbk_edge_discover_gtest_labels requires TARGET, TIMEOUT and LABELS")
+  endif()
+  list(GET ARG_LABELS 0 first_label)
+  string(MAKE_C_IDENTIFIER "${ARG_TARGET}" target_id)
+  set(list_var "sbk_edge_discovered_${target_id}")
+  gtest_discover_tests(${ARG_TARGET} NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+    TEST_LIST ${list_var} PROPERTIES TIMEOUT ${ARG_TIMEOUT} LABELS ${first_label})
+  list(JOIN ARG_LABELS ";" all_labels)
+  set(labels_file "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}-labels.cmake")
+  file(WRITE "${labels_file}"
+    "foreach(sbk_edge_case IN LISTS ${list_var})\n"
+    "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"${all_labels}\")\n"
+    "endforeach()\n")
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${labels_file}")
+endfunction()
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ota-qemu-boot-format COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/qemu_uboot_lab_test.py")
 add_test(NAME ota-rl09-cow-runner-guards COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/unit/update/rl09_cow_runner_test.py")
@@ -77,7 +99,7 @@ target_include_directories(sbk-edge-time-owner-tests PRIVATE "${CMAKE_CURRENT_SO
 target_link_libraries(sbk-edge-time-owner-tests PRIVATE sbk_edge_build_options sbk::edge::time_owner
   sbk::edge::platform_linux nlohmann_json::nlohmann_json GTest::gtest_main)
 target_compile_definitions(sbk-edge-time-owner-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
-gtest_discover_tests(sbk-edge-time-owner-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 30 LABELS "time_policy_worker;concurrency")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-time-owner-tests TIMEOUT 30 LABELS time_policy_worker concurrency)
 
 add_executable(sbk-edge-time-policy-store-tests unit/manager/time_policy_store_test.cpp)
 target_include_directories(sbk-edge-time-policy-store-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
@@ -115,7 +137,7 @@ target_include_directories(sbk-edge-time-policy-catalog-ipc-tests PRIVATE "${CMA
 target_link_libraries(sbk-edge-time-policy-catalog-ipc-tests PRIVATE sbk_edge_build_options sbk::edge::config_catalog_ipc
   sbk::edge::config_ipc_adapter GTest::gtest_main nlohmann_json::nlohmann_json)
 target_compile_definitions(sbk-edge-time-policy-catalog-ipc-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
-gtest_discover_tests(sbk-edge-time-policy-catalog-ipc-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 30 LABELS "config_catalog;concurrency")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-time-policy-catalog-ipc-tests TIMEOUT 30 LABELS config_catalog concurrency)
 target_include_directories(sbk-edge-config-catalog-ipc-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${CMAKE_CURRENT_SOURCE_DIR}/unit/manager")
 target_link_libraries(sbk-edge-config-catalog-ipc-tests PRIVATE sbk_edge_build_options sbk::edge::config_catalog_ipc sbk::edge::config_ipc_adapter GTest::gtest_main nlohmann_json::nlohmann_json)
 target_compile_definitions(sbk-edge-config-catalog-ipc-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
@@ -327,7 +349,7 @@ add_executable(sbk-edge-ota-rl06-tests unit/update/rl06_acceptance_test.cpp)
 target_include_directories(sbk-edge-ota-rl06-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit"
   "${PROJECT_SOURCE_DIR}/apps/update-agent/include")
 target_link_libraries(sbk-edge-ota-rl06-tests PRIVATE sbk_edge_build_options sbk::edge::update_staging GTest::gtest_main OpenSSL::Crypto)
-gtest_discover_tests(sbk-edge-ota-rl06-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 20 LABELS "rl06;ota_staging")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-ota-rl06-tests TIMEOUT 20 LABELS rl06 ota_staging)
 add_executable(sbk-edge-ota-release-tests unit/update/release_manifest_test.cpp)
 target_link_libraries(sbk-edge-ota-release-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
   nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)
@@ -338,7 +360,7 @@ add_executable(sbk-edge-release-signing-policy-tests unit/update/signing_policy_
 target_link_libraries(sbk-edge-release-signing-policy-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
   nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
 target_compile_definitions(sbk-edge-release-signing-policy-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
-gtest_discover_tests(sbk-edge-release-signing-policy-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 15 LABELS "rl08;ota_release")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-release-signing-policy-tests TIMEOUT 15 LABELS rl08 ota_release)
 add_executable(sbk-edge-ota-storage-reader-tests unit/update/storage_readers_test.cpp)
 target_link_libraries(sbk-edge-ota-storage-reader-tests PRIVATE sbk_edge_build_options sbk::edge::update_release
   nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator GTest::gtest_main)
@@ -393,28 +415,12 @@ if(TARGET sbk_edge_update_file_backend)
   target_link_libraries(sbk-edge-ota-rl02-tests PRIVATE sbk::edge::update_file_backend)
   target_compile_definitions(sbk-edge-ota-rl02-tests PRIVATE SBK_EDGE_HAS_FILE_BACKEND=1)
 endif()
-# Như sbk-edge-op04-auth-tests: gtest_discover_tests chỉ giữ nhãn đầu, nên gắn lại đủ rl02, ota_trial và concurrency.
-gtest_discover_tests(sbk-edge-ota-rl02-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  TEST_LIST sbk_edge_rl02_discovered PROPERTIES TIMEOUT 120 LABELS rl02)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl02-labels.cmake"
-  "foreach(sbk_edge_case IN LISTS sbk_edge_rl02_discovered)\n"
-  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"rl02;ota_trial;concurrency\")\n"
-  "endforeach()\n")
-set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl02-labels.cmake")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-ota-rl02-tests TIMEOUT 120 LABELS rl02 ota_trial concurrency)
 add_executable(sbk-edge-ota-rl07-tests unit/update/rl07_job_service_test.cpp)
 target_include_directories(sbk-edge-ota-rl07-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
 target_link_libraries(sbk-edge-ota-rl07-tests PRIVATE sbk_edge_build_options sbk::edge::update_state sbk::edge::platform_linux
   nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
-# Cùng mẫu rl02: gắn lại đủ nhãn rl07, ota_trial và concurrency.
-gtest_discover_tests(sbk-edge-ota-rl07-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  TEST_LIST sbk_edge_rl07_discovered PROPERTIES TIMEOUT 180 LABELS rl07)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl07-labels.cmake"
-  "foreach(sbk_edge_case IN LISTS sbk_edge_rl07_discovered)\n"
-  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"rl07;ota_trial;concurrency\")\n"
-  "endforeach()\n")
-set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl07-labels.cmake")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-ota-rl07-tests TIMEOUT 180 LABELS rl07 ota_trial concurrency)
 add_test(NAME ota-update-process COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/ota_update_test.py"
   "$<TARGET_FILE:sbk-edge-update-lab>")
 set_tests_properties(ota-update-process PROPERTIES TIMEOUT 45 LABELS ota_trial)
@@ -637,62 +643,40 @@ add_executable(sbk-edge-vpn-credential-v2-tests unit/vpn/credential_store_v2_tes
 target_include_directories(sbk-edge-vpn-credential-v2-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
 target_link_libraries(sbk-edge-vpn-credential-v2-tests PRIVATE sbk_edge_build_options sbk::edge::vpn
   sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
-gtest_discover_tests(sbk-edge-vpn-credential-v2-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  PROPERTIES TIMEOUT 15 LABELS "vp03;vp03_v2;vpn_credential_store")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-vpn-credential-v2-tests TIMEOUT 15 LABELS vp03 vp03_v2 vpn_credential_store)
 
 add_executable(sbk-edge-credential-owner-tests unit/manager/credential_owner_test.cpp)
 target_include_directories(sbk-edge-credential-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
 target_link_libraries(sbk-edge-credential-owner-tests PRIVATE sbk_edge_build_options sbk::edge::credential_owner
   sbk::edge::ipc_transport sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
-gtest_discover_tests(sbk-edge-credential-owner-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  PROPERTIES TIMEOUT 30 LABELS "vp03;vp03_owner;concurrency")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-credential-owner-tests TIMEOUT 30 LABELS vp03 vp03_owner concurrency)
 
 add_executable(sbk-edge-ipsec-credential-lifecycle-tests unit/net_agent/ipsec_credential_lifecycle_test.cpp)
 target_include_directories(sbk-edge-ipsec-credential-lifecycle-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
 target_link_libraries(sbk-edge-ipsec-credential-lifecycle-tests PRIVATE sbk_edge_build_options
   sbk::edge::credential_owner sbk::edge::net_agent sbk::edge::platform_linux OpenSSL::Crypto GTest::gtest_main)
-gtest_discover_tests(sbk-edge-ipsec-credential-lifecycle-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  PROPERTIES TIMEOUT 20 LABELS "vp03;vp03_lifecycle;net_agent")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-ipsec-credential-lifecycle-tests TIMEOUT 20 LABELS vp03 vp03_lifecycle net_agent)
 
 add_executable(sbk-edge-uplink-failover-tests unit/net_agent/uplink_failover_test.cpp)
 target_link_libraries(sbk-edge-uplink-failover-tests PRIVATE sbk_edge_build_options
   sbk::edge::net_agent nlohmann_json::nlohmann_json GTest::gtest_main)
-gtest_discover_tests(sbk-edge-uplink-failover-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  PROPERTIES TIMEOUT 20 LABELS "nt05;net_agent;concurrency")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-uplink-failover-tests TIMEOUT 20 LABELS nt05 net_agent concurrency)
 
 add_executable(sbk-edge-mx10-support-session-tests unit/manager/mx10_support_session_test.cpp)
 target_link_libraries(sbk-edge-mx10-support-session-tests PRIVATE sbk_edge_build_options
   sbk::edge::web_auth nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
-gtest_discover_tests(sbk-edge-mx10-support-session-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  PROPERTIES TIMEOUT 30 LABELS "mx10;concurrency")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-mx10-support-session-tests TIMEOUT 30 LABELS mx10 concurrency)
 
 add_executable(sbk-edge-commissioning-tests unit/commissioning/commissioning_test.cpp)
 target_link_libraries(sbk-edge-commissioning-tests PRIVATE sbk_edge_build_options
   sbk::edge::commissioning sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
-# gtest_discover_tests làm phẳng danh sách trong LABELS (chỉ nhãn đầu được giữ), nên nhãn
-# op06, mx01 và concurrency được gắn lại cho từng ca đã phát hiện bằng file include riêng.
-gtest_discover_tests(sbk-edge-commissioning-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  TEST_LIST sbk_edge_commissioning_discovered PROPERTIES TIMEOUT 60 LABELS op06)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake"
-  "foreach(sbk_edge_case IN LISTS sbk_edge_commissioning_discovered)\n"
-  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"op06;mx01;concurrency\")\n"
-  "endforeach()\n")
-set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-commissioning-labels.cmake")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-commissioning-tests TIMEOUT 60 LABELS op06 mx01 concurrency)
 
 add_executable(sbk-edge-op04-auth-tests unit/manager/op04_auth_matrix_test.cpp)
 target_link_libraries(sbk-edge-op04-auth-tests PRIVATE sbk_edge_build_options
   sbk::edge::web_auth nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)
 target_compile_definitions(sbk-edge-op04-auth-tests PRIVATE SBK_EDGE_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
-# Như sbk-edge-commissioning-tests: gắn đủ nhãn op04, web_auth và concurrency cho từng ca đã phát hiện.
-gtest_discover_tests(sbk-edge-op04-auth-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-  TEST_LIST sbk_edge_op04_discovered PROPERTIES TIMEOUT 300 LABELS op04)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-op04-labels.cmake"
-  "foreach(sbk_edge_case IN LISTS sbk_edge_op04_discovered)\n"
-  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"op04;web_auth;concurrency\")\n"
-  "endforeach()\n")
-set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-op04-labels.cmake")
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-op04-auth-tests TIMEOUT 300 LABELS op04 web_auth concurrency)
 
 add_executable(sbk-edge-vpn-credential-lab EXCLUDE_FROM_ALL lab/vpn_credential_lab.cpp)
 target_include_directories(sbk-edge-vpn-credential-lab PRIVATE "${PROJECT_SOURCE_DIR}/libs/vpn/src")
