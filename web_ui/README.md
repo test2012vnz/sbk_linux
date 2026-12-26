@@ -95,3 +95,7 @@ Lưu ý: backend hiện trả `503` cho commissioning/OTA cho tới khi Manager 
 
 - `CommissioningView` có form `POST /api/v1/commissioning/bindings` (chỉ `admin`, qua `ConfirmDialog`; role `pcc_meter|pv_inverter|bess_pcs|weather_sensor`, transport `rs485|modbus_tcp`). Lỗi 400/409 hiện `reason` và `detail`; sau khi lưu, trạng thái gate được đọc lại.
 - `.github/workflows/native.yml` có job `web-ui` (Node 22): `npm ci`, typecheck, test, build, rồi kiểm `dist/` < 650 KiB, 0 URL CDN và không có chuỗi mock. Job chưa chạy trên GitHub; mới kiểm cú pháp YAML bằng gói `yaml`.
+
+## Manager phục vụ web_ui/dist (Đường 1 · Mục 1)
+
+Sau `npm.cmd run build`, đặt thêm trường `web_dist_dir` (đường dẫn tuyệt đối tới thư mục `dist/`) vào file cấu hình `sbk-edge-manager-web`. Manager khi đó phục vụ `index.html`, `/assets/*` và các route SPA (`/login`, `/status`, `/ports`, `/devices`, `/control`, `/history`, `/reports`, `/network`, `/alarms`, `/settings`, `/system`, `/support`, `/commissioning`, `/ota`) với CSP nghiêm ngặt (không `unsafe-inline` cho script, không CDN). `/api/*` không bao giờ fallback về `index.html`. Không khai báo `web_dist_dir` thì Manager giữ nguyên trang `web_file` cũ. Khi cài đặt, nếu `web_ui/dist/index.html` đã có lúc configure, CMake cài `dist/` vào `share/sbk-edge/web_ui`. Chi tiết: [web-api-router-v1.md](../docs/development/web-api-router-v1.md).

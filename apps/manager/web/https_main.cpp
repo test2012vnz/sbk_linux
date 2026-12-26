@@ -2,6 +2,7 @@
 #include <sbk_edge/manager/web/session_authority.hpp>
 #ifdef SBK_EDGE_WEB_API_ROUTER
 #include <sbk_edge/manager/web/api_router.hpp>
+#include <sbk_edge/manager/web/spa_assets.hpp>
 #endif
 #include <sbk_edge/manager/web/secure_input.hpp>
 #include <sbk_edge/platform/linux/process_support.hpp>
@@ -199,6 +200,23 @@ public:
     ConfigBackupWeb* backup() const { return backup_.get(); }
 #endif
 #ifdef SBK_EDGE_WEB_API_ROUTER
+    // Opt-in: web_dist_dir bật bộ phục vụ SPA web_ui/dist; không khai báo thì giữ nguyên trang web_html cũ.
+    void use_spa(const std::string& dist_dir) { spa_ = std::make_unique<SpaAssetServer>(dist_dir); }
+    bool has_spa() const noexcept { return spa_ != nullptr; }
+    drogon::HttpResponsePtr spa_response(const drogon::HttpRequestPtr& request) const {
+        const auto method = request->method() == drogon::Get ? std::string_view{"GET"} : std::string_view{"OTHER"};
+        auto asset = spa_->serve(method, request->path());
+        auto out = drogon::HttpResponse::newHttpResponse();
+        out->setStatusCode(static_cast<drogon::HttpStatusCode>(asset.status));
+        out->setContentTypeString(asset.content_type);
+        out->setBody(std::move(asset.body));
+        out->addHeader("Cache-Control", asset.cache_control);
+        out->addHeader("Content-Security-Policy", asset.csp);
+        out->addHeader("X-Content-Type-Options", "nosniff");
+        out->addHeader("Referrer-Policy", "no-referrer");
+        if (asset.status == 405) { out->addHeader("Allow", "GET"); }
+        return out;
+    }
     // Adapter mỏng cho WebApiRouter (OP04/MX10/OP06-MX01/RL07): chỉ đổi kiểu request/response và cookie.
     // Listener hiện chỉ phục vụ LAN nên zone luôn là local_lan; CommissioningEngine/OtaJobService chưa được nối
     // vào Manager web nên các route phụ thuộc chúng trả 503 service_unavailable cho tới khi owner được cấp.
@@ -342,6 +360,8 @@ public:
             if (!request->query().empty() || !request->body().empty()) { callback(failure(400, "bad_request")); return; }
             if (!reader_ || source != source_) { callback(failure(503, "source_unavailable")); return; }
 #endif
+        } else if (path == "/" && spa_) {
+            callback(spa_response(request)); return;
         } else if (path == "/" || path == "/web.html") {
             if (request->method() != drogon::Get) { callback(error(405, "method_not_allowed")); return; }
             auto out = response(200, page_);
@@ -551,6 +571,9 @@ private:
     WebApiRouter api_router_{WebApiServices{&sessions_, nullptr, nullptr, "site"}};
 #endif
     std::string origin_, page_;
+#ifdef SBK_EDGE_WEB_API_ROUTER
+    std::unique_ptr<SpaAssetServer> spa_;
+#endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
     std::unique_ptr<Mx05Alarms> alarms_;
 #endif
@@ -593,6 +616,9 @@ int main(int argc, char** argv) {
         if (settings.contains("network_read")) { ++config_fields; }
         if (settings.contains("wan_write")) { ++config_fields; }
         if (settings.contains("op03")) { ++config_fields; }
+#ifdef SBK_EDGE_WEB_API_ROUTER
+        if (settings.contains("web_dist_dir")) { ++config_fields; }
+#endif
 #endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
         if (settings.contains("mx05")) { ++config_fields; }
@@ -654,6 +680,12 @@ int main(int argc, char** argv) {
             throw std::runtime_error("web_tls_invalid");
         }
         Service service(users.contents(), std::chrono::seconds(ttl), std::chrono::seconds(idle), origin, page.contents());
+#if defined(SBK_EDGE_WEB_API_ROUTER) && !defined(SBK_EDGE_HORUS_WEB)
+        if (settings.contains("web_dist_dir")) {
+            if (!settings.at("web_dist_dir").is_string()) { throw std::runtime_error("web_config_invalid"); }
+            service.use_spa(settings.at("web_dist_dir").get<std::string>());
+        }
+#endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
         stage = "authority_start";
         if (settings.contains("mx05")) { service.use_alarms(settings.at("mx05")); }
@@ -798,6 +830,16 @@ int main(int argc, char** argv) {
             }
             app.registerHandlerViaRegex("^/api/v1/support/sessions/[A-Za-z0-9._-]{1,128}$", api);
             app.registerHandlerViaRegex("^/api/v1/ota/jobs/[A-Za-z0-9._-]{1,128}(/maintenance|/cancel)?$", api);
+            if (service.has_spa()) {
+                const auto spa = [&service](const drogon::HttpRequestPtr& request, Callback&& callback) {
+                    callback(service.spa_response(request));
+                };
+                for (const auto* path : {"/login", "/status", "/ports", "/devices", "/control", "/history", "/reports",
+                         "/network", "/alarms", "/settings", "/system", "/support", "/commissioning", "/ota"}) {
+                    app.registerHandler(path, spa);
+                }
+                app.registerHandlerViaRegex("^/assets/[A-Za-z0-9._/-]+$", spa);
+            }
         }
 #endif
         app.registerBeginningAdvice([port] { std::cout << WebJson{{"event", "starting"}, {"port", port}}.dump() << std::endl; });

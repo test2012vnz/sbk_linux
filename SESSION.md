@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Đường 1 · Mục 1: SpaAssetServer phục vụ web_ui/dist
+
+- Thêm `SpaAssetServer` (`apps/manager/web/spa_assets.{hpp,cpp}`, trong `sbk_edge_web_api_router`): openat từng segment với O_NOFOLLOW, trần 2 MiB, allowlist MIME và route SPA, CSP không unsafe-inline cho script, `/api/*` không fallback.
+- `https_main.cpp` opt-in qua trường `web_dist_dir`; không khai báo thì giữ nguyên hành vi `web_file`. `apps/manager/web/CMakeLists.txt` cài `web_ui/dist` vào `share/sbk-edge/web_ui` khi có `index.html`.
+- Test `sbk-edge-web-spa-assets-tests` (6 ca). VM: Debug/Release/ASan/TSan(gcc, setarch -R) mỗi cấu hình 13/13 pass, production 0 warning. Chưa xác minh: biên dịch/chạy `https_main.cpp` với Drogon (không nằm trong ma trận) và HTTPS thực; chưa có CI GitHub.
+- Bằng chứng: `build/evidence/web-spa-assets-vmware/report.md`.
+
 ## CI cuối: startup-reset-review timeout và ManagerReaderFilesTest trên ASan
 
 - `startup_reset_review_test.py`: 3 lời gọi `communicate(timeout=1)` nâng lên 5 s.

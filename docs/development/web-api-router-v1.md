@@ -69,6 +69,19 @@ Test `sbk-edge-web-api-router-tests` (nhãn `web_api;op04;mx10;rl07;concurrency`
 nhóm RL07 dùng phiên thật của `SessionAuthority` (PBKDF2 600.000 vòng, băm một lần cho cả file). Test RL07 cần thư mục tạm là filesystem thật
 (không phải tmpfs) vì `DurableFiles` yêu cầu FIEMAP và đường dẫn không cho group/other ghi.
 
+## SpaAssetServer: phục vụ web_ui/dist (Đường 1 · Mục 1)
+
+`SpaAssetServer` (`apps/manager/web/spa_assets.{hpp,cpp}`, thuộc `sbk_edge_web_api_router`, không phụ thuộc Drogon) phục vụ bản build `web_ui/dist/` chỉ-đọc.
+
+- **An toàn filesystem:** constructor mở gốc bằng `open(O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)` và yêu cầu `index.html` là regular file, nếu không ném `runtime_error("spa_root_invalid")`. Mỗi request đi từng segment qua `openat(..., O_NOFOLLOW|O_CLOEXEC)`, thư mục trung gian thêm `O_DIRECTORY`, file cuối phải `S_ISREG`, `st_size ≤ 2 MiB` (vượt → 413). Symlink (kể cả symlink gốc), directory, dotfile → 404. Độ sâu ≤ 4, tên segment chỉ `[A-Za-z0-9._-]`, không bắt đầu bằng `.`.
+- **Path:** chỉ `GET` (khác → 405). Bỏ query string. Path rỗng, không bắt đầu `/`, có NUL/`\`/`..`/`%`/ký tự điều khiển hoặc > 256 byte → 400. `/api` và `/api/...` luôn 404, không bao giờ fallback về `index.html`; `/assets/...` thiếu file cũng 404.
+- **Route SPA (trả `index.html`, `Cache-Control: no-store`, CSP đầy đủ):** `/`, `/login`, `/status`, `/ports`, `/devices`, `/control`, `/history`, `/reports`, `/network`, `/alarms`, `/settings`, `/system`, `/support`, `/commissioning`, `/ota`.
+- **MIME allowlist:** `.html`, `.js`/`.mjs`, `.css`, `.woff2`, `.svg`, `.png`, `.ico`, `.json`; đuôi khác → 404. File dưới `/assets/` có `public, max-age=31536000, immutable`, file tĩnh khác `no-cache`.
+- **CSP:** `default-src none; script-src self; style-src self unsafe-inline; font-src self; img-src self data:; connect-src self; frame-ancestors none; base-uri none; form-action self` (không `unsafe-inline` cho script, không CDN). Asset không phải HTML và lỗi dùng `default-src none`. Adapter thêm `X-Content-Type-Options: nosniff` và `Referrer-Policy: no-referrer`.
+- **Thread-safe:** `serve()` chỉ dùng fd gốc chỉ-đọc và fd cục bộ theo request.
+- **Cấu hình Manager:** `https_main.cpp` chỉ bật khi file cấu hình có thêm trường `web_dist_dir` (đường dẫn thư mục dist). Không khai báo thì giữ nguyên trang `web_file` cũ ở `/` và `/web.html`; `web_file` vẫn là trường bắt buộc. Khi bật, `/` và các route SPA và `/assets/...` do `SpaAssetServer` phục vụ. `CMakeLists.txt` cài `web_ui/dist` vào `share/sbk-edge/web_ui` nếu `web_ui/dist/index.html` tồn tại lúc configure.
+- **Test:** `sbk-edge-web-spa-assets-tests` (nhãn `web_api;op05;concurrency`) gồm 6 nhóm: index và route SPA, MIME/cache, chặn fallback API và sai method, traversal/symlink/dotfile/đuôi lạ, file quá cỡ và gốc không hợp lệ, đọc đồng thời 4 luồng.
+
 ## Giới hạn
 
 - `https_main.cpp` cần Drogon nên không link được trên VM offline; adapter chỉ được đối chiếu chữ ký và chưa chạy thật. HIL/HTTP thật chưa xác minh.

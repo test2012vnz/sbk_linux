@@ -1071,3 +1071,8 @@ target_include_directories(sbk-edge-web-api-router-tests PRIVATE "${CMAKE_CURREN
 target_link_libraries(sbk-edge-web-api-router-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
   sbk::edge::platform_linux sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
 sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-api-router-tests TIMEOUT 30 LABELS web_api op04 mx10 rl07 concurrency)
+
+add_executable(sbk-edge-web-spa-assets-tests unit/manager/spa_assets_test.cpp)
+target_link_libraries(sbk-edge-web-spa-assets-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
+  GTest::gtest_main Threads::Threads)
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-spa-assets-tests TIMEOUT 20 LABELS web_api op05 concurrency)
