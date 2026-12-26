@@ -274,6 +274,7 @@ private:
 
 struct HistoryStore::Connection {
     sqlite3* db{};
+    std::filesystem::path path;
     std::filesystem::path wal;
     Limits limits;
     bool writable{};
@@ -311,6 +312,7 @@ HistoryStore::OpenResult HistoryStore::open(const std::filesystem::path& path, s
     if (!create && !exists) { return {nullptr, Error::io}; }
     try {
         auto state = std::make_unique<Connection>();
+        state->path = path;
         state->wal = path;
         state->wal += "-wal";
         state->limits = limits;
@@ -483,6 +485,64 @@ std::pair<std::optional<std::int64_t>, Error> HistoryStore::committed_through() 
         return {read.is_null(0) ? std::nullopt : std::optional{read.integer(0)}, Error::none};
     } catch (Error error) {
         return {std::nullopt, error};
+    }
+}
+
+namespace {
+
+std::uint64_t file_bytes(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto bytes = std::filesystem::file_size(path, error);
+    if (error == std::errc::no_such_file_or_directory) { return 0; }
+    if (error) { throw Error::io; }
+    return bytes;
+}
+
+}  // namespace
+
+std::pair<StorageStats, Error> HistoryStore::stats() const {
+    try {
+        auto* db = connection_->db;
+        StorageStats result;
+        const auto page_size = scalar(db, "PRAGMA page_size");
+        const auto page_count = scalar(db, "PRAGMA page_count");
+        const auto freelist = scalar(db, "PRAGMA freelist_count");
+        if (page_size <= 0 || page_count < 0 || freelist < 0 ||
+            page_count > std::numeric_limits<std::uint32_t>::max() ||
+            freelist > std::numeric_limits<std::uint32_t>::max()) { throw Error::damaged; }
+        result.page_size = static_cast<std::uint32_t>(page_size);
+        result.page_count = static_cast<std::uint32_t>(page_count);
+        result.freelist_count = static_cast<std::uint32_t>(freelist);
+        {
+            Statement minutes(db, "SELECT count(*), min(start_utc_ms), max(start_utc_ms) FROM aggregate_1m");
+            if (!minutes.step()) { throw Error::damaged; }
+            result.minute_rows = static_cast<std::uint64_t>(minutes.integer(0));
+            if (!minutes.is_null(1)) {
+                result.oldest_minute_utc_ms = minutes.integer(1);
+                result.newest_minute_utc_ms = minutes.integer(2);
+            }
+        }
+        result.gap_rows = static_cast<std::uint64_t>(scalar(db, "SELECT count(*) FROM history_gaps"));
+        result.db_bytes = file_bytes(connection_->path);
+        result.wal_bytes = file_bytes(connection_->wal);
+        auto shm = connection_->path;
+        shm += "-shm";
+        result.shm_bytes = file_bytes(shm);
+        result.total_bytes = result.db_bytes + result.wal_bytes + result.shm_bytes;
+        return {result, Error::none};
+    } catch (Error error) {
+        return {{}, error};
+    }
+}
+
+Error HistoryStore::checkpoint() {
+    try {
+        if (connection_->uncertain) { throw Error::commit_unknown; }
+        if (!connection_->writable) { throw Error::invalid; }
+        check(sqlite3_wal_checkpoint_v2(connection_->db, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr));
+        return Error::none;
+    } catch (Error error) {
+        return error;
     }
 }
 

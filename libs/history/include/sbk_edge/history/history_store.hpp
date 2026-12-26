@@ -2,7 +2,9 @@
 
 #include <sbk_edge/domain/device_snapshot.hpp>
 
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -84,6 +86,23 @@ struct Limits {
     std::uint64_t wal_checkpoint_bytes{8 * 1024 * 1024};
 };
 
+// Physical state of one store. Byte counts are file sizes on the filesystem, so a pruned but not yet
+// vacuumed database keeps its size and shows the reusable pages in freelist_count. Row counts are
+// physical rows, including rows already hidden by the retirement cutoff and not yet deleted.
+struct StorageStats {
+    std::uint64_t db_bytes{};
+    std::uint64_t wal_bytes{};
+    std::uint64_t shm_bytes{};
+    std::uint64_t total_bytes{};
+    std::uint32_t page_size{};
+    std::uint32_t page_count{};
+    std::uint32_t freelist_count{};
+    std::uint64_t minute_rows{};
+    std::uint64_t gap_rows{};
+    std::optional<std::int64_t> oldest_minute_utc_ms;
+    std::optional<std::int64_t> newest_minute_utc_ms;
+};
+
 // Each connection belongs to one thread. The writer and each reader use separate connections.
 class HistoryStore final {
 public:
@@ -99,6 +118,10 @@ public:
         std::optional<Cursor> after = {}) const;
     [[nodiscard]] std::pair<std::size_t, Error> prune(std::int64_t before_utc_ms, std::size_t limit);
     [[nodiscard]] std::pair<std::optional<std::int64_t>, Error> committed_through() const;
+    // Read-only snapshot of sizes and row counts; usable from reader connections.
+    [[nodiscard]] std::pair<StorageStats, Error> stats() const;
+    // WAL checkpoint with truncation. Writer connections only. busy means a reader pins the WAL.
+    [[nodiscard]] Error checkpoint();
 
 private:
     struct Connection;

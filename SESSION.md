@@ -1,12 +1,22 @@
 # Session phát triển sbk-edge-linux
 
-Ngày cập nhật 25/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
+Ngày cập nhật 26/12/2026. Đọc file bàn giao cùng [AGENTS.md](AGENTS.md), [kế hoạch tổng](KE_HOACH_PHAT_TRIEN_SBK_EDGE_LINUX.md) và tài liệu kỹ thuật của component.
 
 Khi phiên được hệ thống cấp quota lại, đọc checkpoint mới nhất bên dưới.
 Nếu người dùng đã yêu cầu tạm dừng, chờ người dùng cho tiếp tục. Khi goal đang
 active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại kết quả đã xác
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
+
+## OP01 · Đã đóng phần mềm history retention, quota/full-disk recovery, reboot acceptance và benchmark storage trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm `OP01` (`8 SP`, Story back-end) ngày 26/12/2026 trong `libs/history/` (`sbk::edge::history`).
+- **Triển khai:** `HistoryStore::stats()` (`StorageStats`: kích thước thực `.db/-wal/-shm`, trang, freelist, số dòng, mốc cũ/mới nhất) và `checkpoint()` (TRUNCATE, chỉ writer); `retention.{hpp,cpp}` với `RetentionPolicy` validate fail-closed, `enforce_age_retention` có trần batch/vòng và `append_with_retention` phục hồi `Error::full` bằng cắt FIFO từng bước nhưng không vượt cửa sổ của batch mới, cửa sổ mới nhất hay `now`. `prune` hiện có đã cắt cả gap nên giữ nguyên. Bộ `libs/history/tests/op01_acceptance_test.cpp` (6 ca `op01-acceptance-*`, nhãn `op01`, runner không cần GTest) phủ quality/gap, retention 7 ngày, quota/full + phục hồi 5 chu kỳ (tệp cấu hình cạnh đó giữ SHA-256), reboot/WAL qua tiến trình con `_exit` + reader song song, fail-closed `foreign_store`/`damaged` (SHA-256 tệp hỏng không đổi) và benchmark 30.000 series.
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`) và Release đều **9/9** `ctest -L op01` (3 ca cũ + 6 ca mới), 0 warning first-party, 0 báo cáo sanitizer; `tests/storage_cp2` `storage-feed` đạt ở Debug và Release; cây chính `SBK_EDGE_ENABLE_HISTORY_STORAGE=ON` 9/9. Benchmark Release (900.000 dòng): ≈ 259.700 dòng/s, ≈ 73 B/dòng phút ổn định (≈ 3,1 GB/ngày, ≈ 22 GB/7 ngày cho 30.000 series, nén chỉ ≈ 2× so với 6,22 GB/ngày thô). SHA-256 6/6 tệp khớp, đã xóa `/dev/shm/op01-work` (`VMWARE_OP01_CLEANED`) và scratch Windows.
+- **Phát hiện cần quyết định:** 7 ngày cho 30.000 series (≈ 22 GB) không vừa trần mở store hiện tại (`max_database_pages` ≤ 1.000.000 ≈ 4 GiB ≈ 1,36 ngày); cần quyết định số series/độ phân giải, nâng trần hoặc chia store. TSan báo race trong WAL index của SQLite khi reader/writer cùng tiến trình chạy chồng; không suppression, nên dưới TSan các thread luân phiên và phần chạy chồng được kiểm bằng tiến trình reader riêng (xem tài liệu mục 5).
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). **Rút/cắm SD vật lý và power-cut eMMC/SD thật trên Horus thuộc HIL/`RL03`, chưa chạy.** `apps/manager/history_ingest.cpp` chưa gọi retention theo lịch (vẫn `append`/`prune` cũ); chưa `VACUUM`.
+[Đặc tả kỹ thuật](docs/development/op01-history-acceptance.md) ·
+[Bằng chứng](build/evidence/op01-history-vmware/report.md).
 
 ## RL02 · Đã đóng phần mềm state machine OTA và test backend trên Ubuntu VMware
 
