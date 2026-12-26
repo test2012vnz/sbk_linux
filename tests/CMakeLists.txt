@@ -677,6 +677,11 @@ target_link_libraries(sbk-edge-commissioning-tests PRIVATE sbk_edge_build_option
   sbk::edge::commissioning sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
 sbk_edge_discover_gtest_labels(TARGET sbk-edge-commissioning-tests TIMEOUT 60 LABELS op06 mx01 concurrency)
 
+add_executable(sbk-edge-commissioning-pty-tests unit/commissioning/bus_owner_pty_scan_test.cpp)
+target_link_libraries(sbk-edge-commissioning-pty-tests PRIVATE sbk_edge_build_options sbk::edge::commissioning
+  GTest::gtest_main Threads::Threads util)
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-commissioning-pty-tests TIMEOUT 30 LABELS op06 mx01 concurrency)
+
 add_executable(sbk-edge-op04-auth-tests unit/manager/op04_auth_matrix_test.cpp)
 target_link_libraries(sbk-edge-op04-auth-tests PRIVATE sbk_edge_build_options
   sbk::edge::web_auth nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator OpenSSL::Crypto GTest::gtest_main)

@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Đường 1 · Mục 2A: BusOwnerScanAdapter và test PTY thật
+
+- Thêm `RegisterBusOwner` + `BusOwnerScanAdapter` (`libs/commissioning`, không phụ thuộc libmodbus): chỉ đọc FC03/FC04, tuần tự hóa theo bus_id, fail-closed với unknown_bus/bus_quarantined/unsupported_transport, tôn trọng timeout_ms và stop_token, bảng ProbeSignature.
+- Test `sbk-edge-commissioning-pty-tests` (7 ca) dùng openpty() thật và khung Modbus RTU CRC-16 thật. VM: Debug/Release/ASan/TSan(gcc, setarch -R) mỗi cấu hình 13/13, production 0 warning. Chưa xác minh: TSan với Clang 19, bọc thật `PtyRtuPool` (libmodbus, chỉ có giao diện tương thích), RS485 phần cứng, CI GitHub.
+- Bằng chứng: `build/evidence/op06-pty-bus-owner-vmware/report.md`.
+
 ## Đường 1 · Mục 1: SpaAssetServer phục vụ web_ui/dist
 
 - Thêm `SpaAssetServer` (`apps/manager/web/spa_assets.{hpp,cpp}`, trong `sbk_edge_web_api_router`): openat từng segment với O_NOFOLLOW, trần 2 MiB, allowlist MIME và route SPA, CSP không unsafe-inline cho script, `/api/*` không fallback.

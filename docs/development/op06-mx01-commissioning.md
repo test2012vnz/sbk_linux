@@ -105,6 +105,15 @@ Target `sbk-edge-commissioning-tests` có 6 ca (`tests/unit/commissioning/commis
 
 Kết quả 4 biến thể và đối chiếu SHA-256 xem [bằng chứng kiểm thử](../../build/evidence/op06-mx01-commissioning-vmware/report.md).
 
+## 6a. BusOwnerScanAdapter và RegisterBusOwner (Đường 1 · Mục 2A)
+
+- `RegisterBusOwner` (`bus_owner_scan_adapter.hpp`) là giao diện đọc chỉ đọc mà bus owner Runtime cung cấp: `owns_bus`, `bus_quarantined`, `read_registers` (FC03 holding / FC04 input). Không có hàm ghi nào trên đường scan; `PtyRtuPool` (libmodbus) khi tích hợp chỉ cần bọc `read_holding`/`read_input` thành giao diện này. Adapter không mở transport riêng (AGENTS.md §4: một owner mỗi bus), không phụ thuộc libmodbus.
+- `BusOwnerScanAdapter` kế thừa `ScanProbeBackend`. Thứ tự kiểm tra: transport khác `rs485` → `unsupported_transport`; stop → `cancelled`; `!owns_bus` → `unknown_bus`; quarantined → `bus_quarantined` (0 byte ra bus). Sau đó lấy khóa theo `bus_id` (chờ khóa vẫn tôn trọng stop và ngân sách `timeout_ms`; hai bus khác nhau không chặn nhau) và duyệt bảng `ProbeSignature` trong tổng ngân sách đo bằng `ScanClock`.
+- Kết quả theo signature: đọc được và khớp `expected_first_word` (hoặc không đặt) → `reachable` với `model_hint`; đọc được nhưng lệch hoặc exception → đánh dấu sống, thử signature kế; hết bảng mà đã thấy sống → `generic_modbus_rtu`. `timeout`/`crc_error`/`io_error` dừng ngay với mã tương ứng (nếu trước đó đã thấy sống thì vẫn báo `generic_modbus_rtu`); `quarantined`/`cancelled` dừng ngay.
+- Constructor ném `std::invalid_argument` khi bảng rỗng, `word_count` ngoài 1..16 hoặc `model_hint` rỗng/có ký tự điều khiển.
+- Khóa theo bus dùng `std::mutex` + `try_lock` ngủ 1 ms thay vì `timed_mutex`, vì libtsan của gcc 13 báo sai với `pthread_mutex_clocklock`.
+- **Bằng chứng tích hợp:** `sbk-edge-commissioning-pty-tests` (nhãn `op06;mx01;concurrency`) chạy `BoundedScanner` → adapter → bus owner dùng `openpty()` thật + khung Modbus RTU FC03/FC04 CRC-16 thật, có thread responder đóng vai thiết bị. Gồm: tìm 3/4 thiết bị với đúng model, từ chối bus lạ/quarantined/TCP, khung sai CRC, hủy giữa chừng, nạp kết quả vào `CommissioningEngine::set_bindings`, hai bus song song cộng thêm luồng thứ ba quét cùng bus (`max_concurrent_on_bus == 1`), và kiểm tra constructor.
+
 ## 7. Phần ngoài phạm vi (còn lại để đóng Story full-stack)
 
 - Web UI commissioning wizard (FE) và HTTP route trong Manager; nối `ScanProbeBackend` vào bus owner thật của Runtime; lưu bền báo cáo và binding qua Manager config owner.
