@@ -1,6 +1,6 @@
 export default {
   app: { name: 'SBK Edge Gateway', language: 'Ngôn ngữ', logout: 'Đăng xuất', role: 'Quyền' },
-  nav: { dashboard: 'Tổng quan', ports: 'Cổng', devices: 'Thiết bị', control: 'Điều khiển', history: 'Lịch sử', network: 'Mạng & VPN', alarms: 'Cảnh báo', system: 'Hệ thống' },
+  nav: { dashboard: 'Tổng quan', ports: 'Cổng', devices: 'Thiết bị', control: 'Điều khiển', history: 'Lịch sử', network: 'Mạng & VPN', alarms: 'Sự kiện', system: 'Hệ thống', status: 'Trạng thái hệ thống', reports: 'Báo cáo', settings: 'Cài đặt', groupMain: 'Giám sát', groupManage: 'Quản lý' },
   common: { loading: 'Đang tải…', retry: 'Thử lại', refresh: 'Làm mới', save: 'Lưu', cancel: 'Hủy', confirm: 'Xác nhận', none: 'Không có', noPermission: 'Quyền của bạn không cho phép thao tác này', yes: 'Có', no: 'Không' },
   err: { unauthorized: 'Phiên đã hết hạn', forbidden: 'Không đủ quyền', rate_limited: 'Quá nhiều yêu cầu, thử lại sau', conflict: 'Xung đột: dữ liệu đã đổi, hãy tải lại', http: 'Lỗi máy chủ', network: 'Không kết nối được gateway', timeout: 'Yêu cầu quá thời gian', unavailable: 'Dữ liệu không khả dụng' },
   quality: { GOOD: 'TỐT', STALE: 'CŨ', BAD: 'LỖI', UNAVAILABLE: 'KHÔNG CÓ', age: 'tuổi' },
@@ -27,5 +27,9 @@ export default {
   shell: { siteName: 'SBK Edge Gateway', collapse: 'Thu gọn menu', expand: 'Mở rộng menu', theme: 'Chuyển giao diện Sáng/Tối', bell: 'Thông báo', links: 'Kết nối', browserGateway: 'Trình duyệt ↔ Gateway', connected: 'Đã kết nối', unreachable: 'Mất kết nối', vpnUplink: 'VPN / Đường lên', pendingAlarms: 'Cảnh báo chưa xử lý', viewAll: 'Xem tất cả cảnh báo', noAlarms: 'Không có cảnh báo', gateway: 'Gateway', siteSolar: 'Tổng quan trạm điện mặt trời' },
   quick: { pv: 'Inverter PV', pcc: 'Điểm đấu nối', devices: 'Kết nối thiết bị', portsOk: 'cổng khả dụng' },
   strip: { ok: 'Hệ thống bình thường', attention: 'Cần chú ý', fault: 'Có sự cố', updated: 'Cập nhật' },
+  dia: { view: 'Chế độ xem', expand: 'Mở rộng', collapse: 'Thu nhỏ', self: 'Tỷ lệ tự cung cấp', balance: 'Cân bằng công suất' },
+  dx: { activeAlarms: 'Cảnh báo đang xảy ra', viewAll: 'Xem tất cả', noActive: 'Không có cảnh báo đang xảy ra', ack: 'Xác nhận', sub: { pv: 'Công suất phát', pcc: 'Trao đổi với lưới', load: 'Công suất tiêu thụ', bess: 'Pin lưu trữ' } },
+  chart: { title: 'Công suất trong ngày (kW)', today: 'Hôm nay', yesterday: 'Hôm qua', empty: 'Chưa có dữ liệu lịch sử trong ngày', offpeak: 'Thấp điểm', peak: 'Cao điểm', note: 'Phần dưới 0: điện phát lên lưới', pv: 'PV', pcc: 'Lưới', load: 'Phụ tải', failed: 'Không tải được lịch sử' },
+  tabs: { ports: 'Cổng', network: 'Mạng & VPN', system: 'Hệ thống', label: 'Mục con' },
   node: { pv: 'Hệ PV', load: 'Phụ tải', grid: 'Lưới điện', bat: 'Pin lưu trữ' }
 }

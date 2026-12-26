@@ -65,11 +65,12 @@ describe('refresh button', () => {
     let power = 10
     const { wrapper, calls } = await mountAt('/', { routes: dashRoutes(() => pts({ pv: { value: power } })) })
     expect(wrapper.get('[data-testid=group-pv] [data-testid=point-value]').text()).toBe('10 kW')
-    const before = calls.length
+    const core = () => calls.filter((c) => !c.url.includes('/api/v1/history')).length
+    const before = core()
     power = 77
     await wrapper.get('[data-testid=refresh]').trigger('click')
     await settle()
-    expect(calls.length).toBe(before + 4) // telemetry, capabilities, alarms, VPN
+    expect(core()).toBe(before + 4) // telemetry, capabilities, alarms, VPN
     expect(wrapper.get('[data-testid=group-pv] [data-testid=point-value]').text()).toBe('77 kW')
   })
 })

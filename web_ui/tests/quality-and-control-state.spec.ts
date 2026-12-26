@@ -16,7 +16,7 @@ describe('quality display', () => {
       'GET /api/v1/alarms/current': { body: { alarms: [] } },
       'GET /api/v1/vpn/status': { body: { ipsec: { state: 'down', child_sas: 0 }, cert_not_after_utc_ms: null, uplink: { active: null, failover_state: 'none' } } } } })
     expect(wrapper.findAll('[data-testid=point-value]').map((n) => n.text())).toEqual(['42 kW', '—', '—', '—'])
-    expect(wrapper.findAll('[data-testid=quality]').map((n) => n.text().split(' ')[0])).toEqual(['GOOD', 'STALE', 'BAD', 'UNAVAILABLE'])
+    expect(wrapper.findAll('[data-testid=quality]').map((n) => n.text().split(' ')[0])).toEqual(['STALE', 'BAD', 'UNAVAILABLE']) // GOOD không hiện badge (KPI phẳng)
     expect(wrapper.get('[data-testid=group-pcc]').text()).toContain('age 20s')
     expect(wrapper.get('[data-testid=group-pcc]').text()).not.toContain('0 kW')
   })

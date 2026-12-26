@@ -1,6 +1,6 @@
 export default {
   app: { name: 'SBK Edge Gateway', language: 'Language', logout: 'Sign out', role: 'Role' },
-  nav: { dashboard: 'Dashboard', ports: 'Ports', devices: 'Devices', control: 'Control', history: 'History', network: 'Network & VPN', alarms: 'Alarms', system: 'System' },
+  nav: { dashboard: 'Dashboard', ports: 'Ports', devices: 'Devices', control: 'Control', history: 'History', network: 'Network & VPN', alarms: 'Alarms', system: 'System', status: 'System status', reports: 'Reports', settings: 'Settings', groupMain: 'Monitoring', groupManage: 'Management' },
   common: { loading: 'Loading…', retry: 'Retry', refresh: 'Refresh', save: 'Save', cancel: 'Cancel', confirm: 'Confirm', none: 'None', noPermission: 'Your role does not allow this action', yes: 'Yes', no: 'No' },
   err: { unauthorized: 'Session expired', forbidden: 'Permission denied', rate_limited: 'Too many requests, try again later', conflict: 'Conflict: data changed, reload', http: 'Server error', network: 'Cannot reach the gateway', timeout: 'Request timed out', unavailable: 'Data unavailable' },
   quality: { GOOD: 'GOOD', STALE: 'STALE', BAD: 'BAD', UNAVAILABLE: 'UNAVAILABLE', age: 'age' },
@@ -27,5 +27,9 @@ export default {
   shell: { siteName: 'SBK Edge Gateway', collapse: 'Collapse menu', expand: 'Expand menu', theme: 'Toggle light/dark theme', bell: 'Notifications', links: 'Connections', browserGateway: 'Browser ↔ Gateway', connected: 'Connected', unreachable: 'No connection', vpnUplink: 'VPN / Uplink', pendingAlarms: 'Unacknowledged alarms', viewAll: 'View all alarms', noAlarms: 'No active alarms', gateway: 'Gateway', siteSolar: 'Solar Site Overview' },
   quick: { pv: 'PV inverter', pcc: 'Connection point', devices: 'Device connections', portsOk: 'ports available' },
   strip: { ok: 'System normal', attention: 'Needs attention', fault: 'Fault', updated: 'Updated' },
+  dia: { view: 'View mode', expand: 'Expand', collapse: 'Collapse', self: 'Self-sufficiency', balance: 'Power balance' },
+  dx: { activeAlarms: 'Active alarms', viewAll: 'View all', noActive: 'No active alarms', ack: 'Acknowledge', sub: { pv: 'Generation', pcc: 'Grid exchange', load: 'Consumption', bess: 'Storage' } },
+  chart: { title: 'Power today (kW)', today: 'Today', yesterday: 'Yesterday', empty: 'No history data for the day yet', offpeak: 'Off-peak', peak: 'Peak', note: 'Below 0: power exported to the grid', pv: 'PV', pcc: 'Grid', load: 'Load', failed: 'Could not load history' },
+  tabs: { ports: 'Ports', network: 'Network & VPN', system: 'System', label: 'Sub-sections' },
   node: { pv: 'PV system', load: 'Load', grid: 'Grid', bat: 'Battery storage' }
 }

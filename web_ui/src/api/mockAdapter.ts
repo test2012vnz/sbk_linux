@@ -36,8 +36,20 @@ export function mockFetch(input: string, init?: RequestInit): Promise<Response> 
     case 'GET /api/v1/devices': return Promise.resolve(ok({ devices: [{ id: 'inv-1', bus_id: 'rs485-1', profile: 'inverter', poll_state: 'polling', quality: 'GOOD', age_ms: 700 }] }))
     case 'GET /api/v2/network': return Promise.resolve(ok(network))
     case 'GET /api/v1/vpn/status': return Promise.resolve(ok({ ipsec: { state: 'established', child_sas: 1 }, cert_not_after_utc_ms: Date.now() + 90 * 864e5, uplink: { active: 'eth-1', failover_state: 'primary' } }))
-    case 'GET /api/v1/alarms/current': return Promise.resolve(ok({ alarms: [] }))
-    case 'GET /api/v1/history': return Promise.resolve(ok({ rows: [], next_cursor: null }))
+    case 'GET /api/v1/alarms/current': return Promise.resolve(ok({ alarms: [{ id: 'mock-1', severity: 'warning', text: 'Mẫu: PV inverter mất liên lạc (dữ liệu mô phỏng)', raised_utc_ms: Date.now() - 600000, acked: false }] }))
+    case 'GET /api/v1/history': {
+      // Chỉ chạy khi VITE_USE_MOCK=true: chuỗi công suất ngày mô phỏng (PV hình chuông, tải nền, lưới = tải - PV).
+      const q = new URLSearchParams(input.split('?')[1] ?? '')
+      const from = Number(q.get('from_utc_ms')), to = Number(q.get('to_utc_ms')), series = q.get('series') ?? ''
+      const rows: { utc_ms: number; value: number; quality: 'GOOD' }[] = []
+      for (let t = from; t < Math.min(to, from + 86400000) && rows.length < 96; t += 900000) {
+        const h = (t - from) / 3600000, sun = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI))
+        const pv = 60 * sun, load = 25 + 10 * Math.sin((h / 24) * 2 * Math.PI * 2)
+        const value = series === 'pv.power' ? pv : series === 'load.power' ? load : load - pv
+        rows.push({ utc_ms: t, value: Math.round(value * 10) / 10, quality: 'GOOD' })
+      }
+      return Promise.resolve(ok({ rows, next_cursor: null }))
+    }
     case 'GET /api/v1/ota/status': return Promise.resolve(ok({ state: 'idle', version: null, staged: false }))
     case 'GET /api/v1/support/sessions': return Promise.resolve(ok({ sessions: [] }))
     default: return Promise.resolve(ok({ error: 'mock_not_implemented' }, 404))

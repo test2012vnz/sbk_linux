@@ -14,6 +14,9 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/network', name: 'network', component: () => import('../views/NetworkVpnView.vue') },
       { path: '/alarms', name: 'alarms', component: () => import('../views/AlarmsView.vue') },
       { path: '/system', name: 'system', component: () => import('../views/SystemView.vue') },
+      { path: '/status', name: 'status', component: () => import('../views/StatusView.vue') },
+      { path: '/reports', name: 'reports', component: () => import('../views/ReportsView.vue') },
+      { path: '/settings', name: 'settings', component: () => import('../views/SettingsView.vue') },
       { path: '/:rest(.*)*', redirect: '/' }
     ]
   })

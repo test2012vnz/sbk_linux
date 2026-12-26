@@ -11,8 +11,8 @@ const { locale } = useI18n()
 const { state } = useLabels()
 const router = useRouter()
 const route = useRoute()
-const links = ['dashboard', 'ports', 'devices', 'control', 'history', 'network', 'alarms', 'system'] as const
-const path: Record<(typeof links)[number], string> = { dashboard: '/', ports: '/ports', devices: '/devices', control: '/control', history: '/history', network: '/network', alarms: '/alarms', system: '/system' }
+const groups = [['dashboard', 'status', 'devices', 'alarms', 'reports'], ['control', 'settings']] as const
+const path: Record<string, string> = { dashboard: '/', status: '/status', devices: '/devices', alarms: '/alarms', reports: '/reports', control: '/control', settings: '/settings', ports: '/ports', history: '/history', network: '/network', system: '/system' }
 const pageKey = computed(() => (typeof route.name === 'string' && route.name in path ? route.name : 'dashboard'))
 
 const rail = ref(false) // chỉ giữ trong bộ nhớ, không dùng localStorage
@@ -30,7 +30,9 @@ const now = ref(new Date())
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { void refreshShell(); timer = setInterval(() => { now.value = new Date() }, 1000) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
-const clock = computed(() => now.value.toLocaleTimeString(locale.value === 'vi' ? 'vi-VN' : 'en-GB', { hour12: false }))
+const pad = (n: number) => String(n).padStart(2, '0')
+const clock = computed(() => `${pad(now.value.getHours())}:${pad(now.value.getMinutes())}`)
+const dateText = computed(() => `${pad(now.value.getDate())}/${pad(now.value.getMonth() + 1)}/${now.value.getFullYear()}`)
 
 const reachable = computed(() => shell.loaded && !shell.alarmsError && !shell.vpnError)
 const initials = computed(() => ({ admin: 'AD', operator: 'OP', viewer: 'VW' })[session.user?.role ?? 'viewer'])
@@ -44,17 +46,20 @@ async function doLogout() { await logout(); await router.push({ name: 'login' })
         <div><b>HelioGate</b><small>Smart Datalogger</small></div>
       </div>
       <nav class="nav">
-        <RouterLink v-for="l in links" :key="l" :to="path[l]" :title="$t(`nav.${l}`)">
-          <NavIcon :name="l" /><span class="lbl">{{ $t(`nav.${l}`) }}</span>
-          <span v-if="l === 'alarms' && activeAlarms.length > 0" class="nav-badge" data-testid="nav-alarm-badge">{{ activeAlarms.length }}</span>
-        </RouterLink>
+        <template v-for="(g, gi) in groups" :key="gi">
+          <hr v-if="gi > 0" class="nav-sep" />
+          <RouterLink v-for="l in g" :key="l" :to="path[l]!" :title="$t(`nav.${l}`)">
+            <NavIcon :name="l" /><span class="lbl">{{ $t(`nav.${l}`) }}</span>
+            <span v-if="l === 'alarms' && activeAlarms.length > 0" class="nav-badge" data-testid="nav-alarm-badge">{{ activeAlarms.length }}</span>
+          </RouterLink>
+        </template>
       </nav>
       <button type="button" class="collapse-btn" data-testid="collapse" :aria-expanded="!rail" :title="rail ? $t('shell.expand') : $t('shell.collapse')" @click="rail = !rail">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="rail ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6'" /></svg>
         <span class="lbl">{{ rail ? $t('shell.expand') : $t('shell.collapse') }}</span>
       </button>
       <RouterLink class="side-foot" to="/system" data-testid="side-foot">
-        <span class="dot" :class="reachable ? '' : 'off'" /><span class="sf-text"><b>{{ $t('shell.gateway') }}</b> · <span class="num" data-testid="clock">{{ clock }}</span></span>
+        <span class="sf-text"><b><span class="dot" :class="reachable ? '' : 'off'" /> {{ $t('shell.gateway') }}</b><span class="num"><span data-testid="clock">{{ clock }}</span> <span data-testid="date">{{ dateText }}</span></span></span>
       </RouterLink>
     </aside>
     <div class="main">

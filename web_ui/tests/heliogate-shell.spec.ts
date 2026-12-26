@@ -70,7 +70,7 @@ describe('HelioGate shell', () => {
   it('shows avatar initials by role and a live clock', async () => {
     const { wrapper } = await mountAt('/', { role: 'operator', routes })
     expect(wrapper.get('[data-testid=avatar]').text()).toBe('OP')
-    expect(wrapper.get('[data-testid=clock]').text()).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+    expect(wrapper.get('[data-testid=clock]').text()).toMatch(/^\d{2}:\d{2}$/)
   })
 })
 

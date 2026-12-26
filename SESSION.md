@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3A-Exact: port giao diện HelioGate v14 (1-1)
+
+- Dashboard: Dòng năng lượng 3D isometric (mặc định) | 2D, nút Mở rộng, tỷ lệ tự cung cấp, accordion Cân bằng công suất; KPI phẳng; thẻ "Cảnh báo đang xảy ra" có ACK; biểu đồ công suất trong ngày (SVG offline, dữ liệu từ api.getHistory).
+- Sidebar 7 mục / 2 nhóm; thêm /status, /reports, /settings (sub-tab); route cũ giữ nguyên.
+- Giả định cần xác nhận: quy ước dấu pcc>0 = mua lưới, bess>0 = xả (theo mẫu); dải Cao/Thấp điểm là hằng số tham chiếu.
+- Kiểm: typecheck 0 lỗi, vitest 55/55, dist 360 KiB raw / 195 KiB gzip, 0 CDN. Chưa xem bằng trình duyệt thật.
+
 ## Chặng 3A-HelioGate: đồng bộ hệ thiết kế, khung ứng dụng và sơ đồ dòng năng lượng với mẫu HelioGate
 
 - Token màu sáng/tối, font Be Vietnam Pro (6 tệp woff2 cục bộ, 400/600/700 vietnamese + latin), thẻ bo 16px; breakpoint 960px.
