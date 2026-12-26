@@ -40,7 +40,11 @@ Quy tắc: UI không hard-code số cổng RS485/Ethernet/DI/DO/AI/CAN (đọc t
 | `GET /api/v1/telemetry/snapshot`, `GET /api/v1/devices` | Chờ nối route (3B) |
 | `POST /api/v1/control/intents`, `GET /api/v1/control/intents/{id}` | Chờ nối route (3B) |
 | `GET /api/v1/history` | Chờ nối route (3B) |
-| `GET /api/v1/ota/status`, `POST /api/v1/config-backup/preview`, `POST /api/v1/auth/password`, `GET /api/v1/support/sessions` | Chờ nối route (3B) |
+| `GET /api/v1/ota/status`, `POST /api/v1/config-backup/preview` | Chờ nối route (3B) |
+| `POST /api/v1/auth/password`, `GET /api/v1/auth/accounts`, `POST /api/v1/auth/accounts/reset-password`, `POST /api/v1/auth/accounts/state`, `POST /api/v1/tls/validate` (OP04) | Có trong `WebApiRouter` và đã nối vào `https_main.cpp` (adapter chưa chạy với Drogon thật) |
+| `GET/POST /api/v1/support/sessions`, `DELETE /api/v1/support/sessions/{id}` (MX10) | Có trong `WebApiRouter` + `https_main.cpp`; phiên support trên VPN cần listener VPN riêng |
+| `GET /api/v1/commissioning/status`, `POST /api/v1/commissioning/bindings`, `GET /api/v1/commissioning/report` (OP06/MX01) | Có trong `WebApiRouter`; `503` cho tới khi Manager web sở hữu `CommissioningEngine` |
+| `GET/POST /api/v1/ota/jobs`, `GET /api/v1/ota/jobs/{id}`, `POST .../maintenance`, `POST .../cancel` (RL07) | Có trong `WebApiRouter`; `503` cho tới khi Manager web sở hữu `OtaJobService`. Xem [web-api-router-v1.md](../docs/development/web-api-router-v1.md) |
 
 "Có" nghĩa là route tồn tại trong `https_main.cpp` nhưng hình dạng JSON chưa được kiểm E2E với UI này; các route khác là contract phía frontend. Màn hình hiện lỗi rõ ràng (404/lỗi mạng) cho tới khi backend nối.
 

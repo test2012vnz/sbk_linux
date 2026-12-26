@@ -110,3 +110,11 @@ add_library(sbk::edge::web_auth ALIAS sbk_edge_web_auth)
 target_include_directories(sbk_edge_web_auth PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/web/include")
 target_link_libraries(sbk_edge_web_auth PUBLIC sbk::edge::platform_linux
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
+
+# Chặng 3B: router HTTP API độc lập Drogon (OP04/MX10/OP06-MX01/RL07). Luôn build để test trên mọi preset Linux.
+add_library(sbk_edge_web_api_router STATIC web/api_router.cpp)
+add_library(sbk::edge::web_api_router ALIAS sbk_edge_web_api_router)
+target_include_directories(sbk_edge_web_api_router PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/web/include"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/web")
+target_link_libraries(sbk_edge_web_api_router PUBLIC sbk::edge::web_auth sbk::edge::commissioning sbk::edge::update_state
+  PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)

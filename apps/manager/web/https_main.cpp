@@ -1,5 +1,8 @@
 #include <sbk_edge/manager/web/hardware_capabilities.hpp>
 #include <sbk_edge/manager/web/session_authority.hpp>
+#ifdef SBK_EDGE_WEB_API_ROUTER
+#include <sbk_edge/manager/web/api_router.hpp>
+#endif
 #include <sbk_edge/manager/web/secure_input.hpp>
 #include <sbk_edge/platform/linux/process_support.hpp>
 #include <drogon/drogon.h>
@@ -194,6 +197,42 @@ public:
         page_.insert(html + 5, " data-sbk-op03=\"1\"");
     }
     ConfigBackupWeb* backup() const { return backup_.get(); }
+#endif
+#ifdef SBK_EDGE_WEB_API_ROUTER
+    // Adapter mỏng cho WebApiRouter (OP04/MX10/OP06-MX01/RL07): chỉ đổi kiểu request/response và cookie.
+    // Listener hiện chỉ phục vụ LAN nên zone luôn là local_lan; CommissioningEngine/OtaJobService chưa được nối
+    // vào Manager web nên các route phụ thuộc chúng trả 503 service_unavailable cho tới khi owner được cấp.
+    void api_request(const drogon::HttpRequestPtr& request, Callback callback) {
+        const auto fail = [](int status, const char* reason) { return response(status, WebJson{{"error", reason}}.dump()); };
+        if (closing_ || !request->isOnSecureConnection()) { callback(fail(503, "shutting_down")); return; }
+        if (!request->query().empty()) { callback(fail(400, "bad_request")); return; }
+        const auto method = request->method();
+        if (method != drogon::Get && method != drogon::Post && method != drogon::Delete) { callback(fail(405, "method_not_allowed")); return; }
+        if (method != drogon::Get && request->getHeader("origin") != origin_) { callback(fail(403, "origin_forbidden")); return; }
+        if (method == drogon::Post && !request->body().empty() && request->getHeader("content-type") != "application/json") {
+            callback(fail(400, "bad_request")); return;
+        }
+        if (request->body().size() > max_api_body_bytes) { callback(fail(413, "payload_too_large")); return; }
+        const auto fallback = callback;
+        if (!executor_.submit([this, request, callback = std::move(callback), fail] {
+            if (closing_) { callback(fail(503, "shutting_down")); return; }
+            WebHttpRequest in;
+            in.method = method_name(request->method());
+            in.path = request->path();
+            in.token = request->getCookie(cookie_name);
+            in.zone = AccessZone::local_lan;
+            in.body = request->body();
+            auto out = api_router_.dispatch(in);
+            OPENSSL_cleanse(in.body.data(), in.body.size());
+            auto reply = response(out.status, std::move(out.body));
+            if (!out.rotated_session_token.empty()) {
+                drogon::Cookie cookie(cookie_name, out.rotated_session_token); cookie.setPath("/"); cookie.setSecure(true); cookie.setHttpOnly(true);
+                cookie.setSameSite(drogon::Cookie::SameSite::kStrict); reply->addCookie(cookie);
+                OPENSSL_cleanse(out.rotated_session_token.data(), out.rotated_session_token.size());
+            }
+            callback(reply);
+        })) { fallback(fail(429, "rate_limited")); }
+    }
 #endif
     ~Service() { stop(); }
     void stop() {
@@ -505,6 +544,12 @@ private:
     std::unique_ptr<HardwareCapabilities> reader_;
 #endif
     SessionAuthority sessions_;
+#ifdef SBK_EDGE_WEB_API_ROUTER
+    static const char* method_name(drogon::HttpMethod method) noexcept {
+        return method == drogon::Get ? "GET" : method == drogon::Post ? "POST" : method == drogon::Delete ? "DELETE" : "OTHER";
+    }
+    WebApiRouter api_router_{WebApiServices{&sessions_, nullptr, nullptr, "site"}};
+#endif
     std::string origin_, page_;
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
     std::unique_ptr<Mx05Alarms> alarms_;
@@ -738,6 +783,21 @@ int main(int argc, char** argv) {
                 [&service, endpoint = std::move(*ota_endpoint)](const drogon::HttpRequestPtr& request, Callback&& callback) {
                     service.ota_status(request, std::move(callback), endpoint);
                 }, {drogon::Get});
+        }
+#endif
+#if defined(SBK_EDGE_WEB_API_ROUTER) && !defined(SBK_EDGE_HORUS_WEB)
+        {
+            const auto api = [&service](const drogon::HttpRequestPtr& request, Callback&& callback) {
+                service.api_request(request, std::move(callback));
+            };
+            for (const auto* path : {"/api/v1/auth/password", "/api/v1/auth/accounts", "/api/v1/auth/accounts/reset-password",
+                     "/api/v1/auth/accounts/state", "/api/v1/tls/validate", "/api/v1/support/sessions",
+                     "/api/v1/commissioning/status", "/api/v1/commissioning/bindings", "/api/v1/commissioning/report",
+                     "/api/v1/ota/jobs"}) {
+                app.registerHandler(path, api);
+            }
+            app.registerHandlerViaRegex("^/api/v1/support/sessions/[A-Za-z0-9._-]{1,128}$", api);
+            app.registerHandlerViaRegex("^/api/v1/ota/jobs/[A-Za-z0-9._-]{1,128}(/maintenance|/cancel)?$", api);
         }
 #endif
         app.registerBeginningAdvice([port] { std::cout << WebJson{{"event", "starting"}, {"port", port}}.dump() << std::endl; });

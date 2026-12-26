@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3B: WebApiRouter độc lập Drogon (OP04, MX10, OP06/MX01, RL07)
+
+- Thêm `sbk::edge::web_api_router` (`apps/manager/web/api_router.{hpp,cpp}`, định nghĩa trong `apps/manager/CMakeLists.txt` cạnh `web_auth` để mọi preset Linux build được): 16 cặp method+path, quyền qua `SessionAuthority::grant_in_zone`, `strict_json`, body tối đa 64 KiB, `OPENSSL_cleanse` secret, `rotated_session_token` tách khỏi body.
+- Adapter mỏng trong `https_main.cpp` (cờ `SBK_EDGE_WEB_API_ROUTER`) đăng ký các path mới và đặt lại cookie `Secure; HttpOnly`. Chưa biên dịch/chạy với Drogon thật; zone luôn `local_lan`; `CommissioningEngine`/`OtaJobService` chưa được Manager web sở hữu nên các route đó trả 503.
+- Test `sbk-edge-web-api-router-tests` (7 nhóm) PASS trên Debug, ASan/UBSan, TSan (0 race), Release; build production OK; hồi quy op04/mx10/op06/rl07 PASS. Bằng chứng: `build/evidence/web-api-router-3b-vmware/report.md`; tài liệu: `docs/development/web-api-router-v1.md`.
+
 ## Chặng 3A-Exact: port giao diện HelioGate v14 (1-1)
 
 - Dashboard: Dòng năng lượng 3D isometric (mặc định) | 2D, nút Mở rộng, tỷ lệ tự cung cấp, accordion Cân bằng công suất; KPI phẳng; thẻ "Cảnh báo đang xảy ra" có ACK; biểu đồ công suất trong ngày (SVG offline, dữ liệu từ api.getHistory).

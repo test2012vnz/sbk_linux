@@ -1065,3 +1065,9 @@ set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURC
 add_test(NAME ipc-status-process COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/ipc_status_test.py"
   "$<TARGET_FILE:sbk-edge-ipc-lab>" "${PROJECT_SOURCE_DIR}")
 set_tests_properties(ipc-status-process PROPERTIES TIMEOUT 30 LABELS ipc_status)
+
+add_executable(sbk-edge-web-api-router-tests unit/manager/web_api_router_test.cpp)
+target_include_directories(sbk-edge-web-api-router-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-web-api-router-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
+  sbk::edge::platform_linux sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-api-router-tests TIMEOUT 30 LABELS web_api op04 mx10 rl07 concurrency)

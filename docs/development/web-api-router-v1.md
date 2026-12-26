@@ -1,0 +1,75 @@
+# WebApiRouter v1 (Chặng 3B): HTTP API cho OP04, MX10, OP06/MX01 và RL07
+
+`sbk::edge::web_api_router` (`apps/manager/web/api_router.{hpp,cpp}`) là tầng định tuyến HTTP **độc lập Drogon**. Nó chỉ nhận
+`WebHttpRequest` và trả `WebHttpResponse` (kiểu thuần), nên build và chạy unit/ASan/TSan test được trên mọi preset Linux dù VM
+offline không có Drogon. Adapter Drogon trong `apps/manager/web/https_main.cpp` chỉ chuyển đổi request/response và cookie.
+
+Public header không lộ `nlohmann_json` hay OpenSSL. Router không giữ trạng thái thay đổi: đồng bộ nằm trong `SessionAuthority`,
+`CommissioningEngine` (một mutex nội bộ) và `OtaJobService` (op mutex + view mutex), nên có thể gọi đồng thời từ nhiều luồng.
+
+## Quy tắc chung
+
+- Thứ tự kiểm tra trong `dispatch`: body > 64 KiB (`max_api_body_bytes`) → `413 payload_too_large`; path lạ → `404 not_found`;
+  method sai trên path đã biết → `405 method_not_allowed`; xác thực/quyền; service tùy chọn vắng → `503 service_unavailable`;
+  parse JSON.
+- Quyền luôn kiểm ở backend qua `SessionAuthority::grant_in_zone(token, zone, now, true, access)`:
+  `unauthenticated → 401`, `forbidden → 403`, `rate_limited → 429`. Phiên support MX10 chỉ qua được `read`/`alarm_read` trên
+  `vpn`; mọi route ghi trả `403`. `wan_public` bị chặn fail-closed.
+- JSON request dùng `detail::parse_web_json` (`strict_json.hpp`): khóa trùng, JSON hỏng hoặc lồng quá 16 cấp → `400 invalid_json`;
+  khóa lạ, thiếu khóa hoặc sai kiểu → `400 invalid_request`. Lỗi không bao giờ chứa mật khẩu, salt, hash, token hay private key.
+- Mật khẩu/`key_pem` được chép ra `Secret` (RAII, `OPENSSL_cleanse` khi hủy) và bản gốc trong cây JSON được xóa ngay.
+  Adapter Drogon cũng cleanse bản sao body sau `dispatch`.
+- Body lỗi luôn là `{"error":"<mã>"}`; thời gian mặc định khi thiếu: `now = steady_clock::now()`, `deadline = now + 3 s`,
+  `now_utc = system_clock::now()`.
+- `rotated_session_token` chỉ có ở `POST /api/v1/auth/password` thành công; lớp HTTP đặt lại cookie `Secure; HttpOnly; SameSite=Strict`.
+  Token không bao giờ nằm trong body.
+
+## Bảng endpoint
+
+| Nhóm | Method và path | Quyền (zone) | Kết quả |
+| --- | --- | --- | --- |
+| OP04 | `POST /api/v1/auth/password` | `password_change` (`local_lan`; `restricted`/support/vpn/wan bị chặn) | Body `{current_password,new_password}`. `200 {"status":"ok"}` + `rotated_session_token`; `400/401/403/409/504` theo `change_password`. |
+| OP04 | `GET /api/v1/auth/accounts` | `account_admin` | `200` = `format_accounts_json` (id/role/disabled/has_active_session + audit). |
+| OP04 | `POST /api/v1/auth/accounts/reset-password` | `account_admin` | Body `{username,new_password}`; `200/400/403/404/409/504`. |
+| OP04 | `POST /api/v1/auth/accounts/state` | `account_admin` | Body `{username, disabled?:bool, role?:string}` (ít nhất một); `409 last_active_admin_protected`. |
+| OP04 | `POST /api/v1/tls/validate` | `account_admin` | Body `{cert_pem,key_pem}`; `200` nếu hợp lệ, `400` nếu không; trả `{valid,reason,subject,sha256_fingerprint_hex,not_before_epoch,not_after_epoch,key_bits}`. |
+| MX10 | `GET /api/v1/support/sessions` | `account_admin` | `200` = `format_support_sessions_json` (không token). |
+| MX10 | `POST /api/v1/support/sessions` | `account_admin` | Body `{support_actor,ticket_id,scopes:[...],ttl_seconds?}`; `201 {session_id,token,ttl_seconds}` (token chỉ trả một lần), `400/403/429`. |
+| MX10 | `DELETE /api/v1/support/sessions/<id>` | `account_admin` | `<id>=all` thu hồi tất cả; `200 {"revoked":n}` hoặc `404`. |
+| OP06/MX01 | `GET /api/v1/commissioning/status` | `read` (`local_lan` hoặc support trên `vpn`) | `200 {hardware_profile_hash,binding_digest,inventory_gate,preflight_gate,shadow_gate,invalidation_reason,consecutive_good_cycles,required_good_cycles,control_enable_eligible,binding_count,devices[]}`; `503` nếu không có engine. |
+| OP06/MX01 | `POST /api/v1/commissioning/bindings` | `config_write` | Body `{hardware_profile_hash,bindings:[{device_id,role,profile_id,profile_version,transport,unit_id,rated_kw,bus_id?,host?,port?}]}` (tối đa 256). `200 {binding_digest,digest_changed,binding_count}`; `409` cho `duplicate_*`/`max_devices*`, `400` cho lỗi còn lại kèm `{reason,detail}`. |
+| OP06/MX01 | `GET /api/v1/commissioning/report` | `read` | `200` báo cáo có `report_sha256` (`site_id` lấy từ `WebApiServices::site_id`); `409 report_not_ready` khi `control_enable_eligible=false`. |
+| RL07 | `GET /api/v1/ota/jobs` | `read` | `200` = `OtaJobService::format_status_json`; `503` nếu không có service. |
+| RL07 | `GET /api/v1/ota/jobs/<job_id>` | `read` | `200` snapshot công khai (không `idempotency_key`, không đường dẫn) hoặc `404`. |
+| RL07 | `POST /api/v1/ota/jobs` | `ota_upload` | Body `{job_id,idempotency_key,release_id,target_version,artifact_sha256,artifact_bytes,max_boot_attempts?}`. Nguồn luôn là `web` (khóa `source` bị từ chối). `201/200 replay/400/409/500`. |
+| RL07 | `POST /api/v1/ota/jobs/<id>/maintenance` | `ota_upload` | Body tùy chọn `{timeout_ms}` (1000–3600000, mặc định 60000); `deadline_ms = now_ms + timeout_ms` theo `steady_clock`. `200` (granted → `installing`), `409` (deferred), `503`. |
+| RL07 | `POST /api/v1/ota/jobs/<id>/cancel` | `ota_upload` | Body tùy chọn `{reason}`. `200` (chưa cài), `409 cancel_forbidden_after_install_start`, `404`. |
+
+Phản hồi ghi RL07: `{status, accepted, idempotent_replay, reason, stage, job_id, revision}`.
+
+## Quyết định thiết kế
+
+- Router **không** tự tạo `site_id`; adapter cấp qua `WebApiServices::site_id`. `report_id` = `rpt-<UTC compact>`.
+- `now_ms` của OTA/commissioning là `steady_clock` (cùng miền thời gian với `runtime_maintenance_client`).
+- `409` cho trùng/vượt hạn mức binding, `400` cho dữ liệu sai (bus lạ, role lạ, hash rỗng, danh sách rỗng).
+- Giới hạn tốc độ theo phiên của `SessionAuthority` (2 token/giây) vẫn áp dụng: client bị `429`; test dùng đồng hồ ảo.
+- Adapter `https_main.cpp` (bật khi `SBK_EDGE_WEB_API_ROUTER`, tức khi target `sbk::edge::web_api_router` tồn tại) hiện chỉ có listener
+  LAN nên `zone = local_lan`; `CommissioningEngine` và `OtaJobService` chưa được Manager web sở hữu nên các route phụ thuộc chúng
+  trả `503 service_unavailable` cho tới khi owner được nối. Phiên support trên `vpn` cần listener VPN riêng (ngoài phạm vi 3B).
+
+## Build và test
+
+```
+cmake --preset linux-debug && cmake --build --preset linux-debug --target sbk-edge-web-api-router-tests
+ctest --test-dir build/linux-debug -L web_api
+```
+
+Test `sbk-edge-web-api-router-tests` (nhãn `web_api;op04;mx10;rl07;concurrency`) có 7 nhóm: OP04, MX10, OP06/MX01, RL07 trên
+`LinuxDurableFiles` thật, ma trận role/zone cho 16 cặp method+path, kiểm tra đầu vào (413/JSON/503) và đồng thời (TSan). Ba nhóm đầu và
+nhóm RL07 dùng phiên thật của `SessionAuthority` (PBKDF2 600.000 vòng, băm một lần cho cả file). Test RL07 cần thư mục tạm là filesystem thật
+(không phải tmpfs) vì `DurableFiles` yêu cầu FIEMAP và đường dẫn không cho group/other ghi.
+
+## Giới hạn
+
+- `https_main.cpp` cần Drogon nên không link được trên VM offline; adapter chỉ được đối chiếu chữ ký và chưa chạy thật. HIL/HTTP thật chưa xác minh.
+- Chưa có route cho `POST /api/v1/ota/jobs/<id>` bước tải/preflight (do update-agent điều khiển, không qua HTTP).

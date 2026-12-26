@@ -14,6 +14,15 @@ if(NOT TARGET sbk_edge_web_auth)
     PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
 endif()
 
+if(NOT TARGET sbk_edge_web_api_router AND TARGET sbk::edge::commissioning AND TARGET sbk::edge::update_state)
+  add_library(sbk_edge_web_api_router STATIC api_router.cpp)
+  add_library(sbk::edge::web_api_router ALIAS sbk_edge_web_api_router)
+  target_include_directories(sbk_edge_web_api_router PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(sbk_edge_web_api_router PUBLIC sbk::edge::web_auth sbk::edge::commissioning sbk::edge::update_state
+    PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
+endif()
+
 if(SBK_EDGE_ENABLE_MANAGER_WEB)
   find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)
   include(cmake/HttpDependencies.cmake)
@@ -22,6 +31,10 @@ if(SBK_EDGE_ENABLE_MANAGER_WEB)
   target_link_libraries(sbk-edge-manager-web PRIVATE sbk_edge_build_options
     sbk::edge::hardware_capabilities sbk_edge_web_auth sbk::edge::manager_config_transport sbk_edge_config_backup_transport
     Drogon::Drogon OpenSSL::SSL nlohmann_json::nlohmann_json)
+  if(TARGET sbk_edge_web_api_router)
+    target_link_libraries(sbk-edge-manager-web PRIVATE sbk::edge::web_api_router)
+    target_compile_definitions(sbk-edge-manager-web PRIVATE SBK_EDGE_WEB_API_ROUTER=1)
+  endif()
   if(SBK_EDGE_ENABLE_MX05_LAB OR SBK_EDGE_ENABLE_MX05_PRODUCTION)
     target_compile_definitions(sbk-edge-manager-web PRIVATE SBK_EDGE_ENABLE_MX05_WEB)
   endif()
