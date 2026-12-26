@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3A: dựng ứng dụng Web UI Vue 3 + TypeScript + Vite cho `OP05`, `VP05`, `PL10`
+
+- `web_ui/` có ứng dụng Vue 3 (TS `strict`), Vue Router, `vue-i18n` (vi/en), 9 màn hình, Typed API client và bộ test Vitest. Hai mockup HTML cũ được giữ nguyên.
+- Kiểm tra: `vue-tsc` 0 lỗi, `vitest` 6/6 file (31 test) đạt, `vite build` đạt. `dist/` 194 KiB raw, 73 KiB gzip; không có host CDN ngoài; bản build không chứa mã mock.
+- Quy tắc đã bám: cổng đọc động từ capabilities, không fallback mock ngầm (mock chỉ khi `VITE_USE_MOCK=true`), điểm không `GOOD` hiện `—`, 4 trạng thái lệnh và 4 trạng thái cấu hình tách biệt, không lưu secret vào storage.
+- Chưa làm: `PUT /api/v1/network`, VPN, telemetry, devices, control, history, OTA/backup/password/support là contract phía frontend, chờ nối route Drogon ở Chặng 3B. `OP05` và `VP05` giữ mở; chưa kiểm E2E trên Horus LAN và chưa chạy trên trình duyệt thật (chỉ jsdom).
+
 ## CI: sửa lỗi nền Clang 19 `-Wsign-conversion` và runner non-root
 
 - `platform/linux/src/boot_source.cpp`: phép dịch bit `expected[nibble / 2] << 4U | value` trộn `unsigned char` đã promote với `size_t`; nay ép tường minh qua `std::size_t` rồi `static_cast<unsigned char>`. Biên dịch sạch với `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror` (g++; VM không có clang++).

@@ -2,7 +2,47 @@
 
 Frontend Vue 3, TypeScript, Vite, Vue Router và vue-i18n, kế thừa phần phù hợp của Aster ESP32. Node phục vụ build/test; artifact Web do Manager phục vụ. Hiển thị capability/port inventory từ API, không hard-code số tab RS485/Ethernet.
 
-Cấu trúc `src/`, `public/` và dependency manifest được tạo khi triển khai frontend đã được duyệt. Thư mục hiện chưa có ứng dụng Vue.
+Ứng dụng Vue 3 (`<script setup lang="ts">`, TypeScript `strict`) + Vite + Vue Router + `vue-i18n` (vi/en) nằm trong `src/`; kiểm thử bằng Vitest và `@vue/test-utils`. Hai mockup HTML cũ vẫn được giữ để tham chiếu thiết kế. Chặng 3A (26/12/2026): đã dựng ứng dụng và bộ test trên host; còn nối các route HTTP mới ở Chặng 3B và kiểm E2E trên Horus LAN.
+
+## Cài đặt và lệnh
+
+```sh
+cd web_ui
+npm install            # khóa phiên bản bằng package-lock.json
+npm run dev            # dev server, proxy /api sang https://127.0.0.1:8443
+npm run typecheck      # vue-tsc --noEmit
+npm run test           # vitest run
+npm run build          # vite build -> dist/
+```
+
+Dữ liệu mock chỉ bật khi đặt biến `VITE_USE_MOCK=true` (ví dụ `VITE_USE_MOCK=true npm run dev`). Mặc định, kể cả bản build production, mọi lỗi API hiện thông báo lỗi và không bao giờ chuyển sang dữ liệu mock; bản build production không chứa mã mock. `node_modules/` và `dist/` bị `.gitignore` bỏ qua.
+
+## Cấu trúc
+
+- `src/api/` — `types.ts` (contract), `client.ts` (fetch cùng origin, `credentials: 'include'`, timeout, xử lý 401/403/409/429), `mockAdapter.ts` (chỉ khi bật tường minh).
+- `src/stores/session.ts` — role trong bộ nhớ; không dùng `localStorage`/`sessionStorage` cho secret (phiên là cookie `HttpOnly`).
+- `src/components/` — `AppShell`, `QualityBadge`, `ApplyStateBadge`, `ConfirmDialog`, `ErrorBanner`.
+- `src/views/` — Login, Dashboard, Ports, Devices, Control, History, NetworkVpn, Alarms, System.
+- `src/i18n/` — `vi.ts`, `en.ts`. `tests/` — 6 bộ spec (PL10 cổng động, role guard, chất lượng dữ liệu và 4 trạng thái lệnh, mạng/VPN, phân trang lịch sử, không fallback mock ngầm).
+
+Quy tắc: UI không hard-code số cổng RS485/Ethernet/DI/DO/AI/CAN (đọc từ capabilities); chỉ điểm `GOOD` hiện số, `STALE`/`BAD`/`UNAVAILABLE` hiện `—` kèm nhãn và tuổi dữ liệu; lệnh điều khiển hiện riêng `accepted`/`dispatched`/`readback_verified`/`effect_observed`; cấu hình hiện `saved`/`applied`/`pending`/`failed`; thao tác mạng và điều khiển luôn qua hộp xác nhận.
+
+## Đối chiếu endpoint
+
+| Endpoint | Trạng thái hôm nay |
+| --- | --- |
+| `GET/POST/DELETE /api/v1/auth/session` | Có trong `apps/manager/web/https_main.cpp` |
+| `GET /api/v1/hardware/capabilities` | Có. Manager trả `snapshot.ports[{kind,id,...}]` chỉ gồm rs485/ethernet; client tách theo `kind`. Các mảng DI/DO/AI/CAN chờ backend |
+| `GET /api/v1/network`, `GET /api/v2/network` | Có (UI dùng v2) |
+| `PUT /api/v1/network` | Chờ nối route (Chặng 3B); hình dạng body `{revision, ethernet[]}` là contract FE |
+| `GET /api/v1/alarms/current`, `POST /api/v1/alarms/ack` | Có |
+| `GET /api/v1/vpn/status`, `PUT /api/v1/vpn/config` | Chờ nối route Drogon (3B) |
+| `GET /api/v1/telemetry/snapshot`, `GET /api/v1/devices` | Chờ nối route (3B) |
+| `POST /api/v1/control/intents`, `GET /api/v1/control/intents/{id}` | Chờ nối route (3B) |
+| `GET /api/v1/history` | Chờ nối route (3B) |
+| `GET /api/v1/ota/status`, `POST /api/v1/config-backup/preview`, `POST /api/v1/auth/password`, `GET /api/v1/support/sessions` | Chờ nối route (3B) |
+
+"Có" nghĩa là route tồn tại trong `https_main.cpp` nhưng hình dạng JSON chưa được kiểm E2E với UI này; các route khác là contract phía frontend. Màn hình hiện lỗi rõ ràng (404/lỗi mạng) cho tới khi backend nối.
 
 ## Mockup thiết kế (hiện có)
 
