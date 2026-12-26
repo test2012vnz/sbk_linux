@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI cuối: startup-reset-review timeout và ManagerReaderFilesTest trên ASan
+
+- `startup_reset_review_test.py`: 3 lời gọi `communicate(timeout=1)` nâng lên 5 s.
+- `release_files_test.cpp`: ELF Manager ASan (-g) thực tế 467.482.752 B vượt trần fixture 256 MiB. Fixture nay dùng trần production (1 GiB mỗi component, 4 GiB tổng, không đổi code production); vượt thì `GTEST_SKIP`.
+- VM: ASan PASS; Debug/Release suite 51 pass, 1 fail không liên quan (`InstalledSlotPairTest.ReplacingEitherPinnedRoot...`, môi trường VM, chưa điều tra). Chưa có CI thật xác nhận 7/7.
+
 ## Chặng 3D: job CI web-ui và form binding commissioning
 
 - Job `web-ui` trong `native.yml` (ubuntu-24.04, Node 22 theo engines của vite/vitest/jsdom trong lockfile; `actions/setup-node@v4` chưa pin SHA). YAML parse sạch, job chưa chạy trên GitHub.

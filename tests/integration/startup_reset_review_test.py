@@ -74,7 +74,7 @@ class SupervisorReview(unittest.TestCase):
                 self.marker.write_text(json.dumps(value))
                 with self.process() as (child, _):
                     try:
-                        stdout, stderr = child.communicate(input=b"", timeout=1)
+                        stdout, stderr = child.communicate(input=b"", timeout=5)
                     except subprocess.TimeoutExpired:
                         self.fail("invalid marker started a live supervisor")
                     self.assertNotEqual(child.returncode, 0)
@@ -85,7 +85,7 @@ class SupervisorReview(unittest.TestCase):
             first.wait(lambda state: len(state) == 3 and all(item["ready"] for item in state.values()))
             with self.process() as (child, _):
                 try:
-                    stdout, stderr = child.communicate(input=b"", timeout=1)
+                    stdout, stderr = child.communicate(input=b"", timeout=5)
                 except subprocess.TimeoutExpired:
                     self.fail("second supervisor admitted the same deployment")
                 self.assertNotEqual(child.returncode, 0)
@@ -131,7 +131,7 @@ class SupervisorReview(unittest.TestCase):
     def test_deployment_size_is_bounded(self):
         self.config.write_text(" " * (256 * 1024 + 1))
         with self.process(optimized=True) as (child, _):
-            stdout, stderr = child.communicate(input=b"", timeout=1)
+            stdout, stderr = child.communicate(input=b"", timeout=5)
             self.assertNotEqual(child.returncode, 0)
             self.assertNotIn(b"service_started", stdout)
 

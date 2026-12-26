@@ -130,15 +130,28 @@ TEST_F(ReleaseFilesTest, SyntheticVerifierBoundaryMatchesActualFilesButDoesNotPr
 }
 class ManagerReaderFilesTest : public ReleaseFilesTest {
 protected:
+    // Trần của chính release_files (platform/linux/src/release_files.cpp): 1 GiB mỗi component, 4 GiB tổng. Test không nới trần này.
+    static constexpr std::uintmax_t production_component_limit = 1024ULL * 1024U * 1024U;
+    static constexpr std::uintmax_t production_total_limit = 4ULL * 1024U * 1024U * 1024U;
+    void SetUp() override {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(SBK_EDGE_CONFIG_BRANCH_MANAGER, ec);
+        if (ec || size == 0) { FAIL() << "Manager ELF fixture size"; }
+        if (size > production_component_limit) {
+            GTEST_SKIP() << "Instrumented Manager ELF (" << size << " bytes) exceeds production max release file size";
+        }
+        ReleaseFilesTest::SetUp();
+    }
     std::string manager_bytes() override {
-        constexpr std::streamoff maximum_debug_executable = 256U * 1024U * 1024U;
         std::ifstream input(SBK_EDGE_CONFIG_BRANCH_MANAGER, std::ios::binary | std::ios::ate);
         const auto bytes = input.tellg();
-        if (bytes <= 0 || bytes > maximum_debug_executable) { throw std::runtime_error("Manager ELF fixture size"); }
+        if (bytes <= 0 || static_cast<std::uintmax_t>(bytes) > production_component_limit) { throw std::runtime_error("Manager ELF fixture size"); }
         std::string data(static_cast<std::size_t>(bytes), '\0');
         input.seekg(0);
         if (!input.read(data.data(), static_cast<std::streamsize>(data.size()))) { throw std::runtime_error("Manager ELF fixture read"); }
-        policy.maximum_component_bytes = maximum_debug_executable;
+        // ELF Debug/ASan có thể vượt 256 MiB; policy chỉ cần đủ cho đúng file này và vẫn nằm trong trần production.
+        policy.maximum_component_bytes = std::max<std::uint64_t>(policy.maximum_component_bytes, data.size());
+        policy.maximum_total_bytes = std::min<std::uint64_t>(production_total_limit, std::max<std::uint64_t>(policy.maximum_total_bytes, 2 * policy.maximum_component_bytes));
         return data;
     }
 };
@@ -184,6 +197,7 @@ protected:
     void SetUp() override {
         if (::geteuid() != 0) { GTEST_SKIP() << "requires isolated UID 0 for Root publication fixtures"; }
         ManagerReaderFilesTest::SetUp();
+        if (IsSkipped()) { return; }
         ASSERT_FALSE(HasFatalFailure());
         ASSERT_TRUE(file_test::files(state.path));
         const auto input = std::filesystem::path(SBK_EDGE_SOURCE_ROOT) / "tests/fixtures/update/installed-trust-v2.json";
