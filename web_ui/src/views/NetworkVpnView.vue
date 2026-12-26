@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { ApplyState, EthernetConfig } from '../api/types'
@@ -56,7 +57,7 @@ onMounted(() => { void load() })
 </script>
 <template>
   <section>
-    <PageHeader :title="$t('net.title')" :desc="$t('pageDesc.network')" :loading="net.loading.value" @refresh="load" />
+    <PageHeader v-if="!embedded" :title="$t('net.title')" :desc="$t('pageDesc.network')" :loading="net.loading.value" @refresh="load" />
     <ErrorBanner :error="net.error.value ?? vpn.error.value ?? actionError" />
     <div v-if="conflict" class="banner banner-danger" role="alert" data-testid="conflict">
       {{ $t('net.conflictMsg') }} <button type="button" data-testid="reload" @click="load">{{ $t('common.refresh') }}</button>

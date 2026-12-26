@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3A-Fit: gọt 4 tiểu tiết layout Web UI ở 1280×800
+
+- SVG 3D co theo khung (`width:100%; height:auto; max-height:380px`, bỏ `min-width`, không cuộn); `Mở rộng` bỏ `max-height`.
+- Topbar một hàng (`nowrap`, `flex-shrink:0`, gap 8px, padding 10px 20px); popover `Kết nối` neo phải.
+- `DailyPowerChart` lề phải 30px để hiện trọn `24:00`; prop `embedded` ẩn `PageHeader` trùng trong sub-tab (route trực tiếp vẫn đầy đủ).
+- typecheck 0 lỗi, vitest 57/57, build OK, dist 360 KiB raw / 188 KiB gzip, 0 CDN, không mockAdapter. Chưa chụp ảnh trình duyệt thật ở 1280×800.
+
 ## CI 6/6: bỏ `[this]` thừa và nới cửa sổ test (ASan/Release)
 
 - Bỏ 16 capture `[this]` thừa trong `rauc_install_record_test.cpp` (Clang 19 `-Wunused-lambda-capture`).

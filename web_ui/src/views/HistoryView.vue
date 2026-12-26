@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import { HISTORY_MAX_LIMIT, type HistoryPage } from '../api/types'
@@ -36,7 +37,7 @@ function load() { cursors.value = [undefined]; return fetchAt(0) }
 </script>
 <template>
   <section>
-    <PageHeader :title="$t('history.title')" :desc="$t('pageDesc.history')" :loading="loading" @refresh="load" />
+    <PageHeader v-if="!embedded" :title="$t('history.title')" :desc="$t('pageDesc.history')" :loading="loading" @refresh="load" />
     <form class="card row" @submit.prevent="load">
       <label>{{ $t('history.series') }}<input v-model="series" data-testid="series" /></label>
       <label>{{ $t('history.from') }}<input v-model="from" type="datetime-local" /></label>

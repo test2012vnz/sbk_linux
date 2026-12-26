@@ -16,7 +16,7 @@ const rows = ref<Record<string, HistoryRow[]>>({ pv: [], pcc: [], load: [] })
 const failed = ref(false)
 const loading = ref(false)
 
-const W = 720, H = 220, L = 40, R = 10, T = 10, B = 24
+const W = 720, H = 220, L = 40, R = 30, T = 10, B = 24
 function range() {
   const d = new Date(); d.setHours(0, 0, 0, 0)
   const start = d.getTime() - (day.value === 'yesterday' ? 86400000 : 0)

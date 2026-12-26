@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { onMounted, ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { BackupPreview } from '../api/types'
@@ -29,7 +30,7 @@ onMounted(refresh)
 </script>
 <template>
   <section>
-    <PageHeader :title="$t('system.title')" :desc="$t('pageDesc.system')" :loading="ota.loading.value || support.loading.value" @refresh="refresh" />
+    <PageHeader v-if="!embedded" :title="$t('system.title')" :desc="$t('pageDesc.system')" :loading="ota.loading.value || support.loading.value" @refresh="refresh" />
     <ErrorBanner :error="error ?? ota.error.value ?? support.error.value" />
     <div class="grid-2">
     <div class="card"><h3>{{ $t('system.ota') }}</h3>

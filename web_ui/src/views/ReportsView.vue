@@ -2,5 +2,5 @@
 import HistoryView from './HistoryView.vue'
 </script>
 <template>
-  <HistoryView />
+  <HistoryView embedded />
 </template>

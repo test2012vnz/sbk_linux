@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { onMounted, ref } from 'vue'
 import { api } from '../api/client'
 import EmptyState from '../components/EmptyState.vue'
@@ -17,7 +18,7 @@ onMounted(refresh)
 </script>
 <template>
   <section>
-    <PageHeader :title="$t('ports.title')" :desc="$t('pageDesc.ports')" :loading="caps.loading.value" @refresh="refresh" />
+    <PageHeader v-if="!embedded" :title="$t('ports.title')" :desc="$t('pageDesc.ports')" :loading="caps.loading.value" @refresh="refresh" />
     <ErrorBanner :error="caps.error.value" />
     <div v-if="caps.loading.value" class="muted">{{ $t('common.loading') }}</div>
     <template v-if="caps.data.value">

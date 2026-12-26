@@ -128,3 +128,17 @@ describe('3D scene geometry', () => {
     expect(svg).not.toMatch(/<script|on\w+=/i)
   })
 })
+
+describe('fit 1280x800', () => {
+  it('3D SVG has a valid viewBox', () => {
+    const vb = card(good()).get('[data-testid=dia-3d] svg.dia').attributes('viewBox')!.split(' ').map(Number)
+    expect(vb).toHaveLength(4)
+    expect(vb[2]).toBeGreaterThan(0); expect(vb[3]).toBeGreaterThan(0)
+  })
+  it('embedded sub-tab views hide the duplicate PageHeader, direct routes keep it', async () => {
+    const embedded = await mountAt('/settings', { routes: routes([]) }); await settle()
+    expect(embedded.wrapper.find('.page-header').exists()).toBe(false)
+    const direct = await mountAt('/ports', { routes: routes([]) }); await settle()
+    expect(direct.wrapper.find('.page-header').exists()).toBe(true)
+  })
+})

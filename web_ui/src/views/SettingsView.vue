@@ -11,7 +11,7 @@ const tabs = ['system', 'network'] as const
     <div class="subtabs" role="tablist" :aria-label="$t('tabs.label')">
       <button v-for="t in tabs" :key="t" type="button" role="tab" :data-testid="`tab-${t}`" :aria-selected="tab === t" @click="tab = t">{{ $t(`tabs.${t}`) }}</button>
     </div>
-    <SystemView v-if="tab === 'system'" />
-    <NetworkVpnView v-else-if="tab === 'network'" />
+    <SystemView v-if="tab === 'system'" embedded />
+    <NetworkVpnView v-else-if="tab === 'network'" embedded />
   </section>
 </template>
