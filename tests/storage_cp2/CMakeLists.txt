@@ -20,6 +20,19 @@ target_link_libraries(sbk-edge-storage-cp2-test PRIVATE sbk_edge_history_ingest 
   sbk::edge::sqlite_archive sbk_edge_build_options)
 add_test(NAME storage-feed COMMAND sbk-edge-storage-cp2-test)
 
+# NB02: production outbox + dispatcher sources with only the mounted-volume gate replaced by a test double
+# (a real ext4 block-device mount needs privileges; it is covered by the QEMU/HIL fixtures).
+add_executable(sbk-edge-nb02-outbox-tests nb02_outbox_acceptance_test.cpp nb02_fake_storage_volume.cpp
+  "${repo}/apps/connector/telemetry_outbox.cpp" "${repo}/apps/connector/outbox_retry_dispatcher.cpp")
+target_include_directories(sbk-edge-nb02-outbox-tests PRIVATE "${repo}/apps/connector" "${repo}/platform/linux/include")
+target_link_libraries(sbk-edge-nb02-outbox-tests PRIVATE sbk::edge::sqlite_archive Threads::Threads sbk_edge_build_options)
+foreach(case IN ITEMS ack_ordering_and_mismatch duplicate_policy_and_capture_monotonic quota_full_drop_stats_and_recovery
+    retry_exponential_backoff_and_rate_limit offline_reconnect_and_reboot_persistence control_command_isolation
+    mount_change_and_concurrent_metrics_tsan)
+  add_test(NAME nb02-outbox-${case} COMMAND sbk-edge-nb02-outbox-tests ${case} "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(nb02-outbox-${case} PROPERTIES TIMEOUT 30 LABELS nb02)
+endforeach()
+
 option(SBK_EDGE_ENABLE_MQTT_DELIVERY "Build the Mosquitto delivery fixture" OFF)
 if(SBK_EDGE_ENABLE_MQTT_DELIVERY)
   string(JSON json_url GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies nlohmann_json url)

@@ -119,7 +119,8 @@ OutboxResult TelemetryOutbox::finish(OutboxResult result) {
     return result;
 }
 
-OutboxResult TelemetryOutbox::put(std::string_view stream, std::uint64_t capture, std::span<const std::uint8_t> bytes) {
+OutboxResult TelemetryOutbox::store(std::string_view stream, std::uint64_t capture,
+    std::span<const std::uint8_t> bytes, bool& duplicate) {
     if (!stream_valid(stream) || capture == 0 || capture > max_counter || bytes.empty() || bytes.size() > max_payload_bytes) {
         return OutboxResult::conflict;
     }
@@ -150,7 +151,8 @@ OutboxResult TelemetryOutbox::put(std::string_view stream, std::uint64_t capture
             }
             const auto matched = sqlite3_step(existing.value);
             if (matched == SQLITE_ROW) {
-                return sqlite3_column_int(existing.value, 0) == 1 ? OutboxResult::ok : OutboxResult::conflict;
+                duplicate = sqlite3_column_int(existing.value, 0) == 1;
+                return duplicate ? OutboxResult::ok : OutboxResult::conflict;
             }
             if (matched != SQLITE_DONE) { return error(matched); }
         }
@@ -183,6 +185,70 @@ OutboxResult TelemetryOutbox::put(std::string_view stream, std::uint64_t capture
         return advanced == SQLITE_DONE ? OutboxResult::ok : error(advanced);
     };
     return finish(append());
+}
+
+TelemetryOutbox::Counters* TelemetryOutbox::counters(std::string_view stream) {
+    constexpr std::size_t max_tracked_streams = 256;
+    if (!stream_valid(stream)) { return nullptr; }
+    if (const auto found = counters_.find(stream); found != counters_.end()) { return &found->second; }
+    if (counters_.size() >= max_tracked_streams) { return nullptr; }
+    return &counters_.emplace(std::string{stream}, Counters{}).first->second;
+}
+
+OutboxResult TelemetryOutbox::put(std::string_view stream, std::uint64_t capture, std::span<const std::uint8_t> bytes) {
+    bool duplicate = false;
+    const auto result = store(stream, capture, bytes, duplicate);
+    if (auto* tally = counters(stream)) {
+        if (duplicate) { ++tally->duplicate_replays; }
+        if (result == OutboxResult::full) { ++tally->dropped_full; }
+    }
+    return result;
+}
+
+OutboxResult TelemetryOutbox::put_record(std::string_view stream, OutboxRecordKind kind, std::uint64_t capture,
+    std::span<const std::uint8_t> bytes) {
+    if (kind == OutboxRecordKind::control_command) {
+        if (auto* tally = counters(stream)) { ++tally->control_rejected; }
+        return OutboxResult::control_forbidden;
+    }
+    if (kind != OutboxRecordKind::telemetry) { return OutboxResult::conflict; }
+    return put(stream, capture, bytes);
+}
+
+std::pair<OutboxStreamStats, OutboxResult> TelemetryOutbox::stream_stats(std::string_view stream) {
+    OutboxStreamStats stats;
+    if (!stream_valid(stream)) { return {stats, OutboxResult::conflict}; }
+    if (const auto* tally = counters(stream)) {
+        stats.duplicate_replays = tally->duplicate_replays;
+        stats.dropped_full = tally->dropped_full;
+        stats.control_rejected = tally->control_rejected;
+    }
+    if (const auto state = ready(); state != OutboxResult::ok) { return {stats, state}; }
+    {
+        Statement row;
+        if (prepare(db_, row, "SELECT last_capture,next_sequence,acknowledged FROM streams WHERE id=?1", stream) != SQLITE_OK) {
+            return {stats, OutboxResult::io};
+        }
+        const auto step = sqlite3_step(row.value);
+        if (step == SQLITE_ROW) {
+            stats.last_capture = static_cast<std::uint64_t>(sqlite3_column_int64(row.value, 0));
+            stats.next_sequence = static_cast<std::uint64_t>(sqlite3_column_int64(row.value, 1));
+            stats.acknowledged_sequence = static_cast<std::uint64_t>(sqlite3_column_int64(row.value, 2));
+        } else if (step == SQLITE_DONE) {
+            stats.next_sequence = 1;
+        } else {
+            return {stats, error(step)};
+        }
+    }
+    Statement pending;
+    if (prepare(db_, pending, "SELECT count(*),coalesce(sum(length(payload)),0) FROM messages WHERE stream=?1", stream) != SQLITE_OK) {
+        return {stats, OutboxResult::io};
+    }
+    const auto step = sqlite3_step(pending.value);
+    if (step != SQLITE_ROW) { return {stats, error(step)}; }
+    stats.pending_records = static_cast<std::uint64_t>(sqlite3_column_int64(pending.value, 0));
+    stats.pending_bytes = static_cast<std::uint64_t>(sqlite3_column_int64(pending.value, 1));
+    return {stats, OutboxResult::ok};
 }
 
 OutboxResult TelemetryOutbox::peek(std::string_view stream, OutboxMessage& row) {

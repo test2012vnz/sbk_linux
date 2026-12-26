@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## NB02 · Đã đóng phần mềm outbox bền vững, retry/backoff, ACK/duplicate/quota/reboot và cách ly control command trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần mềm `NB02` (`8 SP`, Story back-end) ngày 26/12/2026 trong `apps/connector/`.
+- **Triển khai:** `TelemetryOutbox` thêm `put_record` (chặn `control_command` trước khi chạm SQLite, `OutboxResult::control_forbidden`) và `stream_stats` (`pending_*`, `acknowledged_sequence`, `last_capture`, `next_sequence` từ SQLite cùng `duplicate_replays`/`dropped_full`/`control_rejected` trong bộ nhớ); API cũ và schema v1 không đổi. `OutboxRetryDispatcher` (`outbox_retry_dispatcher.{hpp,cpp}`, trong `sbk_edge_delivery_outbox`) qua interface `OutboxTransport`: 1 in-flight mỗi stream, PUBACK phải khớp `packet_id` mới gọi `outbox.ack` (ack lỗi không báo `acked` giả), backoff mũ kẹp trần không tràn, ACK timeout gửi lại đúng gói, rate limit replay theo cửa sổ mỗi stream, offline/reconnect không mất gói. Bộ `tests/storage_cp2/nb02_outbox_acceptance_test.cpp` (`sbk-edge-nb02-outbox-tests`, 7 ca `nb02-outbox-*`, nhãn `nb02`) chạy chính nguồn production, chỉ thay cổng `MountedStore` bằng test double (`nb02_fake_storage_volume.cpp`).
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`) và Release đều **7/7** `nb02`, `storage-feed` 1/1, `op01` 9/9, 0 warning first-party, 0 báo cáo sanitizer (TSan 0 race, monitor đọc `metrics` hàng trăm nghìn lần). SHA-256 9/9 tệp khớp, đã xóa `/dev/shm/nb02-work` (`VMWARE_NB02_CLEANED`) và scratch Windows.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Test double không kiểm ext4/0700/block device thật (vẫn thuộc fixture QEMU/HIL); mosquitto không có trong cache offline nên `mqtt_delivery.cpp` chỉ được biên dịch `-fsyntax-only -Werror` (đạt), chưa link. `MqttDelivery` chưa chuyển sang dispatcher, chưa có adapter `OutboxTransport` cho `libmosquitto`. Đối chiếu backend production thuộc `NB01`; rút/cắm SD vật lý và power-cut thuộc HIL/`RL03`.
+[Đặc tả kỹ thuật](docs/development/nb02-outbox-acceptance.md) ·
+[Bằng chứng](build/evidence/nb02-outbox-vmware/report.md).
+
 ## OP01 · Đã đóng phần mềm history retention, quota/full-disk recovery, reboot acceptance và benchmark storage trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm `OP01` (`8 SP`, Story back-end) ngày 26/12/2026 trong `libs/history/` (`sbk::edge::history`).

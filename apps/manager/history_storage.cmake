@@ -17,7 +17,8 @@ add_library(sbk_edge_history_ingest STATIC "${CMAKE_CURRENT_LIST_DIR}/history_in
 target_include_directories(sbk_edge_history_ingest PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
 target_link_libraries(sbk_edge_history_ingest PUBLIC sbk_edge_history sbk_edge_history_feed sbk_edge_linux_storage_volume
   PRIVATE ${history_journal_target} sbk_edge_build_options Threads::Threads)
-add_library(sbk_edge_delivery_outbox STATIC "${history_repo}/apps/connector/telemetry_outbox.cpp")
+add_library(sbk_edge_delivery_outbox STATIC "${history_repo}/apps/connector/telemetry_outbox.cpp"
+  "${history_repo}/apps/connector/outbox_retry_dispatcher.cpp")
 target_include_directories(sbk_edge_delivery_outbox PUBLIC "${history_repo}/apps/connector")
 target_link_libraries(sbk_edge_delivery_outbox PUBLIC sbk_edge_linux_storage_volume
   PRIVATE sbk::edge::sqlite_archive sbk_edge_build_options)
