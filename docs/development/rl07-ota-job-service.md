@@ -77,9 +77,42 @@ ctest --test-dir <dir> -L rl02          # hồi quy máy trạng thái
 
 Kết quả 4 biến thể và SHA-256: [bằng chứng](../../build/evidence/rl07-job-service-vmware/report.md). TSan chạy bằng `setarch x86_64 -R`, không suppression.
 
-## 7. Giới hạn và việc còn lại
+## 7. Cầu nối Runtime: `SeqpacketMaintenanceClient` (Chặng 2B)
+
+`apps/update-agent/include/sbk_edge/update/runtime_maintenance_client.hpp` và `apps/update-agent/runtime_maintenance_client.cpp` (target `sbk_edge_runtime_maintenance_client`, alias `sbk::edge::runtime_maintenance_client`) cài `MaintenanceHandshakeClient` trên một fd `AF_UNIX`/`SOCK_SEQPACKET`. Header không lộ nlohmann hay OpenSSL. `apps/runtime/ota_maintenance.cpp` không đổi.
+
+**Wire protocol `seqpacket-lab-v1` (khớp `LabOtaMaintenance`)**
+
+- Request, gói JSON ≤ 512 byte: `{"op":"hold","boot":"<32hex>","job":"<32hex>","operation":"<32hex>","deadline_ms":<steady ms>}`.
+- Reply: đúng 6 khóa (5 trường trên được echo nguyên văn cùng `"state"`). `state` thuộc `held`, `pending`, `expired`, `denied`. `pending` nghĩa là Runtime còn lệnh in-flight cần drain: caller gửi lại cùng bộ `(boot, job, operation, deadline_ms)` tới khi `held` hoặc hết hạn.
+- Runtime từ chối (`denied`) khi `deadline_ms > now + 1000 ms`, nên client kẹp `deadline = min(req.deadline_ms, now + max_hold_window_ms)` (mặc định 1000 ms).
+
+**Chuẩn hóa token:** `normalize_maintenance_token(domain, id)` giữ nguyên `id` nếu đã là 32 hex thường khác all-zeros; nếu không, lấy 16 byte đầu của `SHA-256(domain + ":" + id)` thành 32 hex (byte cuối đặt 1 nếu tình cờ toàn 0). `job_id` dùng domain `sbk.ota.maintenance.job.v1`, `operation_id` (`op-<job_id>` do service sinh) dùng `sbk.ota.maintenance.op.v1`.
+
+**Kiểm tra kênh khi tạo:** fd ≥ 0, `SO_TYPE == SOCK_SEQPACKET`, peer `AF_UNIX`, `FD_CLOEXEC`, tùy chọn `SO_PEERCRED.uid`, `boot_id` (rỗng thì đọc `/proc/sys/kernel/random/boot_id`, bỏ dấu `-`) phải là 32 hex thường khác 0, giới hạn `max_hold_window_ms` 10..10000, `poll_interval_ms` 1..250, `io_timeout_ms` 5..1000. Sai thì ném `std::invalid_argument` và đóng fd nếu `close_fd_on_destroy`.
+
+**Fail-closed (`request_hold`):** mỗi vòng gửi `MSG_DONTWAIT | MSG_NOSIGNAL`, chờ `::poll`, nhận `MSG_DONTWAIT | MSG_TRUNC`; gói tồn đọng từ lần trước bị bỏ trước khi gửi. Chỉ `held` với echo 100% khớp mới thành `granted` + `runtime_acknowledged`.
+
+| Tình huống | Quyết định | `detail` |
+| --- | --- | --- |
+| `held`, echo khớp | `granted`, ack | `runtime_held` |
+| `pending` quá hạn | `timed_out` | `runtime_drain_timed_out` |
+| `expired` | `timed_out` | `runtime_hold_expired` |
+| `denied` | `deferred_unsafe_state` | `runtime_hold_denied` |
+| deadline đã qua | `timed_out` | `deadline_already_passed` |
+| không trả lời trong `io_timeout` | `timed_out` | `runtime_reply_timeout` |
+| echo lệch, thiếu/thừa khóa, JSON rác, `state` không phải chuỗi | `deferred_unsafe_state` | `runtime_reply_mismatch` |
+| `state` lạ (kể cả `HELD`) | `deferred_unsafe_state` | `runtime_reply_unknown_state` |
+| gói rỗng, peer đóng, > 512 byte | `deferred_unsafe_state` | `ipc_recv_invalid` / `ipc_peer_closed` |
+| lỗi `send`/`poll` | `deferred_unsafe_state` | `ipc_send_failed` / `ipc_poll_failed` |
+
+**Ranh giới `release_hold` v1:** wire v1 chỉ hiểu `op == "hold"` (mọi op khác nhận `denied`) và Runtime tự bỏ hold khi boot kết thúc, nên `release_hold` chỉ ghi nhận cục bộ (`release_count()`, `last_released_operation()`), không gửi gì và không ném. Khi giao thức mở rộng `op == "release"` thì nối vào đây.
+
+**Kiểm thử:** `tests/unit/update/rl07_runtime_maintenance_ipc_test.cpp` (`sbk-edge-rl07-runtime-ipc-tests`, 7 ca, nhãn `rl07;ota_trial;concurrency`) chạy `OtaJobService` + `LinuxDurableFiles` thật với peer giả lập `LabOtaMaintenance` trên `socketpair(AF_UNIX, SOCK_SEQPACKET)` thật. Chưa chạy `runtime-ota-maintenance-process` (Runtime thật) vì cần dependency libmodbus lab không có trong cache offline.
+
+## 8. Giới hạn và việc còn lại
 
 - **FE/HTTP:** chưa có route `POST/GET/DELETE` trong `https_main.cpp` và chưa có màn hình Web UI; `OtaJobService` là điểm nối duy nhất cho web/mqtt/cloud.
-- Runtime chưa cài `MaintenanceHandshakeClient` thật (IPC tới Runtime); test dùng mock. Boot confirmation/slot switch thật vẫn thuộc HIL (`RL02`).
+- `SeqpacketMaintenanceClient` (mục 7) đã có nhưng chưa có tiến trình update-agent nào tạo nó trên kênh thật tới Runtime, và chưa chạy với Runtime thật (xem mục 7); các test mục 1–6 dùng mock. Boot confirmation/slot switch thật vẫn thuộc HIL (`RL02`).
 - `stage_entered_at_ms` là đồng hồ monotonic của phiên trước, chỉ mang tính thông tin sau reboot.
 - Tiến độ tải giữa hai mốc ghi đĩa không bền qua mất điện.

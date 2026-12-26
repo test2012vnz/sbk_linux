@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## RL07 · Chặng 2B: đã nối `OtaJobService` với Runtime bằng `SeqpacketMaintenanceClient` (`AF_UNIX`/`SOCK_SEQPACKET`)
+
+Hoàn tất ngày 26/12/2026 trong `apps/update-agent/` (target `sbk_edge_runtime_maintenance_client`).
+- **Triển khai:** `SeqpacketMaintenanceClient` cài `MaintenanceHandshakeClient` đúng wire `seqpacket-lab-v1` của `LabOtaMaintenance` (`apps/runtime/ota_maintenance.cpp` không đổi): kiểm kênh (`SOCK_SEQPACKET`, `AF_UNIX`, `FD_CLOEXEC`, `SO_PEERCRED` tùy chọn, `boot_id`), chuẩn hóa `job`/`operation` thành token 32 hex (`normalize_maintenance_token`, SHA-256 có domain separator), vòng `poll` có giới hạn, deadline kẹp `now + 1000 ms`, và chỉ coi `held` là granted khi echo 5 trường khớp 100%; echo lệch, `denied`, `expired`, hết hạn drain, peer đóng hay gói > 512 byte đều fail-closed. `release_hold` v1 chỉ ghi nhận cục bộ (wire v1 chưa có `release`), không ném. Bộ `tests/unit/update/rl07_runtime_maintenance_ipc_test.cpp` (`sbk-edge-rl07-runtime-ipc-tests`, 7 ca) dùng `OtaJobService` + `LinuxDurableFiles` thật với peer giả lập trên `socketpair` thật.
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`, 0 race) và Release đều **22/22** `rl07` (15 cũ + 7 mới) và **9/9** `rl02`; build `production` của `sbk_edge_runtime_maintenance_client` đạt; 0 warning first-party. SHA-256 5/5 tệp khớp, đã xóa `/dev/shm/rl07-ipc-work` (`VMWARE_RL07_IPC_CLEANED`).
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). **Chưa chạy `runtime-ota-maintenance-process`** với Runtime thật (cần libmodbus lab, không có trong cache offline); peer trong test là bản giả lập theo wire v1. Chưa có tiến trình update-agent nào tạo client trên kênh thật và route HTTP/Web UI vẫn thuộc FE.
+[Đặc tả](docs/development/rl07-ota-job-service.md) ·
+[Bằng chứng](build/evidence/rl07-runtime-ipc-vmware/report.md).
+
 ## OP01 · Chặng 2A: đã nối retention và quota recovery vào Manager `HistoryIngest`
 
 Hoàn tất ngày 26/12/2026 trong `apps/manager/`.
