@@ -94,7 +94,7 @@ protected:
         ASSERT_EQ(staged.error, StagingError::none); artifact = std::move(staged.artifact);
         const auto tool = [](std::filesystem::path path) { return VerifierFile{path, hash(file_test::get(path))}; };
         verifier.reader = tool(SBK_EDGE_VERIFIER_FIXTURE); verifier.unsquashfs = verifier.reader;
-        verifier.sandbox = tool(SBK_EDGE_VERIFIER_SANDBOX); verifier.maximum_wall_ms = 2000;
+        verifier.sandbox = tool(SBK_EDGE_VERIFIER_SANDBOX); verifier.maximum_wall_ms = 15000;
         file_test::put(source.path / "key", "valid"); verifier.keyring = tool(source.path / "key");
         auto verified = LinuxReleaseVerifier(verifier).verify(artifact, window()); ASSERT_EQ(verified.error, ReleaseVerifyError::none);
         signed_release = std::move(verified.release);

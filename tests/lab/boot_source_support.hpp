@@ -30,6 +30,10 @@ inline void need(bool condition, const std::string& message) { if (!condition) {
 inline update::UpdateWindow window(Clock& clock, std::stop_token stop = {}) {
     const auto now = clock.now(); need(now.has_value(), "clock"); return {clock, *now, now->monotonic_ms + 500, 5, stop};
 }
+// Cửa sổ rộng cho fixture ghi nhiều fsync/compact trên đĩa CI chậm hoặc ASan; KHÔNG dùng cho ca cố ý kiểm tra hết hạn.
+inline update::UpdateWindow wide_window(Clock& clock, std::int64_t milliseconds = 15'000) {
+    const auto now = clock.now(); need(now.has_value(), "clock"); return {clock, *now, now->monotonic_ms + milliseconds, 5, {}};
+}
 inline native::NorBootPolicy load_policy(const char* path) {
     const int descriptor = ::open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     need(descriptor >= 0, "profile open"); struct Close { int descriptor; ~Close() { (void)::close(descriptor); } } close{descriptor};

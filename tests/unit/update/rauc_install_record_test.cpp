@@ -4866,7 +4866,7 @@ TEST_P(RaucInstallJournalCut, NativeIntentCutsCannotBecomeASecondGrantAfterReboo
     const ActivationFixture fixture;
     const HealthFixture health(fixture,Slot::b,2,5);
     publish_before_health(fixture,health,false);
-    EXPECT_THROW(health_plans([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
+    EXPECT_THROW(health_plans([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
         .publish_intent(install::Json::parse(health.health_intent)),std::runtime_error);
     const bool committed=std::filesystem::exists(root/("healthy-"+health.operation+"-intent.json"));
     (void)health_plans().discard_ungranted_intent_stages();
@@ -4886,7 +4886,7 @@ TEST_P(RaucInstallJournalCut, NativePlanCutsResolveOnlyTheProvenNoEffectAcrossFa
     const ActivationFixture fixture;
     const HealthFixture health(fixture,Slot::b,2,5);
     publish_before_health(fixture,health);
-    EXPECT_THROW(health_plans([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}}).prepare(planned_health(health)),std::runtime_error);
+    EXPECT_THROW(health_plans([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}}).prepare(planned_health(health)),std::runtime_error);
     auto state=slots::variables(health.before_sector); state["BOOT_A_LEFT"]="1";
     auto actual=planned_observation(health,seal_state(state),"16000000-0000-0000-0000-000000000000"); actual.running=Slot::a;
     const auto done=health_plans().recover(health.operation,actual,true);
@@ -4902,7 +4902,7 @@ TEST_P(RaucInstallJournalCut, NativeReceiptCutsRecoverExactOriginalProofAfterCol
     publish_before_health(fixture,health);
     ASSERT_EQ(health_plans().prepare(planned_health(health)),journal::Begin::published);
     const auto receipt=install::Json::parse(health_plan::expected_receipt(health.health_intent));
-    EXPECT_THROW(health_plans([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}}).publish_receipt(receipt),std::runtime_error);
+    EXPECT_THROW(health_plans([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}}).publish_receipt(receipt),std::runtime_error);
     (void)inventory::capture(directory.get(),lease.get(),{},::geteuid(),::getegid(),inventory::FormatSet::guarded_install);
     auto state=slots::variables(health.sector); state["BOOT_B_LEFT"]="2";
     const auto done=health_plans().recover(health.operation,planned_observation(health,seal_state(state),"16000000-0000-0000-0000-000000000000"),true);
@@ -4919,7 +4919,7 @@ TEST_P(RaucInstallJournalCut, NativeLastGoodCutsRemainRecoverableAfterColdBoot) 
     publish_before_health(fixture,health);
     ASSERT_EQ(health_plans().prepare(planned_health(health)),journal::Begin::published);
     (void)health_plans().publish_receipt(install::Json::parse(health_plan::expected_receipt(health.health_intent)));
-    EXPECT_THROW(guarded_owner([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
+    EXPECT_THROW(guarded_owner([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
         .record_good(1,health.boot,health.running,health.operation,health.nor),std::runtime_error);
     auto state=slots::variables(health.sector); state["BOOT_B_LEFT"]="2";
     const auto done=health_plans().recover(health.operation,planned_observation(health,seal_state(state),"16000000-0000-0000-0000-000000000000"),true);
@@ -5020,7 +5020,7 @@ TEST_P(RaucInstallJournalCut, HealthPlanPublishCutsRecoverWithoutReplacingCommit
     const HealthFixture health(fixture, Slot::b);
     publish_health(fixture, health);
     const auto plan = planned_health(health);
-    EXPECT_THROW(health_plans([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(health_plans([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .prepare(plan), std::runtime_error);
     const auto existing = health_plans().load(health.operation);
     const auto next = health_plans().prepare(plan);
@@ -5164,7 +5164,7 @@ TEST_P(RaucInstallJournalCut, FallbackHealthPlanCutsKeepTheOriginalObservationAn
     (void)observations().publish(*observation);
     const auto intent = install::Json::parse(fixture.recovered.health_intent);
     (void)fallback_plans().publish_intent(intent);
-    EXPECT_THROW(fallback_plans([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(fallback_plans([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .prepare_native(intent, observation->before, fixture.recovered.nor, fixture.recovered.running), std::runtime_error);
     const auto snapshot = inventory::capture(directory.get(), lease.get(), {}, ::geteuid(), ::getegid(), inventory::FormatSet::fallback_install);
     ASSERT_TRUE(snapshot.install);
@@ -5187,7 +5187,7 @@ TEST_P(RaucInstallJournalCut, FallbackHealthReceiptCutsRecoverOnlyThePreparedSou
     (void)fallback_plans().publish_intent(intent);
     (void)fallback_plans().prepare_native(intent, observation->before, fixture.recovered.nor, fixture.recovered.running);
     const auto actual = planned_observation(fixture.recovered, fixture.recovered.sector, fixture.recovered.boot);
-    EXPECT_THROW(fallback_plans([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(fallback_plans([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .recover(fixture.recovered.operation, actual, true), std::runtime_error);
     const auto snapshot = inventory::capture(directory.get(), lease.get(), {}, ::geteuid(), ::getegid(), inventory::FormatSet::fallback_install);
     ASSERT_TRUE(snapshot.install);
@@ -5208,7 +5208,7 @@ TEST_P(RaucInstallJournalCut, HistoricalProofCutsRecoverAfterActualFallbackWitho
     publish_health(fixture.installed, fixture.confirmed);
     const auto plan = planned_health(fixture.confirmed);
     (void)health_plans().prepare(plan);
-    EXPECT_THROW(guarded_owner([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(guarded_owner([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .record_good(1, fixture.confirmed.boot, fixture.confirmed.running, fixture.confirmed.operation, fixture.confirmed.nor), std::runtime_error);
     auto actual = planned_observation(fixture.confirmed, fixture.before, fixture.recovered.boot);
     actual.running = fixture.recovered.running;
@@ -5538,7 +5538,7 @@ TEST_P(RaucInstallJournalCut, LastGoodPublishCutsRecoverWithoutReplacingCommitte
     const ActivationFixture fixture;
     const HealthFixture health(fixture, Slot::b);
     publish_health(fixture, health);
-    EXPECT_THROW(guarded_owner([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(guarded_owner([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .record_good(1, health.boot, health.running, health.operation, health.nor), std::runtime_error);
     const auto current = guarded_owner().latest_good();
     const auto proof = guarded_owner().record_good(1, health.boot, health.running, health.operation, health.nor);
@@ -5672,7 +5672,7 @@ TEST_F(RaucInstallJournal, ActivationHistoryBindsExactPublishedInstallReceiptByt
 TEST_P(RaucInstallJournalCut, ActivationIntentOnlyGrantsFromAFreshDurablePublish) {
     const ActivationFixture fixture;
     publish_installed(fixture);
-    EXPECT_THROW(guarded_owner([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(guarded_owner([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .prepare_activation(fixture.intent, fixture.intent.before), std::runtime_error);
     const bool published = std::filesystem::exists(root / "activation-1-intent.json");
     EXPECT_EQ(guarded_owner().prepare_activation(fixture.intent, fixture.intent.before),
@@ -5685,7 +5685,7 @@ TEST_P(RaucInstallJournalCut, ActivationReceiptSupportsAuditAndRebootReconciliat
     const ActivationFixture fixture;
     publish_installed(fixture);
     ASSERT_EQ(guarded_owner().prepare_activation(fixture.intent, fixture.intent.before), journal::Begin::published);
-    EXPECT_THROW(guarded_owner([this](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
+    EXPECT_THROW(guarded_owner([](auto step) { if (step == GetParam()) { throw std::runtime_error("cut"); } })
         .complete_activation(1, fixture.intent.boot, fixture.installed.source, fixture.intent.after, true, false), std::runtime_error);
     const auto current = guarded_owner().latest_activation();
     ASSERT_TRUE(current);
@@ -5706,7 +5706,7 @@ TEST_P(RaucInstallJournalCut, DispatchWitnessCutsAlwaysPreventAnotherGrant) {
     namespace recovery=sbk::edge::rauc_activation_recovery;
     ActivationFixture fixture;fixture.intent.version=2;publish_installed(fixture);
     ASSERT_EQ(guarded_owner().prepare_activation(fixture.intent,fixture.intent.before),journal::Begin::published);
-    auto writer=guarded_owner([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}});
+    auto writer=guarded_owner([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}});
     if(GetParam()==journal::PublishStep::renamed){EXPECT_EQ(writer.prepare_activation_dispatch(1),journal::Begin::published);}
     else{EXPECT_THROW(writer.prepare_activation_dispatch(1),std::runtime_error);}
     EXPECT_TRUE(std::filesystem::exists(root/"activation-1-receipt.next"));
@@ -5719,7 +5719,7 @@ TEST_P(RaucInstallJournalCut, Protocol2ReceiptCutsKeepWitnessOrCommittedReceiptA
     ActivationFixture fixture;fixture.intent.version=2;publish_installed(fixture);
     ASSERT_EQ(guarded_owner().prepare_activation(fixture.intent,fixture.intent.before),journal::Begin::published);
     ASSERT_EQ(guarded_owner().prepare_activation_dispatch(1),journal::Begin::published);
-    EXPECT_THROW(guarded_owner([this](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
+    EXPECT_THROW(guarded_owner([](auto step){if(step==GetParam()){throw std::runtime_error("cut");}})
         .complete_activation(1,fixture.intent.boot,fixture.intent.source,fixture.intent.after,true,false),std::runtime_error);
     EXPECT_TRUE(std::filesystem::exists(root/"activation-1-receipt.next")||std::filesystem::exists(root/"activation-1-receipt.json"));
     const auto current=guarded_owner().latest_activation();ASSERT_TRUE(current);
@@ -5736,7 +5736,7 @@ TEST_P(RaucInstallJournalCut, ProcessDeathDuringProtocol2ReceiptCannotEraseDispa
     ASSERT_EQ(guarded_owner().prepare_activation_dispatch(1),journal::Begin::published);
     const auto child=::fork();ASSERT_GE(child,0);
     if(child==0){
-        (void)guarded_owner([this](auto step){if(step==GetParam()){::_exit(86);}})
+        (void)guarded_owner([](auto step){if(step==GetParam()){::_exit(86);}})
             .complete_activation(1,fixture.intent.boot,fixture.intent.source,fixture.intent.after,true,false);::_exit(0);
     }
     int status{};ASSERT_EQ(::waitpid(child,&status,0),child);ASSERT_TRUE(WIFEXITED(status));EXPECT_EQ(WEXITSTATUS(status),86);
@@ -6428,7 +6428,7 @@ TEST_F(RaucInstallJournal, ResourceRootMustBeDistinctLeasedAndBounded) {
 TEST_P(RaucInstallJournalCut, IntentCanOnlyGrantOnceAfterEveryPublishBoundary) {
     const auto intent = intent_for();
     const auto preimage = observe(intent, intent.target_before_sha256);
-    const auto cut = [this](journal::PublishStep step) {
+    const auto cut = [](journal::PublishStep step) {
         if (step == GetParam()) { throw std::runtime_error("simulated interruption"); }
     };
     EXPECT_ANY_THROW(owner(cut).prepare(intent, preimage));
@@ -6444,7 +6444,7 @@ TEST_P(RaucInstallJournalCut, ReceiptCanBeAuditedOrRecoveredAfterNewBoot) {
     const auto intent = intent_for(Slot::b);
     ASSERT_EQ(owner().prepare(intent, observe(intent, intent.target_before_sha256)), journal::Begin::published);
     auto measured = observe(intent, intent.candidate_sha256);
-    const auto cut = [this](journal::PublishStep step) {
+    const auto cut = [](journal::PublishStep step) {
         if (step == GetParam()) { throw std::runtime_error("simulated interruption"); }
     };
     EXPECT_ANY_THROW(owner(cut).complete(1, measured, true, false));
@@ -8034,7 +8034,7 @@ TEST_F(RaucFixedHealthSlots, SourceReleaseReadsAClosedRollingHeadForTargetAndFal
         SCOPED_TRACE(fallback);
         file_test::TempRoot window_root;
         file_test::files(window_root.path).reset();
-        const auto operation = [&] { return sbk::edge::boot_effect_lab::window(clock); };
+        const auto operation = [&] { return sbk::edge::boot_effect_lab::wide_window(clock); };
         auto store = health_window::Store::create(window_root.path, installed, operation());
         (void)store->publish({}, health_window::Publisher::initial(activation_records, installed), operation());
         auto rolling = std::make_shared<health_window::Publisher>(health_window::Publisher::StorageOnlyLab::explicit_fixture,
@@ -8131,7 +8131,7 @@ TEST_F(RaucFixedHealthSlots, NextInstallUsesTheCommittedRollingPredecessorAfterR
     file_test::TempRoot rolling_root;
     file_test::files(rolling_root.path).reset();
     sbk::edge::boot_effect_lab::Clock clock;
-    const auto operation=[&]{return sbk::edge::boot_effect_lab::window(clock);};
+    const auto operation=[&]{return sbk::edge::boot_effect_lab::wide_window(clock);};
     auto storage=health_window::Store::create(rolling_root.path,initially_installed,operation());
     (void)storage->publish({},health_window::Publisher::initial(activation_records,initially_installed),operation());
     auto rolling=std::make_shared<health_window::Publisher>(health_window::Publisher::StorageOnlyLab::explicit_fixture,

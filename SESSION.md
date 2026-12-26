@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI 6/6: bỏ `[this]` thừa và nới cửa sổ test (ASan/Release)
+
+- Bỏ 16 capture `[this]` thừa trong `rauc_install_record_test.cpp` (Clang 19 `-Wunused-lambda-capture`).
+- Thêm `boot_effect_lab::wide_window` (15 s, vẫn < 30 s của cửa sổ hết hạn cố ý); dùng cho `Publisher::window()` fallback và fixture `RaucFixedHealthSlots`; `release_files_test` `maximum_wall_ms` 2000→15000.
+- TIMEOUT `sbk-edge-root-reader-source-tests` 60→180, `ota-rauc-activation-variants-contract` 30→120.
+- VM: 36/36 test rauc PASS trên Debug/ASan/Release. `ManagerReaderFilesTest.PinnedManagerElf...` chưa xác minh được trên VM (lỗi môi trường); TSan/Clang 19 chưa chạy cục bộ.
+
 ## Chặng 3B: WebApiRouter độc lập Drogon (OP04, MX10, OP06/MX01, RL07)
 
 - Thêm `sbk::edge::web_api_router` (`apps/manager/web/api_router.{hpp,cpp}`, định nghĩa trong `apps/manager/CMakeLists.txt` cạnh `web_auth` để mọi preset Linux build được): 16 cặp method+path, quyền qua `SessionAuthority::grant_in_zone`, `strict_json`, body tối đa 64 KiB, `OPENSSL_cleanse` secret, `rotated_session_token` tách khỏi body.

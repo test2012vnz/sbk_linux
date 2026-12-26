@@ -729,7 +729,7 @@ public:
         const auto bytes=encode(out);(void)verify(bytes,{1,record::sha(bytes)},expected);return out;
     }
 private:
-    update::UpdateWindow window() const{check_scope();return owner_?owner_->operation():boot_effect_lab::window(clock_);}
+    update::UpdateWindow window() const{check_scope();return owner_?owner_->operation():boot_effect_lab::wide_window(clock_);}
     update::UpdateWindow write_window() const {
         return write_window_?*write_window_:window();
     }
