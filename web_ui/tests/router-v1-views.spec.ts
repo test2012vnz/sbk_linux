@@ -150,3 +150,52 @@ describe('503 service unavailable', () => {
     expect(o.wrapper.find('[data-testid=ota-slots]').exists()).toBe(false)
   })
 })
+
+describe('commissioning bindings form', () => {
+  const fill = async (w: Awaited<ReturnType<typeof mountAt>>['wrapper'], device: string) => {
+    await click(w, 'bind-add')
+    for (const [id, v] of [['bind-device', device], ['bind-profile', 'sungrow-sg'], ['bind-version', '1.0'], ['bind-bus', 'rs485-1'], ['bind-unit', '3'], ['bind-kw', '50']]) await w.get(`[data-testid=${id}]`).setValue(v)
+    await w.get('[data-testid=bind-role]').setValue('pv_inverter')
+  }
+  it('admin saves an RS485 binding via ConfirmDialog, sees the new digest and re-reads status', async () => {
+    let digest = 'd'.repeat(64)
+    const { wrapper, calls } = await mountAt('/commissioning', { routes: { ...base,
+      'GET /api/v1/commissioning/status': () => ({ body: status({ binding_digest: digest, invalidation_reason: digest.startsWith('e') ? 'binding_changed' : '' }) }),
+      'POST /api/v1/commissioning/bindings': () => { digest = 'e'.repeat(64); return { body: { status: 'ok', binding_digest: digest, digest_changed: true, binding_count: 1 } } } } })
+    expect((wrapper.get('[data-testid=bind-hash]').element as HTMLInputElement).value).toBe('hw')
+    await fill(wrapper, 'inv-9')
+    await wrapper.get('[data-testid=bind-form]').trigger('submit'); await settle()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    const before = calls.filter((c) => c.url === '/api/v1/commissioning/status').length
+    await click(wrapper, 'confirm-ok')
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/commissioning/bindings')?.body).toEqual({ hardware_profile_hash: 'hw', bindings: [{ device_id: 'inv-9', role: 'pv_inverter', profile_id: 'sungrow-sg', profile_version: '1.0', transport: 'rs485', unit_id: 3, rated_kw: 50, bus_id: 'rs485-1' }] })
+    expect(wrapper.get('[data-testid=bind-new-digest]').text()).toBe('e'.repeat(64))
+    expect(calls.filter((c) => c.url === '/api/v1/commissioning/status').length).toBe(before + 1)
+    expect(wrapper.get('[data-testid=invalidation]').text()).toContain('binding_changed')
+  })
+  it('shows reason and detail for 409 duplicate_device_id', async () => {
+    const { wrapper } = await mountAt('/commissioning', { routes: { ...base, 'GET /api/v1/commissioning/status': { body: status() },
+      'POST /api/v1/commissioning/bindings': { status: 409, body: { error: 'binding_rejected', reason: 'duplicate_device_id', detail: 'inv-9' } } } })
+    await fill(wrapper, 'inv-9')
+    await wrapper.get('[data-testid=bind-form]').trigger('submit'); await settle(); await click(wrapper, 'confirm-ok')
+    expect(wrapper.get('[data-testid=bind-reason]').text()).toBe('duplicate_device_id')
+    expect(wrapper.get('[data-testid=bind-error]').text()).toContain('409')
+    expect(wrapper.get('[data-testid=bind-error]').text()).toContain('inv-9')
+  })
+  it('modbus_tcp rows send host/port and viewer/operator cannot save', async () => {
+    const tcp = await mountAt('/commissioning', { routes: { ...base, 'GET /api/v1/commissioning/status': { body: status() }, 'POST /api/v1/commissioning/bindings': { body: { status: 'ok', binding_digest: 'x', digest_changed: false, binding_count: 1 } } } })
+    await click(tcp.wrapper, 'bind-add')
+    await tcp.wrapper.get('[data-testid=bind-transport]').setValue('modbus_tcp')
+    expect(tcp.wrapper.find('[data-testid=bind-bus]').exists()).toBe(false)
+    for (const [id, v] of [['bind-device', 'm1'], ['bind-profile', 'p'], ['bind-version', '1'], ['bind-host', '10.0.0.5'], ['bind-port', '502']]) await tcp.wrapper.get(`[data-testid=${id}]`).setValue(v)
+    await tcp.wrapper.get('[data-testid=bind-form]').trigger('submit'); await settle(); await click(tcp.wrapper, 'confirm-ok')
+    expect(tcp.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ bindings: [{ transport: 'modbus_tcp', host: '10.0.0.5', port: 502 }] })
+    expect(JSON.stringify(tcp.calls.find((c) => c.method === 'POST')?.body)).not.toContain('bus_id')
+    for (const role of ['viewer', 'operator'] as const) {
+      const v = await mountAt('/commissioning', { role, routes: { ...base, 'GET /api/v1/commissioning/status': { body: status() } } })
+      expect(v.wrapper.find('[data-testid=bind-form]').exists()).toBe(false)
+      expect(v.wrapper.find('[data-testid=bind-save]').exists()).toBe(false)
+      expect(v.wrapper.find('[data-testid=admin-locked]').exists()).toBe(true)
+    }
+  })
+})

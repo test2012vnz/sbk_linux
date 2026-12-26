@@ -115,3 +115,35 @@ jobs:
         env:
           TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build/linux-tsan -L '^manager_polling$' --output-on-failure --no-tests=error
+
+  web-ui:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web_ui
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web_ui/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test
+      - name: Build
+        run: npm run build
+      - name: Verify offline bundle
+        run: |
+          size=$(du -sb dist | cut -f1)
+          echo "dist raw bytes: $size"
+          test "$size" -lt 665600
+          if grep -rnE 'fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|mock_not_implemented' dist; then
+            echo "external CDN or mock adapter string found in dist" >&2
+            exit 1
+          fi

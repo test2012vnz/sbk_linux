@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3D: job CI web-ui và form binding commissioning
+
+- Job `web-ui` trong `native.yml` (ubuntu-24.04, Node 22 theo engines của vite/vitest/jsdom trong lockfile; `actions/setup-node@v4` chưa pin SHA). YAML parse sạch, job chưa chạy trên GitHub.
+- Form binding trong `CommissioningView` (admin + ConfirmDialog, 400/409 hiện reason/detail, đọc lại status sau khi lưu). Đủ 14/14 route có UI.
+- typecheck 0 lỗi, vitest 69/69 (66 cũ + 3 mới), build OK, dist 401.619 B raw / 201.823 B gzip, 0 CDN, 0 mock. Chưa chạy với backend thật (route còn 503).
+
 ## Chặng 3C-UI: nối 14 route WebApiRouter v1 lên web_ui
 
 - Client/types/mock khớp `docs/development/web-api-router-v1.md`; `ApiError` giữ `body` để đọc report TLS (400) và kết quả OTA deferred (409). `changePassword` đổi sang `current_password`/`new_password`; bỏ `getOta` (`/ota/status`) và card OTA/support cũ trong `SystemView`.

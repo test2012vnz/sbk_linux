@@ -90,3 +90,8 @@ Contract theo [docs/development/web-api-router-v1.md](../docs/development/web-ap
 | RL07 | `getOtaJobs`, `submitOtaJob` (không gửi `source`), `triggerOtaMaintenance`, `cancelOtaJob` | `/api/v1/ota/jobs[/<id>/maintenance|/cancel]` | `OtaJobsView` (`/ota`) |
 
 Lưu ý: backend hiện trả `503` cho commissioning/OTA cho tới khi Manager sở hữu engine; UI hiện lỗi rõ ràng, không rơi về mock. `GET /commissioning/status` chỉ trả `device_id` và preflight; đầy đủ role/profile/transport nằm trong báo cáo. Chưa có route `GET /api/v1/ota/jobs/<id>` ở client.
+
+## Chặng 3D: đủ 14/14 route có UI và job CI `web-ui`
+
+- `CommissioningView` có form `POST /api/v1/commissioning/bindings` (chỉ `admin`, qua `ConfirmDialog`; role `pcc_meter|pv_inverter|bess_pcs|weather_sensor`, transport `rs485|modbus_tcp`). Lỗi 400/409 hiện `reason` và `detail`; sau khi lưu, trạng thái gate được đọc lại.
+- `.github/workflows/native.yml` có job `web-ui` (Node 22): `npm ci`, typecheck, test, build, rồi kiểm `dist/` < 650 KiB, 0 URL CDN và không có chuỗi mock. Job chưa chạy trên GitHub; mới kiểm cú pháp YAML bằng gói `yaml`.
