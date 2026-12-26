@@ -8,6 +8,12 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3C-UI: nối 14 route WebApiRouter v1 lên web_ui
+
+- Client/types/mock khớp `docs/development/web-api-router-v1.md`; `ApiError` giữ `body` để đọc report TLS (400) và kết quả OTA deferred (409). `changePassword` đổi sang `current_password`/`new_password`; bỏ `getOta` (`/ota/status`) và card OTA/support cũ trong `SystemView`.
+- View mới: `SupportSessionsView`, `CommissioningView`, `OtaJobsView`; `SystemView` thêm quản trị tài khoản và kiểm tra TLS. `SettingsView` có 5 sub-tab; route trực tiếp `/support`, `/commissioning`, `/ota`.
+- typecheck 0 lỗi, vitest 66/66 (57 cũ + 9 mới), build OK, dist 387 KiB raw / 195 KiB gzip, 0 CDN, không mockAdapter. Chưa chạy với backend thật (route commissioning/OTA còn 503) và chưa chụp ảnh trình duyệt.
+
 ## Chặng 3A-Fit: gọt 4 tiểu tiết layout Web UI ở 1280×800
 
 - SVG 3D co theo khung (`width:100%; height:auto; max-height:380px`, bỏ `min-width`, không cuộn); `Mở rộng` bỏ `max-height`.

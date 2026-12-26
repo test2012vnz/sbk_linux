@@ -2,9 +2,12 @@
 import { ref } from 'vue'
 import SystemView from './SystemView.vue'
 import NetworkVpnView from './NetworkVpnView.vue'
+import SupportSessionsView from './SupportSessionsView.vue'
+import CommissioningView from './CommissioningView.vue'
+import OtaJobsView from './OtaJobsView.vue'
 
-const tab = ref<'system' | 'network'>('system')
-const tabs = ['system', 'network'] as const
+const tabs = ['system', 'network', 'support', 'commissioning', 'ota'] as const
+const tab = ref<(typeof tabs)[number]>('system')
 </script>
 <template>
   <section>
@@ -13,5 +16,8 @@ const tabs = ['system', 'network'] as const
     </div>
     <SystemView v-if="tab === 'system'" embedded />
     <NetworkVpnView v-else-if="tab === 'network'" embedded />
+    <SupportSessionsView v-else-if="tab === 'support'" embedded />
+    <CommissioningView v-else-if="tab === 'commissioning'" embedded />
+    <OtaJobsView v-else-if="tab === 'ota'" embedded />
   </section>
 </template>

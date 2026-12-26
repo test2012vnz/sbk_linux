@@ -12,7 +12,7 @@ const { state } = useLabels()
 const router = useRouter()
 const route = useRoute()
 const groups = [['dashboard', 'status', 'devices', 'alarms', 'reports'], ['control', 'settings']] as const
-const path: Record<string, string> = { dashboard: '/', status: '/status', devices: '/devices', alarms: '/alarms', reports: '/reports', control: '/control', settings: '/settings', ports: '/ports', history: '/history', network: '/network', system: '/system' }
+const path: Record<string, string> = { dashboard: '/', status: '/status', devices: '/devices', alarms: '/alarms', reports: '/reports', control: '/control', settings: '/settings', ports: '/ports', history: '/history', network: '/network', system: '/system', support: '/support', commissioning: '/commissioning', ota: '/ota' }
 const pageKey = computed(() => (typeof route.name === 'string' && route.name in path ? route.name : 'dashboard'))
 
 const rail = ref(false) // chỉ giữ trong bộ nhớ, không dùng localStorage

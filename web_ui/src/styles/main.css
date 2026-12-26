@@ -118,7 +118,7 @@ button:disabled,input:disabled{opacity:.5;cursor:not-allowed}
 .q-bad,.q-unavailable,.a-failed,.s-failed,.sev-critical{background:color-mix(in srgb,var(--danger) 13%,transparent);color:var(--danger)}
 .a-saved,.s-unknown{background:color-mix(in srgb,var(--info) 13%,transparent);color:var(--info)}
 .role-wan{color:var(--flow)}.role-lan{color:var(--load)}.role-unused{color:var(--muted)}
-.banner{padding:10px 14px;border-radius:12px;margin-bottom:12px}.banner-danger{background:color-mix(in srgb,var(--danger) 12%,var(--surface));color:var(--danger);border:1px solid var(--danger)}
+.banner{padding:10px 14px;border-radius:12px;margin-bottom:12px}.banner-warning{background:color-mix(in srgb,#d98a00 14%,var(--surface));border:1px solid #d98a00}.banner-info{background:var(--surface2);border:1px solid var(--line)}.banner-danger{background:color-mix(in srgb,var(--danger) 12%,var(--surface));color:var(--danger);border:1px solid var(--danger)}
 table{width:100%;border-collapse:collapse;background:var(--surface);border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
 th{text-align:left;font-weight:500;color:var(--muted);font-size:12.5px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface2);white-space:nowrap}
 td{padding:10px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
@@ -254,3 +254,6 @@ fieldset{border:1px solid var(--line);border-radius:12px;margin:0;padding:12px 1
 .subtabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 14px;font-weight:600;color:var(--muted);cursor:pointer}
 .subtabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--flow)}
 .sf-text{display:grid;gap:2px}.sf-text .num{font-variant-numeric:tabular-nums}
+
+/* Router v1 views */
+.tbl{font-size:13px}.tbl td{padding:8px 12px;border-bottom:1px solid var(--line)}.tbl td.row{display:flex;gap:6px}.ok{color:var(--ok,#1a7f37)}.bad{color:var(--danger)}

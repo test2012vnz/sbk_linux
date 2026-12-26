@@ -1,6 +1,6 @@
 export default {
   app: { name: 'SBK Edge Gateway', language: 'Language', logout: 'Sign out', role: 'Role' },
-  nav: { dashboard: 'Dashboard', ports: 'Ports', devices: 'Devices', control: 'Control', history: 'History', network: 'Network & VPN', alarms: 'Alarms', system: 'System', status: 'System status', reports: 'Reports', settings: 'Settings', groupMain: 'Monitoring', groupManage: 'Management' },
+  nav: { support: 'VPN support', commissioning: 'Commissioning', ota: 'OTA update', dashboard: 'Dashboard', ports: 'Ports', devices: 'Devices', control: 'Control', history: 'History', network: 'Network & VPN', alarms: 'Alarms', system: 'System', status: 'System status', reports: 'Reports', settings: 'Settings', groupMain: 'Monitoring', groupManage: 'Management' },
   common: { loading: 'Loading…', retry: 'Retry', refresh: 'Refresh', save: 'Save', cancel: 'Cancel', confirm: 'Confirm', none: 'None', noPermission: 'Your role does not allow this action', yes: 'Yes', no: 'No' },
   err: { unauthorized: 'Session expired', forbidden: 'Permission denied', rate_limited: 'Too many requests, try again later', conflict: 'Conflict: data changed, reload', http: 'Server error', network: 'Cannot reach the gateway', timeout: 'Request timed out', unavailable: 'Data unavailable' },
   quality: { GOOD: 'GOOD', STALE: 'STALE', BAD: 'BAD', UNAVAILABLE: 'UNAVAILABLE', age: 'age' },
@@ -30,6 +30,11 @@ export default {
   dia: { view: 'View mode', expand: 'Expand', collapse: 'Collapse', self: 'Self-sufficiency', balance: 'Power balance' },
   dx: { activeAlarms: 'Active alarms', viewAll: 'View all', noActive: 'No active alarms', ack: 'Acknowledge', sub: { pv: 'Generation', pcc: 'Grid exchange', load: 'Consumption', bess: 'Storage' } },
   chart: { title: 'Power today (kW)', today: 'Today', yesterday: 'Yesterday', empty: 'No history data for the day yet', offpeak: 'Off-peak', peak: 'Peak', note: 'Below 0: power exported to the grid', pv: 'PV', pcc: 'Grid', load: 'Load', failed: 'Could not load history' },
-  tabs: { ports: 'Ports', network: 'Network & VPN', system: 'System', label: 'Sub-sections' },
+  tabs: { support: 'VPN support (MX10)', commissioning: 'Commissioning (OP06/MX01)', ota: 'OTA update (RL07)', ports: 'Ports', network: 'Network & VPN', system: 'System', label: 'Sub-sections' },
+  rv: { adminOnly: 'These actions are available to admin only', accounts: 'Account administration', resetPw: 'New password for reset', role: 'Role', disabled: 'Disabled', session: 'Signed in', enable: 'Enable', disable: 'Disable', reset: 'Reset password', audit: 'Audit', confirmAdmin: 'Confirm admin action', tls: 'TLS key pair check', tlsCheck: 'Check TLS certificate', valid: 'Valid', invalid: 'Invalid',
+    support: 'VPN support sessions (read-only)', supportDesc: 'Create and revoke time-limited support sessions', tokenOnce: 'The token is shown ONCE. Save it now.', hideToken: 'Hide token', newSession: 'New support session', readOnlyNote: '(read-only, no writes)', create: 'Create', activeSessions: 'Active sessions', revoke: 'Revoke', revokeAll: 'Revoke all',
+    commissioning: 'Commissioning', commDesc: 'Gate status and device bindings', eligible: 'Eligible to enable control', notEligible: 'Not yet eligible to enable control', invalidated: 'Invalidated', boundDevices: 'Bound devices', reason: 'Reason', report: 'Acceptance report', viewReport: 'View acceptance report', download: 'Download report', reportNotReady: 'Report not ready: the 3 gates are not all passed.',
+    ota: 'OTA update', otaDesc: 'OTA jobs, slots and versions', slots: 'Slots and versions', currentJob: 'Current job', maintenance: 'Request maintenance', cancelJob: 'Cancel job', cancelLocked: 'A job can only be cancelled from offered to deferred; from installing on it cannot be cancelled.', newJob: 'New OTA job', recent: 'Recent jobs',
+    code: { last_active_admin_protected: 'Cannot disable or demote the last active admin', report_not_ready: 'Report not ready', service_unavailable: 'Service unavailable (503)', cancel_forbidden_after_install_start: 'Cannot cancel after install started' } },
   node: { pv: 'PV system', load: 'Load', grid: 'Grid', bat: 'Battery storage' }
 }

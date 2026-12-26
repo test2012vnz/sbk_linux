@@ -2,7 +2,7 @@
 
 Frontend Vue 3, TypeScript, Vite, Vue Router và vue-i18n, kế thừa phần phù hợp của Aster ESP32. Node phục vụ build/test; artifact Web do Manager phục vụ. Hiển thị capability/port inventory từ API, không hard-code số tab RS485/Ethernet.
 
-Ứng dụng Vue 3 (`<script setup lang="ts">`, TypeScript `strict`) + Vite + Vue Router + `vue-i18n` (vi/en) nằm trong `src/`; kiểm thử bằng Vitest và `@vue/test-utils`. Hai mockup HTML cũ vẫn được giữ để tham chiếu thiết kế. Chặng 3A (26/12/2026): đã dựng ứng dụng và bộ test trên host; còn nối các route HTTP mới ở Chặng 3B và kiểm E2E trên Horus LAN.
+Ứng dụng Vue 3 (`<script setup lang="ts">`, TypeScript `strict`) + Vite + Vue Router + `vue-i18n` (vi/en) nằm trong `src/`; kiểm thử bằng Vitest và `@vue/test-utils`. Hai mockup HTML cũ vẫn được giữ để tham chiếu thiết kế. Chặng 3A (26/12/2026): đã dựng ứng dụng và bộ test trên host; Chặng 3C-UI (26/12/2026): đã nối 14 route `WebApiRouter` v1 (OP04, MX10, OP06/MX01, RL07) vào `SettingsView` (5 sub-tab) và các route trực tiếp `/support`, `/commissioning`, `/ota`; chưa kiểm E2E trên Horus LAN.
 
 ## Cài đặt và lệnh
 
@@ -77,3 +77,16 @@ với form đăng nhập/đăng xuất, cookie HttpOnly và kiểm quyền backe
 service phục vụ, CSP chặn Chart/font CDN của demo; danh sách/chi tiết cổng và
 form hoạt động bằng code tại chỗ. LAN/target và Web sản phẩm chưa nghiệm thu.
 Xem [projection API](../docs/development/pl10-capabilities-web-api.md).
+
+## WebApiRouter v1 (Chặng 3C-UI)
+
+Contract theo [docs/development/web-api-router-v1.md](../docs/development/web-api-router-v1.md). Mọi thao tác ghi quản trị khóa theo `canAdmin` và đi qua `ConfirmDialog`; mật khẩu và `key_pem` bị xóa khỏi trạng thái reactive ngay sau khi gửi, token support chỉ hiện một lần và không vào storage.
+
+| Nhóm | Phương thức client | Endpoint | View |
+| --- | --- | --- | --- |
+| OP04 | `changePassword`, `getAccounts`, `adminResetPassword`, `adminUpdateAccountState`, `validateTlsKeypair` | `/api/v1/auth/password`, `/auth/accounts[/reset-password|/state]`, `/tls/validate` (400 vẫn trả report) | `SystemView` |
+| MX10 | `getSupportSessions`, `createSupportSession`, `revokeSupportSession` | `/api/v1/support/sessions[/<id>|all]` | `SupportSessionsView` (`/support`) |
+| OP06/MX01 | `getCommissioningStatus`, `setCommissioningBindings`, `getCommissioningReport` | `/api/v1/commissioning/{status,bindings,report}` | `CommissioningView` (`/commissioning`) |
+| RL07 | `getOtaJobs`, `submitOtaJob` (không gửi `source`), `triggerOtaMaintenance`, `cancelOtaJob` | `/api/v1/ota/jobs[/<id>/maintenance|/cancel]` | `OtaJobsView` (`/ota`) |
+
+Lưu ý: backend hiện trả `503` cho commissioning/OTA cho tới khi Manager sở hữu engine; UI hiện lỗi rõ ràng, không rơi về mock. `GET /commissioning/status` chỉ trả `device_id` và preflight; đầy đủ role/profile/transport nằm trong báo cáo. Chưa có route `GET /api/v1/ota/jobs/<id>` ở client.
