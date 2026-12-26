@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## OP01 · Chặng 2A: đã nối retention và quota recovery vào Manager `HistoryIngest`
+
+Hoàn tất ngày 26/12/2026 trong `apps/manager/`.
+- **Triển khai:** `HistoryIngest::Worker::flush` dùng `history::append_with_retention` (tự phục hồi `Error::full`), `run` dùng `history::enforce_age_retention` theo `prune_interval`; nhánh `retry_gap` của `commit_unknown` vẫn `append` trực tiếp. `HistoryIngestOptions` thêm `database_limits`, `retention`, `prune_interval` (mặc định như production cũ), `HistoryIngestStatus` thêm `pruned_by_age`, `pruned_by_quota`, `quota_recoveries`; policy sai ném `std::invalid_argument("history_retention_policy")` trước khi mở socket/thread. Caller cũ không đổi. Bộ `tests/storage_cp2/op01_ingest_retention_test.cpp` (`sbk-edge-op01-ingest-tests`, 4 ca, nhãn `op01_ingest;op01`) chạy `HistoryIngest`, `FeedPublisher` qua Unix datagram socket, `HistoryStore` và `EventJournal` thật, chỉ thay cổng `MountedStore` bằng test double.
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`, 0 race) và Release đều **4/4** `op01_ingest` và hồi quy 21/21 (`storage-feed`, `op01`, `nb02`); cây chính `-DSBK_EDGE_ENABLE_HISTORY_STORAGE=ON` build `sbk_edge_history_ingest` và `sbk-edge-manager-config-lab` đạt; 0 warning first-party. SHA-256 4/4 tệp khớp, đã xóa `/dev/shm/op01-ingest-work` (`VMWARE_OP01_INGEST_CLEANED`).
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). `MountedStore` là test double (ext4/0700/block device thật vẫn thuộc QEMU/HIL); chưa có cấu hình hiện trường đổi `retention`/`database_limits`, production dùng mặc định. Đồng hồ giả chỉ nhảy khi cửa sổ rỗng, nên các ca không kiểm tra hành vi khi giờ hệ thống nhảy giữa chừng (đã có ở `storage-feed`/logic discard hiện có).
+[Đặc tả](docs/development/op01-history-acceptance.md) ·
+[Bằng chứng](build/evidence/op01-ingest-retention-vmware/report.md).
+
 ## Build · Đã dọn lỗi CMake multi-label `gtest_discover_tests` toàn `tests/CMakeLists.txt`
 
 Hoàn tất ngày 26/12/2026, chỉ sửa `tests/CMakeLists.txt` (không đổi C++).

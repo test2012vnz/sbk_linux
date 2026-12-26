@@ -33,6 +33,19 @@ foreach(case IN ITEMS ack_ordering_and_mismatch duplicate_policy_and_capture_mon
   set_tests_properties(nb02-outbox-${case} PROPERTIES TIMEOUT 30 LABELS nb02)
 endforeach()
 
+# OP01 / Chặng 2A: HistoryIngest production (history_ingest.cpp) với HistoryStore, FeedPublisher/Receiver, EventJournal thật;
+# chỉ cổng MountedStore được thay bằng test double như nb02.
+add_executable(sbk-edge-op01-ingest-tests op01_ingest_retention_test.cpp nb02_fake_storage_volume.cpp
+  "${repo}/apps/manager/history_ingest.cpp")
+target_include_directories(sbk-edge-op01-ingest-tests PRIVATE "${repo}/apps/manager/include" "${repo}/platform/linux/include")
+target_link_libraries(sbk-edge-op01-ingest-tests PRIVATE sbk_edge_history sbk_edge_history_feed sbk_edge_history_event_journal
+  sbk::edge::sqlite_archive Threads::Threads sbk_edge_build_options)
+foreach(case IN ITEMS invalid_policy_rejected quota_full_automatic_recovery_via_ingest scheduled_age_retention_via_ingest
+    concurrent_status_and_shutdown_tsan)
+  add_test(NAME op01-ingest-${case} COMMAND sbk-edge-op01-ingest-tests ${case} "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(op01-ingest-${case} PROPERTIES TIMEOUT 60 LABELS "op01_ingest;op01")
+endforeach()
+
 option(SBK_EDGE_ENABLE_MQTT_DELIVERY "Build the Mosquitto delivery fixture" OFF)
 if(SBK_EDGE_ENABLE_MQTT_DELIVERY)
   string(JSON json_url GET "${SBK_EDGE_DEPENDENCY_LOCK}" dependencies nlohmann_json url)

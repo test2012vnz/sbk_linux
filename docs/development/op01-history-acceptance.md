@@ -88,6 +88,17 @@ Trong cây chính, bật `-DSBK_EDGE_ENABLE_HISTORY_STORAGE=ON` và dùng cùng 
 ## 7. Ngoài phạm vi
 
 - Rút/cắm thẻ SD vật lý, power-cut eMMC/SD thật, độ mòn và tốc độ trên Horus: HIL/`RL03`.
-- Runtime chưa gọi `enforce_age_retention`/`append_with_retention` theo lịch: `apps/manager/history_ingest.cpp` vẫn dùng `append`/`prune` hiện có. Nối retention vào ingest là bước riêng.
+- Nối retention vào `HistoryIngest` đã xong ở mục 8; còn lại: chưa có cấu hình hiện trường nào đổi `retention`/`database_limits` (production dùng mặc định).
 - Chưa có `VACUUM`/thu hồi dung lượng tệp: tệp giữ kích thước sau khi cắt, trang trống tái dùng qua `freelist_count`.
 - `stats()` dùng `count(*)` toàn bảng; ở hàng trăm triệu dòng nên gọi thưa hoặc thay bằng bộ đếm duy trì.
+
+## 8. Nối vào Manager `HistoryIngest` (Chặng 2A)
+
+`apps/manager/history_ingest.{hpp,cpp}` nay dùng `history::append_with_retention` và `history::enforce_age_retention`:
+
+- `HistoryIngestOptions` thêm ở cuối `database_limits{30'208, 4 MiB}`, `retention{}` và `prune_interval{1 min}` (mặc định đúng production trước đây, nên các caller cũ như `storage_cp2.cpp` và `config_ipc_lab.cpp` không đổi). `retention` không hợp lệ hoặc `prune_interval <= 0` làm constructor ném `std::invalid_argument("history_retention_policy")` trước khi mở socket hay tạo thread.
+- `HistoryIngestStatus` thêm `pruned_by_age`, `pruned_by_quota`, `quota_recoveries` ở cuối (không có chỗ nào trong repo dùng structured binding của struct này).
+- `Worker::flush` gọi `append_with_retention` (`Error::full` được tự phục hồi bằng cách cắt dữ liệu cũ nhất theo `quota_prune_step_ms`); nhánh giải quyết `commit_unknown` (`retry_gap`) vẫn gọi `writer->append` trực tiếp để không cắt dữ liệu khi đang xác minh commit.
+- `Worker::run` gọi `enforce_age_retention` mỗi `prune_interval`; còn backlog (xóa đủ `max_prune_batch * max_prune_rounds`) thì lặp lại sau 100 ms.
+- Bốn ca tích hợp `tests/storage_cp2/op01_ingest_retention_test.cpp` (target `sbk-edge-op01-ingest-tests`, nhãn `op01_ingest;op01`): `invalid_policy_rejected`, `quota_full_automatic_recovery_via_ingest`, `scheduled_age_retention_via_ingest`, `concurrent_status_and_shutdown_tsan`. Chạy `HistoryIngest`, `FeedPublisher` qua Unix datagram socket, `HistoryStore` và `EventJournal` thật; chỉ cổng `MountedStore` là test double. Đồng hồ giả chỉ nhảy khi mọi cửa sổ đã seal, còn lại tăng tối đa 400 ms mỗi lần gọi để worker không coi là nhảy giờ. Reader chỉ mở sau khi `HistoryIngest` đã dừng.
+- Kết quả 4 biến thể và cây chính: [bằng chứng](../../build/evidence/op01-ingest-retention-vmware/report.md).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sbk_edge/history/history_store.hpp>
+#include <sbk_edge/history/retention.hpp>
 #include <sbk_edge/history/telemetry_feed.hpp>
 #include <sbk_edge/platform/linux/storage_volume.hpp>
 
@@ -25,11 +26,17 @@ struct HistoryIngestOptions {
     std::string store_id;
     HistoryClock (*clock)() noexcept{history_clock};
     std::shared_ptr<std::atomic<std::uint64_t>> confirmed_revision{};
+    // OP01: production defaults. Invalid retention or a non-positive prune_interval makes the constructor throw
+    // std::invalid_argument("history_retention_policy") before any socket or thread exists.
+    history::Limits database_limits{30'208, 4 * 1024 * 1024};
+    history::RetentionPolicy retention{};
+    std::chrono::milliseconds prune_interval{std::chrono::minutes(1)};
 };
 
 struct HistoryIngestStatus {
     bool online{};
     std::uint64_t accepted{}, dropped{}, committed{}, gaps{};
+    std::uint64_t pruned_by_age{}, pruned_by_quota{}, quota_recoveries{};
 };
 
 class HistoryIngest {

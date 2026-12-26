@@ -2,6 +2,7 @@
 #include <sbk_edge/observability/event_journal.hpp>
 
 #include <cmath>
+#include <stdexcept>
 #include <cstdio>
 #include <map>
 #include <stop_token>
@@ -21,8 +22,6 @@ constexpr std::int64_t min_utc_ms = 1'577'836'800'000;
 constexpr std::int64_t seal_delay_ms = 500;
 constexpr auto max_series = 192U;
 constexpr auto max_samples = 1202U;
-constexpr auto retention_ms = 7 * 24 * 60 * minute_ms;
-constexpr Limits database_limits{30'208, 4 * 1024 * 1024};
 constexpr std::uint64_t min_userdata_free = 8 * 1024 * 1024;
 
 struct Window {
@@ -55,10 +54,12 @@ public:
         : feed(options.socket, options.runtime_uid), history_media(std::move(options.history_volume), "history"),
           journal_media(std::move(options.journal_volume), "journal"), identity(std::move(options.store_id)),
           clock(options.clock), confirmed_revision(std::move(options.confirmed_revision)),
+          limits(options.database_limits), retention(options.retention), prune_interval(options.prune_interval),
           thread([this](std::stop_token stop) { run(stop); }) {}
 
     HistoryIngestStatus status() const noexcept {
-        return {online.load(), accepted.load(), dropped.load(), committed.load(), recorded_gaps.load()};
+        return {online.load(), accepted.load(), dropped.load(), committed.load(), recorded_gaps.load(),
+            pruned_by_age.load(), pruned_by_quota.load(), quota_recoveries.load()};
     }
 
 private:
@@ -128,7 +129,7 @@ private:
         if (failed_mount == media->mount_id) { return; }
         const auto path = media->directory / "history.db";
         auto [opened, error] = HistoryStore::open(path, identity,
-            std::filesystem::exists(path) ? OpenMode::read_write : OpenMode::create_new, database_limits);
+            std::filesystem::exists(path) ? OpenMode::read_write : OpenMode::create_new, limits);
         if (error != Error::none || !history_media.matches(*media)) { return; }
         writer = std::move(opened);
         location = media;
@@ -140,7 +141,11 @@ private:
         if (!history_media.matches(*location)) { pending.clear(); close_history(utc); return; }
         const auto gap = offline_since && utc > *offline_since ?
             std::optional{Gap{std::nullopt, *offline_since, utc, GapReason::writer_unavailable, 0}} : std::nullopt;
-        const auto result = writer->append(pending, gap ? std::span{&*gap, 1} : std::span<const Gap>{});
+        const auto outcome = append_with_retention(*writer, pending, gap ? std::span{&*gap, 1} : std::span<const Gap>{},
+            utc, retention);
+        pruned_by_quota += outcome.pruned_by_quota;
+        if (outcome.recovered_from_full) { ++quota_recoveries; }
+        const auto result = outcome.error;
         if (result == Error::none) {
             if (gap) { offline_since.reset(); ++recorded_gaps; }
             committed += pending.size();
@@ -278,9 +283,12 @@ private:
                 if (writer && !retry_gap && utc > 0) {
                     seal(utc);
                     flush(utc);
-                    if (writer && now >= next_prune && utc > retention_ms) {
-                        const auto [removed, error] = writer->prune(utc - utc % minute_ms - retention_ms, max_batch_rows);
-                        next_prune = now + (error == Error::none && removed == max_batch_rows ? 100ms : 1min);
+                    if (writer && now >= next_prune && utc > retention.retention_window_ms) {
+                        const auto outcome = enforce_age_retention(*writer, utc, retention);
+                        pruned_by_age += outcome.pruned_by_age;
+                        const bool backlog = outcome.error == Error::none &&
+                            outcome.pruned_by_age >= retention.max_prune_batch * retention.max_prune_rounds;
+                        next_prune = now + (backlog ? std::chrono::milliseconds(100) : prune_interval);
                     }
                 }
             } catch (...) {
@@ -298,6 +306,9 @@ private:
     std::string identity;
     HistoryClock (*clock)() noexcept;
     std::shared_ptr<std::atomic<std::uint64_t>> confirmed_revision;
+    Limits limits;
+    RetentionPolicy retention;
+    std::chrono::milliseconds prune_interval;
     std::optional<MountedStore::Location> location, journal_location;
     std::optional<bool> journal_state;
     std::unique_ptr<HistoryStore> writer;
@@ -309,10 +320,21 @@ private:
     std::uint64_t failed_mount{};
     std::atomic_bool online{};
     std::atomic<std::uint64_t> accepted{}, dropped{}, committed{}, recorded_gaps{};
+    std::atomic<std::uint64_t> pruned_by_age{}, pruned_by_quota{}, quota_recoveries{};
     std::jthread thread;
 };
 
-HistoryIngest::HistoryIngest(HistoryIngestOptions options) : worker_(std::make_unique<Worker>(std::move(options))) {}
+namespace {
+HistoryIngestOptions validated(HistoryIngestOptions options) {
+    if (!history::valid(options.retention) || options.prune_interval <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument("history_retention_policy");
+    }
+    return options;
+}
+}  // namespace
+
+HistoryIngest::HistoryIngest(HistoryIngestOptions options)
+    : worker_(std::make_unique<Worker>(validated(std::move(options)))) {}
 HistoryIngest::~HistoryIngest() = default;
 HistoryIngestStatus HistoryIngest::status() const noexcept { return worker_->status(); }
 
