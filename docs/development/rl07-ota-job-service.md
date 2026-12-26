@@ -1,0 +1,85 @@
+# RL07 · OTA Job API Service, maintenance handshake và truy vấn bền qua reboot
+
+Tài liệu kỹ thuật cho phần **back-end** của `RL07` (`5 SP`, Story full-stack): `OtaJobService` trong `libs/update/` (target `sbk::edge::update_state`). Đã xác minh 4 biến thể trên Ubuntu VMware. **Web UI và route HTTP (Drogon trong `https_main.cpp`) thuộc FE**, chưa làm, nên roadmap không gạch ngang `RL07`. Runtime thật chưa nối `MaintenanceHandshakeClient`; test dùng mock.
+
+## 1. Kiến trúc
+
+| Thành phần | Đường dẫn | Vai trò |
+| --- | --- | --- |
+| `OtaJobService` | `libs/update/include/sbk_edge/update/job_service.hpp`, `libs/update/src/job_service.cpp` | Chủ sở hữu job duy nhất: bọc `OtaStateMachine` (RL02), lưu bền, handshake, truy vấn. Header pimpl, không lộ nlohmann/OpenSSL. |
+| `OtaStateMachine` | `state_machine.{hpp,cpp}` | Không đổi; vẫn không có I/O. Mọi target OTA hiện có tương thích ngược. |
+| Lưu trữ | `platform::DurableFiles` | File `ota_job_state.json` trong root của store. |
+| Bộ nghiệm thu | `tests/unit/update/rl07_job_service_test.cpp` | Target `sbk-edge-ota-rl07-tests`, nhãn `rl07`, `ota_trial`, `concurrency`, 15 ca. |
+
+`OtaJobService::open(store, initial_slots, maintenance, options)` trả `JobServiceOpenResult{service, error, detail}` với `error` là `io`, `corrupt` hoặc `invalid_initial_slots`.
+
+### Khóa
+
+- `op_mutex_`: tuần tự hóa mọi thay đổi, kể cả `request_hold` chậm và I/O đĩa.
+- `view_mutex_`: chỉ bảo vệ `view` đã cache (job hiện tại, slot, `recent_jobs`). `current_job`, `get_job`, `current_slots`, `recent_jobs`, `format_status_json` chỉ lấy khóa này nên **không bao giờ bị chặn** bởi handshake hay ghi đĩa. View được thay thế sau khi ghi bền thành công.
+- `OtaStateMachine` giữ mutex riêng; service luôn thao tác trên bản sao rồi mới hoán đổi.
+
+## 2. Persist-before-ack
+
+Mỗi lệnh thay đổi: (1) sao chép máy trạng thái qua `export_state_json` → `restore_from_state_json`, (2) áp dụng chuyển trạng thái lên bản sao, (3) mã hóa envelope, (4) `write_new(ota_job_state.json.tmp.<seq>)` → `replace_file(tmp, ota_job_state.json)` → `sync_directory("")`, (5) chỉ khi cả ba thành công mới hoán đổi bản sao vào RAM, cập nhật view và trả thành công.
+
+- Lỗi `no_space`, `io`, `locked`, `cancelled`, … ở bất kỳ bước nào: RAM giữ nguyên, file tạm bị xóa, trả `500 persistence_failed`. Nếu `sync_directory` lỗi sau khi đã `rename`, service cố ghi lại bản trước (best effort) để đĩa không đi trước RAM; nếu bước đó cũng lỗi, trạng thái sau reboot có thể là bản mới (đã ghi nhưng chưa ack).
+- Replay idempotent và chuyển trạng thái không đổi nội dung (`waiting_health`) không ghi đĩa.
+- `update_download_progress` chỉ ghi đĩa khi phần trăm vượt `last_persisted + progress_persist_step_percent` (mặc định 25) hoặc đạt 100; còn lại chỉ cập nhật RAM (không bào mòn eMMC). Sau reboot, tiến độ có thể lùi về mốc đã ghi.
+- Envelope: `{"envelope_version":1,"machine":"<state json RL02>","history":[...],"sha256":"<sha256(machine + "\n" + history.dump())>"}`. `machine` giữ nguyên `schema_version` 1 + `state_sha256` của RL02. File tối đa 1 MiB.
+- Mở lại: file thiếu (`FileError::missing`) khởi tạo từ `initial_slots` và ghi nguyên tử; file tạm `ota_job_state.json.tmp.*` mồ côi bị xóa; file sai hash, sai envelope, cắt cụt, rỗng hoặc vi phạm bất biến RL02 trả `JobServiceOpenError::corrupt` và **không bị xóa hay ghi đè**.
+
+## 3. `MaintenanceHandshakeClient`
+
+```cpp
+struct MaintenanceHoldRequest { std::string job_id, operation_id, release_id, target_slot; std::int64_t deadline_ms, now_ms; };
+struct MaintenanceHandshakeOutcome { MaintenanceDecision decision; bool runtime_acknowledged; std::string detail; };
+class MaintenanceHandshakeClient { request_hold(const MaintenanceHoldRequest&); release_hold(job_id, operation_id, reason) noexcept; };
+```
+
+`trigger_maintenance(job_id, deadline_ms, now_ms)`:
+
+1. `maintenance == nullptr` → `503 maintenance_client_unavailable`, stage giữ nguyên.
+2. Chuyển `preflight_passed`/`deferred` sang `waiting_maintenance` và **ghi bền trước** khi gọi runtime. Nếu stage đã là `waiting_maintenance` (lần trước bị ngắt) thì chỉ làm lại handshake.
+3. Gọi `request_hold` ngoài `view_mutex_`. `granted` mà không có `runtime_acknowledged` bị coi là `deferred_unsafe_state` với `detail = "runtime_ack_missing"` (fail-closed).
+4. `granted` + ack → ghi bền `installing` → `200 maintenance_granted`. Nếu ghi `installing` lỗi: `release_hold(…, "persistence_failed")`, không bao giờ vào `installing`, trả `500 persistence_failed`, rồi cố đưa stage về `deferred` (nếu đĩa vẫn lỗi, stage bền là `waiting_maintenance` và có thể thử lại).
+5. Deferred/timeout/thiếu ack → ghi bền `deferred` (kèm `error_code`, `error_detail`) → `409 maintenance_deferred`.
+
+`release_hold` còn được gọi khi `cancel_job` một job đã từng yêu cầu maintenance (kể cả sau reboot, suy từ stage `waiting_maintenance`/`deferred`) và khi job đến stage terminal.
+
+## 4. Bảng mã `JobApiResponse`
+
+| `status` | Ý nghĩa | Ví dụ `reason` |
+| --- | --- | --- |
+| 200 | OK hoặc replay idempotent | `ok`, `idempotent_replay`, `maintenance_granted` |
+| 201 | Tạo job | `ok` (từ `submit_job`) |
+| 400 | Đầu vào không hợp lệ | `invalid_input_hostile`, `invalid_offer_*`, `progress_not_monotonic`, `progress_exceeds_artifact_bytes` |
+| 404 | Không có job | `no_active_job`, `job_id_mismatch`, `job_not_found` |
+| 409 | Xung đột, bận, từ chối hủy, deferred | `busy_other_job_active`, `idempotency_conflict`, `cancel_forbidden_after_install_start`, `invalid_stage_transition`, `maintenance_deferred` |
+| 500 | Ghi đĩa lỗi | `persistence_failed`, `state_clone_failed` |
+| 503 | Chưa có client maintenance | `maintenance_client_unavailable` |
+
+`submit_job` thêm chống đầu vào độc hại cho `job_id`, `idempotency_key`, `release_id`, `target_version`: từ chối `/dev/`, `..`, `; | & $ \``, ký tự điều khiển.
+
+## 5. Truy vấn và `format_status_json`
+
+- `get_job(job_id)` tìm job hiện tại rồi lịch sử; không thấy → 404.
+- `recent_jobs()`: job đã kết thúc, mới nhất trước (gồm job hiện tại nếu đã terminal), tối đa `max_history_jobs` (mặc định 16), lưu cùng file, sống sót qua reboot.
+- `format_status_json()`: `current_version`, `last_good_version`, `active_slot`, `inactive_slot`, `last_good_slot`, `candidate_version` (rỗng khi không có job đang chạy), `current_job` (`null` khi idle), `recent_jobs`. Không chứa secret hay đường dẫn đĩa (test kiểm tra root tạm, `/tmp`, `/dev`, `password`, `secret`, `token`).
+
+## 6. Build và test
+
+```
+cmake --build <dir> --target sbk-edge-ota-rl07-tests
+ctest --test-dir <dir> -L rl07 --output-on-failure
+ctest --test-dir <dir> -L rl02          # hồi quy máy trạng thái
+```
+
+Kết quả 4 biến thể và SHA-256: [bằng chứng](../../build/evidence/rl07-job-service-vmware/report.md). TSan chạy bằng `setarch x86_64 -R`, không suppression.
+
+## 7. Giới hạn và việc còn lại
+
+- **FE/HTTP:** chưa có route `POST/GET/DELETE` trong `https_main.cpp` và chưa có màn hình Web UI; `OtaJobService` là điểm nối duy nhất cho web/mqtt/cloud.
+- Runtime chưa cài `MaintenanceHandshakeClient` thật (IPC tới Runtime); test dùng mock. Boot confirmation/slot switch thật vẫn thuộc HIL (`RL02`).
+- `stage_entered_at_ms` là đồng hồ monotonic của phiên trước, chỉ mang tính thông tin sau reboot.
+- Tiến độ tải giữa hai mốc ghi đĩa không bền qua mất điện.

@@ -402,6 +402,19 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl02-labels.cmake"
   "endforeach()\n")
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
   "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl02-labels.cmake")
+add_executable(sbk-edge-ota-rl07-tests unit/update/rl07_job_service_test.cpp)
+target_include_directories(sbk-edge-ota-rl07-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+target_link_libraries(sbk-edge-ota-rl07-tests PRIVATE sbk_edge_build_options sbk::edge::update_state sbk::edge::platform_linux
+  nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
+# Cùng mẫu rl02: gắn lại đủ nhãn rl07, ota_trial và concurrency.
+gtest_discover_tests(sbk-edge-ota-rl07-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
+  TEST_LIST sbk_edge_rl07_discovered PROPERTIES TIMEOUT 180 LABELS rl07)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl07-labels.cmake"
+  "foreach(sbk_edge_case IN LISTS sbk_edge_rl07_discovered)\n"
+  "  set_tests_properties(\"\${sbk_edge_case}\" PROPERTIES LABELS \"rl07;ota_trial;concurrency\")\n"
+  "endforeach()\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/sbk-edge-rl07-labels.cmake")
 add_test(NAME ota-update-process COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/ota_update_test.py"
   "$<TARGET_FILE:sbk-edge-update-lab>")
 set_tests_properties(ota-update-process PROPERTIES TIMEOUT 45 LABELS ota_trial)

@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## RL07 · Đã đóng phần mềm back-end OTA job service, persistence nguyên tử qua reboot và maintenance handshake trên Ubuntu VMware
+
+Đã duyệt và hoàn tất phần back-end `RL07` (`5 SP`, Story full-stack) ngày 26/12/2026 trong `libs/update/`. **Web UI và route HTTP thuộc FE, chưa làm.**
+- **Triển khai:** `OtaJobService` (`job_service.{hpp,cpp}`, pimpl, trong `sbk::edge::update_state`) bọc `OtaStateMachine` không đổi. Mọi lệnh thay đổi chạy trên bản sao, ghi `ota_job_state.json` bằng `write_new` -> `replace_file` -> `sync_directory` rồi mới commit và trả thành công (lỗi đĩa: `500 persistence_failed`, RAM giữ nguyên, file tạm được dọn). `trigger_maintenance` ghi bền `waiting_maintenance`, gọi `MaintenanceHandshakeClient::request_hold` ngoài khóa đọc, coi `granted` thiếu ack là `deferred_unsafe_state`/`runtime_ack_missing`, `release_hold` khi ghi `installing` lỗi hoặc khi hủy. Truy vấn (`get_job`, `current_job`, `recent_jobs`, `format_status_json`) chỉ đọc view cache nên không bị handshake chặn. File lỗi/bị sửa 1 byte: mở lại fail-closed, không ghi đè. Bộ `tests/unit/update/rl07_job_service_test.cpp` (`sbk-edge-ota-rl07-tests`, 15 ca, nhãn `rl07;ota_trial;concurrency`).
+- **Kết quả Ubuntu VMware (`bwrap`, GCC 13.3, `-Werror`):** Debug, ASan/UBSan, TSan (`setarch x86_64 -R`, 0 race) và Release đều **15/15** `rl07` và **9/9** `rl02`; Debug hồi quy `ota_trial` 123/123; 0 warning first-party; build `production` của `sbk_edge_update_state` đạt. SHA-256 5/5 tệp khớp, đã xóa `/dev/shm/rl07-work` (`VMWARE_RL07_CLEANED`) và scratch Windows.
+- **Trạng thái commit/CI & giới hạn:** commit local trên `main` (chưa push/CI). Runtime chưa có `MaintenanceHandshakeClient` thật (test dùng mock), chưa có route HTTP/Web UI; tiến độ tải giữa các mốc ghi đĩa không bền; nếu `sync_directory` lỗi sau `rename` thì đĩa có thể đi trước RAM nếu bản khôi phục cũng lỗi. Boot confirmation thật vẫn thuộc HIL.
+[Đặc tả kỹ thuật](docs/development/rl07-ota-job-service.md) ·
+[Bằng chứng](build/evidence/rl07-job-service-vmware/report.md).
+
 ## NB02 · Đã đóng phần mềm outbox bền vững, retry/backoff, ACK/duplicate/quota/reboot và cách ly control command trên Ubuntu VMware
 
 Đã duyệt và hoàn tất phần mềm `NB02` (`8 SP`, Story back-end) ngày 26/12/2026 trong `apps/connector/`.
