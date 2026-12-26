@@ -2,16 +2,14 @@
 import { computed } from 'vue'
 import type { TelemetryPoint } from '../api/types'
 import { formatPoint } from '../format'
-import { useLabels } from '../i18n/labels'
 
 const props = defineProps<{ points: TelemetryPoint[] }>()
-const { pointLabel } = useLabels()
-// Nodes đặt quanh Gateway; không có số lượng cổng/thiết bị nào được suy ra từ đây.
-const nodes = [
-  { key: 'pv', x: 40, y: 20, labelKey: 'dash.pv' },
-  { key: 'pcc', x: 40, y: 150, labelKey: 'dash.pcc' },
-  { key: 'load', x: 380, y: 20, labelKey: 'dash.load' },
-  { key: 'bess', x: 380, y: 150, labelKey: 'dash.bess' }
+// Icon 26x26 lấy từ HelioGate-Smart-Datalogger-v14.html; chỉ có 4 nhóm điểm đo canonical, không suy ra số thiết bị/cổng.
+const units = [
+  { key: 'pv', side: 'hg-L', source: 'var(--pv)', to: '/devices', name: 'node.pv', icon: 'M4 12h16l2 9H2l2-9Zm5 0-1 9m7-9 1 9M4 16.5h16M8.5 8a3.5 3.5 0 0 1 7 0M12 1v1M6 3l1 1m11-1-1 1M4 8h1m14 0h1' },
+  { key: 'load', side: 'hg-R', source: 'var(--load)', to: '/history', name: 'node.load', icon: 'M3 20V4h4l.7 8 6.3-4v4l7-4v12H3Zm4-4h1m3 0h1m3 0h1' },
+  { key: 'pcc', side: 'hg-L', source: 'var(--grid)', to: '/control', name: 'node.grid', icon: 'M12 2 6 22M12 2l6 20M3 7h18M2 12h20M8 12l9 8M16 12l-9 8M4 7v2m16-2v2M3 12v2m18-2v2' },
+  { key: 'bess', side: 'hg-R', source: 'var(--bat)', to: '/control', name: 'node.bat', icon: 'M22 10v4M6 10v4m4-4v4m4-4v4M4 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z' }
 ] as const
 const byGroup = computed(() => {
   const map = new Map<string, TelemetryPoint>()
@@ -20,28 +18,25 @@ const byGroup = computed(() => {
 })
 const view = (key: string) => {
   const p = byGroup.value.get(key)
-  return { text: p ? formatPoint(p) : '—', good: p?.quality === 'GOOD', quality: p?.quality ?? 'UNAVAILABLE', id: p ? pointLabel(p.id) : '' }
+  const good = p?.quality === 'GOOD' && p.value !== null && Number.isFinite(p.value)
+  return { text: p ? formatPoint(p) : '—', good, quality: p?.quality ?? 'UNAVAILABLE' }
 }
 </script>
 <template>
-  <div class="card flow" data-testid="power-flow">
-    <h3>{{ $t('extra.flow') }}</h3>
-    <svg viewBox="0 0 500 220" role="img" :aria-label="$t('extra.flow')">
-      <defs>
-        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" /></marker>
-      </defs>
-      <g class="wire" stroke="currentColor" stroke-width="2" fill="none" marker-end="url(#arr)">
-        <path d="M130 55 L215 100" :class="{ dim: !view('pv').good }" />
-        <path d="M215 130 L130 175" marker-start="url(#arr)" :class="{ dim: !view('pcc').good }" />
-        <path d="M285 100 L370 55" :class="{ dim: !view('load').good }" />
-        <path d="M285 130 L370 175" marker-start="url(#arr)" :class="{ dim: !view('bess').good }" />
-      </g>
-      <g class="flow-hub"><rect x="215" y="85" width="70" height="60" rx="10" /><text x="250" y="120" text-anchor="middle">{{ $t('extra.gateway') }}</text></g>
-      <g v-for="n in nodes" :key="n.key" class="flow-node" :class="[`n-${n.key}`, { 'is-bad': !view(n.key).good }]" :data-testid="`flow-${n.key}`" :data-quality="view(n.key).quality">
-        <rect :x="n.x" :y="n.y" width="90" height="70" rx="10" />
-        <text :x="n.x + 45" :y="n.y + 22" text-anchor="middle" class="flow-label">{{ $t(n.labelKey) }}</text>
-        <text :x="n.x + 45" :y="n.y + 48" text-anchor="middle" class="flow-value" data-testid="flow-value">{{ view(n.key).text }}</text>
-      </g>
-    </svg>
+  <div class="card dia-wrap" data-testid="power-flow">
+    <div class="dia-head"><h3>{{ $t('extra.flow') }}</h3></div>
+    <div class="hg-flow" role="group" :aria-label="$t('extra.flow')">
+      <div class="hg-network">
+        <RouterLink v-for="u in units" :key="u.key" :to="u.to" class="hg-unit" :class="[u.side, { 'is-bad': !view(u.key).good }]"
+          :style="{ '--source': u.source }" :data-dir="view(u.key).good ? 'on' : 'off'" :data-testid="`flow-${u.key}`" :data-quality="view(u.key).quality">
+          <span class="hg-symbol" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path :d="u.icon" /></svg></span>
+          <span class="hg-name">{{ $t(u.name) }}</span>
+          <span class="hg-number" data-testid="flow-value">{{ view(u.key).text }}</span>
+          <span class="hg-action">{{ view(u.key).good ? '' : $t(`quality.${view(u.key).quality}`) }}</span>
+          <span class="hg-wire" aria-hidden="true"><i /></span>
+        </RouterLink>
+        <div class="hg-hub">HelioGate</div>
+      </div>
+    </div>
   </div>
 </template>

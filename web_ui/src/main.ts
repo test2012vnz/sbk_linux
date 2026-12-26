@@ -5,6 +5,7 @@ import { api } from './api/client'
 import { createAppI18n } from './i18n'
 import { createAppRouter } from './router'
 import { installSessionHandlers } from './stores/session'
+import './styles/fonts.css'
 import './styles/main.css'
 
 async function bootstrap() {

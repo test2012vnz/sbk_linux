@@ -18,6 +18,7 @@ async function submit() {
 <template>
   <div class="login">
     <form class="card" @submit.prevent="submit">
+      <div class="login-logo"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="var(--flow)"/><circle cx="17" cy="15" r="6" fill="#fff"/><path d="M6 25h22M10 29h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><b>HelioGate</b><small>Smart Datalogger</small></div></div>
       <h2>{{ $t('login.title') }}</h2>
       <ErrorBanner :error="error" />
       <label>{{ $t('login.username') }}<input v-model="username" autocomplete="username" required data-testid="username" /></label>

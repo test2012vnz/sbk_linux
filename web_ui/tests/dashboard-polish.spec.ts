@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, RouterLinkStub } from '@vue/test-utils'
 import { mountAt, settle } from './helpers'
 import PowerFlowCard from '../src/components/PowerFlowCard.vue'
 import { createAppI18n } from '../src/i18n'
@@ -20,7 +20,7 @@ const dashRoutes = (snapshot: () => TelemetryPoint[]) => ({
 
 describe('PowerFlowCard', () => {
   it('renders four nodes and never draws stale or unavailable data as 0 kW', () => {
-    const w = mount(PowerFlowCard, { props: { points: pts() }, global: { plugins: [createAppI18n('en')] } })
+    const w = mount(PowerFlowCard, { props: { points: pts() }, global: { plugins: [createAppI18n('en')], stubs: { RouterLink: RouterLinkStub } } })
     for (const k of ['pv', 'pcc', 'load', 'bess']) expect(w.find(`[data-testid=flow-${k}]`).exists()).toBe(true)
     const values = w.findAll('[data-testid=flow-value]').map((n) => n.text())
     expect(values).toEqual(['42 kW', '—', '—', '—'])
@@ -29,7 +29,7 @@ describe('PowerFlowCard', () => {
     expect(w.text()).not.toContain('0 kW')
   })
   it('shows a dash for a group with no point at all', () => {
-    const w = mount(PowerFlowCard, { props: { points: [] }, global: { plugins: [createAppI18n('en')] } })
+    const w = mount(PowerFlowCard, { props: { points: [] }, global: { plugins: [createAppI18n('en')], stubs: { RouterLink: RouterLinkStub } } })
     expect(w.findAll('[data-testid=flow-value]').map((n) => n.text())).toEqual(['—', '—', '—', '—'])
   })
 })
@@ -69,7 +69,7 @@ describe('refresh button', () => {
     power = 77
     await wrapper.get('[data-testid=refresh]').trigger('click')
     await settle()
-    expect(calls.length).toBe(before + 3)
+    expect(calls.length).toBe(before + 4) // telemetry, capabilities, alarms, VPN
     expect(wrapper.get('[data-testid=group-pv] [data-testid=point-value]').text()).toBe('77 kW')
   })
 })

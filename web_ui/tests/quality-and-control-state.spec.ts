@@ -47,6 +47,6 @@ describe('control command stages', () => {
     await wrapper.get('[data-testid=setpoint]').setValue('1')
     await wrapper.get('form').trigger('submit')
     await wrapper.get('[data-testid=confirm-cancel]').trigger('click')
-    expect(calls).toHaveLength(0)
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0) // shell polling is GET only
   })
 })

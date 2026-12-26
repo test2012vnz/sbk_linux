@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue'
 import type { Router } from 'vue-router'
 import { api, ApiError } from '../api/client'
 import type { Role, SessionInfo } from '../api/types'
+import { resetShell } from './shell'
 
 /** Chỉ giữ tên và role trong bộ nhớ; phiên thật nằm ở cookie HttpOnly. Không dùng localStorage/sessionStorage. */
 export const session = reactive<{ user: SessionInfo | null; loaded: boolean }>({ user: null, loaded: false })
@@ -13,7 +14,7 @@ export const canControl = computed(() => atLeast('operator'))
 export const canNetwork = computed(() => atLeast('admin'))
 export const canAdmin = computed(() => atLeast('admin'))
 
-export function clearSession(): void { session.user = null; session.loaded = true }
+export function clearSession(): void { session.user = null; session.loaded = true; resetShell() }
 
 export async function refreshSession(): Promise<void> {
   try { session.user = await api.getSession() }

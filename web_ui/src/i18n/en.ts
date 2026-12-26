@@ -23,5 +23,9 @@ export default {
   avail: { available: 'Available', unavailable: 'Unavailable', unknown: 'Unknown' },
   pollState: { polling: 'Polling', idle: 'Idle', error: 'Error' },
   severity: { info: 'Info', warning: 'Warning', critical: 'Critical' },
-  extra: { subtitle: 'Smart Energy Gateway', flow: 'Power flow', gateway: 'Gateway', openAlarms: 'Open alarms', openNetwork: 'Open network', total: 'Total ports', unit: 'Setpoint unit: kW', failoverState: 'Failover state', status: 'IPsec status', reload: 'Reload', empty: 'Nothing to show' }
+  extra: { subtitle: 'Smart Energy Gateway', flow: 'Power flow', gateway: 'Gateway', openAlarms: 'Open alarms', openNetwork: 'Open network', total: 'Total ports', unit: 'Setpoint unit: kW', failoverState: 'Failover state', status: 'IPsec status', reload: 'Reload', empty: 'Nothing to show' },
+  shell: { siteName: 'SBK Edge Gateway', collapse: 'Collapse menu', expand: 'Expand menu', theme: 'Toggle light/dark theme', bell: 'Notifications', links: 'Connections', browserGateway: 'Browser ↔ Gateway', connected: 'Connected', unreachable: 'No connection', vpnUplink: 'VPN / Uplink', pendingAlarms: 'Unacknowledged alarms', viewAll: 'View all alarms', noAlarms: 'No active alarms', gateway: 'Gateway', siteSolar: 'Solar Site Overview' },
+  quick: { pv: 'PV inverter', pcc: 'Connection point', devices: 'Device connections', portsOk: 'ports available' },
+  strip: { ok: 'System normal', attention: 'Needs attention', fault: 'Fault', updated: 'Updated' },
+  node: { pv: 'PV system', load: 'Load', grid: 'Grid', bat: 'Battery storage' }
 }

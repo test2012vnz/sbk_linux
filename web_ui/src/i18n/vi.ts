@@ -23,5 +23,9 @@ export default {
   avail: { available: 'Khả dụng', unavailable: 'Không khả dụng', unknown: 'Chưa rõ' },
   pollState: { polling: 'Đang thăm dò', idle: 'Rảnh', error: 'Lỗi' },
   severity: { info: 'Thông tin', warning: 'Cảnh báo', critical: 'Nghiêm trọng' },
-  extra: { subtitle: 'Smart Energy Gateway', flow: 'Dòng năng lượng', gateway: 'Gateway', openAlarms: 'Mở cảnh báo', openNetwork: 'Mở mạng & VPN', total: 'Tổng số cổng', unit: 'Đơn vị giá trị đặt: kW', failoverState: 'Trạng thái failover', status: 'Trạng thái IPsec', reload: 'Tải lại', empty: 'Chưa có gì để hiển thị' }
+  extra: { subtitle: 'Smart Energy Gateway', flow: 'Dòng năng lượng', gateway: 'Gateway', openAlarms: 'Mở cảnh báo', openNetwork: 'Mở mạng & VPN', total: 'Tổng số cổng', unit: 'Đơn vị giá trị đặt: kW', failoverState: 'Trạng thái failover', status: 'Trạng thái IPsec', reload: 'Tải lại', empty: 'Chưa có gì để hiển thị' },
+  shell: { siteName: 'SBK Edge Gateway', collapse: 'Thu gọn menu', expand: 'Mở rộng menu', theme: 'Chuyển giao diện Sáng/Tối', bell: 'Thông báo', links: 'Kết nối', browserGateway: 'Trình duyệt ↔ Gateway', connected: 'Đã kết nối', unreachable: 'Mất kết nối', vpnUplink: 'VPN / Đường lên', pendingAlarms: 'Cảnh báo chưa xử lý', viewAll: 'Xem tất cả cảnh báo', noAlarms: 'Không có cảnh báo', gateway: 'Gateway', siteSolar: 'Tổng quan trạm điện mặt trời' },
+  quick: { pv: 'Inverter PV', pcc: 'Điểm đấu nối', devices: 'Kết nối thiết bị', portsOk: 'cổng khả dụng' },
+  strip: { ok: 'Hệ thống bình thường', attention: 'Cần chú ý', fault: 'Có sự cố', updated: 'Cập nhật' },
+  node: { pv: 'Hệ PV', load: 'Phụ tải', grid: 'Lưới điện', bat: 'Pin lưu trữ' }
 }

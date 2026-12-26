@@ -8,6 +8,14 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3A-HelioGate: đồng bộ hệ thiết kế, khung ứng dụng và sơ đồ dòng năng lượng với mẫu HelioGate
+
+- Token màu sáng/tối, font Be Vietnam Pro (6 tệp woff2 cục bộ, 400/600/700 vietnamese + latin), thẻ bo 16px; breakpoint 960px.
+- Khung ứng dụng: logo HelioGate, sidebar thu gọn được (`aria-expanded`), huy hiệu cảnh báo, footer đồng hồ, topbar mờ, popover Kết nối, nút Sáng/Tối (`data-theme`, không lưu storage), chuông thông báo, avatar. Dữ liệu cảnh báo/VPN lấy một lần từ `stores/shell.ts`.
+- Dashboard: thanh truy cập nhanh 3 ô, status-strip, 4 thẻ KPI, sơ đồ 2D `hg-flow` với icon chuẩn và dây có hiệu ứng chạy khi `GOOD` (nét đứt và `—` khi STALE/BAD/UNAVAILABLE). Không có khối demo/mô phỏng của mẫu.
+- `vue-tsc` 0 lỗi, `vitest` 8 file / 44 test đạt, `vite build` đạt; `dist/` 329 KiB raw, 184 KiB gzip; 0 CDN; không có mã mock.
+- Test cũ phải đổi cách đếm lời gọi vì khung ứng dụng nay tự gọi alarms/VPN. Chưa so sánh bằng mắt với mẫu trên trình duyệt thật.
+
 ## Chặng 3A-Polish: nâng cấp giao diện Web UI, sơ đồ dòng năng lượng SVG và bản dịch VI/EN
 
 - Sidebar có icon SVG nội tuyến, topbar có tên trang, role pill theo quyền; KPI cỡ lớn với `tabular-nums`; `PowerFlowCard` SVG offline (điểm STALE/BAD/UNAVAILABLE hiện `—`, không vẽ thành 0 kW); lưới 2 cột cho Network, Control, System; thanh tóm tắt ở Ports; `PageHeader` có nút Làm mới ở các màn hình.
