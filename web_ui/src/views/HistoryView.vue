@@ -2,7 +2,9 @@
 import { ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import { HISTORY_MAX_LIMIT, type HistoryPage } from '../api/types'
+import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import PageHeader from '../components/PageHeader.vue'
 import QualityBadge from '../components/QualityBadge.vue'
 import { formatUtc } from '../format'
 
@@ -34,7 +36,7 @@ function load() { cursors.value = [undefined]; return fetchAt(0) }
 </script>
 <template>
   <section>
-    <h2>{{ $t('history.title') }}</h2>
+    <PageHeader :title="$t('history.title')" :desc="$t('pageDesc.history')" :loading="loading" @refresh="load" />
     <form class="card row" @submit.prevent="load">
       <label>{{ $t('history.series') }}<input v-model="series" data-testid="series" /></label>
       <label>{{ $t('history.from') }}<input v-model="from" type="datetime-local" /></label>
@@ -52,10 +54,10 @@ function load() { cursors.value = [undefined]; return fetchAt(0) }
             <td>{{ r.quality === 'GOOD' && r.value !== null ? r.value : '—' }}</td>
             <td><QualityBadge :quality="r.quality" /></td>
           </tr>
-          <tr v-if="page.rows.length === 0"><td colspan="3" class="muted">{{ $t('history.empty') }}</td></tr>
         </tbody>
       </table>
-      <div class="row">
+      <EmptyState v-if="page.rows.length === 0">{{ $t('history.empty') }}</EmptyState>
+      <div class="row pager">
         <button type="button" :disabled="index === 0" data-testid="history-prev" @click="fetchAt(index - 1)">{{ $t('history.prev') }}</button>
         <span data-testid="history-page">{{ $t('history.page') }} {{ index + 1 }}</span>
         <button type="button" :disabled="!page.next_cursor" data-testid="history-next" @click="fetchAt(index + 1)">{{ $t('history.next') }}</button>

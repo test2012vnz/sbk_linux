@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 3A-Polish: nâng cấp giao diện Web UI, sơ đồ dòng năng lượng SVG và bản dịch VI/EN
+
+- Sidebar có icon SVG nội tuyến, topbar có tên trang, role pill theo quyền; KPI cỡ lớn với `tabular-nums`; `PowerFlowCard` SVG offline (điểm STALE/BAD/UNAVAILABLE hiện `—`, không vẽ thành 0 kW); lưới 2 cột cho Network, Control, System; thanh tóm tắt ở Ports; `PageHeader` có nút Làm mới ở các màn hình.
+- Từ điển VI/EN cho trạng thái IPsec, failover, link, availability, polling, mức cảnh báo và nhãn điểm đo (`pv.power`...; ID lạ giữ nguyên ID thô).
+- `vue-tsc` 0 lỗi, `vitest` 7 file / 36 test đạt (31 cũ + 5 mới), `vite build` đạt; `dist/` 211 KiB raw, 80 KiB gzip; 0 CDN; không có mã mock.
+- Hai assertion cũ phải đổi vì nhãn đã dịch (giá trị thô nay nằm ở `data-state`); một test 401 chờ route lazy. Chưa xem giao diện bằng trình duyệt thật.
+
 ## CI: sửa 4 vết cuối (Clang unused-capture, timeout, deadline fixture, đầy đĩa runner)
 
 - `tests/lab/release_verify_probe.cpp`: bỏ capture `sealed` thừa (hằng `constexpr` không cần capture) cho Clang 19 `-Wunused-lambda-capture`. Các lambda capture khác trong `tests/lab/` đều dùng biến thật.

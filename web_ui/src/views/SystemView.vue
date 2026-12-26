@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { BackupPreview } from '../api/types'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import PageHeader from '../components/PageHeader.vue'
 import { useAsync } from '../composables/useAsync'
 import { formatUtc } from '../format'
 import { canAdmin } from '../stores/session'
@@ -23,12 +24,14 @@ const doChange = () => guard(async () => {
   await api.changePassword(current.value, next.value)
   current.value = ''; next.value = ''; done.value = true
 })
-onMounted(() => { void ota.run(); void support.run() })
+const refresh = () => { void ota.run(); void support.run() }
+onMounted(refresh)
 </script>
 <template>
   <section>
-    <h2>{{ $t('system.title') }}</h2>
+    <PageHeader :title="$t('system.title')" :desc="$t('pageDesc.system')" :loading="ota.loading.value || support.loading.value" @refresh="refresh" />
     <ErrorBanner :error="error ?? ota.error.value ?? support.error.value" />
+    <div class="grid-2">
     <div class="card"><h3>{{ $t('system.ota') }}</h3>
       <span v-if="ota.data.value">{{ ota.data.value.state }} · {{ ota.data.value.version ?? '—' }}</span></div>
     <div class="card"><h3>{{ $t('system.backup') }}</h3>
@@ -40,6 +43,8 @@ onMounted(() => { void ota.run(); void support.run() })
       <button class="primary" type="submit" :disabled="!current || !next">{{ $t('system.change') }}</button>
       <span v-if="done" class="muted">{{ $t('system.done') }}</span></form>
     <div class="card"><h3>{{ $t('system.support') }}</h3>
-      <div v-for="s in support.data.value ?? []" :key="s.id">{{ s.id }} · {{ s.state }} · {{ formatUtc(s.expires_utc_ms) }}</div></div>
+      <div v-for="s in support.data.value ?? []" :key="s.id" class="kv"><span>{{ s.id }}</span><span>{{ s.state }}</span><span class="num">{{ formatUtc(s.expires_utc_ms) }}</span></div>
+      <p v-if="(support.data.value ?? []).length === 0" class="muted">{{ $t('common.none') }}</p></div>
+    </div>
   </section>
 </template>

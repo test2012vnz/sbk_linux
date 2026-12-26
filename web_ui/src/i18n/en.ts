@@ -8,11 +8,20 @@ export default {
   stage: { accepted: 'Accepted', dispatched: 'Dispatched', readback_verified: 'Readback verified', effect_observed: 'Effect observed', pending: 'pending', done: 'done', failed: 'failed', unknown: 'unknown' },
   login: { title: 'Sign in', username: 'Username', password: 'Password', submit: 'Sign in', failed: 'Sign-in failed' },
   dash: { title: 'Overview', pv: 'PV', pcc: 'PCC', load: 'Load', bess: 'BESS', alarms: 'Active alarms', uplink: 'Uplink', vpn: 'VPN' },
-  ports: { title: 'Ports', rs485: 'RS485', ethernet: 'Ethernet', digital_inputs: 'Digital inputs', digital_outputs: 'Digital outputs', analog_inputs: 'Analog inputs', can_buses: 'CAN', empty: 'No ports of this type', usable: 'Usable', unusable: 'Unavailable / stale', carrier: 'Carrier', profile: 'Profile' },
+  ports: { title: 'Ports', rs485: 'RS485', ethernet: 'Ethernet', digital_inputs: 'Digital inputs', digital_outputs: 'Digital outputs', analog_inputs: 'Analog inputs', can_buses: 'CAN', empty: 'No ports of this type', usable: 'Usable', unusable: 'Unavailable / stale', carrier: 'Link', availability: 'Availability', profile: 'Profile' },
   devices: { title: 'Devices', bus: 'Bus', profile: 'Profile', poll: 'Polling', empty: 'No devices' },
   control: { title: 'Control', target: 'Target', setpoint: 'Setpoint (kW)', send: 'Send command', confirmTitle: 'Confirm control command', confirmBody: 'The command will be sent to the field device.', stages: 'Command stages', refresh: 'Refresh stages' },
   history: { title: 'History', series: 'Series', from: 'From (UTC)', to: 'To (UTC)', load: 'Load', next: 'Next page', prev: 'Previous page', end: 'End of data', page: 'Page', empty: 'No rows', time: 'Time (UTC)', value: 'Value' },
   net: { title: 'Network & VPN', wan: 'WAN', lan: 'LAN', unused: 'Unused', role: 'Role', mode: 'Mode', address: 'Address', prefix: 'Prefix', gateway: 'Gateway', apply: 'Apply', revision: 'Revision', confirmTitle: 'Apply network settings', confirmBody: 'Applying can interrupt the connection. A rollback timer protects the management link.', invalidAddress: 'Invalid IPv4 address', invalidPrefix: 'Prefix must be 1–32', invalidGateway: 'Invalid gateway', duplicateRole: 'Only one port may be WAN', conflictMsg: 'Configuration changed elsewhere (revision conflict). Reload and retry.', ipsec: 'IPsec', sas: 'Child SAs', cert: 'Certificate expires', failover: 'Failover', active: 'Active uplink' },
   alarms: { title: 'Alarms', ack: 'Acknowledge', acked: 'Acknowledged', empty: 'No active alarms' },
-  system: { title: 'System', ota: 'OTA', backup: 'Configuration backup', preview: 'Preview backup', password: 'Change password', current: 'Current password', next: 'New password', change: 'Change', support: 'Support sessions', done: 'Done' }
+  system: { title: 'System', ota: 'OTA', backup: 'Configuration backup', preview: 'Preview backup', password: 'Change password', current: 'Current password', next: 'New password', change: 'Change', support: 'Support sessions', done: 'Done' },
+  pageDesc: { dashboard: 'Live energy overview', ports: 'Hardware ports reported by the gateway', devices: 'Field devices by bus', control: 'Send setpoints and follow command stages', history: 'Browse recorded series by time range', network: 'WAN/LAN ports, IPsec VPN and uplink', alarms: 'Active alarms and acknowledgements', system: 'OTA, backup, password and support access' },
+  pointLabel: { pv_power: 'PV Power', pcc_power: 'PCC Power', load_power: 'Load', bess_soc: 'BESS SOC' },
+  vpnState: { established: 'Established', connecting: 'Connecting', down: 'Down' },
+  failoverState: { primary: 'Primary', failover: 'Failover', none: 'None', local_only: 'Local only' },
+  link: { up: 'Up', down: 'Down', unknown: 'Unknown' },
+  avail: { available: 'Available', unavailable: 'Unavailable', unknown: 'Unknown' },
+  pollState: { polling: 'Polling', idle: 'Idle', error: 'Error' },
+  severity: { info: 'Info', warning: 'Warning', critical: 'Critical' },
+  extra: { subtitle: 'Smart Energy Gateway', flow: 'Power flow', gateway: 'Gateway', openAlarms: 'Open alarms', openNetwork: 'Open network', total: 'Total ports', unit: 'Setpoint unit: kW', failoverState: 'Failover state', status: 'IPsec status', reload: 'Reload', empty: 'Nothing to show' }
 }

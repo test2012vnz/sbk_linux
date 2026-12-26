@@ -45,9 +45,12 @@ describe('apply flow', () => {
   })
   it('shows IPsec state, certificate expiry and uplink failover', async () => {
     const { wrapper } = await mountAt('/network', { routes: base({ body: {} }) })
-    expect(wrapper.get('[data-testid=ipsec-state]').text()).toBe('established')
+    // Text is now localised ("Established"); the raw backend value moved to data-state.
+    expect(wrapper.get('[data-testid=ipsec-state]').attributes('data-state')).toBe('established')
+    expect(wrapper.get('[data-testid=ipsec-state]').text()).toBe('Established')
     expect(wrapper.get('[data-testid=cert]').text()).toContain('2027-01-02')
     expect(wrapper.get('[data-testid=uplink]').text()).toContain('eth-2')
-    expect(wrapper.get('[data-testid=uplink]').text()).toContain('failover')
+    expect(wrapper.get('[data-testid=uplink]').attributes('data-state')).toBe('failover')
+    expect(wrapper.get('[data-testid=uplink]').text()).toContain('Failover')
   })
 })

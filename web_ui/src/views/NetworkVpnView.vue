@@ -5,11 +5,14 @@ import type { ApplyState, EthernetConfig } from '../api/types'
 import ApplyStateBadge from '../components/ApplyStateBadge.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import PageHeader from '../components/PageHeader.vue'
 import { useAsync } from '../composables/useAsync'
 import { formatUtc } from '../format'
+import { useLabels } from '../i18n/labels'
 import { validateNetwork } from '../networkValidation'
 import { canNetwork } from '../stores/session'
 
+const { state: tr } = useLabels()
 const net = useAsync(() => api.getNetwork())
 const vpn = useAsync(() => api.getVpnStatus())
 const form = ref<EthernetConfig[]>([])
@@ -53,19 +56,15 @@ onMounted(() => { void load() })
 </script>
 <template>
   <section>
-    <h2>{{ $t('net.title') }}</h2>
+    <PageHeader :title="$t('net.title')" :desc="$t('pageDesc.network')" :loading="net.loading.value" @refresh="load" />
     <ErrorBanner :error="net.error.value ?? vpn.error.value ?? actionError" />
     <div v-if="conflict" class="banner banner-danger" role="alert" data-testid="conflict">
       {{ $t('net.conflictMsg') }} <button type="button" data-testid="reload" @click="load">{{ $t('common.refresh') }}</button>
     </div>
     <div v-if="net.data.value" class="card">
-      <div class="row">
-        <span>{{ $t('net.revision') }} {{ revision }}</span>
-        <ApplyStateBadge v-if="state" :state="state" />
-        <span v-if="state === 'failed' && applyError" class="err" data-testid="apply-error">{{ applyError }}</span>
-      </div>
-      <fieldset v-for="p in form" :key="p.id" :disabled="!canNetwork" :data-testid="`net-${p.id}`">
-        <legend>{{ p.id }}</legend>
+      <div class="grid-2">
+      <fieldset v-for="p in form" :key="p.id" :disabled="!canNetwork" :data-testid="`net-${p.id}`" class="port-set">
+        <legend>{{ p.id }} <span class="badge" :class="`role-${p.role}`">{{ $t(`net.${p.role}`) }}</span></legend>
         <label>{{ $t('net.role') }}
           <select v-model="p.role"><option value="wan">{{ $t('net.wan') }}</option><option value="lan">{{ $t('net.lan') }}</option><option value="unused">{{ $t('net.unused') }}</option></select>
         </label>
@@ -80,14 +79,25 @@ onMounted(() => { void load() })
         <span v-if="issueFor(p.id, 'gateway')" class="err" data-testid="issue">{{ $t(`net.${issueFor(p.id, 'gateway')!.key}`) }}</span>
         <span v-if="issueFor(p.id, 'role')" class="err" data-testid="issue">{{ $t(`net.${issueFor(p.id, 'role')!.key}`) }}</span>
       </fieldset>
-      <button class="primary" type="button" :disabled="!canNetwork || issues.length > 0" data-testid="net-apply" @click="confirming = true">{{ $t('net.apply') }}</button>
-      <span v-if="!canNetwork" class="muted">{{ $t('common.noPermission') }}</span>
+      </div>
+      <div class="footer-bar">
+        <span class="num">{{ $t('net.revision') }} {{ revision }}</span>
+        <ApplyStateBadge v-if="state" :state="state" />
+        <span v-if="state === 'failed' && applyError" class="err" data-testid="apply-error">{{ applyError }}</span>
+        <span v-if="!canNetwork" class="muted">{{ $t('common.noPermission') }}</span>
+        <span class="spacer" />
+        <button type="button" data-testid="net-reload" @click="load">{{ $t('extra.reload') }}</button>
+        <button class="primary" type="button" :disabled="!canNetwork || issues.length > 0" data-testid="net-apply" @click="confirming = true">{{ $t('net.apply') }}</button>
+      </div>
     </div>
     <div v-if="vpn.data.value" class="card" data-testid="vpn">
       <h3>{{ $t('net.ipsec') }}</h3>
-      <div>{{ $t('net.ipsec') }}: <strong data-testid="ipsec-state">{{ vpn.data.value.ipsec.state }}</strong> · {{ $t('net.sas') }}: {{ vpn.data.value.ipsec.child_sas }}</div>
-      <div data-testid="cert">{{ $t('net.cert') }}: {{ vpn.data.value.cert_not_after_utc_ms ? formatUtc(vpn.data.value.cert_not_after_utc_ms) : '—' }}</div>
-      <div data-testid="uplink">{{ $t('net.active') }}: {{ vpn.data.value.uplink.active ?? '—' }} · {{ $t('net.failover') }}: {{ vpn.data.value.uplink.failover_state }}</div>
+      <dl class="kv-grid kv-4">
+        <div><dt>{{ $t('extra.status') }}</dt><dd><strong data-testid="ipsec-state" :data-state="vpn.data.value.ipsec.state">{{ tr('vpnState', vpn.data.value.ipsec.state) }}</strong></dd></div>
+        <div><dt>{{ $t('net.sas') }}</dt><dd class="num">{{ vpn.data.value.ipsec.child_sas }}</dd></div>
+        <div><dt>{{ $t('net.cert') }}</dt><dd class="num" data-testid="cert">{{ vpn.data.value.cert_not_after_utc_ms ? formatUtc(vpn.data.value.cert_not_after_utc_ms) : '—' }}</dd></div>
+        <div><dt>{{ $t('net.active') }}</dt><dd data-testid="uplink" :data-state="vpn.data.value.uplink.failover_state">{{ vpn.data.value.uplink.active ?? '—' }} <span class="badge">{{ tr('failoverState', vpn.data.value.uplink.failover_state) }}</span></dd></div>
+      </dl>
     </div>
     <ConfirmDialog :open="confirming" :title="$t('net.confirmTitle')" :body="$t('net.confirmBody')" @confirm="apply" @cancel="confirming = false" />
   </section>

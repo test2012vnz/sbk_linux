@@ -4,6 +4,7 @@ import { api, ApiError } from '../api/client'
 import type { ControlIntent } from '../api/types'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
+import PageHeader from '../components/PageHeader.vue'
 import { canControl } from '../stores/session'
 
 const target = ref('')
@@ -29,22 +30,26 @@ async function refresh() {
 </script>
 <template>
   <section>
-    <h2>{{ $t('control.title') }}</h2>
+    <PageHeader :title="$t('control.title')" :desc="$t('pageDesc.control')" :loading="false" @refresh="refresh" />
     <ErrorBanner :error="error" />
+    <div class="grid-2">
     <form class="card" @submit.prevent="confirming = true">
       <label>{{ $t('control.target') }}<input v-model="target" :disabled="!canControl" data-testid="target" /></label>
+      <p class="muted">{{ $t('extra.unit') }}</p>
       <label>{{ $t('control.setpoint') }}<input v-model.number="setpoint" type="number" step="0.1" :disabled="!canControl" data-testid="setpoint" /></label>
       <button class="primary" type="submit" :disabled="!canControl || !valid()" data-testid="control-send">{{ $t('control.send') }}</button>
       <span v-if="!canControl" class="muted">{{ $t('common.noPermission') }}</span>
     </form>
-    <div v-if="intent" class="card" data-testid="stages">
-      <h3>{{ $t('control.stages') }} · {{ intent.id }}</h3>
-      <ol>
-        <li v-for="s in stages" :key="s" :data-testid="`stage-${s}`" :data-state="intent.stages[s]">
-          {{ $t(`stage.${s}`) }}: <span class="badge" :class="`s-${intent.stages[s]}`">{{ $t(`stage.${intent.stages[s]}`) }}</span>
+    <div class="card" data-testid="stages">
+      <h3>{{ $t('control.stages') }}<template v-if="intent"> · {{ intent.id }}</template></h3>
+      <p v-if="!intent" class="muted">{{ $t('extra.empty') }}</p>
+      <ol v-else class="timeline">
+        <li v-for="s in stages" :key="s" :class="`t-${intent.stages[s]}`" :data-testid="`stage-${s}`" :data-state="intent.stages[s]">
+          <span class="tl-dot" /><span class="tl-name">{{ $t(`stage.${s}`) }}</span> <span class="badge" :class="`s-${intent.stages[s]}`">{{ $t(`stage.${intent.stages[s]}`) }}</span>
         </li>
       </ol>
-      <button type="button" data-testid="stage-refresh" @click="refresh">{{ $t('control.refresh') }}</button>
+      <button v-if="intent" type="button" data-testid="stage-refresh" @click="refresh">{{ $t('control.refresh') }}</button>
+    </div>
     </div>
     <ConfirmDialog :open="confirming" :title="$t('control.confirmTitle')" :body="$t('control.confirmBody')" @confirm="send" @cancel="confirming = false" />
   </section>

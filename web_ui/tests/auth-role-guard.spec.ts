@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mountAt, settle } from './helpers'
 import { session } from '../src/stores/session'
 
@@ -35,7 +35,8 @@ describe('role guard', () => {
     const { router } = await mountAt('/', { routes: { 'GET /api/v1/telemetry/snapshot': { status: 401 }, 'GET /api/v1/alarms/current': { status: 401 }, 'GET /api/v1/vpn/status': { status: 401 } } })
     await settle()
     expect(session.user).toBeNull()
-    expect(router.currentRoute.value.name).toBe('login')
+    // Lazy route chunks resolve on a real macrotask, so wait for the navigation instead of flushing microtasks.
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
   })
 
   it('redirects anonymous visitors to /login and keeps storage empty', async () => {
