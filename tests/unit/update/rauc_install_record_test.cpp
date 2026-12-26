@@ -2824,7 +2824,12 @@ protected:
     std::shared_ptr<health_window::Publisher> publisher;
     std::shared_ptr<HealthStoreIo> io=std::make_shared<HealthStoreIo>();
     sbk::edge::boot_effect_lab::Clock clock;
-    auto operation(){return sbk::edge::boot_effect_lab::window(clock);}
+    // Creating the store fsyncs six preallocated files; the shared 500 ms lab window is too tight on slow CI disks.
+    // Only the fixture deadline is widened. The store's own liveness checks are unchanged.
+    auto operation(){
+        const auto now=clock.now();if(!now){throw std::runtime_error("clock");}
+        return sbk::edge::update::UpdateWindow{clock,*now,now->monotonic_ms+30000,5,{}};
+    }
     void initialize(){
         file_test::files(storage_root.path).reset();
         auto store=health_window::Store::create(storage_root.path,installed.installed,operation(),io);

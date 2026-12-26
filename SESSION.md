@@ -8,6 +8,14 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI: sửa 4 vết cuối (Clang unused-capture, timeout, deadline fixture, đầy đĩa runner)
+
+- `tests/lab/release_verify_probe.cpp`: bỏ capture `sealed` thừa (hằng `constexpr` không cần capture) cho Clang 19 `-Wunused-lambda-capture`. Các lambda capture khác trong `tests/lab/` đều dùng biến thật.
+- `tests/CMakeLists.txt`: `sbk-edge-root-reader-source-tests` timeout 15 giây lên 60 giây. Test `TwelveActualJournalHealthCycles…` mất khoảng 19,7 giây ở Debug trên VM.
+- `RaucRollingHealthPublisher`: `operation()` của fixture dùng cửa sổ 500 ms dùng chung, trong khi `Store::create` fsync sáu tệp đã cấp trước; nay fixture dùng cửa sổ 30 giây. Không đổi `rauc_health_checkpoint_store.hpp` hay logic production. Lỗi Release trên runner GitHub không tái hiện được trên VM (đĩa nhanh): nguyên nhân là kết luận từ đọc mã, chưa xác nhận bằng chạy chậm.
+- `.github/workflows/native.yml`: thêm bước `Free disk space` cho `linux-asan` (job `native`) và cho `thread-sanitizer`.
+- VM (UID 1000): `RaucRollingHealthPublisher*` 4/4 đạt, 3 lần mỗi cấu hình, Debug và Release, 0 warning.
+
 ## Chặng 3A: dựng ứng dụng Web UI Vue 3 + TypeScript + Vite cho `OP05`, `VP05`, `PL10`
 
 - `web_ui/` có ứng dụng Vue 3 (TS `strict`), Vue Router, `vue-i18n` (vi/en), 9 màn hình, Typed API client và bộ test Vitest. Hai mockup HTML cũ được giữ nguyên.

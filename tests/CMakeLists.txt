@@ -309,7 +309,7 @@ target_link_libraries(sbk-edge-rauc-process-lab PRIVATE sbk_edge_build_options)
     sbk::edge::update_confirmation_channel sbk::edge::config_branch_activation sbk::edge::root_job_records
     sbk::edge::update_source_catalog sbk::edge::config_branch_bootstrap nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main)
   gtest_discover_tests(sbk-edge-root-reader-source-tests NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST
-    PROPERTIES TIMEOUT 15 LABELS ota_root_reader)
+    PROPERTIES TIMEOUT 60 LABELS ota_root_reader)
   target_sources(sbk-edge-boot-effect-tests PRIVATE unit/update/rauc_install_policy_test.cpp)
   add_executable(sbk-edge-candidate-reader-tests unit/update/candidate_reader_test.cpp)
   target_include_directories(sbk-edge-candidate-reader-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lab" "${PROJECT_SOURCE_DIR}/tools/ota")

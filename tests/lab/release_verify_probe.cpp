@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
                     {"rootfs_sha256", hex(horus->rootfs.sha256)}, {"rootfs_bytes", horus->rootfs.bytes}};
                 const auto payloads = verified.release->extract_horus_images(window);
                 constexpr int sealed = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
-                const auto readonly_sealed = [sealed](int fd) {
+                const auto readonly_sealed = [](int fd) {
                     const auto flags = ::fcntl(fd, F_GETFL);
                     const auto seals = ::fcntl(fd, F_GET_SEALS);
                     return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY && seals >= 0 && (seals & sealed) == sealed;
