@@ -23,8 +23,8 @@ export function mockFetch(input: string, init?: RequestInit): Promise<Response> 
   const path = input.split('?')[0] ?? ''
   const key = `${method} ${path}`
   switch (key) {
-    case 'GET /api/v1/auth/session': return Promise.resolve(ok({ username: 'admin', role: 'admin' }))
-    case 'POST /api/v1/auth/session': return Promise.resolve(ok({ username: 'admin', role: 'admin' }))
+    case 'GET /api/v1/auth/session': return Promise.resolve(ok({ authenticated: true, username: 'admin', role: 'admin' }))
+    case 'POST /api/v1/auth/session': return Promise.resolve(ok({ authenticated: true, username: 'admin', role: 'admin' }))
     case 'DELETE /api/v1/auth/session': return Promise.resolve(new Response(null, { status: 204 }))
     case 'GET /api/v1/hardware/capabilities': return Promise.resolve(ok(mockCapabilities))
     case 'GET /api/v1/telemetry/snapshot':
@@ -36,7 +36,8 @@ export function mockFetch(input: string, init?: RequestInit): Promise<Response> 
     case 'GET /api/v1/devices': return Promise.resolve(ok({ devices: [{ id: 'inv-1', bus_id: 'rs485-1', profile: 'inverter', poll_state: 'polling', quality: 'GOOD', age_ms: 700 }] }))
     case 'GET /api/v2/network': return Promise.resolve(ok(network))
     case 'GET /api/v1/vpn/status': return Promise.resolve(ok({ ipsec: { state: 'established', child_sas: 1 }, cert_not_after_utc_ms: Date.now() + 90 * 864e5, uplink: { active: 'eth-1', failover_state: 'primary' } }))
-    case 'GET /api/v1/alarms/current': return Promise.resolve(ok({ alarms: [{ id: 'mock-1', severity: 'warning', text: 'Mẫu: PV inverter mất liên lạc (dữ liệu mô phỏng)', raised_utc_ms: Date.now() - 600000, acked: false }] }))
+    case 'POST /api/v1/alarms/ack': return Promise.resolve(ok({ result: 'acknowledged' }))
+    case 'GET /api/v1/alarms/current': return Promise.resolve(ok({ manager_epoch: '00112233445566778899aabbccddeeff', active: { rule_id: 1, rule_revision: '1', occurrence_id: '42', acknowledged: false }, can_ack: true, source_state: 'good', production_kw: 123.4, sample_age_ms: 100, sample_max_age_ms: 5000 }))
     case 'GET /api/v1/history': {
       // Chỉ chạy khi VITE_USE_MOCK=true: chuỗi công suất ngày mô phỏng (PV hình chuông, tải nền, lưới = tải - PV).
       const q = new URLSearchParams(input.split('?')[1] ?? '')

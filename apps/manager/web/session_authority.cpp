@@ -402,6 +402,25 @@ void SessionAuthority::logout(std::string_view token) {
     impl_->sessions.erase(key);
 }
 
+SessionInfo SessionAuthority::describe_session(std::string_view token, Clock::time_point now) {
+    SessionInfo info;
+    if (!token_shape(token)) { return info; }
+    const auto key = token_digest(token);
+    std::lock_guard lock(impl_->mutex);
+    const auto found = impl_->sessions.find(key);
+    if (found == impl_->sessions.end()) { return info; }
+    if (impl_->expired(found->second, now)) { impl_->sessions.erase(found); return info; }
+    info.status = 200;
+    info.username = found->second.user;
+    info.role = found->second.role;
+    info.reason = nullptr;
+    return info;
+}
+
+std::string format_session_info_json(const SessionInfo& info) {
+    return Json{{"authenticated", info.status == 200}, {"username", info.username}, {"role", info.role}}.dump();
+}
+
 void SessionAuthority::configure_support_policy(SupportSessionPolicy policy) {
     if (policy.min_ttl < std::chrono::seconds(1) || policy.max_ttl < policy.min_ttl ||
         policy.max_ttl > std::chrono::seconds(86400) || policy.max_active_sessions == 0 ||

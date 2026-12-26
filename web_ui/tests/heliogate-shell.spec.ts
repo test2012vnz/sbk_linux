@@ -1,15 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mountAt, settle } from './helpers'
+import { alarmBody, mountAt, settle } from './helpers'
 
-const alarms = [
-  { id: 'a1', severity: 'critical', text: 'Grid lost', raised_utc_ms: 0, acked: false },
-  { id: 'a2', severity: 'warning', text: 'Fan slow', raised_utc_ms: 0, acked: false },
-  { id: 'a3', severity: 'info', text: 'Old note', raised_utc_ms: 0, acked: true }
-]
+const alarms = alarmBody({ rule_id: 5, rule_revision: '2', occurrence_id: '99' })
 const vpn = { ipsec: { state: 'established', child_sas: 1 }, cert_not_after_utc_ms: null, uplink: { active: 'eth-2', failover_state: 'failover' } }
 const routes = {
-  'GET /api/v1/alarms/current': { body: { alarms } },
+  'GET /api/v1/alarms/current': { body: alarms },
   'GET /api/v1/vpn/status': { body: vpn },
   'GET /api/v1/telemetry/snapshot': { body: { sampled_utc_ms: Date.UTC(2026, 11, 26, 1, 2, 3), points: [
     { id: 'pv.power', group: 'pv', unit: 'kW', value: 0, quality: 'STALE', age_ms: 30000 },
@@ -45,18 +41,18 @@ describe('HelioGate shell', () => {
 
   it('shows real alarm count on badges, bell list and the connections popover', async () => {
     const { wrapper } = await mountAt('/', { routes })
-    expect(wrapper.get('[data-testid=nav-alarm-badge]').text()).toBe('2')
-    expect(wrapper.get('[data-testid=bell-badge]').text()).toBe('2')
+    expect(wrapper.get('[data-testid=nav-alarm-badge]').text()).toBe('1')
+    expect(wrapper.get('[data-testid=bell-badge]').text()).toBe('1')
     expect(wrapper.find('[data-testid=notif-panel]').exists()).toBe(false)
     await wrapper.get('[data-testid=bell]').trigger('click')
     expect(wrapper.get('[data-testid=bell]').attributes('aria-expanded')).toBe('true')
-    expect(wrapper.findAll('[data-testid=notif-item]').map((n) => n.text())).toEqual(expect.arrayContaining([expect.stringContaining('Grid lost'), expect.stringContaining('Fan slow')]))
-    expect(wrapper.findAll('[data-testid=notif-item]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-testid=notif-item]').map((n) => n.text())).toEqual(expect.arrayContaining([expect.stringContaining('Rule 5 (rev 2) - occurrence 99')]))
+    expect(wrapper.findAll('[data-testid=notif-item]')).toHaveLength(1)
     expect(wrapper.get('[data-testid=notif-all]').attributes('to')).toBeUndefined()
     expect(wrapper.get('[data-testid=link-gateway]').text()).toBe('Connected')
     expect(wrapper.get('[data-testid=link-vpn]').text()).toContain('Established')
     expect(wrapper.get('[data-testid=link-vpn]').text()).toContain('eth-2')
-    expect(wrapper.get('[data-testid=link-alarms]').text()).toBe('2')
+    expect(wrapper.get('[data-testid=link-alarms]').text()).toBe('1')
   })
 
   it('reports a lost connection instead of inventing status when the API fails', async () => {
@@ -79,7 +75,7 @@ describe('HelioGate dashboard', () => {
     const { wrapper } = await mountAt('/', { routes })
     expect(wrapper.find('[data-testid=quick-nav]').exists()).toBe(true)
     expect(wrapper.get('[data-testid=quick-ports]').text()).toContain('1/2')
-    expect(wrapper.get('[data-testid=status-strip]').text()).toContain('Fault') // critical alarm is active
+    expect(wrapper.get('[data-testid=status-strip]').text()).toContain('Needs attention') // active alarm
     expect(wrapper.get('[data-testid=fresh]').text()).toContain('2026-12-26 01:02:03')
     expect(wrapper.get('[data-testid=flow-pv]').attributes('data-dir')).toBe('off')
     expect(wrapper.get('[data-testid=flow-pcc]').attributes('data-dir')).toBe('on')

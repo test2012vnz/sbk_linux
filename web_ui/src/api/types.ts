@@ -71,7 +71,19 @@ export interface VpnStatus {
   uplink: { active: string | null; failover_state: 'primary' | 'failover' | 'none' }
 }
 
-export interface Alarm { id: string; severity: 'info' | 'warning' | 'critical'; text: string; raised_utc_ms: number; acked: boolean }
+/** Hợp đồng thật của GET /api/v1/alarms/current (apps/manager/web/mx05_alarms.cpp). */
+export interface AlarmActive { rule_id: number; rule_revision: string; occurrence_id: string; acknowledged: boolean }
+export interface AlarmSnapshot {
+  manager_epoch: string
+  active: AlarmActive | null
+  can_ack: boolean
+  source_state: string
+  production_kw: number | null
+  sample_age_ms: number | null
+  sample_max_age_ms: number | null
+}
+/** Một cảnh báo đang hoạt động kèm manager_epoch để ACK đúng 3 trường (không có `id`/severity/text từ backend). */
+export interface Alarm extends AlarmActive { manager_epoch: string }
 export interface BackupPreview { entries: number; bytes: number }
 
 /** OP04 */

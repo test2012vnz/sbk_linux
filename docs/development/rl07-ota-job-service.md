@@ -121,17 +121,20 @@ Job chỉ sang `confirmed` khi `ConfirmationOwner` đã đạt `ConfirmationPhas
 | (job không phải `job_id`) | 404, không gọi owner | `job_not_found` |
 | (job không ở `boot_trial`) | 409, không gọi owner | `not_in_boot_trial` |
 | (owner = `nullptr`) | 503, giữ `boot_trial` | `confirmation_owner_unavailable` |
-| `confirmed` | gọi `evaluate_trial_health` với gate của caller; job `confirmed` nếu gate đạt, `backend_confirmed = true` | `confirmed_with_receipt` (hoặc `confirmed_by_backend_gate_pending`) |
-| `rolled_back` | ghi rollback bền (gate có `health_deadline_exceeded = true`), `backend_rolled_back = true` | `rollback_recorded` |
-| `rollback_requested` | có cờ `health_deadline_exceeded`/`required_capability_missing` thì ghi rollback; không thì giữ `boot_trial` | `rollback_recorded` / `rollback_pending_backend_receipt` |
+| (binding lệch job: `!binding_matches_job`) | 409 `trial_binding_mismatch`; **không** gọi `observe(proof)` và không `tick()` nên backend không bị confirm; job giữ `boot_trial`. Nếu owner đã `confirmed` từ trước thì rơi vào dòng `confirmed` bên dưới (409 `backend_already_confirmed`). | `trial_binding_mismatch` |
+| `confirmed` | gate không có cờ lỗi chết người (`health_deadline_exceeded`/`required_capability_missing`) và `binding_matches_job`: gọi `evaluate_trial_health`; job `confirmed` nếu gate đạt, `backend_confirmed = true`. Gate có cờ lỗi hoặc binding lệch: **409 `backend_already_confirmed`**, `backend_confirmed = true`, job không bao giờ bị ghi `rollback` (tránh split-brain backend `confirmed` / job `rollback`) | `confirmed_with_receipt` / `confirmed_by_backend_gate_pending` / `backend_already_confirmed_gate_conflict` |
+| `rolled_back` | ghi rollback bền (gate có `health_deadline_exceeded = true`), `backend_rolled_back = true`; chỉ phase này (receipt thật sau khi slot dự phòng boot) mới ghi rollback | `rollback_recorded` |
+| `rollback_requested` | **luôn** giữ `boot_trial`, `backend_rolled_back = false`, kể cả khi gate có cờ lỗi chết người: yêu cầu/ACK không phải receipt. Ghi rollback sớm làm lần đối soát sau (khi slot A boot thật, receipt `rolled_back`) bị `409 not_in_boot_trial` | `rollback_pending_backend_receipt` |
 | `waiting_health`, `waiting_backend` | không bao giờ confirmed, 200 `accepted` và giữ `boot_trial`; có cờ lỗi chết người thì gọi `request_rollback()` rồi ánh xạ kết quả | `waiting_health` / `waiting_backend_receipt` |
 | `not_applied` | 409 `accepted = false` | `confirmation_not_applied` |
 | `needs_reconcile` | 503 `accepted = false` | `confirmation_needs_reconcile` |
 | `cancelled`, `idle` | 409 `accepted = false` | `confirmation_cancelled` / `confirmation_idle` |
 
-`request_trial_rollback` gọi `ConfirmationOwner::request_rollback()`; chỉ khi backend có receipt `rolled_back` mới ghi rollback vào job và đặt `backend_rolled_back`, còn `rollback_requested` giữ `boot_trial`.
+`request_trial_rollback` gọi `ConfirmationOwner::request_rollback()`; chỉ khi backend có receipt `rolled_back` mới ghi rollback vào job và đặt `backend_rolled_back`, còn `rollback_requested` giữ `boot_trial`. Nếu owner đã `confirmed` thì trả 409 `backend_already_confirmed` và không yêu cầu rollback.
 
-**Test:** `sbk-edge-ota-coordinator-e2e-tests` (nhãn `rl07;rl02;ota_trial`) dùng `LinuxDurableFiles` thật, `socketpair(AF_UNIX, SOCK_SEQPACKET)` thật với peer giả lập, `TrialJournal` và `development::FileTrialBackend` thật. 8 ca: vòng đời trọn vẹn qua reboot, không confirmed khi backend chưa có receipt, rollback có receipt, rollback do quá hạn health, fail-closed khi thiếu owner/`needs_reconcile`/`not_applied`, maintenance `denied`/`pending` quá hạn, hủy trước/sau cài, không rò fd/path.
+**Sửa lỗi nghiệm thu B1/B2 (27/12/2026):** (B1) nhánh `rollback_requested` không còn gọi `record_rollback` dù gate xấu; (B2) binding lệch được kiểm trước khi nạp proof vào owner, và backend đã `confirmed` không bao giờ bị chuyển thành `rollback` ở tầng job. Regression: `HealthDeadlineRequestsBackendRollbackNeverConfirms` (chờ receipt rồi mới `rollback`, không `not_in_boot_trial`), `BindingMismatchNeverFeedsProofOrConfirmsBackend`, `ConfirmedBackendNeverRecordsRollbackOnLaterFatalGate`.
+
+**Test:** `sbk-edge-ota-coordinator-e2e-tests` (nhãn `rl07;rl02;ota_trial`) dùng `LinuxDurableFiles` thật, `socketpair(AF_UNIX, SOCK_SEQPACKET)` thật với peer giả lập, `TrialJournal` và `development::FileTrialBackend` thật. 10 ca: vòng đời trọn vẹn qua reboot, không confirmed khi backend chưa có receipt, rollback có receipt, rollback do quá hạn health, fail-closed khi thiếu owner/`needs_reconcile`/`not_applied`, maintenance `denied`/`pending` quá hạn, hủy trước/sau cài, không rò fd/path.
 
 **Giới hạn trung thực:** `FileTrialBackend` là mô hình file marker cho lab, không phải bootloader/RAUC thật; `SeqpacketMaintenanceClient` nói chuyện với peer giả lập, chưa với Runtime thật; coordinator chưa được nối vào binary `update-agent`/Manager. Sau một lần `confirm` không có kết quả (`indeterminate`), owner không tự thử lại trong cùng phiên; phải `resume()` sau restart.
 

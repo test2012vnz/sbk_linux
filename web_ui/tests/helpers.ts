@@ -45,3 +45,13 @@ export async function mountAt(path: string, options: { role?: Role | null; route
 export async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) await flushPromises()
 }
+
+export const EPOCH = '00112233445566778899aabbccddeeff'
+/** Hợp đồng thật của GET /api/v1/alarms/current (mx05_alarms.cpp); `active: null` khi không có cảnh báo. */
+export function alarmBody(active: { rule_id?: number; rule_revision?: string; occurrence_id?: string; acknowledged?: boolean } | null = null) {
+  return {
+    manager_epoch: EPOCH,
+    active: active === null ? null : { rule_id: 1, rule_revision: '1', occurrence_id: '42', acknowledged: false, ...active },
+    can_ack: true, source_state: 'good', production_kw: 123.4, sample_age_ms: 100, sample_max_age_ms: 5000
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mountAt, settle } from './helpers'
+import { alarmBody, EPOCH, mountAt, settle } from './helpers'
 import { formatPoint } from '../src/format'
 
 const points = [
@@ -13,7 +13,7 @@ describe('quality display', () => {
   it('shows a number only for GOOD points and never turns bad data into 0', async () => {
     const { wrapper } = await mountAt('/', { routes: {
       'GET /api/v1/telemetry/snapshot': { body: { sampled_utc_ms: 1, points } },
-      'GET /api/v1/alarms/current': { body: { alarms: [] } },
+      'GET /api/v1/alarms/current': { body: alarmBody(null) },
       'GET /api/v1/vpn/status': { body: { ipsec: { state: 'down', child_sas: 0 }, cert_not_after_utc_ms: null, uplink: { active: null, failover_state: 'none' } } } } })
     expect(wrapper.findAll('[data-testid=point-value]').map((n) => n.text())).toEqual(['42 kW', '—', '—', '—'])
     expect(wrapper.findAll('[data-testid=quality]').map((n) => n.text().split(' ')[0])).toEqual(['STALE', 'BAD', 'UNAVAILABLE']) // GOOD không hiện badge (KPI phẳng)

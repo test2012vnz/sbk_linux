@@ -6,7 +6,7 @@ import type { Alarm, VpnStatus } from '../api/types'
 export const shell = reactive<{ alarms: Alarm[] | null; vpn: VpnStatus | null; alarmsError: ApiError | null; vpnError: ApiError | null; loaded: boolean }>({
   alarms: null, vpn: null, alarmsError: null, vpnError: null, loaded: false
 })
-export const activeAlarms = computed(() => (shell.alarms ?? []).filter((a) => !a.acked))
+export const activeAlarms = computed(() => (shell.alarms ?? []).filter((a) => !a.acknowledged))
 const asError = (e: unknown) => (e instanceof ApiError ? e : new ApiError('network', 0, e instanceof Error ? e.message : 'error'))
 
 export function resetShell(): void {

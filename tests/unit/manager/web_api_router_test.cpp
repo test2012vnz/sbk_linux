@@ -645,5 +645,37 @@ TEST(WebApiRouter, ConcurrencyRouterDispatchTSan) {
     EXPECT_GT(ok.load(), 0);
 }
 
+// B3: `/api/v1/auth/session` phải trả đủ username + role cho Vue; tra cứu phiên không lộ token.
+TEST(WebApiRouter, SessionInfoReturnsUsernameAndRoleAndRejectsInvalidTokens) {
+    Env env(false, false);
+    const auto& fx = fixture();
+    for (const std::string user : {"admin", "operator", "viewer"}) {
+        const auto login = env.sessions->login(user, fx.password.at(user), Clock::now() + 60s);
+        ASSERT_EQ(login.status, 200) << user;
+        const auto info = env.sessions->describe_session(login.token, Clock::now());
+        ASSERT_EQ(info.status, 200) << user;
+        EXPECT_EQ(info.username, user);
+        EXPECT_EQ(info.role, user);
+        const auto body = Json::parse(format_session_info_json(info));
+        EXPECT_EQ(body, (Json{{"authenticated", true}, {"username", user}, {"role", user}}));
+        EXPECT_EQ(format_session_info_json(info).find(login.token), std::string::npos);
+        // Tra cứu lặp lại không tiêu rate credit: 20 lần liên tiếp vẫn 200.
+        for (int i = 0; i < 20; ++i) { EXPECT_EQ(env.sessions->describe_session(login.token, Clock::now()).status, 200); }
+        env.sessions->logout(login.token);
+        const auto gone = env.sessions->describe_session(login.token, Clock::now());
+        EXPECT_EQ(gone.status, 401);
+        EXPECT_TRUE(gone.username.empty());
+        EXPECT_TRUE(gone.role.empty());
+    }
+    // Rỗng, sai dạng, đúng dạng nhưng chưa từng cấp.
+    EXPECT_EQ(env.sessions->describe_session("", Clock::now()).status, 401);
+    EXPECT_EQ(env.sessions->describe_session("not-a-token", Clock::now()).status, 401);
+    EXPECT_EQ(env.sessions->describe_session(std::string(64, 'a'), Clock::now()).status, 401);
+    // Hết hạn theo TTL (900 s) => 401.
+    const auto login = env.sessions->login("admin", fx.password.at("admin"), Clock::now() + 60s);
+    ASSERT_EQ(login.status, 200);
+    EXPECT_EQ(env.sessions->describe_session(login.token, Clock::now() + 901s).status, 401);
+}
+
 }  // namespace
 }  // namespace sbk::edge::manager::web::test

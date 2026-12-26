@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
-import { mountAt, settle } from './helpers'
+import { alarmBody, EPOCH, mountAt, settle } from './helpers'
 import PowerFlowCard from '../src/components/PowerFlowCard.vue'
 import { createAppI18n } from '../src/i18n'
 import type { TelemetryPoint } from '../src/api/types'
@@ -14,7 +14,7 @@ const pts = (over: Partial<Record<string, Partial<TelemetryPoint>>> = {}): Telem
 const vpn = { ipsec: { state: 'established', child_sas: 2 }, cert_not_after_utc_ms: null, uplink: { active: 'eth-1', failover_state: 'primary' } }
 const dashRoutes = (snapshot: () => TelemetryPoint[]) => ({
   'GET /api/v1/telemetry/snapshot': () => ({ body: { sampled_utc_ms: 1, points: snapshot() } }),
-  'GET /api/v1/alarms/current': { body: { alarms: [] } },
+  'GET /api/v1/alarms/current': { body: alarmBody(null) },
   'GET /api/v1/vpn/status': { body: vpn }
 })
 

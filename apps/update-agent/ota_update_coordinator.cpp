@@ -88,6 +88,14 @@ CoordinatorActionResult OtaUpdateCoordinator::map_report(std::string_view job_id
     };
     switch (report.phase) {
     case ConfirmationPhase::confirmed:
+        // B2: backend đã confirmed (không đảo được). Gate xấu/binding lệch tuyệt đối không được chuyển thành
+        // rollback của job vì sẽ split-brain (backend confirmed, job rollback): fail-closed, giữ nguyên job.
+        if (fatal_health(gate_input) || !gate_input.binding_matches_job) {
+            out = reject(409, "backend_already_confirmed", "backend_already_confirmed_gate_conflict");
+            out.confirmation = report;
+            out.backend_confirmed = true;
+            break;
+        }
         out.job_response = jobs_.evaluate_trial_health(job_id, gate_input, now_ms);
         out.backend_confirmed = out.job_response.snapshot.stage == JobStage::confirmed;
         out.coordinator_detail = out.backend_confirmed ? "confirmed_with_receipt" : "confirmed_by_backend_gate_pending";
@@ -101,12 +109,9 @@ CoordinatorActionResult OtaUpdateCoordinator::map_report(std::string_view job_id
         break;
     }
     case ConfirmationPhase::rollback_requested:
-        if (fatal_health(gate_input)) {
-            record_rollback(gate_input);
-            out.coordinator_detail = "rollback_recorded";
-        } else {
-            waiting("rollback_pending_backend_receipt");
-        }
+        // B1: yêu cầu/ACK rollback không phải receipt (AGENTS.md §6, §9). Slot dự phòng chưa boot nên job giữ
+        // boot_trial; chỉ phase rolled_back (receipt thật sau khi slot dự phòng boot) mới ghi rollback.
+        waiting("rollback_pending_backend_receipt");
         break;
     case ConfirmationPhase::waiting_health:
     case ConfirmationPhase::waiting_backend:
@@ -141,6 +146,14 @@ CoordinatorActionResult OtaUpdateCoordinator::reconcile_boot_trial(std::string_v
     const TrialHealthGateInput& gate_input, std::int64_t now_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto rejected = precheck(job_id)) { return std::move(*rejected); }
+    if (!gate_input.binding_matches_job) {
+        // B2: binding lệch job thì không nạp proof và không tick owner (owner có thể sang confirmed ở backend).
+        const auto current = owner_->report();
+        if (current.phase == ConfirmationPhase::confirmed) { return map_report(job_id, current, gate_input, now_ms, false); }
+        auto out = reject(409, "trial_binding_mismatch", "trial_binding_mismatch");
+        out.confirmation = current;
+        return out;
+    }
     if (proof != nullptr) { (void)owner_->observe(*proof); }
     return map_report(job_id, owner_->tick(), gate_input, now_ms, true);
 }
@@ -148,6 +161,13 @@ CoordinatorActionResult OtaUpdateCoordinator::reconcile_boot_trial(std::string_v
 CoordinatorActionResult OtaUpdateCoordinator::request_trial_rollback(std::string_view job_id, std::int64_t now_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto rejected = precheck(job_id)) { return std::move(*rejected); }
+    if (const auto current = owner_->report(); current.phase == ConfirmationPhase::confirmed) {
+        // B2: backend đã confirmed thì không yêu cầu/ghi rollback.
+        auto out = reject(409, "backend_already_confirmed", "backend_already_confirmed_gate_conflict");
+        out.confirmation = current;
+        out.backend_confirmed = true;
+        return out;
+    }
     // rolled_back: ghi rollback vào job; rollback_requested: chờ receipt, job giữ boot_trial; pha khác: fail-closed.
     return map_report(job_id, owner_->request_rollback(), TrialHealthGateInput{}, now_ms, false);
 }

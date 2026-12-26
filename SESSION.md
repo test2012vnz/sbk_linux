@@ -8,6 +8,15 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Job 2: sửa 5 lỗi nghiệm thu (B1–B4 P1, B5 P2)
+
+- **B1/B2 (`OtaUpdateCoordinator`):** `rollback_requested` luôn giữ job ở `boot_trial` (chỉ `rolled_back` có receipt mới ghi `rollback`); binding lệch job bị chặn trước khi nạp proof vào `ConfirmationOwner` (409 `trial_binding_mismatch`); backend đã `confirmed` không bao giờ bị chuyển thành `rollback` ở job (409 `backend_already_confirmed`), kể cả qua `request_trial_rollback`. Test: sửa `HealthDeadlineRequestsBackendRollbackNeverConfirms`, thêm 2 ca (coordinator e2e giờ 10 ca).
+- **B3:** `SessionAuthority::describe_session` + `format_session_info_json`; `https_main.cpp`: `POST/GET /api/v1/auth/session` trả `{authenticated,username,role}`, `GET` thiếu/hết hạn → 401, method khác → 405 + `Allow: GET, POST, DELETE`. Vue fail-closed khi thiếu `username`/`role`. Test C++ mới `WebApiRouter.SessionInfoReturnsUsernameAndRoleAndRejectsInvalidTokens`; `https_main.cpp` cần Drogon nên **chỉ được rà cú pháp/logic, chưa biên dịch trên VM** (CI GitHub sẽ biên dịch).
+- **B4:** Vue đọc đúng snapshot MX05 (`manager_epoch`, `active`, `can_ack`, ...) và ACK đúng 3 khóa; backend không đổi. Dashboard không còn phân biệt mức nghiêm trọng vì backend không có trường severity (mọi cảnh báo chưa ACK → "Needs attention").
+- **B5:** `BusOwnerScanAdapter` không kẹp RTT, trả `timeout`/`cancelled` khi đọc xong mà quá hạn/đã hủy; `BoundedScanner` đo thời gian bằng đồng hồ của nó và báo `cancelled` khi hủy ở probe cuối. Hệ quả: probe đang chạy lúc hủy bị loại khỏi kết quả (đã cập nhật 2 test cũ khẳng định hành vi cũ).
+- Docs: `rl07-ota-job-service.md`, `web-api-router-v1.md`, `op06-mx01-commissioning.md`.
+- Kiểm chứng (Ubuntu VMware, bwrap Noble, GCC 13.3, `-Werror`): xem bảng trong `build/evidence/p1-p2-bugfix-vmware/report.md`. Chưa kiểm chứng: Playwright, HIL/board, `sbk-edge-manager-web` với Drogon, Clang 19 (rootfs Noble không có; TSan dùng GCC 13).
+
 ## Chặng 4A: WebStack nối CommissioningEngine + OtaJobService + SpaAssetServer vào WebApiRouter
 
 - Thêm `WebStack` (`apps/manager/web`, thuộc `sbk_edge_web_api_router`, không phụ thuộc Drogon): nối `SessionAuthority` + `WebApiRouter` + `SpaAssetServer` + (opt-in) `OtaJobService` trên `LinuxDurableFiles` + `CommissioningEngine`, một điểm vào `handle_http()`; `/api/*` không bao giờ rơi sang SPA; thiếu opt-in thì route trả 503; cấu hình xung đột ném `invalid_argument`; kho OTA hỏng ném lỗi và không bị xóa. Không sửa `OtaJobService`/`CommissioningEngine`/`SpaAssetServer`/router.

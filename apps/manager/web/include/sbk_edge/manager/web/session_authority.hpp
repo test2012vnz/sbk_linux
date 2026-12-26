@@ -105,6 +105,10 @@ struct SupportSessionRequest {
 
 struct LoginResult { int status{401}; std::string token; const char* reason{"invalid_credentials"}; };
 
+// B3: danh tính phiên hiện tại cho `/api/v1/auth/session` (login + khôi phục phiên khi reload).
+// status 200 => username/role hợp lệ; còn lại => 401 `unauthenticated`, username/role rỗng. Không chứa token.
+struct SessionInfo { int status{401}; std::string username; std::string role; const char* reason{"unauthenticated"}; };
+
 // OP04: đổi credential. `reason` là mã ngắn cố định (không chứa secret).
 struct PasswordChangeResult { int status{401}; std::string rotated_token; const char* reason{"unauthenticated"}; };
 struct AccountMutationResult { int status{403}; const char* reason{"local_admin_required"}; };
@@ -204,6 +208,9 @@ public:
         SessionAccess access = SessionAccess::read);
     [[nodiscard]] Grant grant(std::string_view token, Clock::time_point now, bool consume_rate, SessionAccess access);
     void logout(std::string_view token);
+    // Tra cứu chỉ-đọc username/role của phiên cục bộ: không tiêu rate credit, không gia hạn idle,
+    // token sai dạng/không tồn tại/hết hạn/đã logout => 401 `unauthenticated`.
+    [[nodiscard]] SessionInfo describe_session(std::string_view token, Clock::time_point now);
 
     // --- MX10: Read-only TTL support sessions over VPN (GAP09) ---
     void configure_support_policy(SupportSessionPolicy policy);
@@ -274,6 +281,9 @@ private:
     class Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Body 200 của `/api/v1/auth/session`: {"authenticated":true,"username":...,"role":...}. Chỉ nhận SessionInfo 200.
+[[nodiscard]] std::string format_session_info_json(const SessionInfo& info);
 
 // Secret-free JSON formatter for support session listing and audit log.
 [[nodiscard]] std::string format_support_sessions_json(

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { mountAt, settle, type Handler } from './helpers'
+import { alarmBody, EPOCH, mountAt, settle, type Handler } from './helpers'
 
 const base: Record<string, Handler> = {
-  'GET /api/v1/alarms/current': { body: { alarms: [] } },
+  'GET /api/v1/alarms/current': { body: alarmBody(null) },
   'GET /api/v1/vpn/status': { body: { ipsec: { state: 'down', child_sas: 0 }, cert_not_after_utc_ms: null, uplink: { active: null, failover_state: 'none' } } }
 }
 const accounts = { accounts: [{ id: 'admin', role: 'admin', disabled: false, has_active_session: true }, { id: 'op1', role: 'operator', disabled: false, has_active_session: false }], audit: [] }

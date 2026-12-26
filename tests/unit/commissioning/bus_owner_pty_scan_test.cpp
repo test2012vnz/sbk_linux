@@ -343,10 +343,12 @@ TEST(Op06PtyScan, ImmediateCancelViaStopTokenMidScan) {
     const auto started = Clock::now();
     const auto r = scanner.scan(targets, limits(), source.get_token());
     EXPECT_EQ(r.status, ScanStatus::cancelled);
-    EXPECT_EQ(r.found_count, 2U);
-    EXPECT_EQ(r.probed_count, 2U);
+    // B5: hủy xảy ra trong lúc đọc unit 2 => unit 2 bị loại (cancelled), chỉ unit 1 được ghi nhận.
+    EXPECT_EQ(r.found_count, 1U);
+    EXPECT_EQ(r.probed_count, 1U);
+    ASSERT_NE(find(r, "rs485-1", 1), nullptr);
     EXPECT_TRUE(find(r, "rs485-1", 1)->reachable);
-    EXPECT_TRUE(find(r, "rs485-1", 2)->reachable);
+    EXPECT_EQ(find(r, "rs485-1", 2), nullptr);
     EXPECT_LT(Clock::now() - started, std::chrono::milliseconds(1000));  // không chờ 8 unit im lặng
     EXPECT_EQ(reads.load(), 2);
 }

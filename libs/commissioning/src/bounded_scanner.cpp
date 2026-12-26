@@ -134,16 +134,26 @@ ScanResult BoundedScanner::scan(const std::vector<Endpoint>& targets, const Scan
         last_start_ms = now_ms;
 
         ProbeResult probe = backend_.probe(targets[index], timeout_ms, stop);
+        // B5: hủy đúng lúc probe (kể cả probe cuối cùng) phải báo cancelled, không bao giờ completed.
+        if (stop.stop_requested() || probe.error_code == "cancelled") {
+            result.status = ScanStatus::cancelled;
+            break;
+        }
+        // Đo thêm bằng đồng hồ của scanner để không tin hoàn toàn rtt do backend tự báo.
+        const std::uint64_t after_ms = clock_.now_ms();
+        const std::uint64_t measured_ms = after_ms >= now_ms ? after_ms - now_ms : 0;
+        const std::uint64_t effective_rtt_ms = std::max<std::uint64_t>(probe.rtt_ms, measured_ms);
         DiscoveredEndpoint found{.endpoint = targets[index],
                                  .reachable = probe.reachable,
                                  .model_hint = std::move(probe.model_hint),
                                  .firmware_hint = std::move(probe.firmware_hint),
                                  .rtt_ms = probe.rtt_ms,
                                  .error_code = std::move(probe.error_code)};
-        if (found.reachable && found.rtt_ms > timeout_ms) {
+        if (found.reachable && effective_rtt_ms > timeout_ms) {
             // Phản hồi trễ quá hạn không được tính là tìm thấy.
             found.reachable = false;
             found.error_code = "probe_timeout";
+            found.rtt_ms = static_cast<std::uint32_t>(std::min<std::uint64_t>(effective_rtt_ms, UINT32_MAX));
         }
         if (!found.reachable && found.error_code.empty()) found.error_code = "unreachable";
         if (found.reachable) {

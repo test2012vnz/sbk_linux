@@ -85,7 +85,7 @@ async function doLogout() { await logout(); await router.push({ name: 'login' })
           <div v-if="bellOpen" class="panel" data-testid="notif-panel">
             <div class="panel-head"><b>{{ $t('shell.bell') }}</b><span class="sp" />
               <RouterLink class="linkbtn" to="/alarms" data-testid="notif-all" @click="bellOpen = false">{{ $t('shell.viewAll') }}</RouterLink></div>
-            <div v-for="a in activeAlarms" :key="a.id" class="notif-item" data-testid="notif-item"><span class="badge" :class="`sev-${a.severity}`">{{ state('severity', a.severity) }}</span><span>{{ a.text }}</span></div>
+            <div v-for="a in activeAlarms" :key="`${a.rule_id}:${a.occurrence_id}`" class="notif-item" data-testid="notif-item"><span>{{ $t('alarms.rule', { rule: a.rule_id, rev: a.rule_revision, occ: a.occurrence_id }) }}</span></div>
             <div v-if="activeAlarms.length === 0" class="notif-empty">{{ shell.alarms ? $t('shell.noAlarms') : '—' }}</div>
           </div>
         </div>

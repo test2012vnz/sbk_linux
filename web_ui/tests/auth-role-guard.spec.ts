@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mountAt, settle } from './helpers'
+import { alarmBody, mountAt, settle } from './helpers'
 import { session } from '../src/stores/session'
 
 // vue-router tự ghi vị trí cuộn (không phải dữ liệu của app); mọi khóa khác đều bị cấm.
@@ -13,7 +13,7 @@ const network = { revision: 1, apply_state: 'applied', ethernet: [{ id: 'eth-1',
 const routes = {
   'GET /api/v2/network': { body: network },
   'GET /api/v1/vpn/status': { body: { ipsec: { state: 'down', child_sas: 0 }, cert_not_after_utc_ms: null, uplink: { active: null, failover_state: 'none' } } },
-  'GET /api/v1/alarms/current': { body: { alarms: [{ id: 'a1', severity: 'warning', text: 'x', raised_utc_ms: 0, acked: false }] } }
+  'GET /api/v1/alarms/current': { body: alarmBody({}) }
 }
 
 describe('role guard', () => {
@@ -46,7 +46,7 @@ describe('role guard', () => {
   })
 
   it('does not write credentials to storage on login', async () => {
-    const { wrapper } = await mountAt('/login', { role: null, routes: { 'POST /api/v1/auth/session': { body: { username: 'u', role: 'viewer' } }, 'GET /api/v1/auth/session': { status: 401 } } })
+    const { wrapper } = await mountAt('/login', { role: null, routes: { 'POST /api/v1/auth/session': { body: { authenticated: true, username: 'u', role: 'viewer' } }, 'GET /api/v1/auth/session': { status: 401 } } })
     await wrapper.get('[data-testid=username]').setValue('u')
     await wrapper.get('[data-testid=password]').setValue('secret-pass')
     await wrapper.get('form').trigger('submit')

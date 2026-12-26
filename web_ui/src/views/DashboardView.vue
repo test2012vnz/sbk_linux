@@ -2,7 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { ref } from 'vue'
 import { api, ApiError } from '../api/client'
-import type { TelemetryPoint } from '../api/types'
+import type { Alarm, TelemetryPoint } from '../api/types'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import PageHeader from '../components/PageHeader.vue'
 import DailyPowerChart from '../components/DailyPowerChart.vue'
@@ -37,7 +37,7 @@ const portsSummary = computed(() => {
   return `${all.filter((p) => p.status_usable).length}/${all.length}`
 })
 const level = computed<'ok' | 'warn' | 'err'>(() => {
-  if (firstError.value || activeAlarms.value.some((a) => a.severity === 'critical')) return 'err'
+  if (firstError.value) return 'err'
   if (activeAlarms.value.length > 0 || (shell.vpn && shell.vpn.ipsec.state !== 'established')) return 'warn'
   return 'ok'
 })
@@ -48,11 +48,11 @@ const icons: Record<string, string> = {
   bess: 'M22 10v4M6 10v4m4-4v4m4-4v4M4 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'
 }
 const split = (p: TelemetryPoint) => (p.quality === 'GOOD' && p.value !== null && Number.isFinite(p.value) ? { n: String(p.value), u: p.unit } : { n: '—', u: '' })
-const unacked = computed(() => activeAlarms.value.filter((a) => !a.acked))
+const unacked = computed(() => activeAlarms.value.filter((a) => !a.acknowledged))
 const ackError = ref<ApiError | null>(null)
-async function ack(id: string) {
+async function ack(alarm: Alarm) {
   ackError.value = null
-  try { await api.ackAlarm(id); await refreshShell() } catch (e) { ackError.value = e instanceof ApiError ? e : new ApiError('network', 0, 'error') }
+  try { await api.ackAlarm(alarm); await refreshShell() } catch (e) { ackError.value = e instanceof ApiError ? e : new ApiError('network', 0, 'error') }
 }
 function refresh() { void telemetry.run(); void caps.run(); void refreshShell(); chart.value?.reload() }
 const chart = ref<{ reload: () => void } | null>(null)
@@ -93,10 +93,10 @@ onMounted(() => { void telemetry.run(); void caps.run() }) // shell tự nạp a
       <div class="card" data-testid="summary">
         <div class="row" style="justify-content:space-between"><h3 style="margin:0">{{ $t('dx.activeAlarms') }}</h3><RouterLink class="linkbtn" to="/alarms">{{ $t('dx.viewAll') }} ›</RouterLink></div>
         <ErrorBanner :error="ackError" />
-        <div v-for="a in unacked" :key="a.id" class="dash-alarm" data-testid="dash-alarm">
-          <div class="row"><span class="badge" :class="`sev-${a.severity}`">{{ state('severity', a.severity) }}</span><span>{{ formatUtc(a.raised_utc_ms) }}</span>
-            <span class="sp" /><button type="button" :disabled="!canAck" data-testid="dash-ack" @click="ack(a.id)">{{ $t('dx.ack') }}</button></div>
-          <div>{{ a.text }}</div>
+        <div v-for="a in unacked" :key="`${a.rule_id}:${a.occurrence_id}`" class="dash-alarm" data-testid="dash-alarm">
+          <div class="row">
+            <span class="sp" /><button type="button" :disabled="!canAck" data-testid="dash-ack" @click="ack(a)">{{ $t('dx.ack') }}</button></div>
+          <div>{{ $t('alarms.rule', { rule: a.rule_id, rev: a.rule_revision, occ: a.occurrence_id }) }}</div>
         </div>
         <p v-if="shell.alarms && unacked.length === 0" class="muted" data-testid="dash-no-alarm">{{ $t('dx.noActive') }}</p>
         <span v-else-if="!shell.alarms" class="muted">—</span>

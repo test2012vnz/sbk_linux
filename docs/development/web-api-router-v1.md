@@ -47,6 +47,21 @@ Public header không lộ `nlohmann_json` hay OpenSSL. Router không giữ trạ
 
 Phản hồi ghi RL07: `{status, accepted, idempotent_replay, reason, stage, job_id, revision}`.
 
+## Hợp đồng phiên và cảnh báo cho Vue (sửa lỗi nghiệm thu B3/B4)
+
+`/api/v1/auth/session` do adapter `https_main.cpp` phục vụ (không nằm trong `WebApiRouter`), dùng `SessionAuthority::describe_session` và `format_session_info_json` để có test không cần Drogon:
+
+| Method | Kết quả |
+| --- | --- |
+| `POST` (login) | `200 {"authenticated":true,"username":"<user>","role":"viewer|operator|admin|..."}` + cookie `__Host-sbk_session`; vẫn chứa `authenticated` nên tương thích client cũ. |
+| `GET` | Không body/query. Cookie hợp lệ: `200` cùng body như trên. Thiếu/sai dạng/hết hạn/đã logout: `401 {"error":"unauthenticated"}`. Chỉ đọc: không tiêu rate credit, không gia hạn idle, không lộ token. |
+| `DELETE` | `200 {"authenticated":false}` (không đổi). |
+| Khác | `405 method_not_allowed` + `Allow: GET, POST, DELETE`. |
+
+Vue (`web_ui/src/api/client.ts`) fail-closed: phản hồi thiếu `username` (chuỗi không rỗng) hoặc `role` ngoài `viewer|operator|admin` bị coi là phiên không hợp lệ (`user = null`).
+
+MX05 (`mx05_alarms.cpp`): `GET /api/v1/alarms/current` trả `{manager_epoch, active:{rule_id,rule_revision,occurrence_id,acknowledged}|null, can_ack, source_state, production_kw, sample_age_ms, sample_max_age_ms}`; `POST /api/v1/alarms/ack` yêu cầu đúng ba khóa `{manager_epoch, rule_id, occurrence_id}`. Vue đọc đúng snapshot này (không còn `{alarms:[...]}` hay `{id}`); backend giữ nguyên.
+
 ## Quyết định thiết kế
 
 - Router **không** tự tạo `site_id`; adapter cấp qua `WebApiServices::site_id`. `report_id` = `rpt-<UTC compact>`.

@@ -324,8 +324,91 @@ TEST(OtaCoordinatorE2e, HealthDeadlineRequestsBackendRollbackNeverConfirms) {
     const auto r = env.beat("job-1", bad);
     EXPECT_FALSE(r.backend_confirmed);
     EXPECT_EQ(env.backend->inspect(env.window()).phase, BackendPhase::rollback_pending);
-    EXPECT_EQ(r.job_response.snapshot.stage, JobStage::rollback) << "cờ lỗi chết người ghi rollback bền";
+    // B1: backend mới ở rollback_pending (slot dự phòng chưa boot) => job vẫn boot_trial, chưa ghi rollback.
+    EXPECT_EQ(r.coordinator_detail, "rollback_pending_backend_receipt");
+    EXPECT_FALSE(r.backend_rolled_back);
+    EXPECT_EQ(r.job_response.snapshot.stage, JobStage::boot_trial);
+    EXPECT_EQ(env.svc->current_slots().active_slot, "slot_b") << "slot thử vẫn là active; chưa về slot A khi chưa có receipt";
     EXPECT_EQ(env.svc->current_slots().last_good_slot, "slot_a");
+
+    // Lặp lại khi vẫn chưa có receipt: vẫn chờ, không 409 not_in_boot_trial.
+    const auto again = env.beat("job-1", bad);
+    EXPECT_EQ(again.job_response.status, 200) << again.coordinator_detail;
+    EXPECT_EQ(env.svc->current_job().stage, JobStage::boot_trial);
+
+    // Slot A boot thật và backend có receipt rolled_back => lần đối soát sau ghi rollback, không 409.
+    ++env.current->boot[0];
+    env.current->active = *env.a.fallback;
+    ASSERT_EQ(env.backend->complete_rollback(env.window()), BackendAction::accepted);
+    env.clock.advance(1000);
+    const auto done = env.coordinator->reconcile_boot_trial("job-1", nullptr, bad, env.tick());
+    EXPECT_NE(done.job_response.status, 409) << done.job_response.reason;
+    EXPECT_TRUE(done.backend_rolled_back) << done.coordinator_detail;
+    EXPECT_EQ(done.coordinator_detail, "rollback_recorded");
+    EXPECT_EQ(done.job_response.snapshot.stage, JobStage::rollback);
+    EXPECT_EQ(env.svc->current_slots().active_slot, "slot_a");
+    EXPECT_EQ(env.svc->current_slots().last_good_slot, "slot_a");
+    EXPECT_EQ(env.svc->current_slots().last_good_version, "1.0.0");
+}
+
+// B2 ca 2a: proof hợp lệ nhưng binding lệch job => 409 và backend không bị confirm (không split-brain).
+TEST(OtaCoordinatorE2e, BindingMismatchNeverFeedsProofOrConfirmsBackend) {
+    Env env(held());
+    env.to_boot_trial("job-1");
+    env.open_trial(true);
+    auto mismatch = healthy_gate();
+    mismatch.binding_matches_job = false;
+    for (int i = 0; i < 12; ++i) {
+        const auto r = env.beat("job-1", mismatch);
+        EXPECT_EQ(r.job_response.status, 409);
+        EXPECT_EQ(r.job_response.reason, "trial_binding_mismatch");
+        EXPECT_EQ(r.coordinator_detail, "trial_binding_mismatch");
+        EXPECT_FALSE(r.backend_confirmed);
+        EXPECT_EQ(env.svc->current_job().stage, JobStage::boot_trial);
+        EXPECT_EQ(env.backend->inspect(env.window()).phase, BackendPhase::trial);
+    }
+    // Binding đúng lại thì xác nhận bình thường (owner chưa bị ô nhiễm bởi các lần lệch).
+    CoordinatorActionResult last;
+    for (int i = 0; i < 12 && !last.backend_confirmed; ++i) { last = env.beat("job-1"); }
+    EXPECT_TRUE(last.backend_confirmed) << last.coordinator_detail;
+    EXPECT_EQ(env.svc->current_job().stage, JobStage::confirmed);
+}
+
+// B2 ca 2b: backend đã confirmed mà job còn boot_trial (gate chưa đạt) => cờ lỗi không được ghi rollback.
+TEST(OtaCoordinatorE2e, ConfirmedBackendNeverRecordsRollbackOnLaterFatalGate) {
+    Env env(held());
+    env.to_boot_trial("job-1");
+    env.open_trial(true);
+    auto pending_gate = healthy_gate();
+    pending_gate.stable_window_elapsed = false;  // không chết người, job chưa đủ điều kiện confirmed
+    for (int i = 0; i < 12 && env.backend->inspect(env.window()).phase != BackendPhase::confirmed; ++i) {
+        (void)env.beat("job-1", pending_gate);
+    }
+    ASSERT_EQ(env.backend->inspect(env.window()).phase, BackendPhase::confirmed);
+    ASSERT_EQ(env.svc->current_job().stage, JobStage::boot_trial) << "tiền điều kiện: job chưa confirmed";
+
+    auto fatal = healthy_gate();
+    fatal.health_deadline_exceeded = true;
+    const auto r = env.beat("job-1", fatal);
+    EXPECT_EQ(r.job_response.status, 409);
+    EXPECT_EQ(r.job_response.reason, "backend_already_confirmed");
+    EXPECT_EQ(r.coordinator_detail, "backend_already_confirmed_gate_conflict");
+    EXPECT_TRUE(r.backend_confirmed);
+    EXPECT_NE(env.svc->current_job().stage, JobStage::rollback);
+    EXPECT_EQ(env.svc->current_job().stage, JobStage::boot_trial);
+
+    // Binding lệch + backend đã confirmed cũng không ghi rollback.
+    auto mismatch = healthy_gate();
+    mismatch.binding_matches_job = false;
+    const auto m = env.beat("job-1", mismatch);
+    EXPECT_EQ(m.job_response.reason, "backend_already_confirmed");
+    EXPECT_NE(env.svc->current_job().stage, JobStage::rollback);
+
+    // Yêu cầu rollback thủ công khi backend đã confirmed bị chặn fail-closed.
+    const auto req = env.coordinator->request_trial_rollback("job-1", env.tick());
+    EXPECT_EQ(req.job_response.status, 409);
+    EXPECT_EQ(req.job_response.reason, "backend_already_confirmed");
+    EXPECT_NE(env.svc->current_job().stage, JobStage::rollback);
 }
 
 // ---------------------------------------------------------------- 4

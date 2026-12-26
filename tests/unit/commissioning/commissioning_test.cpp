@@ -1,5 +1,6 @@
 // OP06 + MX01: bounded scanner, binding validation, preflight/shadow gate và report hash.
 #include <sbk_edge/commissioning/bounded_scanner.hpp>
+#include <sbk_edge/commissioning/bus_owner_scan_adapter.hpp>
 #include <sbk_edge/commissioning/commissioning_engine.hpp>
 
 #include <gtest/gtest.h>
@@ -191,10 +192,11 @@ TEST(Op06Scanner, BoundedScanRateLimitCancelAndBounds) {
                                                rtu("rs485_1", 4), rtu("rs485_1", 5)};
         const ScanResult result = scanner.scan(targets, scan_limits(), source.get_token());
         EXPECT_EQ(result.status, ScanStatus::cancelled);
-        EXPECT_EQ(result.probed_count, 3U);
+        // B5: probe đang chạy khi hủy bị loại bỏ (không tính vào kết quả); không probe sau khi cancel.
+        EXPECT_EQ(result.probed_count, 2U);
         EXPECT_EQ(result.found_count, 1U);
-        EXPECT_EQ(result.endpoints.size(), 3U);
-        EXPECT_EQ(backend.starts_.size(), 3U);  // không probe sau khi cancel
+        EXPECT_EQ(result.endpoints.size(), 2U);
+        EXPECT_EQ(backend.starts_.size(), 3U);
     }
     // Cancel trong lúc chờ rate-limit.
     {
@@ -272,6 +274,94 @@ TEST(Op06Scanner, BoundedScanRateLimitCancelAndBounds) {
 }
 
 // ---------------------------------------------------------------- 2. binding validation
+
+// B5 ca 5a: phản hồi đến sau hạn (51 ms > 50 ms) không bị kẹp về 50 ms và không được báo tìm thấy.
+class SlowBusOwner final : public RegisterBusOwner {
+public:
+    explicit SlowBusOwner(FakeClock& clock) : clock_(clock) {}
+    bool owns_bus(std::string_view) const noexcept override { return true; }
+    bool bus_quarantined(std::string_view) const noexcept override { return false; }
+    BusReadOutcome read_registers(std::string_view, RegisterBank, std::uint8_t, std::uint16_t,
+                                  std::span<std::uint16_t> output, std::uint32_t, std::stop_token) override {
+        clock_.advance(cost_ms_);
+        if (on_read_) on_read_();
+        for (auto& word : output) word = 1;
+        BusReadOutcome out;
+        out.error = BusReadError::none;
+        return out;
+    }
+    FakeClock& clock_;
+    std::uint64_t cost_ms_{51};
+    std::function<void()> on_read_;
+};
+
+TEST(Op06Scanner, LateResponseIsNotClampedAndNeverReportedAsFound) {
+    FakeClock clock;
+    SlowBusOwner owner(clock);
+    BusOwnerScanAdapter adapter(owner, {ProbeSignature{"dpm380", RegisterBank::holding, 0, 1, std::nullopt}}, clock);
+    const auto late = adapter.probe(rtu("rs485_1", 1), 50, std::stop_token{});
+    EXPECT_FALSE(late.reachable);
+    EXPECT_EQ(late.error_code, "timeout");
+    EXPECT_EQ(late.rtt_ms, 51U) << "rtt phải giữ thời gian đo thật, không kẹp về 50";
+    owner.cost_ms_ = 50;  // đúng hạn thì vẫn tìm thấy
+    const auto on_time = adapter.probe(rtu("rs485_1", 1), 50, std::stop_token{});
+    EXPECT_TRUE(on_time.reachable);
+    EXPECT_EQ(on_time.rtt_ms, 50U);
+
+    owner.cost_ms_ = 51;
+    BoundedScanner scanner(adapter, clock);
+    ScanLimits limits = scan_limits();
+    limits.per_probe_timeout_ms = 50;
+    const ScanResult result = scanner.scan({rtu("rs485_1", 1)}, limits, std::stop_token{});
+    EXPECT_EQ(result.status, ScanStatus::completed);
+    EXPECT_EQ(result.found_count, 0U);
+    ASSERT_EQ(result.endpoints.size(), 1U);
+    EXPECT_FALSE(result.endpoints[0].reachable);
+    EXPECT_GE(result.endpoints[0].rtt_ms, 51U);
+}
+
+TEST(Op06Scanner, ScannerRejectsBackendThatUnderReportsRtt) {
+    // Backend tự khai rtt 5 ms nhưng đồng hồ scanner đo 300 ms > hạn 200 ms: không được tính là tìm thấy.
+    FakeClock clock;
+    FakeBackend backend(clock);
+    backend.reachable_ = {endpoint_key(rtu("rs485_1", 1))};
+    backend.probe_cost_ms_ = 300;
+    backend.rtt_ms_ = 5;
+    BoundedScanner scanner(backend, clock);
+    const ScanResult result = scanner.scan({rtu("rs485_1", 1)}, scan_limits(), std::stop_token{});
+    EXPECT_EQ(result.found_count, 0U);
+    ASSERT_EQ(result.endpoints.size(), 1U);
+    EXPECT_FALSE(result.endpoints[0].reachable);
+    EXPECT_EQ(result.endpoints[0].error_code, "probe_timeout");
+    EXPECT_GE(result.endpoints[0].rtt_ms, 300U);
+}
+
+// B5 ca 5b: hủy đúng lúc probe cuối cùng trả về => cancelled, không phải completed.
+TEST(Op06Scanner, CancelDuringLastProbeReportsCancelled) {
+    {
+        FakeClock clock;
+        FakeBackend backend(clock);
+        backend.reachable_ = {endpoint_key(rtu("rs485_1", 1))};
+        std::stop_source source;
+        backend.on_probe_ = [&](std::size_t) { source.request_stop(); };
+        BoundedScanner scanner(backend, clock);
+        const ScanResult result = scanner.scan({rtu("rs485_1", 1)}, scan_limits(), source.get_token());
+        EXPECT_EQ(result.status, ScanStatus::cancelled);
+    }
+    {
+        // Qua adapter: bus owner thấy stop trong lúc đọc, probe cuối trả "cancelled".
+        FakeClock clock;
+        SlowBusOwner owner(clock);
+        owner.cost_ms_ = 5;
+        std::stop_source source;
+        owner.on_read_ = [&] { source.request_stop(); };
+        BusOwnerScanAdapter adapter(owner, {ProbeSignature{"dpm380", RegisterBank::holding, 0, 1, std::nullopt}}, clock);
+        BoundedScanner scanner(adapter, clock);
+        const ScanResult result = scanner.scan({rtu("rs485_1", 1), rtu("rs485_1", 2)}, scan_limits(), source.get_token());
+        EXPECT_EQ(result.status, ScanStatus::cancelled);
+        EXPECT_EQ(result.found_count, 0U);
+    }
+}
 
 TEST(Mx01Binding, BindingValidationRejectsDuplicateIdEndpointUnknownBusAndCapacity) {
     CommissioningEngine engine(engine_limits());

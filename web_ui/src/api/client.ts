@@ -1,6 +1,6 @@
 import {
   HISTORY_MAX_LIMIT,
-  type AccountStatePatch, type AccountsView, type Alarm, type BackupPreview, type Capabilities, type CommissioningBindingsRequest,
+  type AccountStatePatch, type AccountsView, type Alarm, type AlarmSnapshot, type BackupPreview, type Capabilities, type CommissioningBindingsRequest,
   type CommissioningBindingsResult, type CommissioningReport, type CommissioningStatus, type ControlIntent, type ControlIntentRequest,
   type CreateSupportSessionRequest, type CreatedSupportSession, type DeviceRow, type EthernetConfig, type HistoryPage, type HistoryQuery,
   type NetworkApplyResult, type NetworkConfig, type OtaJobRequest, type OtaJobsStatus, type OtaWriteResult, type PortStatus,
@@ -67,8 +67,11 @@ export class ApiClient {
     }
   }
 
-  getSession() { return this.request<SessionInfo>('GET', '/api/v1/auth/session') }
-  login(username: string, password: string) { return this.request<SessionInfo>('POST', '/api/v1/auth/session', { username, password }) }
+  /** Fail-closed: thiếu/sai `username` hoặc `role` => ném ApiError, không bao giờ trả user.role undefined. */
+  async getSession(): Promise<SessionInfo> { return parseSession(await this.request<unknown>('GET', '/api/v1/auth/session')) }
+  async login(username: string, password: string): Promise<SessionInfo> {
+    return parseSession(await this.request<unknown>('POST', '/api/v1/auth/session', { username, password }))
+  }
   logout() { return this.request<void>('DELETE', '/api/v1/auth/session') }
 
   async getCapabilities(): Promise<Capabilities> {
@@ -92,8 +95,16 @@ export class ApiClient {
   }
   getVpnStatus() { return this.request<VpnStatus>('GET', '/api/v1/vpn/status') }
 
-  async getAlarms(): Promise<Alarm[]> { return (await this.request<{ alarms: Alarm[] }>('GET', '/api/v1/alarms/current')).alarms }
-  ackAlarm(id: string) { return this.request<void>('POST', '/api/v1/alarms/ack', { id }) }
+  async getAlarmSnapshot(): Promise<AlarmSnapshot> { return parseAlarmSnapshot(await this.request<unknown>('GET', '/api/v1/alarms/current')) }
+  /** `active === null` => danh sách rỗng. */
+  async getAlarms(): Promise<Alarm[]> {
+    const snap = await this.getAlarmSnapshot()
+    return snap.active ? [{ ...snap.active, manager_epoch: snap.manager_epoch }] : []
+  }
+  /** Backend yêu cầu đúng 3 trường: manager_epoch, rule_id, occurrence_id. */
+  ackAlarm(alarm: Pick<Alarm, 'manager_epoch' | 'rule_id' | 'occurrence_id'>) {
+    return this.request<{ result: string }>('POST', '/api/v1/alarms/ack', { manager_epoch: alarm.manager_epoch, rule_id: alarm.rule_id, occurrence_id: alarm.occurrence_id })
+  }
 
   previewBackup() { return this.request<BackupPreview>('POST', '/api/v1/config-backup/preview', {}) }
   changePassword(current_password: string, new_password: string) {
@@ -150,6 +161,32 @@ export class ApiClient {
       if (e instanceof ApiError && e.status === 409 && isRecord(e.body) && typeof e.body.stage === 'string') return { accepted: false, ...(e.body as OtaWriteResult) }
       throw e
     }
+  }
+}
+
+const ROLES: readonly string[] = ['viewer', 'operator', 'admin']
+export function parseSession(raw: unknown): SessionInfo {
+  if (!isRecord(raw) || typeof raw.username !== 'string' || raw.username.length === 0 || typeof raw.role !== 'string' || !ROLES.includes(raw.role)) {
+    throw new ApiError('http', 200, 'invalid_session')
+  }
+  return { username: raw.username, role: raw.role as SessionInfo['role'] }
+}
+
+export function parseAlarmSnapshot(raw: unknown): AlarmSnapshot {
+  const bad = () => new ApiError('http', 200, 'invalid_alarms')
+  if (!isRecord(raw) || typeof raw.manager_epoch !== 'string') throw bad()
+  let active: AlarmSnapshot['active'] = null
+  if (raw.active !== null && raw.active !== undefined) {
+    const a = raw.active
+    if (!isRecord(a) || typeof a.rule_id !== 'number' || !Number.isInteger(a.rule_id) || a.rule_id <= 0 || typeof a.rule_revision !== 'string' ||
+      typeof a.occurrence_id !== 'string' || a.occurrence_id === '' || typeof a.acknowledged !== 'boolean') throw bad()
+    active = { rule_id: a.rule_id, rule_revision: a.rule_revision, occurrence_id: a.occurrence_id, acknowledged: a.acknowledged }
+  }
+  const num = (v: unknown) => (typeof v === 'number' ? v : null)
+  return {
+    manager_epoch: raw.manager_epoch, active, can_ack: raw.can_ack === true,
+    source_state: typeof raw.source_state === 'string' ? raw.source_state : 'unavailable',
+    production_kw: num(raw.production_kw), sample_age_ms: num(raw.sample_age_ms), sample_max_age_ms: num(raw.sample_max_age_ms)
   }
 }
 

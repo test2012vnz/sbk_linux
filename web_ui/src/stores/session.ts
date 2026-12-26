@@ -20,13 +20,14 @@ export async function refreshSession(): Promise<void> {
   try { session.user = await api.getSession() }
   catch (error) {
     if (!(error instanceof ApiError)) throw error
-    session.user = null
+    session.user = null // 401 hoặc payload thiếu username/role: fail-closed
   }
   session.loaded = true
 }
 export async function login(username: string, password: string): Promise<void> {
-  session.user = await api.login(username, password)
-  session.loaded = true
+  session.user = null
+  try { session.user = await api.login(username, password) }
+  finally { session.loaded = true }
 }
 export async function logout(): Promise<void> {
   try { await api.logout() } finally { clearSession() }

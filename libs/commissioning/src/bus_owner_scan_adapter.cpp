@@ -64,7 +64,8 @@ ProbeResult BusOwnerScanAdapter::probe(const Endpoint& endpoint, std::uint32_t t
         const auto used = elapsed();
         return used >= timeout_ms ? 0U : static_cast<std::uint32_t>(timeout_ms - used);
     };
-    const auto rtt = [&]() { return static_cast<std::uint32_t>(std::min<std::uint64_t>(elapsed(), timeout_ms)); };
+    // B5: giữ thời gian đo thật (51 ms khi hạn 50 ms); không kẹp về timeout_ms để scanner thấy phản hồi quá hạn.
+    const auto rtt = [&]() { return static_cast<std::uint32_t>(std::min<std::uint64_t>(elapsed(), UINT32_MAX)); };
 
     // Tuần tự hóa theo bus_id; hai bus khác nhau không chặn nhau. Chờ khóa vẫn tôn trọng stop và ngân sách.
     const auto bus_lock = lock_for(endpoint.bus_id);
@@ -91,6 +92,9 @@ ProbeResult BusOwnerScanAdapter::probe(const Endpoint& endpoint, std::uint32_t t
         const auto words = std::span<std::uint16_t>(buffer.data(), sig.word_count);
         const BusReadOutcome out = owner_.read_registers(endpoint.bus_id, sig.bank,
             static_cast<std::uint8_t>(endpoint.unit_id), sig.start_register, words, budget, stop);
+        // Hủy hoặc quá hạn xảy ra trong lúc đọc thì kết quả không còn hợp lệ, kể cả khi đọc thành công.
+        if (stop.stop_requested()) { return failed("cancelled", rtt()); }
+        if (elapsed() > timeout_ms) { return failed("timeout", rtt()); }
         switch (out.error) {
         case BusReadError::none:
             seen_alive = true;
@@ -124,6 +128,7 @@ ProbeResult BusOwnerScanAdapter::probe(const Endpoint& endpoint, std::uint32_t t
         if (fault_after_alive) { break; }
     }
     if (seen_alive) {
+        if (elapsed() > timeout_ms) { return failed("timeout", rtt()); }
         ProbeResult generic_hit;
         generic_hit.reachable = true;
         generic_hit.model_hint = kGenericModbusRtuHint;

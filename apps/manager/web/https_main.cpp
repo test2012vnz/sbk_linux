@@ -353,6 +353,14 @@ public:
             if (request->getHeader("origin") != origin_ || !request->body().empty() || !request->query().empty()) {
                 callback(error(403, "origin_forbidden")); return;
             }
+        } else if (session && request->method() == drogon::Get) {
+            // B3: khôi phục phiên khi reload; chỉ đọc cookie, không đọc body login, không tiêu rate credit.
+            if (!request->body().empty() || !request->query().empty()) { callback(error(400, "bad_request")); return; }
+            const auto info = sessions_.describe_session(request->getCookie(cookie_name), Clock::now());
+            if (info.status != 200) { callback(error(401, "unauthenticated")); return; }
+            callback(response(200, format_session_info_json(info))); return;
+        } else if (session) {
+            auto result = error(405, "method_not_allowed"); result->addHeader("Allow", "GET, POST, DELETE"); callback(result); return;
 #ifdef SBK_EDGE_WEB_NETWORK
         } else if (path == capabilities_path || path == linux_ports_path || path == production_ports_path ||
                    path == production_uart_path) {
@@ -411,7 +419,9 @@ public:
                     auto login = sessions_.login(document.at("username").get<std::string>(), password, deadline);
                     OPENSSL_cleanse(password.data(), password.size());
                     if (login.status != 200) { callback(error(login.status, login.reason)); return; }
-                    auto out = response(200, "{\"authenticated\":true}");
+                    const auto info = sessions_.describe_session(login.token, Clock::now());
+                    if (info.status != 200) { callback(error(500, "internal_error")); return; }
+                    auto out = response(200, format_session_info_json(info));
                     drogon::Cookie cookie(cookie_name, login.token); cookie.setPath("/"); cookie.setSecure(true); cookie.setHttpOnly(true);
                     cookie.setSameSite(drogon::Cookie::SameSite::kStrict); out->addCookie(cookie); callback(out); return;
                 }

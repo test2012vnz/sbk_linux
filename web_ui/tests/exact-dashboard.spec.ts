@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
-import { mountAt, settle } from './helpers'
+import { alarmBody, EPOCH, mountAt, settle } from './helpers'
 import PowerFlowCard from '../src/components/PowerFlowCard.vue'
 import { createAppI18n } from '../src/i18n'
 import type { TelemetryPoint } from '../src/api/types'
@@ -14,11 +14,11 @@ const good = (over: Partial<Record<string, Partial<TelemetryPoint>>> = {}): Tele
 ]
 const card = (points: TelemetryPoint[]) => mount(PowerFlowCard, { props: { points }, global: { plugins: [createAppI18n('en')], stubs: { RouterLink: RouterLinkStub } } })
 const vpn = { ipsec: { state: 'established', child_sas: 2 }, cert_not_after_utc_ms: null, uplink: { active: 'eth-1', failover_state: 'primary' } }
-const alarm = { id: 'a1', severity: 'warning', text: 'Inverter offline', raised_utc_ms: 1700000000000, acked: false }
+const alarm = { rule_id: 7, rule_revision: '3', occurrence_id: '42', acknowledged: false }
 const routes = (alarms: unknown[], history: unknown = { rows: [], next_cursor: null }) => ({
   'GET /api/v1/telemetry/snapshot': { body: { sampled_utc_ms: 1, points: good() } },
   'GET /api/v1/capabilities': { body: { rs485: [], ethernet: [] } },
-  'GET /api/v1/alarms/current': { body: { alarms } },
+  'GET /api/v1/alarms/current': { body: alarmBody(alarms[0] as Parameters<typeof alarmBody>[0] ?? null) },
   'GET /api/v1/vpn/status': { body: vpn },
   'GET /api/v1/history': { body: history },
   'POST /api/v1/alarms/ack': { status: 204 }
@@ -64,11 +64,12 @@ describe('power flow 3D | 2D', () => {
 describe('dashboard alarm card', () => {
   it('lists unacked alarms and acks directly for operators', async () => {
     const { wrapper, calls } = await mountAt('/', { role: 'operator', routes: routes([alarm]) })
-    expect(wrapper.get('[data-testid=summary]').text()).toContain('Inverter offline')
+    expect(wrapper.get('[data-testid=summary]').text()).toContain('Rule 7 (rev 3) - occurrence 42')
     const btn = wrapper.get('[data-testid=dash-ack]')
     expect(btn.attributes('disabled')).toBeUndefined()
     await btn.trigger('click'); await settle()
-    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/alarms/ack') && (c.body as { id: string }).id === 'a1')).toBe(true)
+    const ackCall = calls.find((c) => c.method === 'POST' && c.url.endsWith('/alarms/ack'))
+    expect(ackCall?.body).toEqual({ manager_epoch: EPOCH, rule_id: 7, occurrence_id: '42' })
   })
   it('locks ACK for viewers and shows the empty state when nothing is active', async () => {
     const v = await mountAt('/', { role: 'viewer', routes: routes([alarm]) })
