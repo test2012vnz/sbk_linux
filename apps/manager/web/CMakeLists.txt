@@ -15,11 +15,12 @@ if(NOT TARGET sbk_edge_web_auth)
 endif()
 
 if(NOT TARGET sbk_edge_web_api_router AND TARGET sbk::edge::commissioning AND TARGET sbk::edge::update_state)
-  add_library(sbk_edge_web_api_router STATIC api_router.cpp spa_assets.cpp)
+  add_library(sbk_edge_web_api_router STATIC api_router.cpp spa_assets.cpp web_stack.cpp)
   add_library(sbk::edge::web_api_router ALIAS sbk_edge_web_api_router)
   target_include_directories(sbk_edge_web_api_router PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(sbk_edge_web_api_router PUBLIC sbk::edge::web_auth sbk::edge::commissioning sbk::edge::update_state
+    sbk::edge::platform_linux
     PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
 endif()
 

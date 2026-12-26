@@ -1088,3 +1088,12 @@ add_executable(sbk-edge-web-spa-assets-tests unit/manager/spa_assets_test.cpp)
 target_link_libraries(sbk-edge-web-spa-assets-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
   GTest::gtest_main Threads::Threads)
 sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-spa-assets-tests TIMEOUT 20 LABELS web_api op05 concurrency)
+
+if(TARGET sbk_edge_runtime_maintenance_client)
+  add_executable(sbk-edge-web-stack-e2e-tests unit/manager/web_stack_e2e_test.cpp)
+  target_include_directories(sbk-edge-web-stack-e2e-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
+  target_link_libraries(sbk-edge-web-stack-e2e-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
+    sbk::edge::runtime_maintenance_client sbk::edge::platform_linux sbk::edge::domain nlohmann_json::nlohmann_json
+    OpenSSL::Crypto GTest::gtest_main Threads::Threads util)
+  sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-stack-e2e-tests TIMEOUT 60 LABELS web_api op06 rl07 concurrency)
+endif()

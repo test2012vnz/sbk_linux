@@ -54,8 +54,8 @@ Phản hồi ghi RL07: `{status, accepted, idempotent_replay, reason, stage, job
 - `409` cho trùng/vượt hạn mức binding, `400` cho dữ liệu sai (bus lạ, role lạ, hash rỗng, danh sách rỗng).
 - Giới hạn tốc độ theo phiên của `SessionAuthority` (2 token/giây) vẫn áp dụng: client bị `429`; test dùng đồng hồ ảo.
 - Adapter `https_main.cpp` (bật khi `SBK_EDGE_WEB_API_ROUTER`, tức khi target `sbk::edge::web_api_router` tồn tại) hiện chỉ có listener
-  LAN nên `zone = local_lan`; `CommissioningEngine` và `OtaJobService` chưa được Manager web sở hữu nên các route phụ thuộc chúng
-  trả `503 service_unavailable` cho tới khi owner được nối. Phiên support trên `vpn` cần listener VPN riêng (ngoài phạm vi 3B).
+  LAN nên `zone = local_lan`; `CommissioningEngine` và `OtaJobService` chỉ được Manager web sở hữu khi bật opt-in qua `WebStack` (mục
+  "WebStack" bên dưới), nếu không các route phụ thuộc chúng trả `503 service_unavailable`. Phiên support trên `vpn` cần listener VPN riêng (ngoài phạm vi 3B).
 
 ## Build và test
 
@@ -81,6 +81,31 @@ nhóm RL07 dùng phiên thật của `SessionAuthority` (PBKDF2 600.000 vòng, b
 - **Thread-safe:** `serve()` chỉ dùng fd gốc chỉ-đọc và fd cục bộ theo request.
 - **Cấu hình Manager:** `https_main.cpp` chỉ bật khi file cấu hình có thêm trường `web_dist_dir` (đường dẫn thư mục dist). Không khai báo thì giữ nguyên trang `web_file` cũ ở `/` và `/web.html`; `web_file` vẫn là trường bắt buộc. Khi bật, `/` và các route SPA và `/assets/...` do `SpaAssetServer` phục vụ. `CMakeLists.txt` cài `web_ui/dist` vào `share/sbk-edge/web_ui` nếu `web_ui/dist/index.html` tồn tại lúc configure.
 - **Test:** `sbk-edge-web-spa-assets-tests` (nhãn `web_api;op05;concurrency`) gồm 6 nhóm: index và route SPA, MIME/cache, chặn fallback API và sai method, traversal/symlink/dotfile/đuôi lạ, file quá cỡ và gốc không hợp lệ, đọc đồng thời 4 luồng.
+
+## WebStack: composition độc lập Drogon (Chặng 4A)
+
+`WebStack` (`apps/manager/web/include/sbk_edge/manager/web/web_stack.hpp`, `web_stack.cpp`, thuộc `sbk_edge_web_api_router`, không phụ thuộc Drogon, `libmodbus`, CURL; header không lộ `nlohmann/json` hay OpenSSL) nối `SessionAuthority` + `WebApiRouter` + `SpaAssetServer` và tùy chọn `OtaJobService` + `CommissioningEngine`, rồi cho một điểm vào duy nhất `handle_http(const WebHttpRequest&)`.
+
+- **Điều phối:** path `/api`, `/api/...` hoặc path `WebApiRouter::handles_path` nhận → chỉ `WebApiRouter::dispatch` (route `/api/*` không tồn tại trả `404` JSON, **không bao giờ** rơi sang `index.html`). Path khác → `SpaAssetServer::serve` nếu có `web_dist_dir` (giữ status/content_type/body), nếu không → `404 {"error":"not_found"}`. Header bảo mật SPA (CSP, `Cache-Control`) vẫn do adapter Drogon lấy trực tiếp từ `spa_assets()`; `WebHttpResponse` không có trường header.
+- **`WebStackConfig`:** `sessions` (bắt buộc, `nullptr` → `std::invalid_argument`), `site_id`, `ota_state_dir` + `ota_initial_slots` + `ota_maintenance`, `external_ota_jobs`, `enable_commissioning` + `commissioning_limits`, `external_commissioning`, `web_dist_dir`.
+- **Fail-closed:**
+  - Không đặt `ota_state_dir`/`external_ota_jobs` → `ota_jobs() == nullptr` → `/api/v1/ota/jobs*` trả `503 service_unavailable`. Tương tự commissioning.
+  - `ota_state_dir` cùng `external_ota_jobs`, hoặc `enable_commissioning` cùng `external_commissioning` → `std::invalid_argument`.
+  - `ota_state_dir` phải là thư mục có sẵn, chủ sở hữu euid, mode `0700` (theo `open_durable_files`); `WebStack` không tự tạo. Không mở được kho hoặc `ota_job_state.json` hỏng/sai slot → `std::runtime_error` (`web_stack_ota_store_open_failed` / `web_stack_ota_open_failed:<detail>`), **không xóa hay ghi đè** file hỏng, thông báo không chứa đường dẫn.
+  - `web_dist_dir` sai → `std::runtime_error("spa_root_invalid")`.
+  - `ota_maintenance == nullptr` → `POST .../maintenance` trả `503` theo contract `OtaJobService`.
+- **`CommissioningEngine` nội bộ** (khi `enable_commissioning` và không có `external_commissioning`) dùng `commissioning_limits` nếu có, nếu không dùng giới hạn lab thận trọng (16 thiết bị, 8/bus, bus `rs485_1`/`rs485_2`, RTT 500 ms, 3 chu kỳ tốt, sai số 10%). Production nên truyền `external_commissioning` dựng từ hardware profile.
+- **Cấu hình `https_main.cpp`** (chỉ khi `SBK_EDGE_WEB_API_ROUTER` và không `SBK_EDGE_HORUS_WEB`), mọi trường đều opt-in; không khai báo thì giữ 100% hành vi cũ:
+  - `ota_job_store_dir` (string không rỗng) **đi cùng** `ota_slots` (object đúng 5 chuỗi `active_slot`, `inactive_slot`, `last_good_slot`, `current_version`, `last_good_version`). Thiếu một trong hai, sai kiểu hoặc thừa khóa → `web_config_invalid`, tiến trình thoát (fail-closed).
+  - `commissioning_enabled` (boolean) và `commissioning_site_id` (string 1–64 ký tự, mặc định `"site"`; chỉ hợp lệ khi có `commissioning_enabled`).
+  - `web_dist_dir` hoạt động y nguyên qua `WebStack`.
+  - Manager web **chưa** có Runtime maintenance peer, nên khi bật OTA, `POST .../maintenance` trả `503` cho tới khi được nối.
+- **Test:** `sbk-edge-web-stack-e2e-tests` (nhãn `web_api;op06;rl07;concurrency`, 7 ca) chạy HTTP → RBAC → `CommissioningEngine` (quét thật qua `BusOwnerScanAdapter` trên PTY, khung Modbus RTU CRC-16) → `OtaJobService` (`LinuxDurableFiles` + `SeqpacketMaintenanceClient` trên `socketpair(SOCK_SEQPACKET)`, kể cả khởi động lại stack trên cùng thư mục) → `SpaAssetServer` (cây dist trong thư mục tạm), cộng ca fail-closed và ca không rò FD/đường dẫn/secret. Không mock dịch vụ nào; chỉ Runtime ở đầu kia socket là giả.
+
+```
+cmake --preset linux-debug && cmake --build --preset linux-debug --target sbk-edge-web-stack-e2e-tests
+ctest --test-dir build/linux-debug -L web_api --output-on-failure
+```
 
 ## Giới hạn
 

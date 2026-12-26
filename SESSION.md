@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## Chặng 4A: WebStack nối CommissioningEngine + OtaJobService + SpaAssetServer vào WebApiRouter
+
+- Thêm `WebStack` (`apps/manager/web`, thuộc `sbk_edge_web_api_router`, không phụ thuộc Drogon): nối `SessionAuthority` + `WebApiRouter` + `SpaAssetServer` + (opt-in) `OtaJobService` trên `LinuxDurableFiles` + `CommissioningEngine`, một điểm vào `handle_http()`; `/api/*` không bao giờ rơi sang SPA; thiếu opt-in thì route trả 503; cấu hình xung đột ném `invalid_argument`; kho OTA hỏng ném lỗi và không bị xóa. Không sửa `OtaJobService`/`CommissioningEngine`/`SpaAssetServer`/router.
+- `https_main.cpp`: opt-in `ota_job_store_dir` + `ota_slots`, `commissioning_enabled` + `commissioning_site_id`, `web_dist_dir` đi qua `WebStack`; không khai báo thì giữ hành vi cũ; nhánh `SBK_EDGE_HORUS_WEB` không đổi. Manager web chưa có Runtime maintenance peer nên `POST .../maintenance` vẫn 503.
+- Test `sbk-edge-web-stack-e2e-tests` (7 ca): HTTP → RBAC → `CommissioningEngine` (quét PTY thật) → `OtaJobService` (`SOCK_SEQPACKET` thật, khởi động lại) → `SpaAssetServer`. VM: Debug/Release/ASan/TSan(gcc, setarch -R) mỗi cấu hình 20/20 `-L web_api`, production 0 warning. Chưa xác minh: `https_main.cpp` biên dịch với Drogon (chỉ kiểm cú pháp khối cấu hình), TSan Clang 19, Runtime/HTTP thật, CI GitHub.
+- Bằng chứng: `build/evidence/web-stack-e2e-vmware/report.md`.
+
 ## CI `gateway-startup-reset`: nới timeout `gateway-update-process`
 
 - Trên CI run `51966403084` (`b1d7609`), 6/7 job đã PASS (`web-ui`, `ipsec-lab`, `native (linux-debug)`, `native (linux-release)`, `thread-sanitizer`, `native (linux-asan)`); riêng `gateway-startup-reset` fail flake ở `gateway-update-process` sau 115,47 s (lịch sử 4/6 PASS).

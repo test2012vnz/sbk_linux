@@ -3,6 +3,7 @@
 #ifdef SBK_EDGE_WEB_API_ROUTER
 #include <sbk_edge/manager/web/api_router.hpp>
 #include <sbk_edge/manager/web/spa_assets.hpp>
+#include <sbk_edge/manager/web/web_stack.hpp>
 #endif
 #include <sbk_edge/manager/web/secure_input.hpp>
 #include <sbk_edge/platform/linux/process_support.hpp>
@@ -200,12 +201,17 @@ public:
     ConfigBackupWeb* backup() const { return backup_.get(); }
 #endif
 #ifdef SBK_EDGE_WEB_API_ROUTER
-    // Opt-in: web_dist_dir bật bộ phục vụ SPA web_ui/dist; không khai báo thì giữ nguyên trang web_html cũ.
-    void use_spa(const std::string& dist_dir) { spa_ = std::make_unique<SpaAssetServer>(dist_dir); }
-    bool has_spa() const noexcept { return spa_ != nullptr; }
+    // Chặng 4A: WebStack nối SessionAuthority + WebApiRouter + SpaAssetServer + (opt-in) OtaJobService/CommissioningEngine.
+    // Không khai báo trường opt-in nào thì giữ nguyên hành vi cũ: ota_jobs/commissioning == nullptr (route trả 503),
+    // không SPA (trang web_html cũ). Gọi một lần trong main() trước khi chạy Drogon.
+    void use_web_stack(WebStackConfig config) {
+        config.sessions = &sessions_;
+        stack_ = std::make_unique<WebStack>(std::move(config));
+    }
+    bool has_spa() const noexcept { return stack_ != nullptr && stack_->spa_assets() != nullptr; }
     drogon::HttpResponsePtr spa_response(const drogon::HttpRequestPtr& request) const {
         const auto method = request->method() == drogon::Get ? std::string_view{"GET"} : std::string_view{"OTHER"};
-        auto asset = spa_->serve(method, request->path());
+        auto asset = stack_->spa_assets()->serve(method, request->path());
         auto out = drogon::HttpResponse::newHttpResponse();
         out->setStatusCode(static_cast<drogon::HttpStatusCode>(asset.status));
         out->setContentTypeString(asset.content_type);
@@ -219,7 +225,7 @@ public:
     }
     // Adapter mỏng cho WebApiRouter (OP04/MX10/OP06-MX01/RL07): chỉ đổi kiểu request/response và cookie.
     // Listener hiện chỉ phục vụ LAN nên zone luôn là local_lan; CommissioningEngine/OtaJobService chưa được nối
-    // vào Manager web nên các route phụ thuộc chúng trả 503 service_unavailable cho tới khi owner được cấp.
+    // vào Manager web trừ khi cấu hình opt-in (ota_job_store_dir / commissioning_enabled); nếu không thì các route trả 503.
     void api_request(const drogon::HttpRequestPtr& request, Callback callback) {
         const auto fail = [](int status, const char* reason) { return response(status, WebJson{{"error", reason}}.dump()); };
         if (closing_ || !request->isOnSecureConnection()) { callback(fail(503, "shutting_down")); return; }
@@ -240,7 +246,8 @@ public:
             in.token = request->getCookie(cookie_name);
             in.zone = AccessZone::local_lan;
             in.body = request->body();
-            auto out = api_router_.dispatch(in);
+            if (!stack_) { callback(fail(503, "service_unavailable")); return; }
+            auto out = stack_->handle_http(in);
             OPENSSL_cleanse(in.body.data(), in.body.size());
             auto reply = response(out.status, std::move(out.body));
             if (!out.rotated_session_token.empty()) {
@@ -360,7 +367,7 @@ public:
             if (!request->query().empty() || !request->body().empty()) { callback(failure(400, "bad_request")); return; }
             if (!reader_ || source != source_) { callback(failure(503, "source_unavailable")); return; }
 #endif
-        } else if (path == "/" && spa_) {
+        } else if (path == "/" && has_spa()) {
             callback(spa_response(request)); return;
         } else if (path == "/" || path == "/web.html") {
             if (request->method() != drogon::Get) { callback(error(405, "method_not_allowed")); return; }
@@ -568,12 +575,9 @@ private:
     static const char* method_name(drogon::HttpMethod method) noexcept {
         return method == drogon::Get ? "GET" : method == drogon::Post ? "POST" : method == drogon::Delete ? "DELETE" : "OTHER";
     }
-    WebApiRouter api_router_{WebApiServices{&sessions_, nullptr, nullptr, "site"}};
+    std::unique_ptr<WebStack> stack_;
 #endif
     std::string origin_, page_;
-#ifdef SBK_EDGE_WEB_API_ROUTER
-    std::unique_ptr<SpaAssetServer> spa_;
-#endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
     std::unique_ptr<Mx05Alarms> alarms_;
 #endif
@@ -617,7 +621,9 @@ int main(int argc, char** argv) {
         if (settings.contains("wan_write")) { ++config_fields; }
         if (settings.contains("op03")) { ++config_fields; }
 #ifdef SBK_EDGE_WEB_API_ROUTER
-        if (settings.contains("web_dist_dir")) { ++config_fields; }
+        for (const char* key : {"web_dist_dir", "ota_job_store_dir", "ota_slots", "commissioning_enabled", "commissioning_site_id"}) {
+            if (settings.contains(key)) { ++config_fields; }
+        }
 #endif
 #endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
@@ -681,9 +687,40 @@ int main(int argc, char** argv) {
         }
         Service service(users.contents(), std::chrono::seconds(ttl), std::chrono::seconds(idle), origin, page.contents());
 #if defined(SBK_EDGE_WEB_API_ROUTER) && !defined(SBK_EDGE_HORUS_WEB)
-        if (settings.contains("web_dist_dir")) {
-            if (!settings.at("web_dist_dir").is_string()) { throw std::runtime_error("web_config_invalid"); }
-            service.use_spa(settings.at("web_dist_dir").get<std::string>());
+        {
+            WebStackConfig stack;
+            const auto text = [&settings](const char* key) -> const std::string& {
+                if (!settings.at(key).is_string()) { throw std::runtime_error("web_config_invalid"); }
+                return settings.at(key).get_ref<const std::string&>();
+            };
+            if (settings.contains("web_dist_dir")) { stack.web_dist_dir = text("web_dist_dir"); }
+            // ota_job_store_dir và ota_slots đi cùng nhau; thiếu một trong hai là cấu hình sai (fail-closed).
+            if (settings.contains("ota_job_store_dir") != settings.contains("ota_slots")) { throw std::runtime_error("web_config_invalid"); }
+            if (settings.contains("ota_job_store_dir")) {
+                const auto& dir = text("ota_job_store_dir");
+                const auto& slots = settings.at("ota_slots");
+                if (dir.empty() || !slots.is_object() || slots.size() != 5) { throw std::runtime_error("web_config_invalid"); }
+                const auto slot = [&slots](const char* key) -> std::string {
+                    if (!slots.contains(key) || !slots.at(key).is_string()) { throw std::runtime_error("web_config_invalid"); }
+                    return slots.at(key).get<std::string>();
+                };
+                stack.ota_state_dir = dir;
+                stack.ota_initial_slots = update::OtaSlotState{slot("active_slot"), slot("inactive_slot"), slot("last_good_slot"),
+                    slot("current_version"), slot("last_good_version")};
+                // Chưa có Runtime maintenance peer trong Manager web: POST .../maintenance trả 503 cho tới khi được nối.
+            }
+            if (settings.contains("commissioning_site_id") && !settings.contains("commissioning_enabled")) {
+                throw std::runtime_error("web_config_invalid");
+            }
+            if (settings.contains("commissioning_enabled")) {
+                if (!settings.at("commissioning_enabled").is_boolean()) { throw std::runtime_error("web_config_invalid"); }
+                stack.enable_commissioning = settings.at("commissioning_enabled").get<bool>();
+                if (settings.contains("commissioning_site_id")) {
+                    stack.site_id = text("commissioning_site_id");
+                    if (stack.site_id.empty() || stack.site_id.size() > 64) { throw std::runtime_error("web_config_invalid"); }
+                }
+            }
+            service.use_web_stack(std::move(stack));
         }
 #endif
 #ifdef SBK_EDGE_ENABLE_MX05_WEB
