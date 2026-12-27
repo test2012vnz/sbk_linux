@@ -44,6 +44,11 @@ Public header không lộ `nlohmann_json` hay OpenSSL. Router không giữ trạ
 | RL07 | `POST /api/v1/ota/jobs` | `ota_upload` | Body `{job_id,idempotency_key,release_id,target_version,artifact_sha256,artifact_bytes,max_boot_attempts?}`. Nguồn luôn là `web` (khóa `source` bị từ chối). `201/200 replay/400/409/500`. |
 | RL07 | `POST /api/v1/ota/jobs/<id>/maintenance` | `ota_upload` | Body tùy chọn `{timeout_ms}` (1000–3600000, mặc định 60000); `deadline_ms = now_ms + timeout_ms` theo `steady_clock`. `200` (granted → `installing`), `409` (deferred), `503`. |
 | RL07 | `POST /api/v1/ota/jobs/<id>/cancel` | `ota_upload` | Body tùy chọn `{reason}`. `200` (chưa cài), `409 cancel_forbidden_after_install_start`, `404`. |
+| OP-vận hành | `GET /api/v1/telemetry/snapshot` | `read` | `200 {sampled_utc_ms,points:[{id,group,unit,value,quality,age_ms}]}`; `503` nếu chưa có `TelemetryProvider`. |
+| OP-vận hành | `GET /api/v1/devices` | `read` | `200 {devices:[{id,bus_id,profile,poll_state,quality,age_ms}]}`; `503` nếu chưa có `DeviceStatusProvider`. |
+| OP-vận hành | `POST /api/v1/control/intents` | `control_write` (`operator`/`admin` trên `local_lan`) | Body đúng 2 khóa `{target,setpoint_kw}`; `200 {id,stages}`; `400/409/503` kèm `{"error":reason}`. |
+| OP-vận hành | `GET /api/v1/control/intents/<id>` | `read` | `200 {id,stages:{accepted,dispatched,readback_verified,effect_observed}}` hoặc `404`. |
+| OP-vận hành | `GET /api/v1/history?series=&from_utc_ms=&to_utc_ms=&limit=&cursor=` | `read` | `200 {rows:[{utc_ms,value,quality}],next_cursor}`; `400`, `404 series_not_found`, `503`. |
 
 Phản hồi ghi RL07: `{status, accepted, idempotent_replay, reason, stage, job_id, revision}`.
 
@@ -119,6 +124,23 @@ nhóm RL07 dùng phiên thật của `SessionAuthority` (PBKDF2 600.000 vòng, b
 
 ```
 cmake --preset linux-debug && cmake --build --preset linux-debug --target sbk-edge-web-stack-e2e-tests
+ctest --test-dir build/linux-debug -L web_api --output-on-failure
+```
+
+## Endpoint vận hành: telemetry, devices, control intents, history (Chặng 4B)
+
+Năm route mà `web_ui/src/api/client.ts` gọi. Router chỉ định tuyến, kiểm tra quyền và đầu vào, rồi serialize JSON; dữ liệu đến từ 4 provider trừu tượng trong `operational_providers.hpp` (kiểu thuần, không lộ nlohmann/SQLite/OpenSSL/Drogon). `WebApiServices` và `WebStackConfig` có thêm 4 con trỏ tùy chọn `telemetry`, `devices`, `control_intents`, `history` (mặc định `nullptr`): caller cũ biên dịch và chạy y nguyên.
+
+- **Fail-closed:** thứ tự kiểm tra là xác thực/RBAC (`401/403/429`) → provider (`nullptr` hoặc provider báo không sẵn sàng → `503 {"error":"service_unavailable"}`) → kiểm tra tham số (`400`) → provider.
+- **Chất lượng dữ liệu:** `quality` thuộc `GOOD|STALE|BAD|UNAVAILABLE`. `value` là `null` khi không có giá trị hoặc không hữu hạn (NaN/Inf); router **không bao giờ** biến giá trị thiếu thành `0` hay `GOOD`. `age_ms` là số nguyên không âm hoặc `null`.
+- **Điều khiển:** `stages` có đủ 4 giai đoạn `accepted`, `dispatched`, `readback_verified`, `effect_observed` với giá trị `pending|done|failed|unknown` do provider báo; router không tự đặt giai đoạn nào thành `done`. `POST` nhận đúng 2 khóa; `target` 1–64 ký tự `[A-Za-z0-9._-]`, không chứa `..`; `setpoint_kw` là số hữu hạn (dấu âm thuộc ngữ nghĩa của provider). Provider từ chối trả `400`, `409` hoặc `503`; mã khác thành `500 internal_error`; `reason` ngoài `[a-z0-9_]{1,64}` bị thay bằng `rejected`. Phiên support (kể cả trên `vpn`) và `viewer` nhận `403` ở `POST`; các `GET` đọc được với support trên `vpn`.
+- **History:** query string phân tích chặt, bắt buộc `series`, `from_utc_ms` (≥ 1), `to_utc_ms` (≥ from, bao gồm cả mốc này), `limit` (1–100, `HISTORY_MAX_LIMIT`), tùy chọn `cursor`; khóa lặp, lạ, giá trị rỗng, percent-encoding hoặc `..` trong `series` đều `400 bad_request`. `next_cursor` là `null` ở trang cuối. Router đọc query từ `WebHttpRequest::path`; trong `https_main.cpp`, `GET /api/v1/history` là route duy nhất nhận query (nối `?query` vào path), mọi route khác vẫn từ chối query.
+- **`HistoryStoreQueryAdapter`** (`history_query_adapter.{hpp,cpp}`, target `sbk_edge_web_history_adapter`, chỉ có khi `SBK_EDGE_ENABLE_HISTORY_STORAGE=ON`): bọc `HistoryStore` (OP01, SQLite WAL) với bảng `tên series → history::Series`; một `std::mutex` nội bộ tuần tự hóa mọi `read` (mỗi kết nối `HistoryStore` thuộc một luồng) nên gọi đồng thời an toàn. Series lạ → `404 series_not_found`; cursor `"<start_utc_ms>:<segment_id>"` sai định dạng hoặc ngoài cửa sổ → `400 invalid_cursor`; lỗi kho → `503` (không lộ chi tiết SQLite hay đường dẫn). Ánh xạ `Minute` → dòng: có mẫu tốt và có giá trị hữu hạn → `value` lấy theo thứ tự `last`, `mean`, `delta`, `quality = discontinuity ? STALE : GOOD`; không có mẫu tốt → `null` + `UNAVAILABLE`; có mẫu nhưng đứt đoạn và không có giá trị → `null` + `STALE`. Kho OP01 không cho phép gauge có `discontinuity`, nên `STALE` thực tế chỉ xuất hiện ở bộ đếm năng lượng (`delta` là mức tăng trong phút).
+- **`https_main.cpp`:** đăng ký 5 route (và regex `^/api/v1/control/intents/[A-Za-z0-9._-]{1,128}$`). Manager web **chưa** có nguồn telemetry/devices/control/history sống, nên chưa truyền provider nào: cả 5 route trả `503` cho tới khi cấu hình nối provider thật (ngoài phạm vi Chặng 4B).
+- **Test:** `sbk-edge-web-operational-routes-tests` (nhãn `web_api;op01;concurrency`, 9 ca; 7 ca khi không bật history). Telemetry/devices/control dùng provider giả; history dùng `HistoryStore` và `HistoryStoreQueryAdapter` thật trên SQLite WAL (cần `-DSBK_EDGE_ENABLE_HISTORY_STORAGE=ON`).
+
+```
+cmake --preset linux-debug -DSBK_EDGE_ENABLE_HISTORY_STORAGE=ON && cmake --build --preset linux-debug --target sbk-edge-web-operational-routes-tests
 ctest --test-dir build/linux-debug -L web_api --output-on-failure
 ```
 

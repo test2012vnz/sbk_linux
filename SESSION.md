@@ -24,6 +24,13 @@ dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 - Test `sbk-edge-web-stack-e2e-tests` (7 ca): HTTP → RBAC → `CommissioningEngine` (quét PTY thật) → `OtaJobService` (`SOCK_SEQPACKET` thật, khởi động lại) → `SpaAssetServer`. VM: Debug/Release/ASan/TSan(gcc, setarch -R) mỗi cấu hình 20/20 `-L web_api`, production 0 warning. Chưa xác minh: `https_main.cpp` biên dịch với Drogon (chỉ kiểm cú pháp khối cấu hình), TSan Clang 19, Runtime/HTTP thật, CI GitHub.
 - Bằng chứng: `build/evidence/web-stack-e2e-vmware/report.md`.
 
+## Chặng 4B: 5 endpoint vận hành nối vào WebApiRouter, WebStack và https_main.cpp
+
+- Thêm `GET /api/v1/telemetry/snapshot`, `GET /api/v1/devices`, `POST /api/v1/control/intents`, `GET /api/v1/control/intents/<id>`, `GET /api/v1/history` vào `WebApiRouter` qua 4 provider tùy chọn (`operational_providers.hpp`; `WebApiServices`/`WebStackConfig` mặc định `nullptr` → `503 service_unavailable`, caller cũ không đổi). `value` thiếu/NaN luôn là `null`; 4 giai đoạn điều khiển do provider báo, router không tự đặt `done`.
+- `HistoryStoreQueryAdapter` (`sbk_edge_web_history_adapter`, chỉ khi `SBK_EDGE_ENABLE_HISTORY_STORAGE=ON`) bọc `HistoryStore` thật; mutex nội bộ tuần tự hóa `read`; cursor `"<start_utc_ms>:<segment_id>"`; ánh xạ chất lượng không bao giờ biến thiếu mẫu thành `GOOD`/`0`.
+- `https_main.cpp`: đăng ký 5 route; `GET /api/v1/history` là route duy nhất nhận query string. Chưa truyền provider nào (Manager chưa có nguồn dữ liệu sống) nên 5 route trả `503` trong binary thật.
+- Test `sbk-edge-web-operational-routes-tests` (9 ca, 7 khi không bật history). VM: Debug/Release/ASan+UBSan/TSan (gcc) `-L web_api` 30/30 và `-L op01` 18/18, production (có và không history) 0 cảnh báo. Bằng chứng: `build/evidence/web-operational-routes-vmware/report.md`. Chưa kiểm chứng: `https_main.cpp` với Drogon, Clang 19, HIL, provider sống.
+
 ## CI `gateway-startup-reset`: nới timeout `gateway-update-process`
 
 - Trên CI run `51966403084` (`b1d7609`), 6/7 job đã PASS (`web-ui`, `ipsec-lab`, `native (linux-debug)`, `native (linux-release)`, `thread-sanitizer`, `native (linux-asan)`); riêng `gateway-startup-reset` fail flake ở `gateway-update-process` sau 115,47 s (lịch sử 4/6 PASS).

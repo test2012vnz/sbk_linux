@@ -51,7 +51,16 @@ WebStack::WebStack(WebStackConfig config) {
 
     if (config.web_dist_dir) { spa_ = std::make_unique<SpaAssetServer>(std::filesystem::path(*config.web_dist_dir)); }
 
-    router_ = std::make_unique<WebApiRouter>(WebApiServices{config.sessions, engine_, ota_, std::move(config.site_id)});
+    WebApiServices services;
+    services.sessions = config.sessions;
+    services.commissioning = engine_;
+    services.ota_jobs = ota_;
+    services.site_id = std::move(config.site_id);
+    services.telemetry = config.telemetry;
+    services.devices = config.devices;
+    services.control_intents = config.control_intents;
+    services.history = config.history;
+    router_ = std::make_unique<WebApiRouter>(std::move(services));
 }
 
 WebStack::~WebStack() = default;

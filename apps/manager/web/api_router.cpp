@@ -43,7 +43,12 @@ enum class Route {
     ota_jobs,
     ota_job,
     ota_maintenance,
-    ota_cancel
+    ota_cancel,
+    telemetry_snapshot,
+    devices,
+    control_intents,
+    control_intent,
+    history
 };
 
 struct Match {
@@ -60,7 +65,7 @@ struct Match {
 
 [[nodiscard]] Match match_path(std::string_view path) {
     if (const auto q = path.find('?'); q != std::string_view::npos) { path = path.substr(0, q); }
-    static constexpr std::array<std::pair<std::string_view, Route>, 9> exact{{
+    static constexpr std::array<std::pair<std::string_view, Route>, 13> exact{{
         {"/api/v1/auth/password", Route::password},
         {"/api/v1/auth/accounts", Route::accounts},
         {"/api/v1/auth/accounts/reset-password", Route::reset_password},
@@ -69,11 +74,21 @@ struct Match {
         {"/api/v1/support/sessions", Route::support_sessions},
         {"/api/v1/commissioning/status", Route::commissioning_status},
         {"/api/v1/commissioning/bindings", Route::commissioning_bindings},
-        {"/api/v1/commissioning/report", Route::commissioning_report}}};
+        {"/api/v1/commissioning/report", Route::commissioning_report},
+        {"/api/v1/telemetry/snapshot", Route::telemetry_snapshot},
+        {"/api/v1/devices", Route::devices},
+        {"/api/v1/control/intents", Route::control_intents},
+        {"/api/v1/history", Route::history}}};
     for (const auto& [text, route] : exact) {
         if (path == text) { return {route, {}}; }
     }
     if (path == "/api/v1/ota/jobs") { return {Route::ota_jobs, {}}; }
+    constexpr std::string_view intent_prefix = "/api/v1/control/intents/";
+    if (path.starts_with(intent_prefix)) {
+        const auto id = path.substr(intent_prefix.size());
+        if (valid_route_id(id)) { return {Route::control_intent, std::string(id)}; }
+        return {};
+    }
     constexpr std::string_view support_prefix = "/api/v1/support/sessions/";
     if (path.starts_with(support_prefix)) {
         const auto id = path.substr(support_prefix.size());
@@ -102,14 +117,19 @@ struct Match {
         case Route::accounts:
         case Route::commissioning_status:
         case Route::commissioning_report:
-        case Route::ota_job: return method == "GET";
+        case Route::ota_job:
+        case Route::telemetry_snapshot:
+        case Route::devices:
+        case Route::control_intent:
+        case Route::history: return method == "GET";
         case Route::password:
         case Route::reset_password:
         case Route::account_state:
         case Route::tls_validate:
         case Route::commissioning_bindings:
         case Route::ota_maintenance:
-        case Route::ota_cancel: return method == "POST";
+        case Route::ota_cancel:
+        case Route::control_intents: return method == "POST";
         case Route::support_sessions:
         case Route::ota_jobs: return method == "GET" || method == "POST";
         case Route::support_session: return method == "DELETE";
@@ -235,6 +255,7 @@ struct Ctx {
     comm::CommissioningEngine* commissioning;
     upd::OtaJobService* ota;
     const std::string& site_id;
+    const WebApiServices& services;
     const WebHttpRequest& request;
 };
 
@@ -536,6 +557,205 @@ WebHttpResponse handle_ota_cancel(Ctx& c, const std::string& id) {
     if (reason.empty() || reason.size() > 128) { return fail(400, "invalid_request"); }
     return job_reply(c.ota->cancel_job(id, reason, steady_ms(c.request.now)));
 }
+
+// ---- Chặng 4B: 5 endpoint vận hành ----
+const char* quality_name(DataQuality q) noexcept {
+    switch (q) {
+        case DataQuality::good: return "GOOD";
+        case DataQuality::stale: return "STALE";
+        case DataQuality::bad: return "BAD";
+        case DataQuality::unavailable: return "UNAVAILABLE";
+    }
+    return "UNAVAILABLE";
+}
+const char* group_name(TelemetryGroup g) noexcept {
+    switch (g) {
+        case TelemetryGroup::pv: return "pv";
+        case TelemetryGroup::pcc: return "pcc";
+        case TelemetryGroup::load: return "load";
+        case TelemetryGroup::bess: return "bess";
+    }
+    return "pv";
+}
+const char* poll_name(PollState s) noexcept {
+    switch (s) {
+        case PollState::polling: return "polling";
+        case PollState::idle: return "idle";
+        case PollState::error: return "error";
+    }
+    return "error";
+}
+const char* stage_name(StageState s) noexcept {
+    switch (s) {
+        case StageState::pending: return "pending";
+        case StageState::done: return "done";
+        case StageState::failed: return "failed";
+        case StageState::unknown: return "unknown";
+    }
+    return "unknown";
+}
+// Số hữu hạn hoặc null: không bao giờ biến giá trị thiếu/NaN thành 0.
+Json number_or_null(const std::optional<double>& v) { return v && std::isfinite(*v) ? Json(*v) : Json(nullptr); }
+Json age_or_null(const std::optional<std::int64_t>& v) { return v && *v >= 0 ? Json(*v) : Json(nullptr); }
+
+Json intent_json(const ControlIntentView& v) {
+    return {{"id", v.id}, {"stages", {{"accepted", stage_name(v.accepted)}, {"dispatched", stage_name(v.dispatched)},
+        {"readback_verified", stage_name(v.readback_verified)}, {"effect_observed", stage_name(v.effect_observed)}}}};
+}
+
+WebHttpResponse handle_telemetry(Ctx& c) {
+    auto auth = authorize(c.sessions, c.request, SessionAccess::read);
+    if (auth.denied) { return *auth.denied; }
+    if (c.services.telemetry == nullptr) { return fail(503, "service_unavailable"); }
+    const auto snap = c.services.telemetry->snapshot();
+    if (!snap) { return fail(503, "service_unavailable"); }
+    Json points = Json::array();
+    for (const auto& p : snap->points) {
+        points.push_back({{"id", p.id}, {"group", group_name(p.group)}, {"unit", p.unit}, {"value", number_or_null(p.value)},
+            {"quality", quality_name(p.quality)}, {"age_ms", age_or_null(p.age_ms)}});
+    }
+    return reply(200, Json{{"sampled_utc_ms", snap->sampled_utc_ms}, {"points", points}});
+}
+
+WebHttpResponse handle_devices(Ctx& c) {
+    auto auth = authorize(c.sessions, c.request, SessionAccess::read);
+    if (auth.denied) { return *auth.denied; }
+    if (c.services.devices == nullptr) { return fail(503, "service_unavailable"); }
+    const auto list = c.services.devices->devices();
+    if (!list) { return fail(503, "service_unavailable"); }
+    Json devices = Json::array();
+    for (const auto& d : *list) {
+        devices.push_back({{"id", d.id}, {"bus_id", d.bus_id}, {"profile", d.profile}, {"poll_state", poll_name(d.poll_state)},
+            {"quality", quality_name(d.quality)}, {"age_ms", age_or_null(d.age_ms)}});
+    }
+    return reply(200, Json{{"devices", devices}});
+}
+
+[[nodiscard]] bool valid_target(std::string_view target) noexcept {
+    if (target.empty() || target.size() > 64 || target.find("..") != std::string_view::npos) { return false; }
+    return std::all_of(target.begin(), target.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.';
+    });
+}
+// Lý do do provider cấp được lọc về tập ký tự an toàn trước khi ra HTTP.
+[[nodiscard]] std::string safe_reason(const std::string& reason) {
+    if (reason.empty() || reason.size() > 64) { return "rejected"; }
+    const bool ok = std::all_of(reason.begin(), reason.end(), [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; });
+    return ok ? reason : "rejected";
+}
+
+WebHttpResponse handle_intent_submit(Ctx& c) {
+    auto auth = authorize(c.sessions, c.request, SessionAccess::control_write);
+    if (auth.denied) { return *auth.denied; }
+    if (c.services.control_intents == nullptr) { return fail(503, "service_unavailable"); }
+    const auto doc = detail::parse_web_json(c.request.body);
+    if (!object_keys(doc, {"target", "setpoint_kw"}) || !string_field(doc, "target") || !doc.at("setpoint_kw").is_number()) {
+        return fail(400, "invalid_request");
+    }
+    const auto target = doc.at("target").get<std::string>();
+    const auto setpoint = doc.at("setpoint_kw").get<double>();
+    if (!valid_target(target) || !std::isfinite(setpoint)) { return fail(400, "invalid_request"); }
+    const auto result = c.services.control_intents->submit(target, setpoint);
+    if (result.status == 200) { return reply(200, intent_json(result.intent)); }
+    if (result.status == 400 || result.status == 409 || result.status == 503) { return fail(result.status, safe_reason(result.reason)); }
+    return fail(500, "internal_error");
+}
+
+WebHttpResponse handle_intent_get(Ctx& c, const std::string& id) {
+    auto auth = authorize(c.sessions, c.request, SessionAccess::read);
+    if (auth.denied) { return *auth.denied; }
+    if (c.services.control_intents == nullptr) { return fail(503, "service_unavailable"); }
+    const auto intent = c.services.control_intents->get(id);
+    if (!intent) { return fail(404, "not_found"); }
+    return reply(200, intent_json(*intent));
+}
+
+inline constexpr std::size_t history_max_limit = 100;
+
+[[nodiscard]] bool query_chars_ok(std::string_view v, bool allow_colon) noexcept {
+    return std::all_of(v.begin(), v.end(), [&](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-' || ch == '_' || ch == '.' ||
+            (allow_colon && ch == ':');
+    });
+}
+[[nodiscard]] bool parse_query_int(std::string_view v, std::int64_t& out) noexcept {
+    if (v.empty() || v.size() > 18) { return false; }
+    std::int64_t n = 0;
+    for (const char ch : v) {
+        if (ch < '0' || ch > '9') { return false; }
+        n = n * 10 + (ch - '0');
+    }
+    out = n;
+    return true;
+}
+
+// Phân tích chặt query string: khóa bắt buộc đủ, không lặp, không lạ, không percent-encoding.
+[[nodiscard]] std::optional<HistoryQueryRequest> parse_history_query(std::string_view path) {
+    const auto q = path.find('?');
+    if (q == std::string_view::npos) { return std::nullopt; }
+    auto rest = path.substr(q + 1);
+    if (rest.empty() || rest.size() > 512) { return std::nullopt; }
+    HistoryQueryRequest out;
+    bool has_series = false, has_from = false, has_to = false, has_limit = false, has_cursor = false;
+    std::int64_t limit = 0;
+    while (true) {
+        const auto amp = rest.find('&');
+        const auto part = rest.substr(0, amp);
+        const auto eq = part.find('=');
+        if (eq == std::string_view::npos) { return std::nullopt; }
+        const auto key = part.substr(0, eq);
+        const auto value = part.substr(eq + 1);
+        if (key == "series") {
+            if (has_series || value.empty() || value.size() > 128 || value.find("..") != std::string_view::npos || !query_chars_ok(value, false)) { return std::nullopt; }
+            has_series = true;
+            out.series = std::string(value);
+        } else if (key == "from_utc_ms") {
+            if (has_from || !parse_query_int(value, out.from_utc_ms)) { return std::nullopt; }
+            has_from = true;
+        } else if (key == "to_utc_ms") {
+            if (has_to || !parse_query_int(value, out.to_utc_ms)) { return std::nullopt; }
+            has_to = true;
+        } else if (key == "limit") {
+            if (has_limit || !parse_query_int(value, limit)) { return std::nullopt; }
+            has_limit = true;
+        } else if (key == "cursor") {
+            if (has_cursor || value.empty() || value.size() > 64 || !query_chars_ok(value, true)) { return std::nullopt; }
+            has_cursor = true;
+            out.cursor = std::string(value);
+        } else {
+            return std::nullopt;
+        }
+        if (amp == std::string_view::npos) { break; }
+        rest = rest.substr(amp + 1);
+    }
+    if (!has_series || !has_from || !has_to || !has_limit) { return std::nullopt; }
+    if (out.from_utc_ms < 1 || out.from_utc_ms > out.to_utc_ms || limit < 1 || limit > static_cast<std::int64_t>(history_max_limit)) {
+        return std::nullopt;
+    }
+    out.limit = static_cast<std::size_t>(limit);
+    return out;
+}
+
+WebHttpResponse handle_history(Ctx& c) {
+    auto auth = authorize(c.sessions, c.request, SessionAccess::read);
+    if (auth.denied) { return *auth.denied; }
+    if (c.services.history == nullptr) { return fail(503, "service_unavailable"); }
+    const auto query = parse_history_query(c.request.path);
+    if (!query) { return fail(400, "bad_request"); }
+    const auto result = c.services.history->query(*query);
+    switch (result.status) {
+        case HistoryQueryStatus::ok: break;
+        case HistoryQueryStatus::unknown_series: return fail(404, "series_not_found");
+        case HistoryQueryStatus::invalid_cursor: return fail(400, "invalid_cursor");
+        case HistoryQueryStatus::invalid_request: return fail(400, "bad_request");
+        case HistoryQueryStatus::unavailable: return fail(503, "service_unavailable");
+    }
+    Json rows = Json::array();
+    for (const auto& r : result.rows) {
+        rows.push_back({{"utc_ms", r.utc_ms}, {"value", number_or_null(r.value)}, {"quality", quality_name(r.quality)}});
+    }
+    return reply(200, Json{{"rows", rows}, {"next_cursor", result.next_cursor ? Json(*result.next_cursor) : Json(nullptr)}});
+}
 }  // namespace
 
 WebHttpResponse WebApiRouter::dispatch(const WebHttpRequest& input) {
@@ -549,7 +769,7 @@ WebHttpResponse WebApiRouter::dispatch(const WebHttpRequest& input) {
     if (match.route == Route::none) { return fail(404, "not_found"); }
     if (!method_allowed(match.route, request.method)) { return fail(405, "method_not_allowed"); }
 
-    Ctx ctx{*services_.sessions, services_.commissioning, services_.ota_jobs, services_.site_id, request};
+    Ctx ctx{*services_.sessions, services_.commissioning, services_.ota_jobs, services_.site_id, services_, request};
     const bool post = request.method == "POST";
     try {
         switch (match.route) {
@@ -567,6 +787,11 @@ WebHttpResponse WebApiRouter::dispatch(const WebHttpRequest& input) {
             case Route::ota_job: return handle_ota_get(ctx, match.id);
             case Route::ota_maintenance: return handle_ota_maintenance(ctx, match.id);
             case Route::ota_cancel: return handle_ota_cancel(ctx, match.id);
+            case Route::telemetry_snapshot: return handle_telemetry(ctx);
+            case Route::devices: return handle_devices(ctx);
+            case Route::control_intents: return handle_intent_submit(ctx);
+            case Route::control_intent: return handle_intent_get(ctx, match.id);
+            case Route::history: return handle_history(ctx);
             case Route::none: break;
         }
     } catch (const detail::WebJsonError&) {

@@ -229,7 +229,9 @@ public:
     void api_request(const drogon::HttpRequestPtr& request, Callback callback) {
         const auto fail = [](int status, const char* reason) { return response(status, WebJson{{"error", reason}}.dump()); };
         if (closing_ || !request->isOnSecureConnection()) { callback(fail(503, "shutting_down")); return; }
-        if (!request->query().empty()) { callback(fail(400, "bad_request")); return; }
+        // Chỉ GET /api/v1/history nhận query string (WebApiRouter phân tích chặt); mọi route khác vẫn từ chối query.
+        const bool history_query = request->method() == drogon::Get && request->path() == "/api/v1/history";
+        if (!request->query().empty() && !history_query) { callback(fail(400, "bad_request")); return; }
         const auto method = request->method();
         if (method != drogon::Get && method != drogon::Post && method != drogon::Delete) { callback(fail(405, "method_not_allowed")); return; }
         if (method != drogon::Get && request->getHeader("origin") != origin_) { callback(fail(403, "origin_forbidden")); return; }
@@ -243,6 +245,7 @@ public:
             WebHttpRequest in;
             in.method = method_name(request->method());
             in.path = request->path();
+            if (!request->query().empty()) { in.path.push_back('?'); in.path.append(request->query()); }
             in.token = request->getCookie(cookie_name);
             in.zone = AccessZone::local_lan;
             in.body = request->body();
@@ -872,10 +875,12 @@ int main(int argc, char** argv) {
             for (const auto* path : {"/api/v1/auth/password", "/api/v1/auth/accounts", "/api/v1/auth/accounts/reset-password",
                      "/api/v1/auth/accounts/state", "/api/v1/tls/validate", "/api/v1/support/sessions",
                      "/api/v1/commissioning/status", "/api/v1/commissioning/bindings", "/api/v1/commissioning/report",
-                     "/api/v1/ota/jobs"}) {
+                     "/api/v1/ota/jobs", "/api/v1/telemetry/snapshot", "/api/v1/devices", "/api/v1/control/intents",
+                     "/api/v1/history"}) {
                 app.registerHandler(path, api);
             }
             app.registerHandlerViaRegex("^/api/v1/support/sessions/[A-Za-z0-9._-]{1,128}$", api);
+            app.registerHandlerViaRegex("^/api/v1/control/intents/[A-Za-z0-9._-]{1,128}$", api);
             app.registerHandlerViaRegex("^/api/v1/ota/jobs/[A-Za-z0-9._-]{1,128}(/maintenance|/cancel)?$", api);
             if (service.has_spa()) {
                 const auto spa = [&service](const drogon::HttpRequestPtr& request, Callback&& callback) {

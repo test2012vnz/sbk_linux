@@ -31,6 +31,12 @@ struct WebStackConfig {
     std::optional<commissioning::CommissioningLimits> commissioning_limits;
     commissioning::CommissioningEngine* external_commissioning{nullptr};  // loại trừ với enable_commissioning
 
+    // Chặng 4B: provider vận hành (opt-in, caller sở hữu và phải sống lâu hơn WebStack). nullptr -> route tương ứng trả 503.
+    TelemetryProvider* telemetry{nullptr};
+    DeviceStatusProvider* devices{nullptr};
+    ControlIntentProvider* control_intents{nullptr};
+    HistoryQueryProvider* history{nullptr};
+
     // SPA (opt-in): thư mục web_ui/dist.
     std::optional<std::string> web_dist_dir;
 };

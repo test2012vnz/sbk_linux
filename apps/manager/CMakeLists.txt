@@ -119,3 +119,12 @@ target_include_directories(sbk_edge_web_api_router PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(sbk_edge_web_api_router PUBLIC sbk::edge::web_auth sbk::edge::commissioning sbk::edge::update_state
   sbk::edge::platform_linux
   PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
+
+# Chặng 4B: adapter HistoryQueryProvider thật trên HistoryStore (OP01). Tách target riêng vì sbk_edge_history chỉ tồn tại khi
+# SBK_EDGE_ENABLE_HISTORY_STORAGE=ON; không có thì router vẫn build và route history trả 503.
+if(TARGET sbk_edge_history)
+  add_library(sbk_edge_web_history_adapter STATIC web/history_query_adapter.cpp)
+  add_library(sbk::edge::web_history_adapter ALIAS sbk_edge_web_history_adapter)
+  target_include_directories(sbk_edge_web_history_adapter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/web/include")
+  target_link_libraries(sbk_edge_web_history_adapter PUBLIC sbk_edge_history PRIVATE sbk_edge_build_options)
+endif()

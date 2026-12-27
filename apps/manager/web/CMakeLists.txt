@@ -24,6 +24,15 @@ if(NOT TARGET sbk_edge_web_api_router AND TARGET sbk::edge::commissioning AND TA
     PRIVATE sbk_edge_build_options nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
 endif()
 
+# Chặng 4B: adapter HistoryQueryProvider thật trên HistoryStore (OP01). Tách target riêng vì sbk_edge_history chỉ tồn tại khi
+# SBK_EDGE_ENABLE_HISTORY_STORAGE=ON; không có thì router vẫn build và route history trả 503.
+if(TARGET sbk_edge_history AND NOT TARGET sbk_edge_web_history_adapter)
+  add_library(sbk_edge_web_history_adapter STATIC history_query_adapter.cpp)
+  add_library(sbk::edge::web_history_adapter ALIAS sbk_edge_web_history_adapter)
+  target_include_directories(sbk_edge_web_history_adapter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(sbk_edge_web_history_adapter PUBLIC sbk_edge_history PRIVATE sbk_edge_build_options)
+endif()
+
 if(SBK_EDGE_ENABLE_MANAGER_WEB)
   find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)
   include(cmake/HttpDependencies.cmake)

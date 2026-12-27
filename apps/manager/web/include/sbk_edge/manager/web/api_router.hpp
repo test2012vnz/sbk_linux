@@ -2,6 +2,7 @@
 // Chặng 3B: tầng HTTP API router độc lập Drogon cho OP04, MX10, OP06/MX01 và RL07.
 // Chỉ nhận/trả kiểu thuần (WebHttpRequest/WebHttpResponse) nên build và test được trên mọi preset Linux;
 // adapter Drogon trong https_main.cpp chỉ chuyển đổi request/response và cookie.
+#include <sbk_edge/manager/web/operational_providers.hpp>
 #include <sbk_edge/manager/web/session_authority.hpp>
 
 #include <chrono>
@@ -41,6 +42,11 @@ struct WebApiServices {
     commissioning::CommissioningEngine* commissioning{};  // tùy chọn (nullptr -> 503 service_unavailable)
     update::OtaJobService* ota_jobs{};                    // tùy chọn (nullptr -> 503 service_unavailable)
     std::string site_id{"site"};                          // site_id ghi vào báo cáo commissioning
+    // Chặng 4B: 4 provider vận hành tùy chọn (nullptr -> 503 service_unavailable). Provider phải sống lâu hơn router.
+    TelemetryProvider* telemetry{};
+    DeviceStatusProvider* devices{};
+    ControlIntentProvider* control_intents{};
+    HistoryQueryProvider* history{};
 };
 
 // Không giữ trạng thái thay đổi: an toàn để gọi đồng thời từ nhiều luồng (đồng bộ nằm trong các dịch vụ bên dưới).

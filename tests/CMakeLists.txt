@@ -1089,6 +1089,16 @@ target_link_libraries(sbk-edge-web-spa-assets-tests PRIVATE sbk_edge_build_optio
   GTest::gtest_main Threads::Threads)
 sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-spa-assets-tests TIMEOUT 20 LABELS web_api op05 concurrency)
 
+# Chặng 4B: 5 endpoint vận hành. Luôn build; các ca history chỉ bật khi có adapter (SBK_EDGE_ENABLE_HISTORY_STORAGE=ON).
+add_executable(sbk-edge-web-operational-routes-tests unit/manager/web_operational_routes_test.cpp)
+target_link_libraries(sbk-edge-web-operational-routes-tests PRIVATE sbk_edge_build_options sbk::edge::web_api_router
+  sbk::edge::domain nlohmann_json::nlohmann_json OpenSSL::Crypto GTest::gtest_main Threads::Threads)
+if(TARGET sbk::edge::web_history_adapter)
+  target_link_libraries(sbk-edge-web-operational-routes-tests PRIVATE sbk::edge::web_history_adapter)
+  target_compile_definitions(sbk-edge-web-operational-routes-tests PRIVATE SBK_EDGE_WEB_HISTORY_TEST=1)
+endif()
+sbk_edge_discover_gtest_labels(TARGET sbk-edge-web-operational-routes-tests TIMEOUT 60 LABELS web_api op01 concurrency)
+
 if(TARGET sbk_edge_runtime_maintenance_client)
   add_executable(sbk-edge-web-stack-e2e-tests unit/manager/web_stack_e2e_test.cpp)
   target_include_directories(sbk-edge-web-stack-e2e-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit")
