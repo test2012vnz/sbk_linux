@@ -108,4 +108,9 @@ if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")
   target_link_libraries(sbk-edge-update-lab PRIVATE sbk_edge_build_options sbk::edge::update_file_backend
     sbk::edge::platform_linux sbk::edge::confirmation_backend sbk::edge::config sbk::edge::update_manager_catalog sbk::edge::update_source_catalog nlohmann_json::nlohmann_json)
   install(TARGETS sbk-edge-update-lab RUNTIME DESTINATION bin COMPONENT UpdateDevelopment)
+  # RL07 / Chặng 4C: tiến trình lab nối OtaJobService + SeqpacketMaintenanceClient + ConfirmationOwner (FileTrialBackend).
+  add_executable(sbk-edge-ota-coordinator-lab ota_coordinator_lab_main.cpp)
+  target_link_libraries(sbk-edge-ota-coordinator-lab PRIVATE sbk_edge_build_options sbk::edge::ota_update_coordinator
+    sbk::edge::runtime_maintenance_client sbk::edge::update_file_backend sbk::edge::platform_linux nlohmann_json::nlohmann_json)
+  install(TARGETS sbk-edge-ota-coordinator-lab RUNTIME DESTINATION bin COMPONENT UpdateDevelopment)
 endif()

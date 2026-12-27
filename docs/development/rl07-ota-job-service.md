@@ -138,6 +138,37 @@ Job chỉ sang `confirmed` khi `ConfirmationOwner` đã đạt `ConfirmationPhas
 
 **Giới hạn trung thực:** `FileTrialBackend` là mô hình file marker cho lab, không phải bootloader/RAUC thật; `SeqpacketMaintenanceClient` nói chuyện với peer giả lập, chưa với Runtime thật; coordinator chưa được nối vào binary `update-agent`/Manager. Sau một lần `confirm` không có kết quả (`indeterminate`), owner không tự thử lại trong cùng phiên; phải `resume()` sau restart.
 
+## 7b. `sbk-edge-ota-coordinator-lab` (Chặng 4C · Hướng B1)
+
+`apps/update-agent/ota_coordinator_lab_main.cpp` là tiến trình **chỉ build ở biến thể `development`** (khối `if(SBK_EDGE_BUILD_VARIANT STREQUAL "development")`; production không tạo target này). Nó nối thật `OtaJobService` (`LinuxDurableFiles`), `SeqpacketMaintenanceClient` (FD `AF_UNIX`/`SOCK_SEQPACKET` thừa kế từ tiến trình cha) và, tùy chọn, `ConfirmationOwner` + `TrialJournal` + `development::FileTrialBackend`, rồi điều phối qua `OtaUpdateCoordinator`.
+
+**Tham số CLI** (khóa lạ hoặc lặp là lỗi, thoát mã `2`):
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `--job-store <DIR>` (bắt buộc) | thư mục store của `OtaJobService`; phải tồn tại sẵn, mode `0700`; lab không tạo thư mục |
+| `--slots a:i:lg:cur:lgv` (bắt buộc) | `OtaSlotState` khởi tạo khi chưa có `ota_job_state.json`; nếu file đã có thì khôi phục từ đĩa |
+| `--maintenance-fd <FD>` | FD seqpacket đã mở; thiếu thì `maintenance = nullptr` và `trigger_maintenance` trả `503 maintenance_client_unavailable` |
+| `--boot-id <32hex>` | `SeqpacketMaintenanceOptions::boot_id` (mặc định đọc `/proc/sys/kernel/random/boot_id`) |
+| `--trial-dirs <CONTROL> <JOURNAL> <BACKEND>` | mở `admission.json` trong `CONTROL`, `TrialJournal`, `FileTrialBackend` và gắn `ConfirmationOwner` |
+| `--enroll` (chỉ cùng `--trial-dirs`) | `backend.open(.., true)` + `owner.enroll(true)`; không có thì `open(.., false)` + `owner.resume()` (mô phỏng khởi động lại) |
+
+Store hỏng hoặc không mở được: một dòng `stderr` ngắn (không có đường dẫn/secret), thoát mã `3` và **không xóa/ghi đè** `ota_job_state.json`. Lỗi pha trial: mã `4`; lỗi ghi `stdout`: mã `5`.
+
+**Giao thức NDJSON** (mỗi lệnh một dòng JSON trên `stdin`, mỗi phản hồi một dòng JSON + flush trên `stdout`): dòng đầu là `{"event":"ready","has_maintenance":..,"has_confirmation":..,"status":{..}}`. Dòng `stdin` tối đa **16384** byte; dòng quá lớn, JSON lỗi, `op` lạ, khóa thừa/thiếu hoặc sai kiểu đều trả `{"ok":false,"status":400,"error":"bad_request"}` và tiến trình vẫn chạy. Lệnh: `status`, `submit_job`, `begin_download`, `update_download_progress`, `complete_download_and_verify`, `fail_download`, `record_preflight`, `trigger_maintenance`, `record_install_result`, `enter_boot_trial`, `reconcile_boot_trial`, `request_trial_rollback`, `complete_lab_rollback`, `mark_reported`, `cancel_job`, `reset_to_idle`, `quit` (trả `{"ok":true,"event":"bye"}`, thoát `0`). Phản hồi thao tác job gồm `ok` (HTTP 2xx), `status`, `accepted`, `reason`, `stage`, `job`, `slots`; `reconcile_boot_trial`/`request_trial_rollback` thêm `coordinator_detail`, `backend_confirmed`, `backend_rolled_back`, `confirmation_phase` (số, kèm `confirmation_phase_name`).
+
+`reconcile_boot_trial` nhận `gate` (8 cờ bắt buộc cộng 4 cờ tùy chọn của `TrialHealthGateInput`) và `proof` tùy chọn. Khi có `proof` (object, mọi cờ tùy chọn: `healthy`, `services_healthy`, `config_current`, `io_progress`, `storage_healthy`, `time_trusted`) lab dựng `TrialHealthProof` hợp lệ bằng đồng hồ thực của tiến trình (`CLOCK_MONOTONIC`/`CLOCK_BOOTTIME`) và binding từ `admission.json` để `ConfirmationOwner::observe` đánh giá thật trên `FileTrialBackend`; không có `proof` thì chỉ `tick()`. `complete_lab_rollback` gọi `FileTrialBackend::complete_rollback` (mô phỏng slot dự phòng đã boot) để tạo receipt `rolled_back` thật trên đĩa; tiến trình resume sau đó thử context chính trước, rồi context slot dự phòng.
+
+**Chạy:** `ctest -R '^ota-coordinator-process
+
+- **FE/HTTP:** chưa có route `POST/GET/DELETE` trong `https_main.cpp` và chưa có màn hình Web UI; `OtaJobService` là điểm nối duy nhất cho web/mqtt/cloud.
+- `SeqpacketMaintenanceClient` (mục 7) đã có nhưng chưa có tiến trình update-agent nào tạo nó trên kênh thật tới Runtime, và chưa chạy với Runtime thật (xem mục 7); các test mục 1–6 dùng mock. Boot confirmation/slot switch thật vẫn thuộc HIL (`RL02`).
+- `stage_entered_at_ms` là đồng hồ monotonic của phiên trước, chỉ mang tính thông tin sau reboot.
+- Tiến độ tải giữa hai mốc ghi đĩa không bền qua mất điện.
+ --output-on-failure` (`tests/integration/ota_coordinator_process_test.py`, nhãn `rl07;rl02;ota_trial`, 6 ca: vòng đời xuyên reboot 2 tiến trình, B1 rollback không ghi sớm rồi `kill` + resume sang slot A, B2 binding lệch, maintenance `denied` + `cancel_job` trên `SOCK_SEQPACKET` thật, fail-closed thiếu FD/state hỏng/dòng quá lớn/không rò đường dẫn, store không tồn tại không bị tạo).
+
+**Giới hạn trung thực:** `FileTrialBackend` là mô hình file marker cho lab, **không** tương đương boot A/B trên board, bootloader hay RAUC; "boot" của lab là boot ảo lấy từ `admission.json`. Đây chưa phải daemon production (chưa có socket/HTTP/service unit), peer maintenance trong test là Python giả lập wire `seqpacket-lab-v1`, chưa phải Runtime thật. `TrialHealthGate` yêu cầu `probation_ms >= 250` nên test dùng 250 ms.
+
 ## 8. Giới hạn và việc còn lại
 
 - **FE/HTTP:** chưa có route `POST/GET/DELETE` trong `https_main.cpp` và chưa có màn hình Web UI; `OtaJobService` là điểm nối duy nhất cho web/mqtt/cloud.

@@ -436,6 +436,11 @@ endif()
 add_test(NAME ota-update-process COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/integration/ota_update_test.py"
   "$<TARGET_FILE:sbk-edge-update-lab>")
 set_tests_properties(ota-update-process PROPERTIES TIMEOUT 45 LABELS ota_trial)
+if(TARGET sbk-edge-ota-coordinator-lab)
+  add_test(NAME ota-coordinator-process COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/ota_coordinator_process_test.py" "$<TARGET_FILE:sbk-edge-ota-coordinator-lab>")
+  set_tests_properties(ota-coordinator-process PROPERTIES TIMEOUT 60 LABELS "rl07;rl02;ota_trial")
+endif()
 
 add_executable(sbk-edge-polling-owner-tests unit/manager/polling_owner_test.cpp)
 target_include_directories(sbk-edge-polling-owner-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit" "${PROJECT_SOURCE_DIR}/apps/manager")

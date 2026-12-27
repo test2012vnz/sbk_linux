@@ -31,6 +31,13 @@ dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 - `https_main.cpp`: đăng ký 5 route; `GET /api/v1/history` là route duy nhất nhận query string. Chưa truyền provider nào (Manager chưa có nguồn dữ liệu sống) nên 5 route trả `503` trong binary thật.
 - Test `sbk-edge-web-operational-routes-tests` (9 ca, 7 khi không bật history). VM: Debug/Release/ASan+UBSan/TSan (gcc) `-L web_api` 30/30 và `-L op01` 18/18, production (có và không history) 0 cảnh báo. Bằng chứng: `build/evidence/web-operational-routes-vmware/report.md`. Chưa kiểm chứng: `https_main.cpp` với Drogon, Clang 19, HIL, provider sống.
 
+## Chặng 4C: sbk-edge-ota-coordinator-lab và test multi-process xuyên reboot
+
+- Thêm executable development `sbk-edge-ota-coordinator-lab` (`apps/update-agent/ota_coordinator_lab_main.cpp`): `OtaJobService` + `SeqpacketMaintenanceClient` (FD seqpacket thừa kế) + tùy chọn `ConfirmationOwner`/`TrialJournal`/`FileTrialBackend` qua `OtaUpdateCoordinator`, giao thức NDJSON stdin/stdout (dòng ≤ 16384 byte, fail-closed, không in đường dẫn). Không build ở production. `FileTrialBackend` vẫn chỉ là mô hình file marker, không tương đương boot A/B thật.
+- Test `ota-coordinator-process` (`tests/integration/ota_coordinator_process_test.py`, 6 ca) chạy tiến trình thật: vòng đời xuyên reboot, B1 (rollback không ghi sớm, `kill` rồi resume sang slot A), B2 (binding lệch), maintenance `denied` + hủy, thiếu `--maintenance-fd`/state hỏng/dòng quá lớn. Lệch phiếu: `TrialHealthGate` đòi `probation_ms >= 250` nên test dùng 250 ms thay vì ~150 ms.
+- VM (bwrap Noble, GCC 13, `-Werror`): Debug/Release/ASan+UBSan/TSan(gcc, `setarch -R`) đều 0 cảnh báo và `ota-coordinator-process` pass; `-L rl07` 33/33 ở Debug và Release; production 0 cảnh báo và không có target lab. Chưa xác minh: TSan Clang 19, Runtime/RAUC/HIL thật, CI GitHub.
+- Bằng chứng: `build/evidence/ota-coordinator-process-vmware/report.md`.
+
 ## CI `gateway-startup-reset`: nới timeout `gateway-update-process`
 
 - Trên CI run `51966403084` (`b1d7609`), 6/7 job đã PASS (`web-ui`, `ipsec-lab`, `native (linux-debug)`, `native (linux-release)`, `thread-sanitizer`, `native (linux-asan)`); riêng `gateway-startup-reset` fail flake ở `gateway-update-process` sau 115,47 s (lịch sử 4/6 PASS).
