@@ -51,6 +51,11 @@ export default withMermaid(defineConfig({
   lang: 'vi-VN',
   title: 'SBK Edge Linux Docs',
   description: 'Tài liệu kiến trúc và mã nguồn sbk-edge-linux từ tổng quát đến chi tiết',
+  vite: {
+    optimizeDeps: {
+      include: ['mermaid', 'fastdom'],
+    },
+  },
   themeConfig: {
     nav: [
       { text: 'Trang chủ', link: '/' },
