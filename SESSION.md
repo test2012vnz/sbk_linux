@@ -8,6 +8,13 @@ active, tiếp tục bước còn mở trong phạm vi đã duyệt; dùng lại
 minh khi source và môi trường liên quan khớp. Mỗi checkpoint lưu bằng chứng và
 dọn các tệp chuyển nguồn, fixture và tệp tạm do checkpoint tạo.
 
+## CI `fd88f4e`: nới cửa sổ 2 ca timing flake (ASan `RaucLineageCheckpoint` & `gateway-update-process`)
+
+- Trên CI run `52041908354` attempt 2 (`fd88f4e`), 5/7 job PASS (`web-ui`, `ipsec-lab`, `native (linux-debug)`, `native (linux-release)`, `thread-sanitizer`); 2 ca fail đều là timing flake có sẵn:
+  - `tests/unit/update/rauc_install_record_test.cpp`: đổi `boot_effect_lab::window(clock)` (500 ms) → `wide_window(clock)` (15 s) trong `RaucLineageCheckpoint.RollingRetirementPublishesOnlyWithLiveAuthorizationAndReopensEachCut` (dưới ASan 1 vòng vượt 500 ms).
+  - `tests/integration/gateway_boot_test.py`: nới `gateway.wait` default `timeout=12` → `25` s cho runner Debug tải cao.
+- Không đổi code production; chờ CI GitHub xác nhận 7/7 sau khi push cùng `2905acd` (Chặng 4C) và `6ddf3f2` (fix `docs-site` dev mode).
+
 ## Job 2: sửa 5 lỗi nghiệm thu (B1–B4 P1, B5 P2)
 
 - **B1/B2 (`OtaUpdateCoordinator`):** `rollback_requested` luôn giữ job ở `boot_trial` (chỉ `rolled_back` có receipt mới ghi `rollback`); binding lệch job bị chặn trước khi nạp proof vào `ConfirmationOwner` (409 `trial_binding_mismatch`); backend đã `confirmed` không bao giờ bị chuyển thành `rollback` ở job (409 `backend_already_confirmed`), kể cả qua `request_trial_rollback`. Test: sửa `HealthDeadlineRequestsBackendRollbackNeverConfirms`, thêm 2 ca (coordinator e2e giờ 10 ca).

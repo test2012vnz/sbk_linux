@@ -1362,7 +1362,7 @@ TEST(RaucLineageCheckpoint, RollingRetirementPublishesOnlyWithLiveAuthorizationA
         SCOPED_TRACE(static_cast<unsigned>(interrupted));
         file_test::TempRoot root;
         ASSERT_TRUE(file_test::files(root.path));
-        const auto operation = sbk::edge::boot_effect_lab::window(clock);
+        const auto operation = sbk::edge::boot_effect_lab::wide_window(clock);
         lineage::Writer::prepare_capacity(root.path, {}, operation);
         const auto predecessor = lineage::Writer::publish(root.path, {}, factory, operation).head;
         rolling.previous_sha256 = predecessor.sha256;
@@ -1378,7 +1378,8 @@ TEST(RaucLineageCheckpoint, RollingRetirementPublishesOnlyWithLiveAuthorizationA
         if(interrupted==CommitStep::head_staged){
             lineage::Reader reader(root.path, operation);
             std::stop_source stop;
-            const auto cancellable=sbk::edge::boot_effect_lab::window(clock,stop.get_token());
+            auto cancellable=sbk::edge::boot_effect_lab::wide_window(clock);
+            cancellable.stop=stop.get_token();
             EXPECT_THROW(lineage::Writer::publish_rolling_retirement(reader,predecessor,rolling,frontier,cancellable,
                 [] {},[&](CommitStep step){ if(step==CommitStep::head_staged){stop.request_stop();} }),std::runtime_error);
             EXPECT_EQ(file_test::get(root.path / lineage::active_file),lineage::encode_head(predecessor));

@@ -37,7 +37,7 @@ class Gateway:
     def snapshot(self):
         return json.loads(self.state.read_text())["services"] if self.state.exists() else {}
 
-    def wait(self, predicate, timeout=12):
+    def wait(self, predicate, timeout=25):
         deadline = time.monotonic() + timeout
         while True:
             self.drain()
